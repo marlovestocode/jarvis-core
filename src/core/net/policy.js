@@ -11,8 +11,11 @@ const BASE_HOSTS = Object.freeze([
   'gmail.googleapis.com', 'oauth2.googleapis.com', // email (src/core/email): Gmail API, OAuth2 token endpoint
   'mapservices.weather.noaa.gov', // weather (src/core/weather): NOAA radar map tiles, keyless
   'paper-api.alpaca.markets', 'data.alpaca.markets',
+  // alerts (CL-0099): Discord webhook POSTs of fixed-text StockMan/jarvis failure and daily-summary lines to the user's own private channel. Source 'alerts', its own
+  // switch online.alerts, OFF by default; the webhook URL (a secret) comes from the environment, never from config or the repo.
+  'discord.com',
 ]);
-const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email'];
+const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts'];
 const { isIP } = require('node:net');
 
 function feedUrl(value) {

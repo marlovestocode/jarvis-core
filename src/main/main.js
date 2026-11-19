@@ -82,6 +82,7 @@ const { timersSource } = require('../core/livestate/sources');
 const livePersist = require('../core/livestate/persist');
 const { createActiveWindow } = require('../core/livestate/active-window');
 const { createPolicy } = require('../core/net/policy');
+const { createDiscordAlerts } = require('../core/net/discord');
 const { createFetcher } = require('../core/net/fetcher');
 const { createPublicFetch } = require('../core/net/public-fetch');
 const { createWebAudit } = require('../core/web/audit');
@@ -231,6 +232,9 @@ async function jarvisStatus() {
   };
 }
 ctx.fetcher = createFetcher({ policy: createPolicy(ctx.getConfig), bus: ctx.bus, cacheDir: path.join(DATA_DIR, 'cache') });
+// phone alerts (CL-0099): failures and the daily summary to the user's own Discord channel; needs online.alerts true AND JARVIS_DISCORD_WEBHOOK in the environment
+ctx.alerts = createDiscordAlerts({ policy: createPolicy(ctx.getConfig), log: ctx.log });
+ctx.alert = text => { if (ctx.getConfig().online?.alerts === true && ctx.alerts.configured()) ctx.alerts.send(text).then(r => { if (!r.ok) ctx.log(`alerts: not sent (${r.reason})`); }); };
 // home weather threat: several models weighted by how well each did at home, plus NWS warnings; each refresh goes to the wallpaper as a 'weather' event
 const skillFile = path.join(DATA_DIR, 'weather-skill.json');
 ctx.homeWatch = createHomeWatch({ fetcher: ctx.fetcher, getConfig: ctx.getConfig, bus: ctx.bus, tracker: createSkillTracker({ load: () => { try { return JSON.parse(fs.readFileSync(skillFile, 'utf8')); } catch { return null; } }, save: st => { try { fs.writeFileSync(skillFile, JSON.stringify(st)); } catch { /* optional */ } } }) });
@@ -559,7 +563,7 @@ ctx.proactive = createProactiveEngine({
 ctx.proactive.briefing.set(() => ctx.brief.build());
 ctx.firstWake = createFirstWake({ bus: ctx.bus, getConfig: ctx.getConfig, log: ctx.log, saveBriefDate: d => ctx.saveConfig({ ...ctx.config, brief: { ...ctx.config.brief, lastDate: d } }), run: () => ctx.proactive.briefing.run() });
 // monitors only produce text for the engine above; they never act
-ctx.monitors = createMonitors({ engine: ctx.proactive, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
+ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(item); if (item && item.remote) ctx.alert(item.text); } }, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
   // weather alerts for the home place, through the allowlisted fetcher; no home set → nothing to check
   createWeatherAlertsMonitor({ getThreat: () => ctx.homeWatch.refresh(), getAlerts: async () => { const l = ctx.getConfig().location; if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { alerts: [] }; return getAlerts(ctx.fetcher, await resolvePlace(ctx.fetcher, '', ctx.getConfig())); } }),
   // StockMan watchdog (afk running): reads the sandbox's own state file and the engine's process state; says when paper orders did not go out. Never acts.
@@ -579,6 +583,7 @@ ctx.monitors = createMonitors({ engine: ctx.proactive, live: ctx.live, getConfig
   createLowBatteryMonitor({ getBattery: () => ctx.pcHost.battery().catch(() => null) }),
   // stored tasks from the task store (titles and status only); no task system → none
   createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
+setTimeout(() => ctx.alert(`JARVIS started at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`), 30000).unref?.();
 // warnings keep their level in the log, and a failed tool or turn is written down too (self_log reads these)
 ctx.bus.on('log', ev => ctx.log(ev.level === 'warn' || ev.level === 'error' ? `${ev.level}: ${ev.text}` : ev.text));
 ctx.bus.on('tool', ev => {
