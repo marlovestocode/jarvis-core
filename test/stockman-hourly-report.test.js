@@ -32,7 +32,7 @@ test('report: problems turn it red and are listed first, in plain words', () => 
   const r = buildReport({ state: state({ sandbox: { killed: { reason: 'equity fell 3.10%' }, dataHalt: { day: '2026-11-18', fresh: 300, total: 500 } } }), proc: { state: 'crashed', restarts: 2, failReason: 'exit 1' }, now: OPEN_T });
   assert.match(r.text, /^\*\*🔴/); assert.equal(r.issues.length, 4);
   for (const re of [/engine is crashed \(exit 1\)/, /KILL SWITCH ON: equity fell 3\.10%/, /data halt: only 300 of 500 stocks had Nov 18 prices/, /engine restarted 2 times/]) assert.match(r.text, re);
-  assert.ok(r.text.indexOf('need attention') < r.text.indexOf('Market'));
+  assert.ok(r.text.indexOf('attention') < r.text.indexOf('Market'));
 });
 
 test('report: orders that did not go out are flagged once the open window has passed, not before', () => {
@@ -44,11 +44,24 @@ test('report: orders that did not go out are flagged once the open window has pa
   assert.match(buildReport({ state: state({ sandbox: waiting }), proc, now: CLOSED_T }).text, /waiting for the open/);
 });
 
+test('report: the breaker arrives as an object like the real engine sends it: closed is fine, open is named, never "[object Object]"', () => {
+  const ok = buildReport({ state: state({ top: { engine: { breaker: { state: 'closed', failures: 0 } } } }), proc, now: OPEN_T });
+  assert.equal(ok.issues.length, 0); assert.ok(!/object Object/.test(ok.text));
+  const bad = buildReport({ state: state({ top: { engine: { breaker: { state: 'open', failures: 5 } } } }), proc, now: OPEN_T });
+  assert.match(bad.text, /price feed circuit breaker is open/); assert.ok(!/object Object/.test(bad.text));
+  assert.equal(buildReport({ state: state({ top: { engine: { breaker: { state: 'half-open' } } } }), proc, now: OPEN_T }).issues.length, 1);
+});
+
 test('report: a sandbox that holds nothing and planned no orders is flagged (the CL-0102 case)', () => {
-  const idle = { lastPlan: { entryDay: '2026-11-19', dryRun: false, rebalance: false, targets, orders: [], refused: [], holdings: 0, executedAt: 1, executed: { sent: 0, failed: 0 } } };
+  const idle = { openPositions: [], lastPlan: { entryDay: '2026-11-19', dryRun: false, rebalance: false, targets, orders: [], refused: [], executedAt: 1, executed: { sent: 0, failed: 0 } } };   // the real status() has no lastPlan.holdings
   const r = buildReport({ state: state({ sandbox: idle }), proc, now: OPEN_T });
   assert.match(r.text, /^\*\*🔴/); assert.match(r.text, /holds nothing and planned NO orders for Nov 19 \(not a rebalance day\)/);
   assert.match(r.text, /plan for Nov 19: 0 orders \(not a rebalance day\)/);
+});
+
+test('report: a tiny negative change prints as +0.00%, never -0.00%', () => {
+  const r = buildReport({ state: state({ sandbox: { dayChange: { equityPct: -0.0001, spyPct: -0.31 }, pnl: { since: '2026-11-17', equityPct: -0.00003, spyPct: -0.31 } } }), proc, now: OPEN_T });
+  assert.ok(!/-0\.00%/.test(r.text)); assert.match(r.text, /day \+0\.00% vs SPY -0\.31%/);
 });
 
 test('report: an unreadable StockMan still produces a report that says so; closed market shows when it opens', () => {

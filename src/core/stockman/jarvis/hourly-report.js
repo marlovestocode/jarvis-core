@@ -9,7 +9,7 @@ const { dayInfo, isTradingDay, nextTradingDay } = require('../features/calendar-
 const MAX = 1900;
 const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 const usd = x => (num(x) === null ? 'n/a' : `USD ${Math.round(x).toLocaleString('en-US')}`);
-const pct = (x, d = 2) => (num(x) === null ? 'n/a' : `${x >= 0 ? '+' : ''}${x.toFixed(d)}%`);
+const pct = (x, d = 2) => { if (num(x) === null) return 'n/a'; const t = x.toFixed(d); return /^-0\.?0*$/.test(t) ? `+${t.slice(1)}%` : `${x >= 0 ? '+' : ''}${t}%`; };
 const dur = min => { const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60), r = m % 60; return h ? `${h}h ${r}m` : `${r}m`; };
 const when = t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const mdDay = d => (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : 'n/a');
@@ -42,7 +42,9 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
   if (sb?.killed) issues.push(`KILL SWITCH ON: ${String(sb.killed.reason || '').slice(0, 90)}`);
   if (sb?.dataHalt) issues.push(`data halt: only ${sb.dataHalt.fresh} of ${sb.dataHalt.total} stocks had ${mdDay(sb.dataHalt.day)} prices, so no plan`);
   if (sb?.strategyError) issues.push('the strategy file has an error (the last good version is running)');
-  if (eng && eng.breaker && eng.breaker !== 'closed') issues.push(`price feed circuit breaker is ${String(eng.breaker).slice(0, 12)}`);
+  // the engine reports the breaker as an object { state, ... } (a bare string is accepted too); only a state that is not 'closed' is a problem
+  const breaker = eng && eng.breaker !== null && typeof eng.breaker === 'object' ? eng.breaker.state : eng?.breaker;
+  if (typeof breaker === 'string' && breaker && breaker !== 'closed') issues.push(`price feed circuit breaker is ${breaker.slice(0, 12)}`);
   if (data?.coverage && data.coverage.ratio !== null && data.coverage.ratio < 0.9) issues.push(`only ${data.coverage.fresh} of ${data.coverage.of} stocks have fresh prices`);
   if (proc?.restarts > 0) issues.push(`engine restarted ${proc.restarts} time${proc.restarts === 1 ? '' : 's'} since jarvis started`);
   const lp = sb?.lastPlan;
@@ -51,11 +53,11 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     const t = nyWallToMs(nyToday, dayInfo(nyToday).open);
     if ((now - t) / 60000 > 40 && (lp.orders?.length ?? 0) > 0) issues.push(`none of today's ${lp.orders.length} planned orders went out`);
   }
-  if (lp && !lp.dryRun && Array.isArray(lp.orders) && lp.orders.length === 0 && lp.holdings === 0 && lp.entryDay >= nyToday) issues.push(`the sandbox holds nothing and planned NO orders for ${mdDay(lp.entryDay)} (${lp.rebalance ? 'nothing to buy' : 'not a rebalance day'})`);
+  if (lp && !lp.dryRun && Array.isArray(lp.orders) && lp.orders.length === 0 && (sb.openPositions?.length ?? 0) === 0 && lp.entryDay >= nyToday) issues.push(`the sandbox holds nothing and planned NO orders for ${mdDay(lp.entryDay)} (${lp.rebalance ? 'nothing to buy' : 'not a rebalance day'})`);
   if (lp?.executed && Number(lp.executed.failed) > 0) issues.push(`${lp.executed.failed} order(s) failed on ${mdDay(lp.entryDay)}`);
 
   lines.push(`**${issues.length ? '🔴' : '🟢'} JARVIS hourly · ${when(now)}**`);
-  lines.push(issues.length ? `**${issues.length} thing${issues.length === 1 ? '' : 's'} need attention**\n${issues.map(i => `⚠️ ${i}`).join('\n')}` : '**All good.** Nothing needs attention.');
+  lines.push(issues.length ? `**${issues.length} thing${issues.length === 1 ? ' needs' : 's need'} attention**\n${issues.map(i => `⚠️ ${i}`).join('\n')}` : '**All good.** Nothing needs attention.');
 
   lines.push('', `**📈 Market** · ${mk.text}`);
 
