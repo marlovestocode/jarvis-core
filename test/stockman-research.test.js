@@ -34,32 +34,40 @@ test('quarters: the newest quarter that ended at least 45 days ago, newest first
   assert.equal(recentQuarters(Date.parse('2027-02-20T12:00:00Z'), 1)[0].period, 'CY2026Q4');
 });
 
+const wrap = data => ({ data, cached: false, ageMs: 0 });   // what jarvis's fetcher really returns
 const frame = rows => ({ data: rows.map(([cik, val, y]) => ({ cik, val, start: `${y}-07-01`, end: `${y}-09-30` })) });
 function fakeFetcher({ rev = {}, ni = {}, rss = '', calls = [] } = {}) {
   return {
     async getJson(source, url, o) {
       calls.push({ source, url, ua: o?.headers?.['User-Agent'] });
-      if (url.endsWith('company_tickers.json')) return { 0: { cik_str: 1, ticker: 'AAA' }, 1: { cik_str: 2, ticker: 'BBB' }, 2: { cik_str: 3, ticker: 'CCC' } };
+      if (url.endsWith('company_tickers.json')) return wrap({ 0: { cik_str: 1, ticker: 'AAA' }, 1: { cik_str: 2, ticker: 'BBB' }, 2: { cik_str: 3, ticker: 'CCC' } });
       const m = /\/us-gaap\/([A-Za-z]+)\/USD\/(CY\d{4}Q\d)\.json$/.exec(url);
       const table = m[1] === 'NetIncomeLoss' ? ni : rev, rows = table[m[2]];
       if (!rows) throw new Error('HTTP 404 not found');
-      return frame(rows);
+      return wrap(frame(rows));
     },
-    async getText(source, url) { calls.push({ source, url }); return rss; },
+    async getText(source, url) { calls.push({ source, url }); return wrap(rss); },
   };
 }
 
 test('fundamentals: revenue growth and margin from the newest quarter, SEC client name only, an unreported quarter falls back', async () => {
   const calls = [];
   const f = fakeFetcher({ calls, rev: { CY2026Q2: [[1, 120, 2026], [2, 90, 2026]], CY2025Q2: [[1, 100, 2025], [2, 100, 2025]] }, ni: { CY2026Q2: [[1, 12, 2026]] } });
-  const s = createSources({ fetcher: f, now: () => Date.parse('2026-11-19T12:00:00Z'), minFrame: 1, minCompanies: 1 });
+  const s = createSources({ fetcher: f, now: () => Date.parse('2026-11-19T12:00:00Z'), minFrame: 1, minCompanies: 1, paceMs: 0 });
   const r = await s.fundamentals();
   assert.equal(r.period, 'CY2026Q2', 'Q3 returned 404, Q2 is used');
   assert.ok(Math.abs(r.byCik.get(1).growth - 0.2) < 1e-9); assert.ok(Math.abs(r.byCik.get(1).margin - 0.1) < 1e-9);
   assert.ok(Math.abs(r.byCik.get(2).growth + 0.1) < 1e-9); assert.equal(r.byCik.get(2).margin, null);
   assert.ok(calls.every(c => c.source === 'finance')); assert.ok(calls.filter(c => c.ua).every(c => c.ua === SEC_UA));
   assert.ok(!/@/.test(SEC_UA), 'no e-mail or personal contact in the client name');
-  await assert.rejects(createSources({ fetcher: fakeFetcher(), now: () => Date.parse('2026-11-19T12:00:00Z'), minFrame: 1, minCompanies: 1 }).fundamentals(), /no recent quarter/);
+  await assert.rejects(createSources({ fetcher: fakeFetcher(), now: () => Date.parse('2026-11-19T12:00:00Z'), minFrame: 1, minCompanies: 1, paceMs: 0 }).fundamentals(), /no recent quarter/);
+});
+
+test('fundamentals: a company with no 3-month figure for the newest quarter (fiscal year ends in it) falls back to the quarter before', async () => {
+  const f = fakeFetcher({ rev: { CY2026Q3: [[1, 130, 2026]], CY2025Q3: [[1, 100, 2025]], CY2026Q2: [[1, 120, 2026], [2, 110, 2026]], CY2025Q2: [[1, 100, 2025], [2, 100, 2025]] } });
+  const r = await createSources({ fetcher: f, now: () => Date.parse('2026-11-19T12:00:00Z'), minFrame: 1, minCompanies: 1, paceMs: 0 }).fundamentals();
+  assert.equal(r.period, 'CY2026Q3'); assert.equal(r.byCik.get(1).period, 'CY2026Q3'); assert.equal(r.byCik.get(2).period, 'CY2026Q2');
+  assert.ok(Math.abs(r.byCik.get(2).growth - 0.1) < 1e-9);
 });
 
 test('headlines: only the count of items from the last 3 days is kept, never the text', async () => {
@@ -110,7 +118,7 @@ function rig({ rss = '' } = {}) {
   const logs = [], events = [];
   const f = fakeFetcher({ rss, rev: { CY2026Q3: [[1, 150, 2026], [2, 110, 2026], [3, 100, 2026]], CY2025Q3: [[1, 100, 2025], [2, 100, 2025], [3, 100, 2025]] }, ni: { CY2026Q3: [[1, 30, 2026], [2, 11, 2026], [3, 5, 2026]] } });
   let t = Date.parse('2026-11-19T01:00:00Z');                            // 20:00 New York on the 18th: 4 hours after the close
-  const r = createResearch({ fetcher: f, data, file, now: () => t, opts: { autoRun: false, topN: 2, tickMs: 1e9 }, sources: createSources({ fetcher: f, now: () => t, minFrame: 1, minCompanies: 1 }) });
+  const r = createResearch({ fetcher: f, data, file, now: () => t, opts: { autoRun: false, topN: 2, tickMs: 1e9 }, sources: createSources({ fetcher: f, now: () => t, minFrame: 1, minCompanies: 1, paceMs: 0 }) });
   return { r, file, db, logs, events, setBar: d => { lastBar = d; }, at: iso => { t = Date.parse(iso); }, start: async () => r.feature.start({ db, log: { info: m => logs.push(m), warn: m => logs.push(m) }, link: { publish: (topic, p) => events.push([topic, p]) } }) };
 }
 

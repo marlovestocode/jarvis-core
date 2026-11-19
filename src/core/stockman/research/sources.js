@@ -53,42 +53,56 @@ function recentQuarters(nowMs, n = 3) {
   return out;
 }
 
-function createSources({ fetcher, now = Date.now, ttlMs = 12 * 3600000, minFrame = 500, minCompanies = 1000 } = {}) {
+function createSources({ fetcher, now = Date.now, ttlMs = 12 * 3600000, minFrame = 500, minCompanies = 1000, paceMs = 250, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   if (!fetcher || typeof fetcher.getJson !== 'function' || typeof fetcher.getText !== 'function') throw new TypeError('research sources need the fetcher');
   const headers = { 'User-Agent': SEC_UA };
 
-  async function tickerMap() { return parseTickerMap(await fetcher.getJson('finance', TICKERS_URL, { ttlMs: 7 * 24 * 3600000, headers })); }
+  // the fetcher answers { data, cached, ... }; SEC allows 10 requests a second, so uncached calls are spaced out
+  let lastAt = 0;
+  async function secJson(url, ttl) {
+    const wait = lastAt + paceMs - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastAt = Date.now();
+    return (await fetcher.getJson('finance', url, { ttlMs: ttl, headers })).data;
+  }
+
+  async function tickerMap() { return parseTickerMap(await secJson(TICKERS_URL, 7 * 24 * 3600000)); }
 
   async function frame(concept, period) {
-    try { return parseFrame(await fetcher.getJson('finance', frameUrl(concept, period), { ttlMs, headers })); }
+    try { return parseFrame(await secJson(frameUrl(concept, period), ttlMs)); }
     catch (err) { if (/404|not found/i.test(String(err?.message))) return null; throw err; }   // a quarter nobody has reported yet
   }
 
-  // cik → { period, rev, prevRev, growth, ni, margin }. Tries the newest quarter with data; revenue concepts are tried in order, a company uses its first.
+  // cik → { period, rev, prevRev, growth, ni, margin }. The two newest quarters are read, newest first, and a company uses the newest one it has BOTH values for
+  // (a company whose fiscal year ends in the quarter, like Apple in September, has no 3-month figure for it and falls back to the quarter before).
+  // Revenue concepts are tried in order, a company uses its first. `period` is the newest quarter that is widely filed.
   async function fundamentals() {
-    for (const Q of recentQuarters(now())) {
+    const out = new Map();
+    let period = null;
+    for (const Q of recentQuarters(now(), 2)) {
       const cur = new Map(), prev = new Map();
       for (const c of REVENUE_CONCEPTS) {
         const a = await frame(c, Q.period); if (!a || a.size < minFrame) continue;
         const b = await frame(c, Q.prior); if (!b || b.size < minFrame) continue;
         for (const [cik, v] of a) if (!cur.has(cik) && b.has(cik)) { cur.set(cik, v); prev.set(cik, b.get(cik)); }
       }
-      if (cur.size < minCompanies) continue;                                  // the quarter is not filed widely yet: use the one before
+      if (!cur.size) continue;
+      if (period === null && cur.size >= minCompanies) period = Q.period;
       const ni = (await frame('NetIncomeLoss', Q.period)) || new Map();
-      const out = new Map();
       for (const [cik, v] of cur) {
+        if (out.has(cik)) continue;
         const p = prev.get(cik), n = ni.get(cik);
         out.set(cik, { period: Q.period, rev: v.val, prevRev: p.val, growth: p.val > 0 ? v.val / p.val - 1 : null, ni: n ? n.val : null, margin: n && v.val > 0 ? n.val / v.val : null });
       }
-      return { period: Q.period, byCik: out };
     }
-    throw new Error('research: no recent quarter with enough SEC revenue data');
+    if (period === null) throw new Error('research: no recent quarter with enough SEC revenue data');
+    return { period, byCik: out };
   }
 
   // count of headlines published in the last 3 days (RSS pubDate); the text is not kept
   async function headlineCount(symbol) {
     const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=US&lang=en-US`;
-    const xml = await fetcher.getText('finance', url, { ttlMs: 30 * 60000 });
+    const xml = (await fetcher.getText('finance', url, { ttlMs: 30 * 60000 })).data;
     let n = 0; const cut = now() - 3 * DAY;
     for (const m of String(xml).matchAll(/<pubDate>([^<]{10,40})<\/pubDate>/g)) { const t = Date.parse(m[1]); if (Number.isFinite(t) && t >= cut) n++; }
     return n;
