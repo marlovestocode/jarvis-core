@@ -27,14 +27,20 @@ const GUEST_TOOLS = new Map([
   ['convert_units', null], ['physics_constant', null], ['date_calc', null],
   ['find_song_by_lyric', null],
 ]);
-// Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104) are ALSO DEFAULT DENY, with their own list: read-only
-// lookups and StockMan reports only. No PC, apps, files, clipboard, memory writes, settings, browser, music or anything that acts. The owner's own home and teams are fine here
-// (they are the owner), so no argument is demanded. A new tool stays denied until added here.
+// Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104, widened the same day at the owner's request) are DEFAULT DENY
+// with their own list: everything that does not act on or read the owner's PC. Allowed: lookups, news, weather (the owner's own home and teams are fine here, so no argument is
+// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, and read-only PC health numbers. Denied: apps, windows, files, clipboard,
+// screen, browser, media and music, timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
+// writes (the tainted turn refuses them as well) and every confirm tool. A new tool stays denied until added here.
 const REMOTE_TOOLS = new Set([
-  'get_time', 'more_skills', 'lookup_knowledge', 'read_article', 'web_search', 'news_headlines',
+  'get_time', 'more_skills', 'find_tools', 'jarvis_status',
+  'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines',
   'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',
+  'get_lyrics', 'find_song_by_lyric',
+  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove',
   'stockman_status', 'stockman_research',
+  'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
 ]);
 // null = the tool may run for this turn; otherwise the refusal
 function guestRefusal(tool, args, ctx) {

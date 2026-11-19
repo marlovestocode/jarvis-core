@@ -13,7 +13,7 @@ const CODE_TTL_MS = 5 * 60000;
 function createRemoteChat({ brain, status, research, pause, resume, now = Date.now, code = () => String(1000 + Math.floor(Math.random() * 9000)) } = {}) {
   for (const [n, f] of Object.entries({ brain, status, research, pause, resume })) if (typeof f !== 'function') throw new TypeError(`remote chat needs ${n}`);
   let pending = null;       // { code, until }
-  const HELP = ['**Jarvis by chat**', '`status` : the report, now', '`research` : the research agent\'s picks', '`pause` : stop paper orders now', '`resume` : start them again (asks for a code)', 'Anything else: ask me in plain words. I can look things up and report, but I do not control the PC from here.'].join('\n');
+  const HELP = ['**Jarvis by chat**', '`status` : the report, now', '`research` : the research agent\'s picks', '`pause` : stop paper orders now', '`resume` : start them again (asks for a code)', 'Anything else: ask me in plain words. I can look things up, news, weather, math, lyrics, your lists, past chats, StockMan and my own status. I do not act on the PC from here (apps, files, music, timers, windows, settings).'].join('\n');
 
   async function handle(text) {
     const raw = String(text ?? '').trim();
