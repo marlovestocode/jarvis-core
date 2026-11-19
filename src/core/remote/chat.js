@@ -10,6 +10,14 @@
 // tools in registry.js REMOTE_TOOLS may run: no PC, apps, files, clipboard, settings or anything that acts.
 const CODE_TTL_MS = 5 * 60000;
 
+// What to say when a brain turn gave no reply. A turn that failed (Ollama down, timeout) says so, so the owner is not left with a line that looks like a personality.
+function brainFallback(r) {
+  const err = String(r?.error ?? '').trim();
+  if (!err) return 'I have nothing to say to that.';
+  if (/ollama is not running/i.test(err)) return 'My language model is offline (Ollama is not running). Commands like `status`, `research`, `pause` and `help` still work.';
+  return `I could not answer that: ${err.slice(0, 160)}`;
+}
+
 function createRemoteChat({ brain, status, research, pause, resume, now = Date.now, code = () => String(1000 + Math.floor(Math.random() * 9000)) } = {}) {
   for (const [n, f] of Object.entries({ brain, status, research, pause, resume })) if (typeof f !== 'function') throw new TypeError(`remote chat needs ${n}`);
   let pending = null;       // { code, until }
@@ -39,4 +47,4 @@ function createRemoteChat({ brain, status, research, pause, resume, now = Date.n
   return { handle, HELP };
 }
 
-module.exports = { createRemoteChat, CODE_TTL_MS };
+module.exports = { createRemoteChat, brainFallback, CODE_TTL_MS };

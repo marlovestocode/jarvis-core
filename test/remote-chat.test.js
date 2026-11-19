@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createDiscordBot, chunks, TOKEN_ENV, OWNER_ENV } = require('../src/core/net/discord-bot');
-const { createRemoteChat } = require('../src/core/remote/chat');
+const { createRemoteChat, brainFallback } = require('../src/core/remote/chat');
 const { createPolicy } = require('../src/core/net/policy');
 const { createBus } = require('../src/core/bus');
 const { createSessionStore } = require('../src/core/session');
@@ -176,4 +176,11 @@ test('remote over the real catalog: the allowed list runs, every other tool is r
     if (ALLOWED.includes(t.name)) assert.deepEqual(called, [t.name], `${t.name} should run for a remote turn (${r.text})`);
     else { assert.equal(r.text, REMOTE_TEXT, `${t.name} must be refused over chat`); assert.deepEqual(called, [], `${t.name} must not run`); }
   }
+});
+
+test('brainFallback: names the failure instead of a blank-sounding line', () => {
+  assert.match(brainFallback({ reply: '', error: 'Ollama is not running' }), /offline.*Ollama/);
+  assert.match(brainFallback({ reply: '', error: 'Model timed out' }), /could not answer.*timed out/);
+  assert.equal(brainFallback({ reply: '' }), 'I have nothing to say to that.');
+  assert.equal(brainFallback(undefined), 'I have nothing to say to that.');
 });

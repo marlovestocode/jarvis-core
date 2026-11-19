@@ -597,7 +597,7 @@ ctx.hourly.start();
 // owner's id is read. A few commands are plain code (status, research, pause, resume with a one-time code); the rest goes to the brain as a 'remote' turn with read-only tools only.
 {
   const { createDiscordBot } = require('../core/net/discord-bot');
-  const { createRemoteChat } = require('../core/remote/chat');
+  const { createRemoteChat, brainFallback } = require('../core/remote/chat');
   const { describeResearch } = require('../core/stockman/jarvis/tools');
   let remoteSession = null;
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
@@ -606,7 +606,7 @@ ctx.hourly.start();
     research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
     pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
     resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
-    brain: async text => { const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' }); remoteSession = r.sessionId || remoteSession; return r.reply || 'I have nothing to say to that.'; },
+    brain: async text => { const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' }); remoteSession = r.sessionId || remoteSession; return r.reply || brainFallback(r); },
   });
   ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
   ctx.remoteBot.start();
