@@ -20,8 +20,8 @@ const pct = x => (typeof x === 'number' && Number.isFinite(x) ? `${x >= 0 ? '+' 
 
 function createResearch({ fetcher, data, file, sources = null, now = Date.now, opts = {} } = {}) {
   for (const [n, x] of Object.entries({ data, file })) if (!x) throw new TypeError(`research needs the ${n}`);
-  const o = { autoRun: true, startDelayMs: 180_000, tickMs: 10 * 60_000, topN: 10, benchmark: 'SPY', headlines: true, ...opts };
-  const src = sources || createSources({ fetcher, now });
+  const o = { autoRun: true, startDelayMs: 180_000, tickMs: 10 * 60_000, topN: 10, benchmark: 'SPY', headlines: true, tickerFile: null, ...opts };
+  const src = sources || createSources({ fetcher, now, tickerFile: o.tickerFile });
   let db = null, log = null, link = null, timer = null, busy = false, stopping = false, last = null;
 
   const need = () => { if (!db) throw new StockmanError('research: not started'); return db; };

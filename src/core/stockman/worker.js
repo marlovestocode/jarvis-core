@@ -103,7 +103,7 @@ function run() {
       outbox = createTradeOutbox({ publish: (topic, payload) => send({ type: 'event', topic, payload }), calibration: layer.api.calibration });
       app.use(outbox.feature);
       // the research agent (vault D33): nightly screen of SEC revenue growth, momentum and volatility; logged and forward-tested, places no order
-      research = createResearch({ fetcher, data: layer.api, file: path.join(config.dataDir, 'stockman.research.json'), opts: { autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
+      research = createResearch({ fetcher, data: layer.api, file: path.join(config.dataDir, 'stockman.research.json'), opts: { tickerFile: path.join(config.dataDir, 'stockman.sec-tickers.json'), autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
       app.use(research.feature);
       dash = { api: { ...layer.api, ...trading.api, options: options.api, recover: recover.api, router: router.api, sandbox: sandbox.api, alpaca, research: research.api }, config };
       await app.start();

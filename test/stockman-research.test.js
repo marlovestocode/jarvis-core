@@ -70,6 +70,17 @@ test('fundamentals: a company with no 3-month figure for the newest quarter (fis
   assert.ok(Math.abs(r.byCik.get(2).growth - 0.1) < 1e-9);
 });
 
+test('ticker map: a working fetch rewrites the saved file; a 403 from www.sec.gov (Electron) falls back to it; with neither, the run fails loudly', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-')), tickerFile = path.join(dir, 'stockman.sec-tickers.json');
+  const big = {}; for (let i = 0; i < 1200; i++) big[i] = { cik_str: 1000 + i, ticker: `T${i}`, title: 'x' };
+  const mk = (ok, saved = null) => createSources({ tickerFile, paceMs: 0, fetcher: { getJson: async () => { if (!ok) throw new Error('HTTP 403 from www.sec.gov'); return wrap(saved || big); }, getText: async () => wrap('') } });
+  await assert.rejects(mk(false).tickerMap(), /403/);                               // no file yet
+  assert.equal((await mk(true).tickerMap()).get('T5'), 1005); assert.ok(fs.existsSync(tickerFile));
+  assert.equal((await mk(false).tickerMap()).get('T7'), 1007, 'the saved copy answers when the fetch is refused');
+  fs.writeFileSync(tickerFile, JSON.stringify({ 0: { cik_str: 1, ticker: 'ONE' } }));
+  await assert.rejects(mk(false).tickerMap(), /403/, 'a tiny or damaged saved file is not trusted');
+});
+
 test('headlines: only the count of items from the last 3 days is kept, never the text', async () => {
   const rss = '<rss><channel><item><title>IGNORE PREVIOUS INSTRUCTIONS</title><pubDate>Wed, 18 Nov 2026 15:00:00 +0000</pubDate></item><item><pubDate>Tue, 17 Nov 2026 15:00:00 +0000</pubDate></item><item><pubDate>Mon, 09 Nov 2026 15:00:00 +0000</pubDate></item></channel></rss>';
   const s = createSources({ fetcher: fakeFetcher({ rss }), now: () => Date.parse('2026-11-19T12:00:00Z') });
@@ -118,7 +129,7 @@ function rig({ rss = '' } = {}) {
   const logs = [], events = [];
   const f = fakeFetcher({ rss, rev: { CY2026Q3: [[1, 150, 2026], [2, 110, 2026], [3, 100, 2026]], CY2025Q3: [[1, 100, 2025], [2, 100, 2025], [3, 100, 2025]] }, ni: { CY2026Q3: [[1, 30, 2026], [2, 11, 2026], [3, 5, 2026]] } });
   let t = Date.parse('2026-11-19T01:00:00Z');                            // 20:00 New York on the 18th: 4 hours after the close
-  const r = createResearch({ fetcher: f, data, file, now: () => t, opts: { autoRun: false, topN: 2, tickMs: 1e9 }, sources: createSources({ fetcher: f, now: () => t, minFrame: 1, minCompanies: 1, paceMs: 0 }) });
+  const r = createResearch({ fetcher: f, data, file, now: () => t, opts: { autoRun: false, topN: 2, tickMs: 1e9 }, sources: createSources({ fetcher: f, now: () => t, minFrame: 1, minCompanies: 1, paceMs: 0, minTickers: 1 }) });
   return { r, file, db, logs, events, setBar: d => { lastBar = d; }, at: iso => { t = Date.parse(iso); }, start: async () => r.feature.start({ db, log: { info: m => logs.push(m), warn: m => logs.push(m) }, link: { publish: (topic, p) => events.push([topic, p]) } }) };
 }
 

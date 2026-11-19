@@ -6,6 +6,7 @@
 //   The SEC asks automated clients to identify themselves in User-Agent; this one is a generic client name with NO personal contact detail (the user's choice, CL-0100).
 //   Yahoo Finance headlines (RSS per ticker): only the NUMBER of headlines in the last 3 days is kept. The titles are outside text and are never stored, shown or sent.
 // Frames are the market-wide view, so a nightly run costs about eight requests, not one per stock (the per-company "companyfacts" files are megabytes each).
+const fs = require('node:fs');
 const SEC_UA = 'JARVIS-StockMan-research (personal, non-commercial)';
 const TICKERS_URL = 'https://www.sec.gov/files/company_tickers.json';
 const frameUrl = (concept, period) => `https://data.sec.gov/api/xbrl/frames/us-gaap/${concept}/USD/${period}.json`;
@@ -53,7 +54,7 @@ function recentQuarters(nowMs, n = 3) {
   return out;
 }
 
-function createSources({ fetcher, now = Date.now, ttlMs = 12 * 3600000, minFrame = 500, minCompanies = 1000, paceMs = 250, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+function createSources({ fetcher, now = Date.now, ttlMs = 12 * 3600000, minFrame = 500, minCompanies = 1000, paceMs = 250, tickerFile = null, minTickers = 1000, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   if (!fetcher || typeof fetcher.getJson !== 'function' || typeof fetcher.getText !== 'function') throw new TypeError('research sources need the fetcher');
   const headers = { 'User-Agent': SEC_UA };
 
@@ -66,7 +67,18 @@ function createSources({ fetcher, now = Date.now, ttlMs = 12 * 3600000, minFrame
     return (await fetcher.getJson('finance', url, { ttlMs: ttl, headers })).data;
   }
 
-  async function tickerMap() { return parseTickerMap(await secJson(TICKERS_URL, 7 * 24 * 3600000)); }
+  // www.sec.gov refuses Electron's TLS stack (HTTP 403, seen live 2026-11-19 from the engine process; plain Node and data.sec.gov are fine), so the map is also kept in a file:
+  // a fetch that works rewrites it, one that fails reads it (refresh it with scripts/refresh-sec-tickers.js, which runs under plain Node). No file and no fetch: the run fails loudly.
+  async function tickerMap() {
+    let live = null, err = null;
+    try { live = await secJson(TICKERS_URL, 7 * 24 * 3600000); } catch (e) { err = e; }
+    if (live && parseTickerMap(live).size >= minTickers) {
+      if (tickerFile) { try { const tmp = `${tickerFile}.tmp`; fs.writeFileSync(tmp, JSON.stringify(live)); fs.renameSync(tmp, tickerFile); } catch { /* best effort */ } }
+      return parseTickerMap(live);
+    }
+    if (tickerFile) { try { const m = parseTickerMap(JSON.parse(fs.readFileSync(tickerFile, 'utf8'))); if (m.size >= minTickers) return m; } catch { /* none */ } }
+    throw err || new Error('research: the SEC ticker list is unavailable and no saved copy exists');
+  }
 
   async function frame(concept, period) {
     try { return parseFrame(await secJson(frameUrl(concept, period), ttlMs)); }
