@@ -194,6 +194,15 @@ test('scheduler: after the close it plans, the first build is a rebalance, and w
   await X.app.stop();
 });
 
+test('scheduler: a first plan that never went out does not leave the sandbox idle: the next plan builds the portfolio again (CL-0102)', async () => {
+  const X = await make();
+  let r = await X.sandbox.step();                                           // plans D; the entry session passes with nothing sent (jarvis was off)
+  assert.equal(r.plan.firstBuild, true); assert.equal(X.sandbox.readState().lastRebalanceDay, D);
+  const next = X.sandbox.plan('2026-11-16');                                // a day that is not a monthly rebalance day
+  assert.equal(next.firstBuild, true, 'nothing was ever bought, so it still builds'); assert.ok(next.orders.length > 0);
+  await X.app.stop();
+});
+
 test('scheduler: STALE-DATA HALT: with too few stocks on today\'s bar no plan is made (told once), and the plan comes when the data catches up', async () => {
   const X = await make();
   const lines = () => X.events.filter(e => /DATA HALT/.test(e.message)).length;

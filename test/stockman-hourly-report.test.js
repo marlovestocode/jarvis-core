@@ -22,7 +22,7 @@ test('report: a healthy day is green, short to read, with every section and no j
   assert.match(text, /^\*\*🟢 JARVIS hourly/); assert.match(text, /All good/);
   assert.match(text, /Market\*\* · open, closes in 1h 0m/);
   assert.match(text, /Paper account\*\* · USD 100,282 \(Nov 18 close\) · day \+0\.00% vs SPY -0\.30% · \+0\.00% vs SPY -0\.30% since Nov 17/);
-  assert.match(text, /live paper orders · 2 open positions/); assert.match(text, /plan for Nov 19: 15 entries · sent 15, failed 0/);
+  assert.match(text, /live paper orders · 2 open positions/); assert.match(text, /plan for Nov 19: 15 orders · sent 15, failed 0/);
   assert.match(text, /holding: AAA, BBB/); assert.match(text, /prices through Nov 18 · 515\/518 stocks fresh/);
   assert.match(text, /reversal 3 days, 0 results · momentum 3 days, 0 results/); assert.match(text, /up 2h 1m · 412 MB/);
   assert.ok(!/undefined|NaN|null/.test(text)); assert.ok(text.length < 1900);
@@ -36,12 +36,19 @@ test('report: problems turn it red and are listed first, in plain words', () => 
 });
 
 test('report: orders that did not go out are flagged once the open window has passed, not before', () => {
-  const unsent = { lastPlan: { entryDay: '2026-11-19', dryRun: false, targets, refused: [], executedAt: null } };
+  const unsent = { lastPlan: { entryDay: '2026-11-19', dryRun: false, targets, orders: targets, refused: [], executedAt: null } };
   assert.match(buildReport({ state: state({ sandbox: unsent }), proc, now: OPEN_T }).text, /none of today's 15 planned orders went out/);
   const early = Date.parse('2026-11-19T14:45:00Z');    // 09:45 New York, 15 minutes after the open
   assert.equal(buildReport({ state: state({ sandbox: unsent }), proc, now: early }).issues.length, 0);
   const waiting = { lastPlan: { entryDay: '2026-11-19', dryRun: false, targets, refused: [], executedAt: null } };
   assert.match(buildReport({ state: state({ sandbox: waiting }), proc, now: CLOSED_T }).text, /waiting for the open/);
+});
+
+test('report: a sandbox that holds nothing and planned no orders is flagged (the CL-0102 case)', () => {
+  const idle = { lastPlan: { entryDay: '2026-11-19', dryRun: false, rebalance: false, targets, orders: [], refused: [], holdings: 0, executedAt: 1, executed: { sent: 0, failed: 0 } } };
+  const r = buildReport({ state: state({ sandbox: idle }), proc, now: OPEN_T });
+  assert.match(r.text, /^\*\*🔴/); assert.match(r.text, /holds nothing and planned NO orders for Nov 19 \(not a rebalance day\)/);
+  assert.match(r.text, /plan for Nov 19: 0 orders \(not a rebalance day\)/);
 });
 
 test('report: an unreadable StockMan still produces a report that says so; closed market shows when it opens', () => {

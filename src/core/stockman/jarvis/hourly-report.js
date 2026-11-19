@@ -49,8 +49,9 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
   const nyToday = nyDate(now);
   if (lp && lp.entryDay === nyToday && !lp.dryRun && !lp.executedAt && mk.open) {
     const t = nyWallToMs(nyToday, dayInfo(nyToday).open);
-    if ((now - t) / 60000 > 40) issues.push(`none of today's ${lp.targets?.length ?? lp.orders?.length ?? 0} planned orders went out`);
+    if ((now - t) / 60000 > 40 && (lp.orders?.length ?? 0) > 0) issues.push(`none of today's ${lp.orders.length} planned orders went out`);
   }
+  if (lp && !lp.dryRun && Array.isArray(lp.orders) && lp.orders.length === 0 && lp.holdings === 0 && lp.entryDay >= nyToday) issues.push(`the sandbox holds nothing and planned NO orders for ${mdDay(lp.entryDay)} (${lp.rebalance ? 'nothing to buy' : 'not a rebalance day'})`);
   if (lp?.executed && Number(lp.executed.failed) > 0) issues.push(`${lp.executed.failed} order(s) failed on ${mdDay(lp.entryDay)}`);
 
   lines.push(`**${issues.length ? '🔴' : '🟢'} JARVIS hourly · ${when(now)}**`);
@@ -72,8 +73,8 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     bits.push(`${sb.openPositions?.length ?? 0} open position${(sb.openPositions?.length ?? 0) === 1 ? '' : 's'}`);
     lines.push(`**🤖 Sandbox** · ${bits.join(' · ')}`);
     if (lp) {
-      const planned = lp.targets?.length ?? lp.orders?.length ?? 0;
-      let s = `plan for ${mdDay(lp.entryDay)}: ${planned} entr${planned === 1 ? 'y' : 'ies'}`;
+      const planned = Array.isArray(lp.orders) ? lp.orders.length : (lp.targets?.length ?? 0);
+      let s = `plan for ${mdDay(lp.entryDay)}: ${planned} order${planned === 1 ? '' : 's'}${planned === 0 && !lp.rebalance ? ' (not a rebalance day)' : ''}`;
       if (lp.executedAt) s += ` · sent ${Number(lp.executed?.sent) || 0}, failed ${Number(lp.executed?.failed) || 0}`;
       else if (lp.dryRun) s += ' · dry run';
       else s += lp.entryDay > nyToday || (lp.entryDay === nyToday && !mk.open && now < nyWallToMs(nyToday, dayInfo(nyToday).open)) ? ' · waiting for the open' : ' · not sent';

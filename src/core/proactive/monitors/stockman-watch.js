@@ -23,7 +23,7 @@ function createStockmanWatchMonitor({ getInfo }) {
       const told = state.told || (state.told = new Set());
       const once = (key, text, remote = false) => { const k = `${clock.day}:${key}`; if (told.has(k)) return null; told.add(k); for (const o of told) if (!o.startsWith(clock.day)) told.delete(o); return { kind: 'info', key: `stockman:${k}`, text, ...(remote ? { remote: true } : {}) }; };
       const lp = sandbox.lastPlan, due = !!(lp && lp.scheduled && !lp.dryRun && lp.entryDay === clock.day);
-      const planned = due ? (Array.isArray(lp.targets) ? lp.targets.length : 0) : 0;
+      const planned = due ? (Array.isArray(lp.orders) ? lp.orders.length : (Array.isArray(lp.targets) ? lp.targets.length : 0)) : 0;
       const running = engine?.state === 'running';
 
       if (clock.minSinceOpen < 0 && clock.minSinceOpen >= -PRE_MIN && due && !lp.executedAt) {
@@ -35,6 +35,7 @@ function createStockmanWatchMonitor({ getInfo }) {
         if (!lp || lp.entryDay !== clock.day) {
           if (!sandbox.killed) return once('noplan', 'StockMan: there was no plan for today, so no paper orders went out. Plans are built after the close, and jarvis must be running then.', true);
         } else if (due) {
+          if (planned === 0 && lp.holdings === 0) return once('idle', "StockMan: the sandbox holds nothing and planned no orders for today, so nothing was bought. The plan made after tonight's close decides tomorrow.", true);
           if (sandbox.killed) return once('killed', `StockMan: the kill switch is on, so none of today's ${planned} planned paper orders went out.`, true);
           if (!lp.executedAt) return once('none', `StockMan: none of today's ${planned} planned paper orders went out.${running ? '' : ' The engine is not running.'}`, true);
           const x = lp.executed || {}, sent = Number(x.sent) || 0, failed = Number(x.failed) || 0, refused = Array.isArray(lp.refused) ? lp.refused.length : 0;

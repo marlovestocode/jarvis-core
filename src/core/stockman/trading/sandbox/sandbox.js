@@ -95,8 +95,11 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       : null;
     const built = buildTargets(strategy, { d: L.d, members, series: L.series, bench: L.bench, dollarVolume: L.dollarVolume, excluded });
     const held = holdings();
-    // the first build: with nothing ever rebalanced and nothing held, the first scheduled plan builds the portfolio, so a monthly calendar does not leave it idle for weeks
-    const firstBuild = readState().lastRebalanceDay === null && held.length === 0;
+    // the first build: while the sandbox has never bought anything (no sandbox position in the ledger, open or closed) and holds nothing, every plan builds the portfolio, so a
+    // monthly calendar does not leave it idle for weeks. (CL-0102: it used to look only at lastRebalanceDay, so a first plan whose orders never went out, because jarvis was
+    // off at the open, left the sandbox idle until the next calendar rebalance.)
+    const everBought = Number(need().stmt("SELECT COUNT(*) AS n FROM paper_position WHERE source = ? AND scoring_build LIKE 'sbx-%'").get(SOURCE).n) > 0;
+    const firstBuild = !everBought && held.length === 0;
     const rebalance = isRebalanceDay(strategy.portfolio.rebalance, L.sessions, L.d, entryDay) || firstBuild;
     const targetSet = new Map(built.targets.map(t => [t.symbol, t]));
     const orders = [], refused = [], R = strategy.risk, X = strategy.exits;

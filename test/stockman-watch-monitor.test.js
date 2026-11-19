@@ -90,6 +90,14 @@ test('stockmanWatch: failures and the daily summary are marked for the phone; a 
   assert.equal((await rig({ engine: running, sandbox: { lastPlan: plan({ entryDay: '2026-11-20' }), equityHistory: hist }, clock: { day: DAY, minSinceOpen: 400, minSinceClose: 30 } }).run()).remote, true, 'the daily summary');
 });
 
+test('stockmanWatch: a plan with no orders and nothing held is reported to the phone, not counted as "0 of 15 sent"', async () => {
+  const idle = plan({ orders: [], holdings: 0, rebalance: false, executedAt: 1, executed: { sent: 0, failed: 0 } });
+  const a = await rig({ engine: running, sandbox: { lastPlan: idle }, clock: { day: DAY, minSinceOpen: 45, minSinceClose: -345 } }).run();
+  assert.match(a.text, /holds nothing and planned no orders for today/); assert.equal(a.remote, true);
+  const held = plan({ orders: [], holdings: 4, executedAt: 1, executed: { sent: 0, failed: 0 } });
+  assert.match((await rig({ engine: running, sandbox: { lastPlan: held }, clock: { day: DAY, minSinceOpen: 45, minSinceClose: -345 } }).run()).text, /0 of 0 planned paper orders went out/);
+});
+
 test('stockmanWatch: checks at most once a minute', async () => {
   const mon = createStockmanWatchMonitor({ getInfo: async () => ({ engine: down, sandbox: { lastPlan: plan({ entryDay: 'x' }) }, clock: { day: DAY, minSinceOpen: -10, minSinceClose: -400 } }) });
   const st = {};
