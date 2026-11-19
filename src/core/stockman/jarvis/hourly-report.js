@@ -99,6 +99,11 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     const bits = [['reversal', f(r)], ['momentum', f(m)]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}`);
     if (bits.length) lines.push(`**🧪 Shadow log** · ${bits.join(' · ')} (research only)`);
   }
+  const rs = state?.research && !state.research.error ? state.research : null;
+  if (rs?.latest?.picks?.length) {
+    const top = rs.latest.picks.slice(0, 3).map(p => p.symbol).join(', '), s = rs.summary || {};
+    lines.push(`**🔬 Research** · top picks from ${mdDay(rs.latest.day)}: ${top}${s.evaluated ? ` · forward test ${s.evaluated} report${s.evaluated === 1 ? '' : 's'}, ${pct((s.meanExcess ?? NaN) * 100)} vs SPY` : ' · forward test starting'} (no orders, not advice)`);
+  }
   lines.push(`**⚙️ Jarvis** · engine ${procOk ? 'running' : proc?.state || 'unknown'}${uptimeS !== null ? ` · up ${dur(uptimeS / 60)}` : ''}${rssMb !== null ? ` · ${Math.round(rssMb)} MB` : ''}`);
   lines.push('', '_Paper money only. Not evidence of an edge._');
 

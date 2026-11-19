@@ -27,12 +27,13 @@ const { createSandbox } = require('./trading/sandbox/sandbox');
 const { createTuner } = require('./trading/sandbox/tuner');
 const { createTradeOutbox } = require('./trading/outbox');
 const { createRecover } = require('./features/recover');
+const { createResearch } = require('./research');
 
 const HEALTH_EVERY_MS = 5000;
 const FATAL_EXIT = 2;
 
 function run() {
-  let app = null, online = { enabled: true, finance: true }, stopping = false, dash = null, outbox = null;
+  let app = null, online = { enabled: true, finance: true }, stopping = false, dash = null, outbox = null, research = null;
   const send = m => { try { if (process.connected) process.send(m); } catch { /* the parent is gone */ } };
   const fail = err => ({ code: err?.code || 'UNKNOWN', message: String(err?.message || err).slice(0, 500), retryable: err?.retryable === true });
 
@@ -45,6 +46,8 @@ function run() {
     // everything the StockMan dashboard page shows, in one read-only call (jarvis/dashboard.js)
     // closed live paper trades after a ledger id, for jarvis's cortex writer (vault D30); read-only
     closedTrades: args => { if (!outbox) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return outbox.api.closedTrades(args); },
+    // the nightly research report with its forward test (research/index.js, vault D33); read-only
+    research: () => { if (!research) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return research.api.latest(); },
     dashboard: () => { if (!dash) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return buildState({ app, api: dash.api, config: dash.config }); },
   };
 
@@ -99,7 +102,10 @@ function run() {
       // trade outbox (vault D30): announces closed paper trades to jarvis's cortex writer and recalculates calibration at once
       outbox = createTradeOutbox({ publish: (topic, payload) => send({ type: 'event', topic, payload }), calibration: layer.api.calibration });
       app.use(outbox.feature);
-      dash = { api: { ...layer.api, ...trading.api, options: options.api, recover: recover.api, router: router.api, sandbox: sandbox.api, alpaca }, config };
+      // the research agent (vault D33): nightly screen of SEC revenue growth, momentum and volatility; logged and forward-tested, places no order
+      research = createResearch({ fetcher, data: layer.api, file: path.join(config.dataDir, 'stockman.research.json'), opts: { autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
+      app.use(research.feature);
+      dash = { api: { ...layer.api, ...trading.api, options: options.api, recover: recover.api, router: router.api, sandbox: sandbox.api, alpaca, research: research.api }, config };
       await app.start();
     } catch (err) {
       send({ type: 'fatal', error: String(err?.message || err) });

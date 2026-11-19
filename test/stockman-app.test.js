@@ -74,8 +74,8 @@ test('stockman-app: a feature plugs in with its own migration, tool, start and s
   await app.start();
   assert.equal(app.db.version, 2);
   const tools = app.tools();
-  assert.deepEqual(tools.map(t => t.name), ['stockman_status', 'stockman_demo']);
-  assert.equal(await tools[1].run(), '1');
+  assert.deepEqual(tools.map(t => t.name), ['stockman_status', 'stockman_research', 'stockman_demo']);
+  assert.equal(await tools[2].run(), '1');
   assert.deepEqual(app.health().features, ['demo']);
   await app.stop();
   assert.deepEqual(order, ['start', 'stop']);
@@ -158,7 +158,7 @@ test('stockman-app: the jarvis skill group appears only when a stockman dependen
   const groups = loadGroups({ stockman: app });
   const g = groups.find(x => x.id === 'stockman');
   assert.ok(g, 'group loaded');
-  assert.deepEqual(g.tools.map(t => t.name), ['stockman_status']);
+  assert.deepEqual(g.tools.map(t => t.name), ['stockman_status', 'stockman_research']);
   assert.equal(g.status().ok, true);
   await app.stop();
 });

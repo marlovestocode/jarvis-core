@@ -84,6 +84,7 @@ function buildState({ app, api, config = {}, now = Date.now }) {
     options: part(() => (api.options ? api.options.summary({ from: day, to: day }) : null)),
     router: part(() => (api.router ? api.router.status() : null)),
     sandbox: part(() => (api.sandbox ? api.sandbox.status() : null)),
+    research: part(() => (api.research ? { latest: api.research.latest()?.latest ?? null, summary: api.research.summary() } : null)),
     shadow: part(() => ({ reversal: api.shadow.status('reversal'), momentum: api.shadow.status('momentum') })),
     forward: part(() => forwardResults(db, api.scoring)),
     calibration: part(() => api.calibration.health()),
