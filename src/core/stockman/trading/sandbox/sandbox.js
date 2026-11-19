@@ -375,9 +375,11 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     } catch (err) { return { summary: '', error: String(err.message).slice(0, 200) }; }
   }
     function clearKill() { const s = readState(); s.killed = null; writeState(s); }
+  // the owner switched paper orders off by hand (remote chat, CL-0104): the same kill switch the daily-loss rule sets, until clearKill
+  function pause(reason = 'paused by the owner') { const s = readState(); if (!s.killed) { s.killed = { at: now(), day: nyDate(now()), reason: String(reason).slice(0, 120) }; writeState(s); emit('warn', `SANDBOX PAUSED: ${s.killed.reason}. Orders are switched off until resumed.`); } return s.killed; }
   function patchState(fn) { const s = readState(); fn(s); writeState(s); return s; }
 
-  const api = { step, plan, runPlan, intradayCheck, status, health, reconcile, readState, patchState, clearKill, loadSeries, membersFor, clockNow, options: o, LABEL };
+  const api = { step, plan, runPlan, intradayCheck, status, health, reconcile, readState, patchState, clearKill, pause, loadSeries, membersFor, clockNow, options: o, LABEL };
   const feature = {
     id: 'sandbox',
     async start(ctx) {

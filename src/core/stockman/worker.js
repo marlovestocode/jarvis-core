@@ -46,6 +46,9 @@ function run() {
     // everything the StockMan dashboard page shows, in one read-only call (jarvis/dashboard.js)
     // closed live paper trades after a ledger id, for jarvis's cortex writer (vault D30); read-only
     closedTrades: args => { if (!outbox) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return outbox.api.closedTrades(args); },
+    // switch paper orders off / on by hand (remote chat, vault D34): the sandbox's kill switch; resume needs the one-time code the chat handler checks first
+    pauseOrders: () => { if (!dash?.api.sandbox) throw Object.assign(new Error('the sandbox is not running'), { code: 'TRANSIENT', retryable: true }); return dash.api.sandbox.pause('paused by the owner over chat'); },
+    resumeOrders: () => { if (!dash?.api.sandbox) throw Object.assign(new Error('the sandbox is not running'), { code: 'TRANSIENT', retryable: true }); dash.api.sandbox.clearKill(); return { killed: null }; },
     // the nightly research report with its forward test (research/index.js, vault D33); read-only
     research: () => { if (!research) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return research.api.latest(); },
     dashboard: () => { if (!dash) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return buildState({ app, api: dash.api, config: dash.config }); },

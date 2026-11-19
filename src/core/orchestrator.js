@@ -76,7 +76,9 @@ const historyTail = (messages, end) => messages.slice(0, end)
 // speaker (speaker recognition): absent or 'owner' = the owner; 'unsure' and 'guest' taint the turn (no confirm tools, no memory or
 // clipboard writes, no memory recall, no shortcut that acts); 'guest' also loses the owner's personal context in the prompt.
 // Any other value fails closed as 'guest'.
-const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : 'guest');
+// 'remote' (CL-0104) is the owner typing through an authenticated remote chat (Discord): tainted like the others, so no confirm tools and no memory or clipboard writes, and the tool runner
+// allows only its own read-only list (registry.js REMOTE_TOOLS); it keeps the owner's context in the prompt.
+const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : 'guest');
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
 const GUEST_DROP = { user: undefined, memory: undefined, memoryIds: [], library: undefined, media: undefined, live: undefined };
 

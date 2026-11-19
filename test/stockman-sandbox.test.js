@@ -203,6 +203,17 @@ test('scheduler: a first plan that never went out does not leave the sandbox idl
   await X.app.stop();
 });
 
+test('scheduler: pause() switches orders off by hand like the kill switch (idempotent) and clearKill() switches them on again (CL-0104)', async () => {
+  const X = await make();
+  const k = X.sandbox.pause('paused by the owner over chat');
+  assert.equal(k.reason, 'paused by the owner over chat'); assert.equal(X.sandbox.status().killed.reason, 'paused by the owner over chat');
+  assert.equal(X.sandbox.pause('again').reason, 'paused by the owner over chat', 'a second pause keeps the first reason');
+  assert.equal(X.events.filter(e => /SANDBOX PAUSED/.test(e.message)).length, 1);
+  const r = await X.sandbox.step(); assert.equal(r.killed.reason, 'paused by the owner over chat'); assert.equal(X.sent.length, 0);
+  X.sandbox.clearKill(); assert.equal(X.sandbox.status().killed, null);
+  await X.app.stop();
+});
+
 test('scheduler: STALE-DATA HALT: with too few stocks on today\'s bar no plan is made (told once), and the plan comes when the data catches up', async () => {
   const X = await make();
   const lines = () => X.events.filter(e => /DATA HALT/.test(e.message)).length;

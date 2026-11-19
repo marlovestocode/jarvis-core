@@ -585,13 +585,32 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   // stored tasks from the task store (titles and status only); no task system → none
   createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
 // hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
-ctx.hourly = require('../core/stockman/jarvis/hourly-report').createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text),
-  getInfo: async () => {
-    const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
-    if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
-    return info;
-  } });
+ctx.stockInfo = async () => {
+  const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
+  if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
+  return info;
+};
+const hourlyReport = require('../core/stockman/jarvis/hourly-report');
+ctx.hourly = hourlyReport.createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text), getInfo: ctx.stockInfo });
 ctx.hourly.start();
+// remote chat (CL-0104, vault D34): the owner's direct messages to the Discord bot reach jarvis. Needs online.alerts true, JARVIS_DISCORD_BOT_TOKEN and JARVIS_DISCORD_OWNER_ID; only the
+// owner's id is read. A few commands are plain code (status, research, pause, resume with a one-time code); the rest goes to the brain as a 'remote' turn with read-only tools only.
+{
+  const { createDiscordBot } = require('../core/net/discord-bot');
+  const { createRemoteChat } = require('../core/remote/chat');
+  const { describeResearch } = require('../core/stockman/jarvis/tools');
+  let remoteSession = null;
+  const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
+  const chat = createRemoteChat({
+    status: async () => hourlyReport.buildReport({ ...(await ctx.stockInfo()), now: Date.now() }).text,
+    research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
+    pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
+    resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
+    brain: async text => { const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' }); remoteSession = r.sessionId || remoteSession; return r.reply || 'I have nothing to say to that.'; },
+  });
+  ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
+  ctx.remoteBot.start();
+}
 setTimeout(() => ctx.alert(`JARVIS started at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`), 30000).unref?.();
 // warnings keep their level in the log, and a failed tool or turn is written down too (self_log reads these)
 ctx.bus.on('log', ev => ctx.log(ev.level === 'warn' || ev.level === 'error' ? `${ev.level}: ${ev.text}` : ev.text));
@@ -632,7 +651,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
+ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());

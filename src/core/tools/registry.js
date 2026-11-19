@@ -27,8 +27,18 @@ const GUEST_TOOLS = new Map([
   ['convert_units', null], ['physics_constant', null], ['date_calc', null],
   ['find_song_by_lyric', null],
 ]);
+// Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104) are ALSO DEFAULT DENY, with their own list: read-only
+// lookups and StockMan reports only. No PC, apps, files, clipboard, memory writes, settings, browser, music or anything that acts. The owner's own home and teams are fine here
+// (they are the owner), so no argument is demanded. A new tool stays denied until added here.
+const REMOTE_TOOLS = new Set([
+  'get_time', 'more_skills', 'lookup_knowledge', 'read_article', 'web_search', 'news_headlines',
+  'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
+  'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',
+  'stockman_status', 'stockman_research',
+]);
 // null = the tool may run for this turn; otherwise the refusal
 function guestRefusal(tool, args, ctx) {
+  if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   if (ctx.turn?.speaker !== 'guest') return null;
   if (!GUEST_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   const need = GUEST_TOOLS.get(tool.name);
@@ -41,6 +51,7 @@ function guestRefusal(tool, args, ctx) {
 // exec() and guestRefusal() above still decide, so a wrong answer here can never grant anything.
 function eligibility(tool, turn = {}) {
   if (turn.speaker === 'guest' && !GUEST_TOOLS.has(tool.name)) return 'guest';
+  if (turn.speaker === 'remote' && !REMOTE_TOOLS.has(tool.name)) return 'remote';
   if (turn.tainted && (tool.risk === 'confirm' || tool.needsClean === true)) return 'tainted';
   return null;
 }
