@@ -47,6 +47,7 @@ const { createMonitors } = require('../core/proactive/monitors');
 const timersSoon = require('../core/proactive/monitors/timers-soon');
 const { createSysmonMonitor, createSysmonStats } = require('../core/proactive/monitors/sysmon-threshold');
 const { createWeatherAlertsMonitor } = require('../core/proactive/monitors/weather-alerts');
+const { createStockmanWatchMonitor } = require('../core/proactive/monitors/stockman-watch');
 const { createHomeWatch } = require('../core/knowledge/weather-watch');
 const { createRadarProvider } = require('../core/knowledge/radar');
 const { createSkillTracker } = require('../core/knowledge/weather-skill');
@@ -561,6 +562,17 @@ ctx.firstWake = createFirstWake({ bus: ctx.bus, getConfig: ctx.getConfig, log: c
 ctx.monitors = createMonitors({ engine: ctx.proactive, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
   // weather alerts for the home place, through the allowlisted fetcher; no home set → nothing to check
   createWeatherAlertsMonitor({ getThreat: () => ctx.homeWatch.refresh(), getAlerts: async () => { const l = ctx.getConfig().location; if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { alerts: [] }; return getAlerts(ctx.fetcher, await resolvePlace(ctx.fetcher, '', ctx.getConfig())); } }),
+  // StockMan watchdog (afk running): reads the sandbox's own state file and the engine's process state; says when paper orders did not go out. Never acts.
+  createStockmanWatchMonitor({ getInfo: () => {
+    if (!ctx.stockman) return null;
+    const readJson = f => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); } catch { return null; } };
+    if (readJson('stockman.config.json')?.sandbox?.enabled !== true) return null;
+    const { nyDate, nyWallToMs } = require('../core/stockman/features/ny-time'), { dayInfo, isTradingDay } = require('../core/stockman/features/calendar-rules');
+    const t = Date.now(), day = nyDate(t);
+    let clock = null;
+    if (isTradingDay(day)) { const i = dayInfo(day), o = nyWallToMs(day, i.open), c = nyWallToMs(day, i.close); clock = { day, minSinceOpen: (t - o) / 60000, minSinceClose: (t - c) / 60000 }; }
+    return { engine: ctx.stockman.health().process, sandbox: readJson('stockman.sandbox-state.json'), clock };
+  } }),
   // games of the teams followed in Settings → Knowledge, through the allowlisted fetcher
   createFollowedTeamsMonitor({ getGames: async () => (ctx.getConfig().sports?.follow?.length ? (await getScores(ctx.fetcher, {}, ctx.getConfig())).games : []) }),
   // the PC's own battery reading (same call connectivity_status uses); an unreadable one is treated as none
