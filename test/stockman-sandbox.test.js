@@ -194,6 +194,23 @@ test('scheduler: after the close it plans, the first build is a rebalance, and w
   await X.app.stop();
 });
 
+test('scheduler: STALE-DATA HALT: with too few stocks on today\'s bar no plan is made (told once), and the plan comes when the data catches up', async () => {
+  const X = await make();
+  const lines = () => X.events.filter(e => /DATA HALT/.test(e.message)).length;
+  X.app.db.stmt("DELETE FROM bar WHERE day = ? AND symbol IN (SELECT symbol FROM bar WHERE day = ? AND symbol != 'SPY' ORDER BY symbol LIMIT 12)").run(D, D);   // 12 of 40 stocks lose today's bar: 28/41 fresh < 90%
+  let r = await X.sandbox.step();
+  assert.equal(r.dataHalt.day, D); assert.equal(r.plan, undefined); assert.equal(X.sandbox.readState().lastPlanDay, null);
+  assert.equal(X.sandbox.status().dataHalt.day, D);
+  await X.sandbox.step();
+  assert.equal(lines(), 1, 'told once a day, though it retries every tick');
+  assert.equal(X.sent.length, 0);
+  putBars(X.app, 'S00', [D], { price: priceOf.get('S00'), factor: () => 1 });
+  for (let i = 1; i < 12; i++) putBars(X.app, `S${String(i).padStart(2, '0')}`, [D], { price: priceOf.get(`S${String(i).padStart(2, '0')}`), factor: () => 1 });
+  r = await X.sandbox.step();
+  assert.ok(r.plan, 'planned once the data caught up'); assert.equal(X.sandbox.readState().dataHalt, null);
+  await X.app.stop();
+});
+
 test('scheduler: live paper: orders go out once each in the first half hour, with client ids, a ledger position with the strategy hash and a JSON copy; a second step sends nothing', async () => {
   const X = await make();
   await X.sandbox.step();

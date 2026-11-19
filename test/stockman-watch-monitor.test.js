@@ -69,6 +69,14 @@ test('stockmanWatch: one line after the close with the day against SPY; a new da
   assert.equal(await rig({ engine: running, sandbox: { equityHistory: hist }, clock: { day: DAY, minSinceOpen: 400, minSinceClose: 5 } }).run(), null, 'not until 20 minutes after the close');
 });
 
+test('stockmanWatch: tells once after the close when the stale-data halt stopped tonight\'s plan', async () => {
+  const hd = { day: DAY, fresh: 300, total: 500 };
+  const r = rig({ engine: running, sandbox: { lastPlan: plan({ entryDay: DAY }), dataHalt: hd }, clock: { day: DAY, minSinceOpen: 400, minSinceClose: 50 } });
+  assert.equal((await r.run()).text, "StockMan: only 300 of 500 stocks have today's prices, so no plan was made for tomorrow and no paper orders will go out unless the data catches up tonight.");
+  assert.equal(await r.run(), null);
+  assert.equal(await rig({ engine: running, sandbox: { dataHalt: { day: '2026-11-18', fresh: 1, total: 2 } }, clock: { day: DAY, minSinceOpen: 400, minSinceClose: 50 } }).run(), null, 'an old halt is not repeated');
+});
+
 test('stockmanWatch: checks at most once a minute', async () => {
   const mon = createStockmanWatchMonitor({ getInfo: async () => ({ engine: down, sandbox: { lastPlan: plan({ entryDay: 'x' }) }, clock: { day: DAY, minSinceOpen: -10, minSinceClose: -400 } }) });
   const st = {};

@@ -39,6 +39,10 @@ function createStockmanWatchMonitor({ getInfo }) {
           return once('sent', `StockMan: ${sent} of ${planned} planned paper orders went out today${failed ? `, ${failed} failed` : ''}${refused ? `, ${refused} were refused by the limits` : ''}.`);
         }
       }
+      const hd = sandbox.dataHalt;
+      if (hd && hd.day === clock.day && clock.minSinceClose >= 0 && Number.isFinite(hd.fresh) && Number.isFinite(hd.total)) {
+        return once('stale', `StockMan: only ${hd.fresh} of ${hd.total} stocks have today's prices, so no plan was made for tomorrow and no paper orders will go out unless the data catches up tonight.`);
+      }
       if (clock.minSinceClose >= POST_CLOSE_MIN) {
         const h = Array.isArray(sandbox.equityHistory) ? sandbox.equityHistory : [], last = h[h.length - 1], prev = h[h.length - 2];
         if (last && prev && last.day === clock.day && prev.equity > 0 && prev.spy > 0 && last.spy > 0) {

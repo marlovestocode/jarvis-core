@@ -16,7 +16,7 @@
 //   `strategy enable` again; the reason is logged loudly and shown on the dashboard.
 const fs = require('node:fs');
 const path = require('node:path');
-const { nyDate, nyWallToMs } = require('../../features/ny-time');
+const { nyDate, nyWallToMs, addDays } = require('../../features/ny-time');
 const { dayInfo, isTradingDay, nextTradingDay } = require('../../features/calendar-rules');
 const { StockmanError, PolicyError } = require('../../errors');
 const { buildTargets, isRebalanceDay } = require('./engine');
@@ -31,13 +31,13 @@ function sessionsAfter(day, n) { let d = day; for (let i = 0; i < n; i++) d = ne
 
 function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now, opts = {}, log = null, events = null } = {}) {
   for (const [n, x] of Object.entries({ ledger, alpaca, data, store })) if (!x) throw new TypeError(`sandbox needs the ${n}`);
-  const o = { enabled: false, autoRun: true, benchmark: 'SPY', tickOpenMs: 60000, tickClosedMs: 5 * 60000, startDelayMs: 20000, tuner: null, ...opts };
+  const o = { enabled: false, autoRun: true, benchmark: 'SPY', tickOpenMs: 60000, tickClosedMs: 5 * 60000, startDelayMs: 20000, tuner: null, minFreshPct: 0.9, ...opts };
   let db = null, stopping = false, busy = false, timer = null, startTimer = null, lastError = null;
   const on = () => Boolean(typeof o.enabled === 'function' ? o.enabled() : o.enabled);   // a function lets the worker re-read stockman.config.json, so `strategy enable` needs no restart
   const emit = (level, message, extra) => { try { log?.[level === 'warn' ? 'warn' : 'info']?.(message, extra); events?.append?.({ level, source: 'sandbox', message, data: extra }); } catch { /* logging must never break a step */ } };
 
   // ---- state file ---------------------------------------------------------------------------------------------------------------------
-  const emptyState = () => ({ killed: null, equityHistory: [], lastPlanDay: null, lastRebalanceDay: null, ordersByDay: {}, lastPlan: null, lastRun: null, lastTune: null, lastChangeDay: null });
+  const emptyState = () => ({ killed: null, equityHistory: [], lastPlanDay: null, lastRebalanceDay: null, ordersByDay: {}, lastPlan: null, lastRun: null, lastTune: null, lastChangeDay: null, dataHalt: null });
   function readState() {
     try { return { ...emptyState(), ...JSON.parse(fs.readFileSync(stateFile, 'utf8')) }; } catch { return emptyState(); }
   }
@@ -76,6 +76,12 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
   const fillQty = p => Number(need().stmt("SELECT SUM(quantity) AS q FROM paper_fill WHERE position_id = ? AND leg = 'entry' AND source = ?").get(p.id, SOURCE).q) || 0;
 
   // ---- the plan -----------------------------------------------------------------------------------------------------------------------
+  // how many stocks have a bar on `day`, out of those with any bar in the 14 days before it (a delisted name's old bars fall outside the window)
+  function freshness(day) {
+    const r = need().stmt('SELECT COUNT(DISTINCT symbol) AS total, COUNT(DISTINCT CASE WHEN day = ? THEN symbol END) AS fresh FROM bar WHERE day >= ? AND day <= ?').get(day, addDays(day, -14), day);
+    return { total: Number(r.total), fresh: Number(r.fresh) };
+  }
+
   // plan(day): everything the strategy would do after the close of `day`. Pure read: no order is sent, no state changes (runPlan stores it).
   function plan(day) {
     const cur = store.check();
@@ -298,7 +304,18 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       try { res.reconcile = await reconcile(t); } catch (err) { if (err instanceof PolicyError) { res.status = 'refused'; res.note = err.message; lastError = res.note; return res; } res.reconcile = { error: String(err.message).slice(0, 160) }; }
       if (c) {
         // PLAN after the close, once, when the day's benchmark bar is stored
+        // STALE-DATA HALT (CL-0095): the benchmark's bar is not enough; if too few stocks have today's bar the plan would rank on old prices, so no plan is made
+        // (and therefore nothing is sent tomorrow); it retries every tick and says so once a day
+        let stale = null;
         if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
+          const f = freshness(c.day);
+          if (f.total > 0 && f.fresh / f.total < o.minFreshPct) stale = { day: c.day, fresh: f.fresh, total: f.total, at: t };
+        }
+        if (stale) {
+          res.dataHalt = stale;
+          if (!state.dataHalt || state.dataHalt.day !== c.day) { patchState(s => { s.dataHalt = stale; }); emit('warn', `sandbox: DATA HALT: only ${stale.fresh} of ${stale.total} stocks have a bar for ${c.day}; no plan is made, so no orders go out until the data catches up`, stale); }
+        } else if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
+          if (state.dataHalt) patchState(s => { s.dataHalt = null; });
           try { res.plan = await runPlan({ day: c.day, scheduled: true }); res.planned = { orders: res.plan.orders.length, refused: res.plan.refused.length }; } catch (err) { res.planError = String(err.message).slice(0, 200); emit('warn', `sandbox: could not plan ${c.day}`, { message: res.planError }); }
           if (o.tuner && res.plan?.rebalance && cur.strategy.tuning.enabled && !readState().killed) { try { res.tune = await o.tuner.maybeRun({ day: c.day }); } catch (err) { emit('warn', 'sandbox: the tuner failed; it changes nothing', { message: String(err.message).slice(0, 200) }); } }
         }
@@ -336,7 +353,7 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     const pnl = first && last && first.equity > 0 ? { since: first.day, equityPct: (last.equity / first.equity - 1) * 100, spyPct: first.spy && last.spy ? (last.spy / first.spy - 1) * 100 : null } : null;
     return {
       label: LABEL, enabled: on(), hash: cur.hash, buildId: cur.buildId, strategyName: cur.strategy?.name ?? null, dryRun: cur.strategy?.execution.dryRun ?? null, rebalance: cur.strategy?.portfolio.rebalance ?? null,
-      strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
+      strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, dataHalt: st.dataHalt || null, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
       lastPlan: st.lastPlan && { day: st.lastPlan.day, entryDay: st.lastPlan.entryDay, rebalance: st.lastPlan.rebalance, dryRun: st.lastPlan.dryRun, regime: st.lastPlan.regime, orders: st.lastPlan.orders, refused: st.lastPlan.refused, targets: st.lastPlan.targets, counts: st.lastPlan.counts, executed: st.lastPlan.executed ?? null, executedAt: st.lastPlan.executedAt ?? null },
       openPositions: held.map(p => ({ symbol: p.symbol, entryDay: p.entry_day, exitDay: p.exit_day, fill: p.fill_entry_price })), pnl, lastTune: st.lastTune, lastError,
     };
