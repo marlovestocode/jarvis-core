@@ -27,11 +27,11 @@ test('alerts: discord.com is allowed only for the alerts source, which is off by
 test('alerts: posts fixed text once with mentions disabled; control characters and length are cleaned', async () => {
   const { d, calls } = rig();
   assert.equal(d.configured(), true);
-  const r = await d.send('StockMan: all fine\n@everyone ' + 'x'.repeat(3000));
+  const r = await d.send('StockMan: all fine\n@everyone\u0007 ' + 'x'.repeat(3000));
   assert.deepEqual(r, { ok: true });
   assert.equal(calls.length, 1); assert.equal(calls[0].url, HOOK); assert.equal(calls[0].init.method, 'POST'); assert.equal(calls[0].init.redirect, 'manual');
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.allowed_mentions, { parse: [] }); assert.ok(body.content.length <= 1500); assert.ok(!body.content.includes('\n'));
+  assert.deepEqual(body.allowed_mentions, { parse: [] }); assert.ok(body.content.length <= 1900); assert.ok(body.content.includes('\n'), 'line breaks are kept for readable reports'); assert.ok(!/[\u0000-\u0009\u000b-\u001f]/.test(body.content));
 });
 
 test('alerts: not configured, wrong URL, switch off, empty text: nothing is sent, nothing throws', async () => {

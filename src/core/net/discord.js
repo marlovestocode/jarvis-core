@@ -6,7 +6,7 @@
 const WEBHOOK_ENV = 'JARVIS_DISCORD_WEBHOOK';
 const SOURCE = 'alerts';
 const URL_RE = /^https:\/\/discord\.com\/api\/webhooks\/\d{5,25}\/[A-Za-z0-9_-]{20,120}$/;
-const MAX_TEXT = 1500;
+const MAX_TEXT = 1900;   // Discord's limit is 2000
 
 function createDiscordAlerts({ policy, fetch: doFetch = (...a) => globalThis.fetch(...a), env = process.env, log = () => {}, timeoutMs = 8000, now = Date.now, minGapMs = 1500 } = {}) {
   if (!policy || typeof policy.allowed !== 'function') throw new TypeError('discord alerts need the net policy');
@@ -25,7 +25,7 @@ function createDiscordAlerts({ policy, fetch: doFetch = (...a) => globalThis.fet
       const wait = lastAt + minGapMs - now();
       if (wait > 0) await new Promise(r => setTimeout(r, Math.min(wait, minGapMs)));
       lastAt = now();
-      const body = String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_TEXT);
+      const body = String(text ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_TEXT);
       if (!body) return { ok: false, reason: 'empty' };
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
       try {

@@ -355,6 +355,8 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       label: LABEL, enabled: on(), hash: cur.hash, buildId: cur.buildId, strategyName: cur.strategy?.name ?? null, dryRun: cur.strategy?.execution.dryRun ?? null, rebalance: cur.strategy?.portfolio.rebalance ?? null,
       strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, dataHalt: st.dataHalt || null, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
       lastPlan: st.lastPlan && { day: st.lastPlan.day, entryDay: st.lastPlan.entryDay, rebalance: st.lastPlan.rebalance, dryRun: st.lastPlan.dryRun, regime: st.lastPlan.regime, orders: st.lastPlan.orders, refused: st.lastPlan.refused, targets: st.lastPlan.targets, counts: st.lastPlan.counts, executed: st.lastPlan.executed ?? null, executedAt: st.lastPlan.executedAt ?? null },
+      lastEquity: last ? { day: last.day, equity: last.equity } : null,
+      dayChange: eh.length >= 2 && eh.at(-2).equity > 0 ? { equityPct: (last.equity / eh.at(-2).equity - 1) * 100, spyPct: eh.at(-2).spy && last.spy ? (last.spy / eh.at(-2).spy - 1) * 100 : null } : null,
       openPositions: held.map(p => ({ symbol: p.symbol, entryDay: p.entry_day, exitDay: p.exit_day, fill: p.fill_entry_price })), pnl, lastTune: st.lastTune, lastError,
     };
   }

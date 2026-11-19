@@ -234,6 +234,7 @@ async function jarvisStatus() {
 ctx.fetcher = createFetcher({ policy: createPolicy(ctx.getConfig), bus: ctx.bus, cacheDir: path.join(DATA_DIR, 'cache') });
 // phone alerts (CL-0099): failures and the daily summary to the user's own Discord channel; needs online.alerts true AND JARVIS_DISCORD_WEBHOOK in the environment
 ctx.alerts = createDiscordAlerts({ policy: createPolicy(ctx.getConfig), log: ctx.log });
+ctx.alertNow = async text => (ctx.getConfig().online?.alerts === true && ctx.alerts.configured() ? ctx.alerts.send(text) : { ok: false, reason: 'alerts are off' });
 ctx.alert = text => { if (ctx.getConfig().online?.alerts === true && ctx.alerts.configured()) ctx.alerts.send(text).then(r => { if (!r.ok) ctx.log(`alerts: not sent (${r.reason})`); }); };
 // home weather threat: several models weighted by how well each did at home, plus NWS warnings; each refresh goes to the wallpaper as a 'weather' event
 const skillFile = path.join(DATA_DIR, 'weather-skill.json');
@@ -583,6 +584,14 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   createLowBatteryMonitor({ getBattery: () => ctx.pcHost.battery().catch(() => null) }),
   // stored tasks from the task store (titles and status only); no task system → none
   createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
+// hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
+ctx.hourly = require('../core/stockman/jarvis/hourly-report').createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text),
+  getInfo: async () => {
+    const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
+    if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
+    return info;
+  } });
+ctx.hourly.start();
 setTimeout(() => ctx.alert(`JARVIS started at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`), 30000).unref?.();
 // warnings keep their level in the log, and a failed tool or turn is written down too (self_log reads these)
 ctx.bus.on('log', ev => ctx.log(ev.level === 'warn' || ev.level === 'error' ? `${ev.level}: ${ev.text}` : ev.text));
@@ -623,7 +632,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
+ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());
