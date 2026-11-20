@@ -17,7 +17,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { nyDate, nyWallToMs, addDays } = require('../../features/ny-time');
-const { dayInfo, isTradingDay, nextTradingDay } = require('../../features/calendar-rules');
+const { dayInfo, isTradingDay, nextTradingDay, prevTradingDay } = require('../../features/calendar-rules');
 const { StockmanError, PolicyError } = require('../../errors');
 const { buildTargets, isRebalanceDay } = require('./engine');
 const E = require('../engine');
@@ -311,18 +311,22 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
         // PLAN after the close, once, when the day's benchmark bar is stored
         // STALE-DATA HALT (CL-0095): the benchmark's bar is not enough; if too few stocks have today's bar the plan would rank on old prices, so no plan is made
         // (and therefore nothing is sent tomorrow); it retries every tick and says so once a day
+        // CATCH-UP (CL-0110): the plan day is today after the close, or, from midnight New York until the entry window ends, the previous session if its plan was never made (a halt, or
+        // jarvis was off, at the close). Its entry day is then today, so the plan is still executed in today's window. Without this a plan missed before midnight was lost for good.
+        const planDay = c.minSinceClose >= PLAN_AFTER_CLOSE_MIN ? c.day : (c.minSinceOpen <= EXEC_WINDOW_MIN ? prevTradingDay(c.day) : null);
+        const planDue = planDay && (!state.lastPlanDay || state.lastPlanDay < planDay) && data.bars.lastBarDay() === planDay;
         let stale = null;
-        if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
-          let f; try { f = freshness(c.day, membersFor(cur.strategy, c.day)); } catch { f = { fresh: 0, total: 0 }; }   // no membership list: runPlan reports it, as before
-          if (f.total > 0 && f.fresh / f.total < o.minFreshPct) stale = { day: c.day, fresh: f.fresh, total: f.total, at: t };
+        if (planDue) {
+          let f; try { f = freshness(planDay, membersFor(cur.strategy, planDay)); } catch { f = { fresh: 0, total: 0 }; }   // no membership list: runPlan reports it, as before
+          if (f.total > 0 && f.fresh / f.total < o.minFreshPct) stale = { day: planDay, fresh: f.fresh, total: f.total, at: t };
         }
         if (stale) {
           res.dataHalt = stale;
-          if (!state.dataHalt || state.dataHalt.day !== c.day) { patchState(s => { s.dataHalt = stale; }); emit('warn', `sandbox: DATA HALT: only ${stale.fresh} of ${stale.total} stocks have a bar for ${c.day}; no plan is made, so no orders go out until the data catches up`, stale); }
-        } else if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
+          if (!state.dataHalt || state.dataHalt.day !== planDay) { patchState(s => { s.dataHalt = stale; }); emit('warn', `sandbox: DATA HALT: only ${stale.fresh} of ${stale.total} stocks have a bar for ${planDay}; no plan is made, so no orders go out until the data catches up`, stale); }
+        } else if (planDue) {
           if (state.dataHalt) patchState(s => { s.dataHalt = null; });
-          try { res.plan = await runPlan({ day: c.day, scheduled: true }); res.planned = { orders: res.plan.orders.length, refused: res.plan.refused.length }; } catch (err) { res.planError = String(err.message).slice(0, 200); emit('warn', `sandbox: could not plan ${c.day}`, { message: res.planError }); }
-          if (o.tuner && res.plan?.rebalance && cur.strategy.tuning.enabled && !readState().killed) { try { res.tune = await o.tuner.maybeRun({ day: c.day }); } catch (err) { emit('warn', 'sandbox: the tuner failed; it changes nothing', { message: String(err.message).slice(0, 200) }); } }
+          try { res.plan = await runPlan({ day: planDay, scheduled: true }); res.planned = { orders: res.plan.orders.length, refused: res.plan.refused.length }; } catch (err) { res.planError = String(err.message).slice(0, 200); emit('warn', `sandbox: could not plan ${planDay}`, { message: res.planError }); }
+          if (o.tuner && res.plan?.rebalance && cur.strategy.tuning.enabled && !readState().killed) { try { res.tune = await o.tuner.maybeRun({ day: planDay }); } catch (err) { emit('warn', 'sandbox: the tuner failed; it changes nothing', { message: String(err.message).slice(0, 200) }); } }
         }
         // EXECUTE the stored plan: only the session right after its day, and only if not killed and not a dry run
         const st = readState(), lp = st.lastPlan;

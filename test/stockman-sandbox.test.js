@@ -241,6 +241,22 @@ test('scheduler: STALE-DATA HALT counts only the stocks the plan ranks: former i
   await X.app.stop();
 });
 
+test('scheduler: CATCH-UP: a plan missed at the close (past New York midnight) is made before the next open and still executed in that day\'s window (CL-0110)', async () => {
+  const X = await make();
+  X.at('2026-11-16T13:00:00Z');                                              // Monday 08:00 New York: D (Friday) was never planned, its bar is the last one
+  let r = await X.sandbox.step();
+  assert.ok(r.plan, 'the missed plan is made'); assert.equal(r.plan.entryDay, ENTRY); assert.equal(X.sandbox.readState().lastPlanDay, D);
+  assert.equal(X.sent.length, 0, 'nothing is sent before the open');
+  X.at('2026-11-16T14:35:00Z');                                              // 09:35 New York, inside the entry window
+  r = await X.sandbox.step();
+  assert.ok(X.sent.length > 0, 'the orders go out at the open'); assert.equal(r.exec.status, 'sent');
+  await X.sandbox.step(); const n = X.sent.length; assert.equal((await X.sandbox.step(), X.sent.length), n, 'once only');
+  X.at('2026-11-16T16:00:00Z');                                              // after the window: a never-planned day is not caught up late
+  const Y = await make(); Y.at('2026-11-16T15:30:00Z');
+  r = await Y.sandbox.step(); assert.equal(r.plan, undefined, 'past the entry window there is no catch-up');
+  await X.app.stop(); await Y.app.stop();
+});
+
 test('scheduler: live paper: orders go out once each in the first half hour, with client ids, a ledger position with the strategy hash and a JSON copy; a second step sends nothing', async () => {
   const X = await make();
   await X.sandbox.step();
