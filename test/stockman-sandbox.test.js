@@ -231,6 +231,16 @@ test('scheduler: STALE-DATA HALT: with too few stocks on today\'s bar no plan is
   await X.app.stop();
 });
 
+test('scheduler: STALE-DATA HALT counts only the stocks the plan ranks: former index members with older bars do not trip it (2026-11-19 false halt)', async () => {
+  const X = await make();
+  const before = '2026-11-12';
+  for (let i = 0; i < 15; i++) putBars(X.app, `OLD${i}`, [before], { price: () => 50, factor: () => 1 });   // 15 delisted or dropped names: bars up to the day before, none today
+  const r = await X.sandbox.step();
+  assert.equal(r.dataHalt, undefined, 'every current member has today\'s bar, so there is no halt');
+  assert.ok(r.plan, 'the plan is made'); assert.equal(X.sandbox.readState().dataHalt, null);
+  await X.app.stop();
+});
+
 test('scheduler: live paper: orders go out once each in the first half hour, with client ids, a ledger position with the strategy hash and a JSON copy; a second step sends nothing', async () => {
   const X = await make();
   await X.sandbox.step();

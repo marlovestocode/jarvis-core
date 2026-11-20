@@ -77,8 +77,10 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
 
   // ---- the plan -----------------------------------------------------------------------------------------------------------------------
   // how many stocks have a bar on `day`, out of those with any bar in the 14 days before it (a delisted name's old bars fall outside the window)
-  function freshness(day) {
-    const r = need().stmt('SELECT COUNT(DISTINCT symbol) AS total, COUNT(DISTINCT CASE WHEN day = ? THEN symbol END) AS fresh FROM bar WHERE day >= ? AND day <= ?').get(day, addDays(day, -14), day);
+  // only the stocks the plan ranks count (the members of the chosen index on `day`): the database also holds bars of former members (survivorship backfill) that are no longer
+  // fetched daily, and counting those made 519 of 610 look like a halt on 2026-11-19 although every current member was fresh
+  function freshness(day, members) {
+    const r = need().stmt('SELECT COUNT(DISTINCT symbol) AS total, COUNT(DISTINCT CASE WHEN day = ? THEN symbol END) AS fresh FROM bar WHERE day >= ? AND day <= ? AND symbol IN (SELECT value FROM json_each(?))').get(day, addDays(day, -14), day, JSON.stringify(members));
     return { total: Number(r.total), fresh: Number(r.fresh) };
   }
 
@@ -311,7 +313,7 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
         // (and therefore nothing is sent tomorrow); it retries every tick and says so once a day
         let stale = null;
         if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
-          const f = freshness(c.day);
+          let f; try { f = freshness(c.day, membersFor(cur.strategy, c.day)); } catch { f = { fresh: 0, total: 0 }; }   // no membership list: runPlan reports it, as before
           if (f.total > 0 && f.fresh / f.total < o.minFreshPct) stale = { day: c.day, fresh: f.fresh, total: f.total, at: t };
         }
         if (stale) {
