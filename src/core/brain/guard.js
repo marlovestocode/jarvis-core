@@ -21,6 +21,10 @@ const CLAIMS = [
   /\bI(?:'ll| will)\s+(?:go ahead and\s+)?(?:queue|play|add|skip|pause|resume)\b/i,
   // "Let me check YouTube Music for the next songs." and then no tool call: a promise to look, nothing backs it
   /\b(?:let me|I(?:'ll| will)|I(?:'m| am) going to)\s+(?:go ahead and\s+)?(?:check|look|pull|fetch|find|search|grab|retrieve|try)\b/i,
+  // "I'm running diagnostics", "Just checking the schedule for you": work claimed as under way, with no tool running it
+  /\bI(?:'m| am)\s+(?:just\s+|currently\s+|now\s+|still\s+)?(?:running|checking|monitoring|scanning|analy[sz]ing|diagnosing|pulling|fetching|reviewing|tracking|watching|updating|processing|syncing|compiling|looking (?:at|into|up|over)|working on)\b/i,
+  /^\s*(?:just\s+|currently\s+|now\s+)?(?!\w+\s+(?:is|are|was|can|would|might|will)\b)(?:running|checking|monitoring|scanning|analy[sz]ing|diagnosing|pulling|fetching|reviewing|tracking|watching|syncing|compiling)\b/i,
+  /(?:^|[.!?]\s+)(?:just\s+|currently\s+)(?:running|checking|monitoring|scanning|analy[sz]ing|diagnosing|pulling|fetching|reviewing|tracking|watching|syncing|compiling)\b/i,
 ];
 // not a claim: offers, hypotheticals, refusals, questions about the user's own actions
 const NOT_CLAIM = /\b(?:I (?:cannot|can't|can not|couldn't|could not|did not|didn't|don't|do not|won't|will not)|if I|would you like|should I|unable to)\b/i;
@@ -54,7 +58,31 @@ function ungroundedFigures(reply, evidence = []) {
     if (vals.some(h => Math.abs(h - v) <= 0.5 * 10 ** -dec + 1e-9 || (round && h !== 0 && Math.abs(h - v) / Math.abs(h) < 0.01))) continue;
     bad.push(n);
   }
+  for (const m of mislabelledFigures(reply, evidence)) bad.push(m);
   return [...new Set(bad)].slice(0, 3);
+}
+
+// A figure under the wrong label: the tool said "P&L -0.00% vs SPY -0.31%" and the reply says "P&L -0.31% vs SPY -0.00%". Every number is in the
+// evidence, so the check above passes it. Only ALL-CAPS labels (SPY, P&L, MRNA) are compared: for each one in the reply, the first number after it
+// must be the first number after one of its occurrences in the evidence. A label the evidence never uses is not judged.
+function mislabelledFigures(reply, evidence = []) {
+  const ev = evidence.join(' ').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  const text = String(reply ?? '').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  const NEXT = /^[^0-9A-Za-z\n+−-]{0,12}([-+−]?\d+(?:\.\d+)?)/;
+  const num = s => Number(String(s).replace('−', '-'));
+  const same = (a, b) => Math.abs(Math.abs(num(a)) - Math.abs(num(b))) <= 0.5 * 10 ** -Math.min((String(a).split('.')[1] || '').length, (String(b).split('.')[1] || '').length) + 1e-9;
+  const bad = [];
+  for (const m of text.matchAll(/\b([A-Z][A-Z&]{1,5})\b(?=[^0-9A-Za-z\n+−-]{0,12}[-+−]?\d)/g)) {
+    const next = NEXT.exec(text.slice(m.index + m[1].length));
+    if (!next) continue;
+    const after = [];
+    for (const e of ev.matchAll(new RegExp(`\\b${m[1].replace(/[&]/g, '\\&')}\\b`, 'g'))) {
+      const n = NEXT.exec(ev.slice(e.index + m[1].length));
+      if (n) after.push(n[1]);
+    }
+    if (after.length && !after.some(a => same(a, next[1]))) bad.push(`${m[1]} ${next[1]}`);
+  }
+  return bad;
 }
 
 const UNBACKED_FIX = "I haven't actually done that: no tool confirmed it.";

@@ -76,7 +76,9 @@ const historyTail = (messages, end) => messages.slice(0, end)
 // speaker (speaker recognition): absent or 'owner' = the owner; 'unsure' and 'guest' taint the turn (no confirm tools, no memory or
 // clipboard writes, no memory recall, no shortcut that acts); 'guest' also loses the owner's personal context in the prompt.
 // Any other value fails closed as 'guest'.
-const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : 'guest');
+// 'remote' (CL-0104) is the owner typing through an authenticated remote chat (Discord): tainted like the others, so no confirm tools and no memory or clipboard writes, and the tool runner
+// allows only its own read-only list (registry.js REMOTE_TOOLS); it keeps the owner's context in the prompt.
+const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : 'guest');
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
 const GUEST_DROP = { user: undefined, memory: undefined, memoryIds: [], library: undefined, media: undefined, live: undefined };
 
@@ -107,7 +109,7 @@ const NUDGE_AFTER_TOOL = 'Answer the user now, in one or two sentences, using th
 const GAVE_UP = /\b(?:I (?:cannot|can't|can not|am unable|am not able|do not have|don't have)|(?:unable|not able) to|no way to|cannot access|(?:are|do) you (?:referring|mean)|did you mean|could you (?:clarify|specify)|can you (?:clarify|specify))\b/i;
 const nudgeGaveUp = names => `You answered without trying a tool, but these tools are loaded for this request: ${names.join(', ')}. Read-only questions need no confirmation. Pick the one that fits and call it now, then answer from its result. Only say you cannot do it if none of them fits.`;
 const NUDGE_CLAIM = 'Your last reply said something was done, or stated what is playing, without calling a tool. Call the tool that does it or checks it now, then answer only from its result. If no tool fits, say you cannot do that.';
-const nudgeGround = figs => `Your reply gave figures that appear in no tool result or message: ${figs.join(', ')}. Answer again using only the numbers the tools returned, or say you could not confirm them.`;
+const nudgeGround = figs => `Your reply gave figures that appear in no tool result or message, or sit under a different label there: ${figs.join(', ')}. Answer again using only the numbers the tools returned, each next to the label the tool gave it, or say you could not confirm them.`;
 const NUDGE_CAP = 'You have used all the tool rounds you are allowed. Answer the user now with what the tool results above gave you, and say plainly what you could not get.';
 const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one; answer from what you know or say you cannot do it.';
 const NUDGE_PLAIN ="Reply to the user's last message in one or two sentences.";
