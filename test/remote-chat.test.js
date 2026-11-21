@@ -152,7 +152,7 @@ test('remote turn: an unknown speaker string still fails closed as a guest, and 
 const { toolDeps } = require('./helpers/tool-deps');
 const { createTaskTools } = require('../src/core/tools/tasks');
 const { loadGroups, buildCatalog } = require('../src/core/skills');
-const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC.";
+const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC. This is a rule for chat, not a fault: nothing is broken or disconnected, and retrying will not change it.";
 const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc', 'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'stockman_status', 'stockman_research',
