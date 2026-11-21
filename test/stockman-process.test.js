@@ -209,7 +209,7 @@ test('stockman-process: the real worker starts, answers, survives being killed, 
 test('stockman-process: after giving up it tries again on its own (reviveMs), so a temporary cause does not leave the engine off; stop cancels it', async () => {
   let n = 0;
   const { engine, children, events, lines } = make(c => { n++; if (n <= 3) c.autoReady = false; else c.autoReady = true; if (n <= 3) { const o = c.send; c.send = m => { o(m); if (m.type === 'init') setImmediate(() => c.emit('exit', 1, null)); }; } },
-    { restart: { baseMs: 5, maxMs: 10, maxRestarts: 1, resetAfterMs: 60000, reviveMs: 40 } });
+    { restart: { baseMs: 5, maxMs: 10, maxRestarts: 1, resetAfterMs: 60000, reviveMs: 40, startRetryMs: 0 } });
   await engine.start().catch(() => {});
   await until(() => engine.health().process.state === 'failed');
   await until(() => engine.health().process.state === 'running', 3000);
@@ -222,4 +222,30 @@ test('stockman-process: after giving up it tries again on its own (reviveMs), so
   await tick(120);
   assert.equal(off.children.length, 1, 'reviveMs 0: it stays down, as before');
   await off.engine.stop();
+});
+
+test('stockman-process: a failed first start retries after startRetryMs, a second failure waits reviveMs, 0 turns the early retry off', async () => {
+  const failing = c => { const o = c.send; c.send = m => { o(m); if (m.type === 'init') setImmediate(() => c.emit('exit', 1, null)); }; };
+  // start fails once, the early retry (startRetryMs 40) brings it up long before reviveMs (60 s)
+  let n = 0;
+  const a = make(c => { n++; if (n === 1) failing(c); else c.autoReady = true; }, { restart: { baseMs: 5, maxMs: 10, maxRestarts: 1, resetAfterMs: 60000, reviveMs: 60000, startRetryMs: 40 } });
+  await a.engine.start().catch(() => {});
+  assert.equal(a.engine.health().process.state, 'failed');
+  await until(() => a.engine.health().process.state === 'running', 1500);
+  assert.equal(a.children.length, 2);
+  await a.engine.stop();
+  // the retry fails too: the next wait is reviveMs (60 s), so no third child appears
+  const b = make(failing, { restart: { baseMs: 5, maxMs: 10, maxRestarts: 1, resetAfterMs: 60000, reviveMs: 60000, startRetryMs: 30 } });
+  await b.engine.start().catch(() => {});
+  await until(() => b.children.length === 2, 1500);
+  await until(() => b.engine.health().process.state === 'failed', 1500);
+  await tick(150);
+  assert.equal(b.children.length, 2, 'second failure waits reviveMs, not startRetryMs');
+  await b.engine.stop();
+  // 0: no early retry, a failed start waits reviveMs
+  const c0 = make(failing, { restart: { baseMs: 5, maxMs: 10, maxRestarts: 1, resetAfterMs: 60000, reviveMs: 60000, startRetryMs: 0 } });
+  await c0.engine.start().catch(() => {});
+  await tick(150);
+  assert.equal(c0.children.length, 1, 'startRetryMs 0: only reviveMs applies');
+  await c0.engine.stop();
 });
