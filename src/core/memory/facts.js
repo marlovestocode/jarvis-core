@@ -184,6 +184,22 @@ function createMemory({ cortex, now = Date.now, caps = {}, addTier = 'profile' }
 
   const pending = () => oldestFirst(listAll('pending')).map(item);
 
+  // a proposal nobody reviewed in `days` goes, with any pending entity only it mentioned (CL-0115): the review queue held junk for days
+  // on 2026-11-20, and an unreviewed guess is not worth keeping. Removed, not rejected, so the same fact can be proposed again later.
+  function expirePending({ days = 14 } = {}) {
+    const cutoff = now() - days * 864e5;
+    let removed = 0;
+    for (const n of listAll('pending')) {
+      if (!(n.created < cutoff)) continue;
+      const ents = linkedOf(n.id, 'entity');
+      cortex.node.remove(n.id);
+      dropOrphanEntities(ents);
+      removed++;
+    }
+    return removed;
+  }
+  const oldestPendingAt = () => { const p = oldestFirst(listAll('pending')); return p.length ? p[0].created : null; };
+
   function active({ query = '', tier = null, limit = 50, offset = 0 } = {}) {
     const q = words(query);
     let list = activeFacts().reverse();
@@ -247,7 +263,7 @@ function createMemory({ cortex, now = Date.now, caps = {}, addTier = 'profile' }
   const count = () => listAll('active').length;
   const stats = () => ({ active: count(), pending: listAll('pending').length, rejected: listAll('archived').filter(isRejected).length, cap: cap.active });
 
-  return { add, find, forget, clear, list, digest, count, propose, approve, reject, edit, remove, pending, active, profile, stats };
+  return { add, find, forget, clear, list, digest, count, propose, approve, reject, edit, remove, pending, active, profile, stats, expirePending, oldestPendingAt };
 }
 
 module.exports = { createMemory, entityKey, MAX_LEN };

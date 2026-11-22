@@ -179,7 +179,16 @@ function serviceHealth() {
 ctx.serviceHealth = serviceHealth;
 function metricsSample() {
   const out = {};
-  try { const c = ctx.cortex?.stats?.(); if (c) { out.cortexNodes = c.nodes; out.cortexBytes = c.bytes; } } catch { /* the store may be closed */ }
+  try { const c = ctx.cortex?.stats?.(); if (c) { out.cortexNodes = c.nodes; out.cortexBytes = c.bytes; out.cortexEvents = c.events; } } catch { /* the store may be closed */ }
+  // nodes per kind and events per kind (CL-0115): a writer that stopped shows as a flat line
+  try {
+    const k = ctx.cortex?.census?.();
+    if (k) {
+      out.cortexKinds = Object.fromEntries(Object.entries(k.nodes).map(([kind, st]) => [kind, Object.values(st).reduce((a, b) => a + b, 0)]));
+      out.cortexEventKinds = Object.fromEntries(Object.entries(k.events).map(([kind, e]) => [kind, e.n]));
+      out.memoryPending = k.nodes.fact?.pending || 0;
+    }
+  } catch { /* the store may be closed */ }
   try { out.plays = ctx.playLog?.count?.(); } catch { /* not ready */ }
   const svc = serviceHealth();
   if (Object.keys(svc).length) out.svc = svc;

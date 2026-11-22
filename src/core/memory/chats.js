@@ -3,6 +3,7 @@
 // cortex refuses data with a long digit run (card numbers), and a uuid can have one. recall() answers recall_chats: summaries first, then, when
 // fewer than two match, a bounded scan of the raw history files (W1 E12). Everything it returns is quoted data.
 const { ftsTokens } = require('../cortex/guard');
+const { isPoison } = require('./poison');
 
 const DAY = 864e5;
 const SCAN_SESSIONS = 200, SCAN_SNIPPETS = 3, SCAN_MS = 150, SNIPPET = 240;
@@ -19,8 +20,12 @@ function createChats({ cortex, sessions, now = Date.now }) {
   };
   const find = sessionId => cortex.node.find({ kind: 'chat', key: keyOf(sessionId) });
 
-  // → node id, or null when the cortex refuses the text (a secret, too long)
+  // → node id, or null when the cortex refuses the text (a secret, too long) or it is poison: a summary that says what JARVIS could not
+  // do, or how a chat went wrong ("the assistant cannot access the queue"), would be recalled as a rule long after it stopped being true
+  // (2026-11-20 review, CL-0115). A poison summary is counted as a try, so the chat is not re-summarized until it changes; an older clean
+  // summary of the same chat stays.
   function upsertSummary({ sessionId, title = '', n = 0, summary, topics = [] }) {
+    if (isPoison(summary)) { markTried(sessionId, { title }); return null; }
     const data = { title: String(title).slice(0, 80), n: Number(n) || 0,
       topics: (Array.isArray(topics) ? topics : []).filter(t => typeof t === 'string').map(t => t.slice(0, 30)).slice(0, 6) };
     try {
@@ -100,7 +105,7 @@ function createChats({ cortex, sessions, now = Date.now }) {
     const sums = [];
     for (const it of r.items) {
       const n = cortex.node.get(it.id);
-      if (!n || n.updated < since) continue;
+      if (!n || n.updated < since || isPoison(n.text)) continue;   // a poison summary stored before the filter is never quoted
       sums.push(`- ${n.data?.title || 'chat'} (${date(n.updated)}): ${n.text}`);
     }
     const parts = [];

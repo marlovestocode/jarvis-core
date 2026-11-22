@@ -22,6 +22,9 @@ const BUILD_RE = /^[A-Za-z0-9._\-/]{1,60}$/;
 function createCortexWriter({ cortex, request, bus = null, log = () => {}, retryMs = 30_000 } = {}) {
   if (!cortex || typeof request !== 'function') throw new Error('cortex writer needs cortex and request');
   let busy = false, again = false, sourceId = null, off = null, retryTimer = null, stopped = false;
+  // failed syncs since the last one that worked: only the first is logged (CL-0115). The engine's own start and stop made
+  // 67 "sync failed: engine is starting/stopped" lines in 3 days with no trade at stake; the retry is unchanged.
+  let failing = 0;
 
   function source() {
     if (sourceId) return sourceId;
@@ -71,8 +74,10 @@ function createCortexWriter({ cortex, request, bus = null, log = () => {}, retry
           if (batch.length < 200) break;
         }
       } while (again);
+      if (failing) log(`stockman cortex: sync works again after ${failing} failed tr${failing === 1 ? 'y' : 'ies'}`);
+      failing = 0;
     } catch (err) {
-      log(`stockman cortex: sync failed: ${err.message}`);
+      if (failing++ === 0) log(`stockman cortex: sync failed: ${err.message} (retrying; further failures are not logged until a sync works)`);
       // the engine's start events reach jarvis before the supervisor marks it running (seen live, CL-0083): try once more a little later
       if (!retryTimer && !stopped) { retryTimer = setTimeout(() => { retryTimer = null; sync(); }, retryMs); retryTimer.unref?.(); }
     } finally { busy = false; }
