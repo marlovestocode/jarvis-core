@@ -7,7 +7,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { createBus } = require('../src/core/bus');
 const { startBridge } = require('../src/core/bridge');
-const { buildState, forwardResults } = require('../src/core/stockman/jarvis/dashboard');
+const { buildState, forwardResults, equityCurve } = require('../src/core/stockman/jarvis/dashboard');
 const { MOM_BUILD, SCORING_BUILD } = require('../src/core/stockman/learning/scoring');
 const { makeLearning, putBars, walk, tradingDays, one } = require('./helpers/stockman-learning');
 
@@ -56,6 +56,15 @@ test('state: one object with every part; a part whose table is missing reports i
   assert.match(s.note, /never predictions/);
   JSON.stringify(s);   // plain data
   await L.app.stop();
+});
+
+test('equity curve: the stored daily equity and SPY as % change since the first day; rows missing either number are skipped, never filled in', () => {
+  assert.equal(equityCurve(null), null);
+  assert.deepEqual(equityCurve({ readState: () => ({}) }), { points: [] });
+  const c = equityCurve({ readState: () => ({ equityHistory: [{ day: '2026-11-17', equity: 10000, spy: 500 }, { day: '2026-11-18', equity: 0, spy: 505 }, { day: '2026-11-19', equity: 10100, spy: null }, { day: '2026-11-20', equity: 9900, spy: 490 }] }) });
+  assert.equal(c.from, '2026-11-17'); assert.equal(c.to, '2026-11-20'); assert.equal(c.startEquity, 10000);
+  assert.deepEqual(c.points.map(p => p.day), ['2026-11-17', '2026-11-20']);
+  assert.equal(c.points[0].account, 0); assert.ok(Math.abs(c.points[1].account + 0.01) < 1e-12); assert.ok(Math.abs(c.points[1].spy + 0.02) < 1e-12);
 });
 
 function get(port, p, headers = {}) {

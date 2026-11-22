@@ -11,53 +11,186 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="hud-dot hud-pulse" id="live" aria-hidden="true"></span><h1>J.A.R.V.I.S <span>STOCKMAN</span></h1><span class="hud-chip" id="engine">LINKING…</span><span class="hud-chip" id="market">MARKET —</span><span class="hud-chip warn" id="paper">PAPER ONLY</span></div>
-  <div class="clock"><span id="clock">—</span><span id="age" class="hud-sub"></span></div>
+  <div class="brand"><span class="hud-dot hud-pulse" id="live" aria-hidden="true"></span><h1>J.A.R.V.I.S <span>STOCKMAN</span></h1></div>
+  <div class="chips"><span class="hud-chip" id="engine">LINKING…</span><span class="hud-chip" id="market">MARKET —</span><span class="hud-chip" id="regime-chip">REGIME —</span><span class="hud-chip warn" id="paper">PAPER ONLY</span></div>
+  <div class="clock"><span id="clock">—</span><span id="status" class="hud-sub" role="status">Loading…</span></div>
+  <nav class="nav" aria-label="Sections">
+    <a href="#s-overview" data-sec="s-overview">Overview</a><a href="#s-portfolio" data-sec="s-portfolio">Portfolio</a><a href="#s-market" data-sec="s-market">Market</a><a href="#s-performance" data-sec="s-performance">Performance</a><a href="#s-costs" data-sec="s-costs">Costs</a><a href="#s-system" data-sec="s-system">System</a>
+  </nav>
 </header>
 <main>
-  <section class="tiles" id="tiles" aria-label="Key numbers"></section>
-  <section class="grid2">
-    <div class="hud-panel pad hud-reveal" id="p-spread">
-      <h2 class="hud-title">COST <b>SAMPLER</b> <i class="hud-sub">quoted bid and ask during market hours; the backtests assume 10 bps</i></h2>
-      <div class="plot" id="c-spread"></div>
-      <div class="two"><div><h3 class="hud-title">WIDEST <b>TODAY</b></h3><table id="t-wide"><tbody></tbody></table></div><div><h3 class="hud-title">TIGHTEST <b>TODAY</b></h3><table id="t-tight"><tbody></tbody></table></div></div>
-    </div>
-    <div class="hud-panel pad hud-reveal" id="p-quotes">
-      <h2 class="hud-title">LATEST <b>QUOTES</b> <i class="hud-sub">newest first</i></h2>
-      <div class="scroll"><table id="t-quotes"><thead><tr><th>Symbol</th><th class="n">Bid</th><th class="n">Ask</th><th class="n">Spread bps</th><th>Seen</th></tr></thead><tbody></tbody></table></div>
-    </div>
-  </section>
-  <section class="hud-panel pad hud-reveal" id="p-sandbox">
-    <h2 class="hud-title">SANDBOX <b>STRATEGY</b> <i class="hud-sub">user-edited stockman.strategy.json on the Alpaca paper account; sandbox, not evidence of an edge. Read-only here: edit the file or use the CLI.</i></h2>
-    <dl id="sbx"></dl>
-    <div class="two"><div><h3 class="hud-title">LATEST <b>TARGETS</b></h3><table id="t-sbx-targets"><thead><tr><th>Symbol</th><th class="n">Score</th><th class="n">Weight</th><th class="n">USD</th></tr></thead><tbody></tbody></table></div>
-    <div><h3 class="hud-title">LATEST <b>ORDERS</b> <i class="hud-sub">and refusals</i></h3><table id="t-sbx-orders"><thead><tr><th>Leg</th><th>Symbol</th><th>Size</th><th>Reason</th></tr></thead><tbody></tbody></table></div></div>
-  </section>
-  <section class="hud-panel pad hud-reveal" id="p-options">
-    <h2 class="hud-title">OPTIONS <b>MARKET</b> <i class="hud-sub">quoted round-trip cost near the money as a share of the option's price; indicative feed, quoted spread only</i></h2>
-    <div class="two"><div><table id="t-odte"><thead><tr><th>Days to expiry</th><th class="n">Quotes</th><th class="n">Median cost</th><th class="n">Median spread $</th></tr></thead><tbody></tbody></table></div>
-    <div><table id="t-ounder"><thead><tr><th>Underlying</th><th class="n">Quotes</th><th class="n">Median cost</th></tr></thead><tbody></tbody></table></div></div>
-  </section>
-  <section class="hud-panel hud-reveal tablebox" id="p-forward">
-    <h2 class="hud-title pad">LIVE <b>FORWARD RESULTS</b> <i class="hud-sub">each variant's top 20 each day, excess over SPY after the open-to-5th-close hold, gross and after 10 bps. Days overlap: a mean, not a proof.</i></h2>
-    <div class="scroll"><table id="t-forward"><thead><tr><th>Variant</th><th class="n">Days</th><th class="n">Names</th><th class="n">Mean gross</th><th class="n">After 10 bps</th><th class="n">Days beating SPY</th><th>Last 60 days</th></tr></thead><tbody></tbody></table></div>
-  </section>
-  <section class="grid2">
-    <div class="hud-panel hud-reveal tablebox" id="p-bt">
-      <h2 class="hud-title pad">BACKTEST <b>RESULTS</b> <i class="hud-sub">tuning period, simulations of past data</i></h2>
-      <div class="scroll"><table id="t-bt"><thead><tr><th>Variant</th><th>Period</th><th class="n">Windows</th><th class="n">Gross</th><th class="n">After 10 bps</th><th>95% interval</th><th>Lower bound &gt; 0</th></tr></thead><tbody></tbody></table></div>
-    </div>
-    <div class="hud-panel pad hud-reveal" id="p-data">
-      <h2 class="hud-title">DATA <b>LAYER</b> <i class="hud-sub">what each stage says about itself</i></h2>
-      <dl id="lines"></dl>
+  <section class="alerts" id="alerts" aria-label="Needs attention"></section>
+
+  <!-- 01 OVERVIEW: the answer to "is everything all right, and how is the paper account doing" -->
+  <section class="sec" id="s-overview">
+    <h2 class="sec-h"><i>01</i> Overview <span class="hud-sub">the paper account, its risk and the market at a glance</span></h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="row r-2-1">
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Paper account <b>vs SPY</b></h3><span class="hud-sub" id="eq-sub">change since the first stored day</span></header>
+        <div class="legend" id="eq-legend"></div>
+        <div class="chart tall" id="c-equity"></div>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Sandbox <b>strategy</b></h3><span class="hud-sub">read-only; edit the file or use the CLI</span></header>
+        <div class="state-banner" id="sbx-state"></div>
+        <dl class="kv" id="sbx"></dl>
+      </article>
     </div>
   </section>
-  <section class="grid2">
-    <div class="hud-panel pad hud-reveal" id="p-sys"><h2 class="hud-title">ENGINE <b>&amp; SWITCHES</b></h2><dl id="sys"></dl></div>
-    <div class="hud-panel pad hud-reveal" id="p-events"><h2 class="hud-title">ENGINE <b>LOG</b> <i class="hud-sub">info and above</i></h2><ul id="events"></ul></div>
+
+  <!-- 02 PORTFOLIO: what the sandbox holds and the risk it carries -->
+  <section class="sec" id="s-portfolio">
+    <h2 class="sec-h"><i>02</i> Portfolio <span class="hud-sub">sandbox positions on the Alpaca paper account, marked at the last stored close</span></h2>
+    <div class="row r-2-1">
+      <article class="card hud-panel hud-reveal flush">
+        <header class="card-h pad"><h3>Holdings</h3><span class="hud-sub" id="hold-sub"></span></header>
+        <div class="scroll tall-s"><table id="t-hold"><thead><tr><th>Symbol</th><th>Sector</th><th class="n">Weight</th><th class="bar-col"><span class="sr">weight bar</span></th><th class="n">Value</th><th class="bar-col">Since entry</th><th class="n">Beta</th><th>Entered</th></tr></thead><tbody></tbody></table></div>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Sector <b>mix</b></h3><span class="hud-sub">share of the portfolio's value</span></header>
+        <div class="bars" id="b-sectors"></div>
+        <h4 class="sub-h">Concentration</h4>
+        <div class="meters" id="m-conc"></div>
+      </article>
+    </div>
+    <div class="row r-3">
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Risk</h3><span class="hud-sub">today's weights over stored history; not a forecast</span></header>
+        <div class="stats" id="risk-stats"></div>
+        <h4 class="sub-h">Most alike pairs <span class="hud-sub">60-day correlation</span></h4>
+        <div class="bars" id="b-pairs"></div>
+        <h4 class="sub-h">Tilt against the median index stock</h4>
+        <dl class="kv" id="tilt"></dl>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Watch <b>list</b></h3><span class="hud-sub" id="watch-sub">held names: reports soon, big days, deep drawdowns</span></header>
+        <ul class="alist" id="watch"></ul>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Latest <b>plan</b></h3><span class="hud-sub" id="plan-sub"></span></header>
+        <div class="tabs" role="tablist"><button class="tab on" data-tab="targets" role="tab">Targets</button><button class="tab" data-tab="orders" role="tab">Orders &amp; refusals</button></div>
+        <div class="scroll" data-pane="targets"><table id="t-sbx-targets"><thead><tr><th>Symbol</th><th class="n">Score</th><th class="bar-col">Weight</th><th class="n">USD</th></tr></thead><tbody></tbody></table></div>
+        <div class="scroll" data-pane="orders" hidden><table id="t-sbx-orders"><thead><tr><th>Leg</th><th>Symbol</th><th>Size</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+      </article>
+    </div>
   </section>
-  <p class="hud-sub foot"><span id="status" role="status">Loading…</span> · Simulations of past data and a live quote feed, never predictions. Paper only: no order is ever placed from this page. Numbers come from StockMan's own database on this PC.</p>
+
+  <!-- 03 MARKET: the index StockMan ranks, from its own stored bars -->
+  <section class="sec" id="s-market">
+    <h2 class="sec-h"><i>03</i> Market <span class="hud-sub" id="mkt-sub">S&amp;P 500 and Nasdaq-100 members, from stored daily bars</span></h2>
+    <div class="row r-3">
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Regime</h3><span class="hud-sub">fixed rules, not tuned</span></header>
+        <div class="big" id="regime-label">—</div>
+        <div class="meters" id="m-regime"></div>
+        <dl class="kv" id="regime"></dl>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Breadth</h3><span class="hud-sub" id="breadth-sub"></span></header>
+        <div class="stack" id="breadth-stack"></div>
+        <div class="legend" id="breadth-legend"></div>
+        <div class="meters" id="m-breadth"></div>
+        <div class="stats" id="breadth-stats"></div>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>SPY</h3><span class="hud-sub" id="spy-sub"></span></header>
+        <div class="big" id="spy-close">—</div>
+        <div class="bars" id="b-spy"></div>
+        <dl class="kv" id="spy"></dl>
+      </article>
+    </div>
+    <div class="row r-2-1">
+      <article class="card hud-panel hud-reveal flush">
+        <header class="card-h pad"><h3>Sectors</h3><span class="hud-sub">equal-weight member returns; sorted by the month</span></header>
+        <div class="scroll"><table id="t-sectors"><thead><tr><th>Sector</th><th class="n">Names</th><th class="n">Day</th><th class="bar-col">Month</th><th class="bar-col">Above 200-day</th></tr></thead><tbody></tbody></table></div>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Movers</h3><span class="hud-sub">last session</span></header>
+        <div class="two">
+          <div><h4 class="sub-h">Best</h4><div class="bars" id="b-gain"></div></div>
+          <div><h4 class="sub-h">Worst</h4><div class="bars" id="b-lose"></div></div>
+        </div>
+        <h4 class="sub-h">Earnings in the next 5 sessions <span class="hud-sub" id="earn-sub"></span></h4>
+        <div class="tags" id="earn"></div>
+      </article>
+    </div>
+    <article class="card hud-panel hud-reveal flush">
+      <header class="card-h pad"><h3>Research <b>picks</b></h3><span class="hud-sub" id="res-sub">SEC revenue growth, momentum, margin, low volatility; research only, not evidence of an edge</span></header>
+      <div class="scroll"><table id="t-research"><thead><tr><th class="n">#</th><th>Symbol</th><th class="bar-col">Score</th><th class="n">Revenue growth</th><th class="n">Net margin</th><th class="n">12-1 momentum</th><th class="n">Daily vol (60 d)</th><th class="n">Price</th><th>Earnings</th></tr></thead><tbody></tbody></table></div>
+    </article>
+  </section>
+
+  <!-- 04 PERFORMANCE: is anything beating SPY, measured the way note 06 says -->
+  <section class="sec" id="s-performance">
+    <h2 class="sec-h"><i>04</i> Performance <span class="hud-sub">forward results after the holdout and simulations of past data; never predictions</span></h2>
+    <article class="card hud-panel hud-reveal">
+      <header class="card-h"><h3>Scoreboard <b>vs SPY</b></h3><span class="hud-sub" id="sc-sub"></span></header>
+      <p class="headline" id="sc-head">—</p>
+      <div class="timeline" id="checkpoints"></div>
+      <div class="legend" id="sc-legend"></div>
+      <div class="forest" id="c-score"></div>
+    </article>
+    <div class="row r-2-even">
+      <article class="card hud-panel hud-reveal flush">
+        <header class="card-h pad"><h3>Live forward <b>results</b></h3><span class="hud-sub">top 20 each day, open to 5th close; days overlap, so a mean, not a proof</span></header>
+        <div class="scroll"><table id="t-forward"><thead><tr><th>Variant</th><th class="n">Days</th><th class="n">Names</th><th class="n">Mean gross</th><th class="n">After 10 bps</th><th class="n">Days beating SPY</th><th>Last 60 days</th></tr></thead><tbody></tbody></table></div>
+      </article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Backtests</h3><span class="hud-sub">tuning period after 10 bps, mean excess per window with its 95% interval</span></header>
+        <div class="forest" id="c-bt"></div>
+      </article>
+    </div>
+    <article class="card hud-panel hud-reveal">
+      <header class="card-h"><h3>Closed trades: <b>where the return came from</b></h3><span class="hud-sub" id="tr-sub">market (beta × SPY), sector, and the stock's own part; live paper only</span></header>
+      <div class="legend" id="tr-legend"></div>
+      <div id="trades"></div>
+    </article>
+  </section>
+
+  <!-- 05 COSTS: what the quotes say trading would cost -->
+  <section class="sec" id="s-costs">
+    <h2 class="sec-h"><i>05</i> Costs <span class="hud-sub">quoted bid and ask during market hours; the backtests assume 10 bps</span></h2>
+    <div class="kpis small" id="cost-kpis"></div>
+    <div class="row r-2-1">
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Quoted spread <b>through the day</b></h3><span class="hud-sub">15-minute average, bps</span></header>
+        <div class="chart" id="c-spread"></div>
+        <div class="two">
+          <div><h4 class="sub-h">Widest today</h4><div class="bars" id="b-wide"></div></div>
+          <div><h4 class="sub-h">Tightest today</h4><div class="bars" id="b-tight"></div></div>
+        </div>
+      </article>
+      <article class="card hud-panel hud-reveal flush">
+        <header class="card-h pad"><h3>Latest <b>quotes</b></h3><span class="hud-sub">newest first</span></header>
+        <div class="scroll tall-s"><table id="t-quotes"><thead><tr><th>Symbol</th><th class="n">Bid</th><th class="n">Ask</th><th class="n">Spread bps</th><th>Seen</th></tr></thead><tbody></tbody></table></div>
+      </article>
+    </div>
+    <article class="card hud-panel hud-reveal">
+      <header class="card-h"><h3>Options <b>market</b></h3><span class="hud-sub">round-trip cost near the money as a share of the option's price; indicative feed</span></header>
+      <div class="two">
+        <div><h4 class="sub-h">By days to expiry</h4><div class="bars" id="b-dte"></div></div>
+        <div><h4 class="sub-h">By underlying</h4><div class="bars" id="b-under"></div></div>
+      </div>
+    </article>
+  </section>
+
+  <!-- 06 SYSTEM: the engine, its switches and what each stage says -->
+  <section class="sec" id="s-system">
+    <h2 class="sec-h"><i>06</i> System <span class="hud-sub">engine, switches, data layer and log</span></h2>
+    <div class="row r-3">
+      <article class="card hud-panel hud-reveal"><header class="card-h"><h3>Engine <b>&amp; switches</b></h3></header><dl class="kv" id="sys"></dl></article>
+      <article class="card hud-panel hud-reveal"><header class="card-h"><h3>Data <b>layer</b></h3><span class="hud-sub">what each stage says about itself</span></header><dl class="kv stack-kv" id="lines"></dl></article>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Engine <b>log</b></h3></header>
+        <div class="tabs" id="ev-filter"><button class="tab on" data-level="all">All</button><button class="tab" data-level="warn">Warnings</button><button class="tab" data-level="error">Errors</button></div>
+        <ul id="events"></ul>
+      </article>
+    </div>
+  </section>
+  <p class="hud-sub foot">Simulations of past data and a live quote feed, never predictions. Paper only: no order is ever placed from this page. Numbers come from StockMan's own database on this PC.</p>
 </main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 <script src="/ai/hud.js"></script>
 <script src="/ai/stockman.js"></script>
 </body>
