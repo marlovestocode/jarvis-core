@@ -60,6 +60,15 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
   lines.push(issues.length ? `**${issues.length} thing${issues.length === 1 ? ' needs' : 's need'} attention**\n${issues.map(i => `⚠️ ${i}`).join('\n')}` : '**All good.** Nothing needs attention.');
 
   lines.push('', `**📈 Market** · ${mk.text}`);
+  // breadth of the index on the last stored day (research/insight.js, CL-0116): how wide a move is, which SPY alone does not show
+  const br = state?.market && !state.market.error ? state.market : null;
+  if (br && num(br.up) !== null) {
+    const share = x => (num(x) === null ? 'n/a' : `${Math.round(x * 100)}%`);
+    const b = [`${br.up} up / ${br.down} down`, `${share(br.above200)} above 200-day`, `${br.newHighs} new high${br.newHighs === 1 ? '' : 's'}, ${br.newLows} new low${br.newLows === 1 ? '' : 's'}`];
+    if (br.spy && num(br.spy.offHigh) !== null) b.push(`SPY ${pct(br.spy.offHigh * 100, 1)} from its high`);
+    lines.push(`**📊 Breadth** (${mdDay(br.day)}) · ${b.join(' · ')}`);
+    if (br.earningsSoon?.count) lines.push(`   earnings next 5 sessions: ${br.earningsSoon.symbols.slice(0, 8).join(', ')}${br.earningsSoon.count > 8 ? ` +${br.earningsSoon.count - 8}` : ''}`);
+  }
 
   if (sb) {
     const eq = sb.lastEquity, p = sb.pnl;

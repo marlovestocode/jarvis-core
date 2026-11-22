@@ -155,7 +155,7 @@ const { loadGroups, buildCatalog } = require('../src/core/skills');
 const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC. This is a rule for chat, not a fault: nothing is broken or disconnected, and retrying will not change it.";
 const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc', 'get_lyrics', 'find_song_by_lyric',
-  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'stockman_status', 'stockman_research',
+  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status'];
 // tools that act on, or read, the owner's PC: these must stay refused over chat
 const MUST_DENY = ['open_app', 'close_app', 'focus_window', 'list_windows', 'find_files', 'open_path', 'move_files', 'delete_to_recycle_bin', 'set_system_volume', 'lock_screen', 'power', 'window_arrange', 'end_unresponsive_app',
