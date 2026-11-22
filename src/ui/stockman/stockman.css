@@ -1,6 +1,7 @@
 /* StockMan page. Look and motion come from the shared HUD kit (/ai/hud.css); this file lays the page out and styles its cards and charts.
    Colours are classes, not inline style attributes: the page's content security policy forbids inline styles. Bar lengths are set from the script
    through the CSSOM (element.style.width), which that policy allows.
+   Charts are drawn by Apache ECharts (vendored) into .ec hosts; the script reads these same colour tokens from :root so the charts match.
    Colour jobs: cyan = the account / a positive number, gold = a negative number or a warning, muted = SPY and other reference lines, red = critical only.
    Cyan against gold was checked for colour-blind separation (dataviz validator, dark surface: protan ΔE 17.7). */
 * { box-sizing: border-box; }
@@ -89,38 +90,46 @@ main { padding: 14px max(16px, 2vw) 40px; display: grid; gap: 14px; max-width: 1
 .sw.box { width: 10px; height: 10px; }
 .sw.c-acc { background: var(--h-accent); } .sw.c-neg { background: var(--h-gold); } .sw.c-mut { background: rgba(var(--h-a), .35); } .sw.c-soft { background: var(--h-soft); }
 
-/* SVG charts */
-.chart { width: 100%; position: relative; }
-.chart svg { width: 100%; height: 200px; display: block; overflow: visible; }
-.chart.tall svg { height: 260px; }
-svg text { fill: var(--h-muted); font-size: 10px; font-family: var(--h-mono); }
-svg .grid { stroke: rgba(var(--h-a), .08); stroke-width: 1; }
-svg .axis { stroke: rgba(var(--h-a), .25); stroke-width: 1; }
-svg .zero { stroke: rgba(var(--h-a), .4); stroke-width: 1; }
-svg .ref { stroke: rgba(var(--h-g), .75); stroke-width: 1; stroke-dasharray: 4 3; }
-svg .s-acc { fill: none; stroke: var(--h-accent); stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(var(--h-a), .5)); }
-svg .s-ref { fill: none; stroke: var(--h-muted); stroke-width: 2; stroke-dasharray: 5 4; stroke-linejoin: round; }
-svg .area { fill: rgba(var(--h-a), .08); stroke: none; }
-svg .pt { fill: var(--h-accent); stroke: rgb(var(--h-base)); stroke-width: 2; }
-svg .pt.ref { fill: var(--h-muted); }
-svg .xh { stroke: rgba(var(--h-a), .45); stroke-width: 1; stroke-dasharray: 2 3; }
-svg .hit { fill: transparent; cursor: crosshair; }
-svg .empty { fill: var(--h-muted); font-size: 12px; font-family: var(--h-sans); }
-svg .endlbl { font-size: 11px; fill: var(--h-text); }
+/* interactive charts (Apache ECharts, canvas): the host sets the size; the library draws inside it */
+.ec { width: 100%; height: 240px; position: relative; min-width: 0; }
+.ec.tall { height: 320px; }
+.ec.short { height: 190px; }
+.ec.gauge { height: 210px; }
+.ec.is-empty { height: auto; display: flex; align-items: center; min-height: 64px; padding: 8px 12px; border: 1px dashed rgba(var(--h-a), .16); }
+.ec canvas { outline: none; }
 
-/* forest plot (mean with its 95% interval per row) */
-.forest svg { width: 100%; display: block; overflow: visible; }
-.forest .ci { stroke: rgba(var(--h-a), .55); stroke-width: 2; stroke-linecap: round; }
-.forest .ci.neg { stroke: rgba(var(--h-g), .65); }
-.forest .ci.pass { stroke: var(--h-accent); }
-.forest .mean { fill: var(--h-accent); stroke: rgb(var(--h-base)); stroke-width: 2; }
-.forest .mean.neg { fill: var(--h-gold); }
-.forest .mean.none { fill: none; stroke: var(--h-muted); stroke-width: 1.5; }
-.forest .lbl { fill: var(--h-text); font-family: var(--h-sans); font-size: 11.5px; }
-.forest .verdict { font-size: 10px; letter-spacing: .08em; }
-.forest .verdict.pos { fill: var(--h-accent); } .forest .verdict.neg { fill: var(--h-gold); } .forest .verdict.mut { fill: var(--h-muted); }
-.forest .rowbg { fill: transparent; } .forest g.r:hover .rowbg { fill: rgba(var(--h-a), .05); }
-.forest .band { fill: rgba(var(--h-a), .03); }
+/* chart tooltips (the library positions the box; its content is built as DOM) */
+.ec-tip { font-family: var(--h-sans); box-shadow: 0 6px 24px rgba(0, 0, 0, .5) !important; min-width: 160px; }
+.tipbox { display: grid; gap: 2px; font-size: 12px; }
+.tip .t, .tipbox .t { color: var(--h-muted); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 2px; }
+.tip .ln, .tipbox .ln { display: flex; justify-content: space-between; gap: 14px; }
+.tip .ln span:first-child, .tipbox .ln span:first-child { color: var(--h-muted); display: inline-flex; align-items: center; gap: 6px; }
+.tip .ln span:last-child, .tipbox .ln span:last-child { font-family: var(--h-mono); color: var(--h-text); }
+
+/* readout: each section's numbers said in a line each (fixed rules, never advice) */
+.readout { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; }
+.readout:empty { display: none; }
+.readout li { position: relative; padding: 8px 12px 8px 26px; border: 1px solid rgba(var(--h-a), .16); background: linear-gradient(90deg, rgba(var(--h-a), .07), rgba(var(--h-a), .015)); font-size: 12px; line-height: 1.4; }
+.readout li::before { content: ''; position: absolute; left: 10px; top: 13px; width: 6px; height: 6px; border-radius: 50%; background: rgba(var(--h-a), .6); box-shadow: 0 0 6px rgba(var(--h-a), .7); }
+.readout li.pos::before { background: var(--h-accent); }
+.readout li.neg::before, .readout li.warn::before { background: var(--h-gold); box-shadow: 0 0 6px rgba(var(--h-g), .7); }
+.readout li.warn { border-color: rgba(var(--h-g), .35); background: linear-gradient(90deg, rgba(var(--h-g), .07), rgba(var(--h-g), .01)); }
+.readout b { display: block; font-weight: normal; color: var(--h-text); }
+.readout span { color: var(--h-muted); font-size: 11.5px; }
+
+/* focus: one held name, picked from any chart or the table */
+.focus { border-top: 1px solid rgba(var(--h-a), .14); padding-top: 10px; display: grid; gap: 8px; }
+.f-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.f-sym { font-family: var(--h-mono); font-size: 20px; color: var(--h-accent); letter-spacing: .06em; text-shadow: 0 0 12px rgba(var(--h-a), .45); }
+.f-pnl { font-family: var(--h-mono); font-size: 15px; }
+.f-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.f-line .l { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--h-muted); margin-right: 4px; }
+button.tag { background: none; cursor: pointer; } button.tag:hover { border-color: var(--h-accent); color: var(--h-accent); }
+.tag.crit { border-color: rgba(var(--h-c), .55); color: var(--h-crit); }
+tr.pick { cursor: pointer; }
+tr.on td { background: rgba(var(--h-a), .1); }
+tr.on td:first-child { box-shadow: inset 2px 0 0 var(--h-accent); }
+.tabs-note { margin-left: auto; align-self: center; font-size: 11px; color: var(--h-muted); }
 
 /* horizontal bar lists (HTML) */
 .bars { display: grid; gap: 5px; }
@@ -190,7 +199,7 @@ svg .endlbl { font-size: 11px; fill: var(--h-text); }
 .alist .val { font-family: var(--h-mono); text-align: right; }
 
 /* tabs */
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .tab { background: none; border: 1px solid rgba(var(--h-a), .2); padding: 3px 10px; font-size: 11px; letter-spacing: .08em; color: var(--h-muted); cursor: pointer; }
 .tab.on { border-color: var(--h-accent); color: var(--h-accent); background: rgba(var(--h-a), .08); }
 .tab:focus-visible, .nav a:focus-visible { outline: 1px solid var(--h-accent); outline-offset: 2px; }
@@ -222,10 +231,6 @@ ul#events li b { color: var(--h-soft); font-weight: normal; margin-right: 8px; }
 /* tooltip */
 .tip { position: fixed; z-index: 50; pointer-events: none; max-width: 300px; padding: 8px 10px; background: rgba(var(--h-surf), .97); border: 1px solid rgba(var(--h-a), .45);
   box-shadow: 0 6px 24px rgba(0, 0, 0, .5); font-size: 12px; display: grid; gap: 2px; }
-.tip .t { color: var(--h-muted); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 2px; }
-.tip .ln { display: flex; justify-content: space-between; gap: 14px; }
-.tip .ln span:first-child { color: var(--h-muted); display: inline-flex; align-items: center; gap: 6px; }
-.tip .ln span:last-child { font-family: var(--h-mono); color: var(--h-text); }
 
 .foot { margin: 10px 0 0; font-size: 11.5px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

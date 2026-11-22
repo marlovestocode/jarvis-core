@@ -25,11 +25,11 @@
   <section class="sec" id="s-overview">
     <h2 class="sec-h"><i>01</i> Overview <span class="hud-sub">the paper account, its risk and the market at a glance</span></h2>
     <div class="kpis" id="kpis"></div>
+    <ul class="readout" id="read-overview" aria-label="Readout: the overview in words"></ul>
     <div class="row r-2-1">
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Paper account <b>vs SPY</b></h3><span class="hud-sub" id="eq-sub">change since the first stored day</span></header>
-        <div class="legend" id="eq-legend"></div>
-        <div class="chart tall" id="c-equity"></div>
+        <div class="ec tall" id="c-equity"></div>
       </article>
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Sandbox <b>strategy</b></h3><span class="hud-sub">read-only; edit the file or use the CLI</span></header>
@@ -42,14 +42,20 @@
   <!-- 02 PORTFOLIO: what the sandbox holds and the risk it carries -->
   <section class="sec" id="s-portfolio">
     <h2 class="sec-h"><i>02</i> Portfolio <span class="hud-sub">sandbox positions on the Alpaca paper account, marked at the last stored close</span></h2>
+    <ul class="readout" id="read-portfolio" aria-label="Readout: the portfolio in words"></ul>
     <div class="row r-2-1">
-      <article class="card hud-panel hud-reveal flush">
-        <header class="card-h pad"><h3>Holdings</h3><span class="hud-sub" id="hold-sub"></span></header>
-        <div class="scroll tall-s"><table id="t-hold"><thead><tr><th>Symbol</th><th>Sector</th><th class="n">Weight</th><th class="bar-col"><span class="sr">weight bar</span></th><th class="n">Value</th><th class="bar-col">Since entry</th><th class="n">Beta</th><th>Entered</th></tr></thead><tbody></tbody></table></div>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Holdings</h3><span class="hud-sub" id="hold-sub"></span></header>
+        <div class="tabs" role="tablist"><button class="tab on" data-tab="map" role="tab" aria-selected="true">Map</button><button class="tab" data-tab="scatter" role="tab" aria-selected="false">Risk map</button><button class="tab" data-tab="table" role="tab" aria-selected="false">Table</button><span class="tabs-note">area = weight · colour = change since entry (cyan up, gold down)</span></div>
+        <div data-pane="map"><div class="ec tall" id="c-hold-map"></div></div>
+        <div data-pane="scatter" hidden><div class="ec tall" id="c-hold-scatter"></div></div>
+        <div class="scroll tall-s" data-pane="table" hidden><table id="t-hold"><thead><tr><th>Symbol</th><th>Sector</th><th class="n">Weight</th><th class="bar-col"><span class="sr">weight bar</span></th><th class="n">Value</th><th class="bar-col">Since entry</th><th class="n">Beta</th><th>Entered</th></tr></thead><tbody></tbody></table></div>
+        <div class="focus" id="focus" aria-live="polite"></div>
       </article>
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Sector <b>mix</b></h3><span class="hud-sub">share of the portfolio's value</span></header>
-        <div class="bars" id="b-sectors"></div>
+        <div class="ec short" id="c-sectors"></div>
+        <div class="legend" id="sec-legend"></div>
         <h4 class="sub-h">Concentration</h4>
         <div class="meters" id="m-conc"></div>
       </article>
@@ -58,8 +64,8 @@
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Risk</h3><span class="hud-sub">today's weights over stored history; not a forecast</span></header>
         <div class="stats" id="risk-stats"></div>
-        <h4 class="sub-h">Most alike pairs <span class="hud-sub">60-day correlation</span></h4>
-        <div class="bars" id="b-pairs"></div>
+        <h4 class="sub-h">Correlation web <span class="hud-sub">held names by sector; links = most alike pairs (60-day), gold over 0.8; drag, scroll, click</span></h4>
+        <div class="ec tall" id="c-pairs"></div>
         <h4 class="sub-h">Tilt against the median index stock</h4>
         <dl class="kv" id="tilt"></dl>
       </article>
@@ -79,11 +85,12 @@
   <!-- 03 MARKET: the index StockMan ranks, from its own stored bars -->
   <section class="sec" id="s-market">
     <h2 class="sec-h"><i>03</i> Market <span class="hud-sub" id="mkt-sub">S&amp;P 500 and Nasdaq-100 members, from stored daily bars</span></h2>
+    <ul class="readout" id="read-market" aria-label="Readout: the market in words"></ul>
     <div class="row r-3">
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Regime</h3><span class="hud-sub">fixed rules, not tuned</span></header>
         <div class="big" id="regime-label">—</div>
-        <div class="meters" id="m-regime"></div>
+        <div class="ec gauge" id="c-regime"></div>
         <dl class="kv" id="regime"></dl>
       </article>
       <article class="card hud-panel hud-reveal">
@@ -96,21 +103,20 @@
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>SPY</h3><span class="hud-sub" id="spy-sub"></span></header>
         <div class="big" id="spy-close">—</div>
-        <div class="bars" id="b-spy"></div>
+        <div class="ec short" id="c-spy"></div>
         <dl class="kv" id="spy"></dl>
       </article>
     </div>
     <div class="row r-2-1">
-      <article class="card hud-panel hud-reveal flush">
-        <header class="card-h pad"><h3>Sectors</h3><span class="hud-sub">equal-weight member returns; sorted by the month</span></header>
-        <div class="scroll"><table id="t-sectors"><thead><tr><th>Sector</th><th class="n">Names</th><th class="n">Day</th><th class="bar-col">Month</th><th class="bar-col">Above 200-day</th></tr></thead><tbody></tbody></table></div>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Sectors</h3><span class="hud-sub">equal-weight member returns · bubble = members, colour = the last day</span></header>
+        <div class="tabs" role="tablist"><button class="tab on" data-tab="smap" role="tab" aria-selected="true">Map</button><button class="tab" data-tab="stable" role="tab" aria-selected="false">Table</button></div>
+        <div data-pane="smap"><div class="ec tall" id="c-sector-map"></div></div>
+        <div class="scroll" data-pane="stable" hidden><table id="t-sectors"><thead><tr><th>Sector</th><th class="n">Names</th><th class="n">Day</th><th class="bar-col">Month</th><th class="bar-col">Above 200-day</th></tr></thead><tbody></tbody></table></div>
       </article>
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Movers</h3><span class="hud-sub">last session</span></header>
-        <div class="two">
-          <div><h4 class="sub-h">Best</h4><div class="bars" id="b-gain"></div></div>
-          <div><h4 class="sub-h">Worst</h4><div class="bars" id="b-lose"></div></div>
-        </div>
+        <div class="ec" id="c-movers"></div>
         <h4 class="sub-h">Earnings in the next 5 sessions <span class="hud-sub" id="earn-sub"></span></h4>
         <div class="tags" id="earn"></div>
       </article>
@@ -124,21 +130,23 @@
   <!-- 04 PERFORMANCE: is anything beating SPY, measured the way note 06 says -->
   <section class="sec" id="s-performance">
     <h2 class="sec-h"><i>04</i> Performance <span class="hud-sub">forward results after the holdout and simulations of past data; never predictions</span></h2>
+    <ul class="readout" id="read-performance" aria-label="Readout: performance in words"></ul>
     <article class="card hud-panel hud-reveal">
       <header class="card-h"><h3>Scoreboard <b>vs SPY</b></h3><span class="hud-sub" id="sc-sub"></span></header>
       <p class="headline" id="sc-head">—</p>
       <div class="timeline" id="checkpoints"></div>
       <div class="legend" id="sc-legend"></div>
-      <div class="forest" id="c-score"></div>
+      <div class="ec" id="c-score"></div>
     </article>
     <div class="row r-2-even">
-      <article class="card hud-panel hud-reveal flush">
-        <header class="card-h pad"><h3>Live forward <b>results</b></h3><span class="hud-sub">top 20 each day, open to 5th close; days overlap, so a mean, not a proof</span></header>
+      <article class="card hud-panel hud-reveal">
+        <header class="card-h"><h3>Live forward <b>results</b></h3><span class="hud-sub">top 20 each day, open to 5th close, excess over SPY per signal day; days overlap, so a mean, not a proof</span></header>
+        <div class="ec short" id="c-forward"></div>
         <div class="scroll"><table id="t-forward"><thead><tr><th>Variant</th><th class="n">Days</th><th class="n">Names</th><th class="n">Mean gross</th><th class="n">After 10 bps</th><th class="n">Days beating SPY</th><th>Last 60 days</th></tr></thead><tbody></tbody></table></div>
       </article>
       <article class="card hud-panel hud-reveal">
         <header class="card-h"><h3>Backtests</h3><span class="hud-sub">tuning period after 10 bps, mean excess per window with its 95% interval</span></header>
-        <div class="forest" id="c-bt"></div>
+        <div class="ec" id="c-bt"></div>
       </article>
     </div>
     <article class="card hud-panel hud-reveal">
@@ -151,11 +159,12 @@
   <!-- 05 COSTS: what the quotes say trading would cost -->
   <section class="sec" id="s-costs">
     <h2 class="sec-h"><i>05</i> Costs <span class="hud-sub">quoted bid and ask during market hours; the backtests assume 10 bps</span></h2>
+    <ul class="readout" id="read-costs" aria-label="Readout: costs in words"></ul>
     <div class="kpis small" id="cost-kpis"></div>
     <div class="row r-2-1">
       <article class="card hud-panel hud-reveal">
-        <header class="card-h"><h3>Quoted spread <b>through the day</b></h3><span class="hud-sub">15-minute average, bps</span></header>
-        <div class="chart" id="c-spread"></div>
+        <header class="card-h"><h3>Quoted spread <b>through the day</b></h3><span class="hud-sub">15-minute average, bps; gold above the assumed cost; scroll to zoom</span></header>
+        <div class="ec" id="c-spread"></div>
         <div class="two">
           <div><h4 class="sub-h">Widest today</h4><div class="bars" id="b-wide"></div></div>
           <div><h4 class="sub-h">Tightest today</h4><div class="bars" id="b-tight"></div></div>
@@ -169,7 +178,7 @@
     <article class="card hud-panel hud-reveal">
       <header class="card-h"><h3>Options <b>market</b></h3><span class="hud-sub">round-trip cost near the money as a share of the option's price; indicative feed</span></header>
       <div class="two">
-        <div><h4 class="sub-h">By days to expiry</h4><div class="bars" id="b-dte"></div></div>
+        <div><h4 class="sub-h">By days to expiry</h4><div class="ec short" id="c-dte"></div></div>
         <div><h4 class="sub-h">By underlying</h4><div class="bars" id="b-under"></div></div>
       </div>
     </article>
@@ -192,6 +201,7 @@
 </main>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <script src="/ai/hud.js"></script>
+<script src="/ai/vendor/echarts.js"></script>
 <script src="/ai/stockman.js"></script>
 </body>
 </html>

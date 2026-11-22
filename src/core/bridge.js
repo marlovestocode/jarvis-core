@@ -193,7 +193,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
         'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
       return res.end(asset[1]);
     }
-    if (stockman && (url === '/ai/stockman' || url === '/ai/stockman.js' || url === '/ai/stockman.css' || url === '/ai/stockman/state' || (KIT[url] && dashboard?.files?.[KIT[url][1]]))) {
+    if (stockman && (url === '/ai/stockman' || url === '/ai/stockman.js' || url === '/ai/stockman.css' || url === '/ai/stockman/state' || (url === '/ai/vendor/echarts.js' && stockman.files.echarts) || (KIT[url] && dashboard?.files?.[KIT[url][1]]))) {
       if (origin && origin !== `http://${HOST}:${port}` && origin !== `http://localhost:${port}`) { res.writeHead(403, cors); return res.end(); }
       if (url === '/ai/stockman/state') {
         return Promise.resolve().then(() => stockman.state()).then(body => {
@@ -205,7 +205,9 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
           res.end(JSON.stringify({ error: String(err?.message || err).slice(0, 200), code: err?.code || 'UNAVAILABLE' }));
         });
       }
-      const asset = KIT[url] ? [KIT[url][0], dashboard.files[KIT[url][1]]] : url === '/ai/stockman' ? ['text/html; charset=utf-8', stockman.files.html] : url === '/ai/stockman.js' ? ['text/javascript; charset=utf-8', stockman.files.js] : ['text/css; charset=utf-8', stockman.files.css];
+      const asset = KIT[url] ? [KIT[url][0], dashboard.files[KIT[url][1]]] : url === '/ai/stockman' ? ['text/html; charset=utf-8', stockman.files.html] : url === '/ai/stockman.js' ? ['text/javascript; charset=utf-8', stockman.files.js]
+        // the chart library (Apache ECharts 5.6.0, vendored in src/ui/vendor with its licence): served from here, never from a CDN
+        : url === '/ai/vendor/echarts.js' ? ['text/javascript; charset=utf-8', stockman.files.echarts] : ['text/css; charset=utf-8', stockman.files.css];
       res.writeHead(200, { 'Content-Type': asset[0], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
       return res.end(asset[1]);
