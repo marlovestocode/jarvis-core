@@ -79,7 +79,7 @@ test('bridge: the page, its script and style, and the numbers are served same-or
   const br = await startBridge({
     bus: createBus(), version: '1', ports: [p],
     dashboard: { query: () => ({}), files: { html: Buffer.from(''), js: Buffer.from(''), css: Buffer.from(''), hudCss: kit, hudJs: kit, palette: kit } },
-    stockman: { state: async () => { if (fail) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT' }); return { engine: { started: true } }; }, files: { html: Buffer.from('<html>sm</html>'), js: Buffer.from('//js'), css: Buffer.from('/*css*/') } },
+    stockman: { state: async () => { if (fail) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT' }); return { engine: { started: true } }; }, files: { html: Buffer.from('<html>sm</html>'), js: Buffer.from('//js'), css: Buffer.from('/*css*/'), echarts: Buffer.from('/*echarts*/') } },
   });
   try {
     const page = await get(br.port, '/ai/stockman');
@@ -88,6 +88,10 @@ test('bridge: the page, its script and style, and the numbers are served same-or
     assert.equal(page.headers['x-content-type-options'], 'nosniff');
     assert.equal((await get(br.port, '/ai/stockman.js')).headers['content-type'].startsWith('text/javascript'), true);
     assert.equal((await get(br.port, '/ai/stockman.css')).status, 200);
+    const lib = await get(br.port, '/ai/vendor/echarts.js');
+    assert.equal(lib.status, 200); assert.equal(lib.body, '/*echarts*/'); assert.match(lib.headers['content-type'], /^text\/javascript/); assert.match(lib.headers['content-security-policy'], /script-src 'self'/);
+    assert.equal((await get(br.port, '/ai/vendor/echarts.js', { Origin: 'http://evil.example' })).status, 403, 'the chart library is same-origin like the page');
+    assert.equal((await get(br.port, '/ai/vendor/other.js')).status, 404, 'only the one vendored file is served');
     const st = await get(br.port, '/ai/stockman/state');
     assert.equal(st.status, 200); assert.deepEqual(JSON.parse(st.body), { engine: { started: true } }); assert.equal(st.headers['cache-control'], 'no-store');
     assert.equal((await get(br.port, '/ai/stockman/state', { Origin: 'http://evil.example' })).status, 403, 'another page cannot read the numbers');
@@ -112,4 +116,10 @@ test('page: no inline script or style, no innerHTML, no network call but its own
   assert.deepEqual(urls, ['/ai/stockman/state']);
   assert.ok(!/method\s*:\s*'(POST|PUT|DELETE|PATCH)'/i.test(js), 'the page only reads');
   assert.ok(!/@import|url\(\s*http/i.test(css), 'no outside styles');
+  // the chart library is the vendored copy, loaded from this bridge only, with its licence beside it
+  const scripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(scripts, ['/ai/hud.js', '/ai/vendor/echarts.js', '/ai/stockman.js']);
+  const vendor = path.join(__dirname, '../src/ui/vendor');
+  assert.ok(fs.statSync(path.join(vendor, 'echarts.min.js')).size > 500000);
+  assert.match(fs.readFileSync(path.join(vendor, 'echarts.LICENSE'), 'utf8'), /Apache License/);
 });
