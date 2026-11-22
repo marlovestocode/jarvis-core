@@ -12,7 +12,9 @@ function toInt16(data) {
   return null;
 }
 
-function createMic({ getDeviceId, onFrame, onStatus, log = () => {} }) {
+const BACKOFF_MS = 2000, MAX_BACKOFF_MS = 60000;
+
+function createMic({ getDeviceId, onFrame, onStatus, log = () => {}, now = Date.now }) {
   let win = null, ready = false, want = false, running = false, lastDevice = null;
 
   function ensure() {
@@ -31,9 +33,21 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {} }) {
 
   ipcMain.on('mic:ready', e => { if (!fromMic(e)) return; ready = true; if (want) start(); });
   ipcMain.on('mic:pcm', (e, data) => { if (!fromMic(e) || !running) return; const f = toInt16(data); if (f) onFrame(f, 16000); });
+  // A failed open is retried after a back-off (2 s doubling to 60 s), never at once: a failure makes the state idle, and
+  // the state handler calls start() again, which used to loop thousands of times a second. One log line per outage.
+  let fails = 0, retryAt = 0, retryTimer = null;
   ipcMain.on('mic:status', (e, s) => {
     if (!fromMic(e)) return;
-    if (!s.ok) { running = false; want = false; log('mic unavailable:', s.reason); }
+    if (s.ok) {
+      if (fails) log(`mic works again after ${fails} failed ${fails === 1 ? 'try' : 'tries'}`);
+      fails = 0; retryAt = 0;
+      if (s.reason) log('mic:', s.reason);
+    } else {
+      running = false;
+      if (!fails) log('mic unavailable:', s.reason);
+      fails++;
+      retryAt = now() + Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (fails - 1));
+    }
     onStatus(s);
   });
 
@@ -43,12 +57,19 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {} }) {
     const dev = getDeviceId() || null;
     if (running && dev === lastDevice) return;
     if (!ready) return;          // starts on mic:ready
+    // a new device choice is tried at once; the same failing device waits out its back-off
+    const wait = dev === lastDevice ? retryAt - now() : 0;
+    if (wait > 0) {
+      if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; if (want) start(); }, wait);
+      return;
+    }
     running = true; lastDevice = dev;
     send({ cmd: 'start', deviceId: dev });
   }
 
   function stop() {
     want = false;
+    clearTimeout(retryTimer); retryTimer = null;
     if (!running) return;
     running = false;
     send({ cmd: 'stop' });
@@ -106,7 +127,7 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {} }) {
     });
   }
 
-  return { start, stop, ensure, play, get running() { return running; }, destroy() { if (win && !win.isDestroyed()) win.destroy(); } };
+  return { start, stop, ensure, play, get running() { return running; }, destroy() { clearTimeout(retryTimer); if (win && !win.isDestroyed()) win.destroy(); } };
 }
 
 // RMS (0..1, scaled for display) of the ~33 ms of audio playing at time t.
