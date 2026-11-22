@@ -4,7 +4,8 @@
 // them, and writes everything to <data>/stockman.research.json: no table, no schema change. It places NO order and feeds NO strategy: the picks are logged and
 // then forward-tested here, close to close over 5 sessions against SPY, gross of costs, so a few weeks of results show whether the picks beat the market
 // at all. Labeled "research, not evidence of an edge". LLMs write no number: scores come from code, outside text is only counted.
-//   file:   { build, latest: { day, createdAt, period, picks[], counts, sources }, history: [{ day, picks: [symbols] }] (250 at most), evals: { <day>: { exitDay, n, ret, spy, excess } } }
+//   file:   { build, latest: { day, createdAt, period, picks[], counts, sources }, history: [{ day, picks: [symbols] }] (250 at most), evals: { <day>: { exitDay, n, ret, spy, excess } },
+//            fundamentals: { day, period, bySymbol: { SYM: { growth, margin } } } (CL-0119: every member with SEC figures, not only the picks) }
 //   summary: reports evaluated, mean excess per report, share of reports above SPY (gross, 5 sessions, overlapping: a mean, not an independent test).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -92,6 +93,11 @@ function createResearch({ fetcher, data, file, sources = null, now = Date.now, o
     if (o.headlines) for (const p of picks) { try { p.news3d = await src.headlineCount(p.symbol); newsOk++; } catch { p.news3d = null; } }
     const latest = { day, createdAt: now(), build: BUILD, period: fund.period, picks, counts: { ...counts, members: syms.length, withSecId: rows.filter(r => ticker.has(r.symbol)).length }, sources: { sec: fund.period, headlines: newsOk } };
     f.build = BUILD; f.latest = latest;
+    // every member's SEC revenue growth and net margin for the same quarter, so jarvis can describe any stock, not only the picks (CL-0119)
+    const bySymbol = {};
+    const rnd = x => (typeof x === 'number' && Number.isFinite(x) ? Math.round(x * 1e4) / 1e4 : null);
+    for (const r of rows) { const g = rnd(r.growth), m = rnd(r.margin); if (g !== null || m !== null) bySymbol[r.symbol] = { growth: g, margin: m }; }
+    f.fundamentals = { day, period: fund.period, bySymbol };
     f.history = [...f.history.filter(h => h.day !== day), { day, picks: picks.map(p => p.symbol) }].sort((a, b) => (a.day < b.day ? -1 : 1)).slice(-KEEP);
     evaluate(f);
     write(f);

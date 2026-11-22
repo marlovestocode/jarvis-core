@@ -6,6 +6,7 @@
 //   market()          → { day, members, up, down, flat, above50, above200, newHighs, newLows, avgRet, gainers, losers, spy, earningsSoon }  (cached per bar day)
 const { addDays } = require('../features/ny-time');
 const { nextTradingDay } = require('../features/calendar-rules');
+const { regimeSeries, breadthState, label: regimeLabel, spyImpliedVol } = require('./regime');
 
 const SYMBOL = /^[A-Z][A-Z0-9.\-]{0,9}$/;
 const fin = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -46,7 +47,40 @@ function factors(s) {
   };
 }
 
-function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = Date.now } = {}) {
+// the stock's move around each past report: 'pre' = close before to close of the report day; 'after' = report-day close to next close;
+// 'unknown' (most history has no timing tag) = close before to the close after, a two-day window that covers both cases
+function earningsMoves(series, reports) {
+  const out = [];
+  for (const r of reports) {
+    const i = series.day.findIndex(d => d >= r.day);
+    if (i < 1) continue;
+    const a = r.timing === 'after' ? i : i - 1, b = r.timing === 'pre' ? i : i + 1;
+    if (b >= series.adj.length) continue;
+    out.push({ day: r.day, timing: r.timing || 'unknown', move: r4(series.adj[b] / series.adj[a] - 1) });
+  }
+  return out;
+}
+
+// what the options market prices for the next report: the at-the-money straddle of the first expiry on or after the reaction day, as a share of the
+// price. Only the 20 underlyings the options sampler covers; indicative feed, not the consolidated tape.
+function impliedMove(db, symbol, reactionDay) {
+  try {
+    const day = db.stmt('SELECT MAX(day) AS d FROM option_sample WHERE underlying = ?').get(symbol)?.d;
+    if (!day) return null;
+    const exp = db.stmt('SELECT MIN(expiry) AS e FROM option_sample WHERE underlying = ? AND day = ? AND expiry >= ?').get(symbol, day, reactionDay)?.e;
+    if (!exp) return null;
+    const rows = db.stmt(`SELECT kind, strike, mid, under_price AS u FROM option_sample WHERE underlying = ? AND day = ? AND expiry = ?
+      AND sampled_at = (SELECT MAX(sampled_at) FROM option_sample WHERE underlying = ? AND day = ? AND expiry = ?)`).all(symbol, day, exp, symbol, day, exp);
+    const by = new Map();
+    for (const r of rows) { const k = by.get(r.strike) || {}; k[r.kind] = r; by.set(r.strike, k); }
+    let best = null;
+    for (const [k, v] of by) if (v.call && v.put && v.call.mid > 0 && v.put.mid > 0 && (!best || Math.abs(k - v.call.u) < Math.abs(best.k - best.v.call.u))) best = { k, v };
+    if (!best) return null;
+    return { day, expiry: exp, strike: best.k, move: r4((best.v.call.mid + best.v.put.mid) / best.v.call.u) };
+  } catch { return null; }
+}
+
+function createInsight({ data, getDb, research = null, sectors = null, benchmark = 'SPY', now = Date.now } = {}) {
   if (!data || typeof getDb !== 'function') throw new TypeError('insight needs the data layer and getDb');
   const db = () => { const d = getDb(); if (!d) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return d; };
   const BARS = 'SELECT symbol, day, adj_close AS a, close AS c, high AS h, low AS l, volume AS v FROM bar WHERE day >= ? AND day <= ? AND symbol IN (SELECT value FROM json_each(?)) ORDER BY symbol, day';
@@ -62,6 +96,9 @@ function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = 
   };
   const tryGet = (sql, ...a) => { try { return db().stmt(sql).get(...a) || null; } catch { return null; } };
   const tryAll = (sql, ...a) => { try { return db().stmt(sql).all(...a) || []; } catch { return []; } };
+  const longSeries = symbol => { const s = { day: [], adj: [] }; for (const r of db().stmt('SELECT day, adj_close AS a FROM bar WHERE symbol = ? AND adj_close > 0 ORDER BY day').all(symbol)) { s.day.push(r.day); s.adj.push(r.a); } return s; };
+  const sectorOf = s => { try { return sectors?.sectorOf?.(s) || null; } catch { return null; } };
+  const retN = (x, n) => (x && x.adj.length > n ? x.adj[x.adj.length - 1] / x.adj[x.adj.length - 1 - n] - 1 : null);
 
   function stock({ symbol } = {}) {
     const sym = String(symbol || '').trim().toUpperCase().replace(/^\$/, '');
@@ -85,12 +122,37 @@ function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = 
     const pos = tryGet("SELECT quantity, entry_day AS entryDay, COALESCE(fill_entry_price, expected_entry_price) AS entry FROM paper_position WHERE symbol = ? AND status = 'open' AND scoring_build LIKE 'sbx-%' ORDER BY id DESC LIMIT 1", sym);
     let rs = null;
     try { const L = research?.latest?.()?.latest; const p = L?.picks?.find(x => x.symbol === sym); if (L) rs = { day: L.day, pick: p ? { rank: p.rank, of: L.picks.length, growth: p.growth, margin: p.margin } : null }; } catch { /* no research file */ }
-    const mem = (() => { try { return members(today).get(sym) || []; } catch { return []; } })();
+    const memMap = (() => { try { return members(today); } catch { return new Map(); } })();
+    const mem = memMap.get(sym) || [];
+    // sector: the stock against an equal-weight average of the other index members in its sector
+    const sec = sectorOf(sym);
+    let sector = null;
+    if (sec) {
+      const peers = [...memMap.keys()].filter(p => p !== sym && sectorOf(p)?.sector === sec.sector);
+      const ps = peers.length ? series(today, peers) : new Map();
+      const avgRet = n => { const v = peers.map(p => retN(ps.get(p), n)).filter(x => fin(x) !== null); return v.length ? r4(v.reduce((t, x) => t + x, 0) / v.length) : null; };
+      const m3 = peers.map(p => retN(ps.get(p), 63)).filter(x => fin(x) !== null);
+      const mine = f.ret.m3;
+      sector = { name: sec.sector, industry: sec.industry, scheme: sec.scheme, peers: peers.length, ret: { d5: avgRet(5), m1: avgRet(21), m3: avgRet(63) },
+        rankM3: fin(mine) === null ? null : m3.filter(x => x > mine).length + 1, ofM3: m3.length + 1 };
+    }
+    // fundamentals from the research agent's nightly SEC pass (the same quarter for every company)
+    let fundamentals = null;
+    try { const F = research?.latest?.()?.fundamentals; const x = F?.bySymbol?.[sym]; if (x) fundamentals = { period: F.period, day: F.day, growth: x.growth, margin: x.margin }; } catch { fundamentals = null; }
+    // past earnings moves, and the move the options market prices for the next report
+    let moves = null, implied = null;
+    try {
+      const reps = tryAll("SELECT report_day AS day, timing FROM earnings_event WHERE symbol = ? AND kind = 'actual' AND report_day <= ? ORDER BY report_day DESC LIMIT 8", sym, today);
+      const mv = earningsMoves(longSeries(sym), reps);
+      if (mv.length) moves = { n: mv.length, avgAbs: r4(mv.reduce((t, x) => t + Math.abs(x.move), 0) / mv.length), maxAbs: r4(Math.max(...mv.map(x => Math.abs(x.move)))), last: mv.slice(0, 4) };
+      if (next) implied = impliedMove(db(), sym, next.timing === 'pre' ? next.day : nextTradingDay(next.day));
+    } catch { /* optional parts */ }
     return {
       found: true, symbol: sym, day: today, close: f.close, sessions: f.sessions, ret: f.ret, spy: b && sym !== benchmark ? b.ret : null,
       avg50: f.avg50, avg200: f.avg200, vsAvg50: f.avg50 ? r4(f.adj / f.avg50 - 1) : null, vsAvg200: f.avg200 ? r4(f.adj / f.avg200 - 1) : null,
       hi52: f.hi52, lo52: f.lo52, offHigh: r4(f.close / f.hi52 - 1), vol20: f.vol20, dollarVol20: f.dollarVol20, indexes: mem,
-      earnings: { last, next, beatRate: beats.length ? { beats: beats.filter(x => x > 0).length, of: beats.length } : null },
+      earnings: { last, next, beatRate: beats.length ? { beats: beats.filter(x => x > 0).length, of: beats.length } : null, moves, implied },
+      sector, fundamentals,
       spreadBps: spreads.length ? r4(median(spreads)) : null, shadow, research: rs,
       held: pos ? { quantity: pos.quantity, entryDay: pos.entryDay, entry: pos.entry, pnl: pos.entry > 0 ? r4(f.close / pos.entry - 1) : null } : null,
     };
@@ -115,6 +177,29 @@ function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = 
       if (f.sessions >= 200) { const prevHi = Math.max(...x.high.slice(-253, -1)), prevLo = Math.min(...x.low.slice(-253, -1)); if (x.high.at(-1) >= prevHi) hi++; if (x.low.at(-1) <= prevLo) lo++; }
     }
     moves.sort((p, q) => q.d1 - p.d1 || (p.symbol < q.symbol ? -1 : 1));
+    // sector breadth: equal-weight day and month moves and the share above the 200-day average, per sector
+    const bySector = new Map();
+    for (const s of syms) {
+      const sec = sectorOf(s); if (!sec) continue;
+      const x = all.get(s); if (!x || x.day[x.day.length - 1] !== day) continue;
+      const f = factors(x); if (!f) continue;
+      const g = bySector.get(sec.sector) || { n: 0, d1: [], m1: [], a200: 0, n200: 0 };
+      g.n++; if (f.ret.d1 !== null) g.d1.push(f.ret.d1); if (f.ret.m1 !== null) g.m1.push(f.ret.m1);
+      if (f.avg200) { g.n200++; if (f.adj > f.avg200) g.a200++; }
+      bySector.set(sec.sector, g);
+    }
+    const mAvg = a => (a.length ? r4(a.reduce((t, x) => t + x, 0) / a.length) : null);
+    const sectorRows = [...bySector].map(([name, g]) => ({ name, n: g.n, d1: mAvg(g.d1), m1: mAvg(g.m1), above200: g.n200 ? r4(g.a200 / g.n200) : null }))
+      .sort((p, q) => (q.m1 ?? -9) - (p.m1 ?? -9));
+    // the regime label for the day (research/regime.js)
+    let regime = null;
+    try {
+      const rs = regimeSeries(longSeries(benchmark)).get(day) || {};
+      const br = breadthState(n200 ? a200 / n200 : null);
+      const iv = spyImpliedVol(db());
+      regime = { day, trend: rs.trend ?? null, vol: r4(rs.vol ?? null), volPct: r4(rs.volPct ?? null), volState: rs.volState ?? null, breadth: br,
+        impliedVol: iv ? r4(iv.iv) : null, impliedDay: iv ? iv.day : null, label: regimeLabel({ trend: rs.trend, volState: rs.volState, breadth: br }) };
+    } catch { regime = null; }
     const b = all.get(benchmark) ? factors(all.get(benchmark)) : null;
     let end = day; for (let i = 0; i < 5; i++) end = nextTradingDay(end);
     const soon = tryAll("SELECT symbol, report_day AS day FROM earnings_event WHERE report_day > ? AND report_day <= ? AND symbol IN (SELECT value FROM json_each(?)) GROUP BY symbol ORDER BY report_day, symbol", day, end, JSON.stringify(syms));
@@ -124,6 +209,7 @@ function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = 
       gainers: moves.slice(0, 5), losers: moves.slice(-5).reverse(),
       spy: b ? { close: b.close, ret: b.ret, offHigh: r4(b.close / b.hi52 - 1), vsAvg200: b.avg200 ? r4(b.adj / b.avg200 - 1) : null } : null,
       earningsSoon: { until: end, count: soon.length, symbols: soon.slice(0, 12).map(r => r.symbol) },
+      sectors: sectorRows.length ? sectorRows : null, regime,
     };
     cache = { day, at: now(), value };
     return value;
@@ -132,4 +218,4 @@ function createInsight({ data, getDb, research = null, benchmark = 'SPY', now = 
   return { api: { stock, market } };
 }
 
-module.exports = { createInsight, factors, shape };
+module.exports = { createInsight, factors, shape, earningsMoves, impliedMove };

@@ -67,6 +67,7 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     const b = [`${br.up} up / ${br.down} down`, `${share(br.above200)} above 200-day`, `${br.newHighs} new high${br.newHighs === 1 ? '' : 's'}, ${br.newLows} new low${br.newLows === 1 ? '' : 's'}`];
     if (br.spy && num(br.spy.offHigh) !== null) b.push(`SPY ${pct(br.spy.offHigh * 100, 1)} from its high`);
     lines.push(`**📊 Breadth** (${mdDay(br.day)}) · ${b.join(' · ')}`);
+    if (br.regime?.label) lines.push(`   regime: ${br.regime.label}`);
     if (br.earningsSoon?.count) lines.push(`   earnings next 5 sessions: ${br.earningsSoon.symbols.slice(0, 8).join(', ')}${br.earningsSoon.count > 8 ? ` +${br.earningsSoon.count - 8}` : ''}`);
   }
 
@@ -77,6 +78,21 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     if (sb.dayChange && num(sb.dayChange.equityPct) !== null) acct.push(`day ${pct(sb.dayChange.equityPct)} vs SPY ${pct(sb.dayChange.spyPct)}`);
     if (p) acct.push(`${pct(p.equityPct)} vs SPY ${pct(p.spyPct)} since ${mdDay(p.since)}`);
     lines.push(`**💼 Paper account** · ${acct.length ? acct.join(' · ') : 'no history yet'}`);
+    // the sandbox book as one portfolio (research/risk.js, CL-0118): one compact line
+    const rk = state?.risk && !state.risk.error && state.risk.positions ? state.risk : null;
+    if (rk) {
+      const r = [`beta ${num(rk.beta) === null ? 'n/a' : rk.beta.toFixed(2)}`];
+      if (num(rk.volatility) !== null) r.push(`vol ${Math.round(rk.volatility * 100)}%${num(rk.spyVolatility) !== null ? ` (SPY ${Math.round(rk.spyVolatility * 100)}%)` : ''}`);
+      if (num(rk.concentration?.top1) !== null) r.push(`top name ${Math.round(rk.concentration.top1 * 100)}%`);
+      if (num(rk.stress?.var95) !== null) r.push(`1-in-20 day ${pct(rk.stress.var95 * 100, 1)}`);
+      lines.push(`**🛡️ Risk** · ${r.join(' · ')}`);
+    }
+    // held names worth a look (research/watch.js, CL-0119)
+    const wt = state?.watch && !state.watch.error && Array.isArray(state.watch.items) ? state.watch : null;
+    if (wt?.items.length) {
+      const f = x => (x.kind === 'earnings' ? `${x.symbol} reports ${mdDay(x.day)}` : x.kind === 'big day' ? `${x.symbol} ${pct(x.move * 100, 1)} day` : `${x.symbol} ${pct(x.since * 100, 1)} from entry`);
+      lines.push(`**👀 Held** · ${wt.items.slice(0, 5).map(f).join(' · ')}${wt.items.length > 5 ? ` · +${wt.items.length - 5} more` : ''}`);
+    }
     const bits = [];
     if (sb.killed) bits.push('KILLED');
     else if (sb.dryRun) bits.push('dry run, nothing is sent');
@@ -109,6 +125,16 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
     const f = x => (x && !x.error && num(x.days) !== null ? `${x.days} days, ${num(x.outcomesOk) ?? 0} results` : null);
     const bits = [['reversal', f(r)], ['momentum', f(m)]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}`);
     if (bits.length) lines.push(`**🧪 Shadow log** · ${bits.join(' · ')} (research only)`);
+  }
+  // the forward-test scoreboard (research/scoreboard.js, CL-0118): how many tracks are measured and whether any beats SPY
+  {
+    const sc = state?.scoreboard && !state.scoreboard.error && Array.isArray(state.scoreboard.tracks) ? state.scoreboard : null;
+    if (sc) {
+      const measured = sc.tracks.filter(t => t.verdict !== 'too early').length;
+      const next = (sc.checkpoints || []).find(c => !c.reached);
+      const txt = !measured ? `too early (needs ${sc.minWindows} independent weeks)` : sc.beating.length ? `${sc.beating.length} of ${measured} beat SPY (lower bound > 0): ${sc.beating.slice(0, 3).join(', ')}` : `0 of ${measured} beat SPY`;
+      lines.push(`**🏁 Scoreboard** · ${txt}${next ? ` · ${next.months}-month check ${mdDay(next.due)}` : ''}`);
+    }
   }
   const rs = state?.research && !state.research.error ? state.research : null;
   if (rs?.latest?.picks?.length) {
