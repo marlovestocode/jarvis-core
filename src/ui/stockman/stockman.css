@@ -228,7 +228,8 @@ ul#events li { color: var(--h-muted); overflow-wrap: anywhere; padding-left: 8px
 ul#events li.warn { color: var(--h-gold); border-left-color: var(--h-gold); } ul#events li.error { color: var(--h-crit); border-left-color: var(--h-crit); }
 ul#events li b { color: var(--h-soft); font-weight: normal; margin-right: 8px; }
 
-/* tooltip */
+/* tooltip. display:grid below beats the UA [hidden] rule, which left the box on screen after hideTip(); same override as chat.css and settings.css */
+[hidden] { display: none !important; }
 .tip { position: fixed; z-index: 50; pointer-events: none; max-width: 300px; padding: 8px 10px; background: rgba(var(--h-surf), .97); border: 1px solid rgba(var(--h-a), .45);
   box-shadow: 0 6px 24px rgba(0, 0, 0, .5); font-size: 12px; display: grid; gap: 2px; }
 
