@@ -50,12 +50,14 @@ test('orchestrator: a false claim in text chat is replaced, not appended to', as
   assert.equal(sessions.load(s.id).messages.at(-1).content, res.reply);
 });
 
-test('orchestrator: voice has already spoken the claim, so it hears the correction after it', async () => {
+test('orchestrator: voice never hears a false claim; the reply gate strips it before anything is spoken', async () => {
   const fp = createFakeProvider([{ type: 'token', text: 'Playing x.' }, { type: 'done' }]);
   const { events, orc, s } = setup(fp);
   const res = await orc.send(s.id, 'play x', { source: 'voice' });
-  assert.match(res.reply, /^Playing x\. I haven't actually done that/);
-  assert.match(events.filter(e => e.type === 'token').map(e => e.text).join(''), /I haven't actually done that/);
+  assert.equal(res.reply, "I haven't actually done that: no tool confirmed it.");
+  const spoken = events.filter(e => e.type === 'token').map(e => e.text).join('');
+  assert.equal(spoken, res.reply);
+  assert.doesNotMatch(spoken, /Playing x/);
 });
 
 test('orchestrator: an empty answer after a tool is retried once with a nudge that is not saved', async () => {
@@ -181,7 +183,7 @@ test('youtube_music: up_next leaks no title or length for secret picks', async (
   assert.match(r, /a secret pick; a secret pick/);
 });
 
-test('orchestrator: a text reply that claims a state with no tool is taken back and redone with a tool', async () => {
+test('orchestrator: a text reply that claims a state with no tool is dropped before emission and redone with a tool', async () => {
   const fp = createFakeProvider([
     [{ type: 'token', text: 'The media is already paused.' }, { type: 'done' }],
     [{ type: 'tool_call', id: 'a', name: 'get_time', args: {} }, { type: 'done' }],
@@ -191,7 +193,8 @@ test('orchestrator: a text reply that claims a state with no tool is taken back 
   const res = await orc.send(s.id, 'pause song', { source: 'text' });
   assert.equal(res.reply, 'It is noon.');
   assert.match(fp.calls[1].messages.at(-1).content, /without calling a tool/);
-  assert.ok(events.some(e => e.type === 'retract'));
+  assert.ok(!events.some(e => e.type === 'retract'), 'the draft never reached the user, so nothing is retracted');
+  assert.deepEqual(events.filter(e => e.type === 'token').map(e => e.text), ['It is noon.']);
   assert.ok(!sessions.load(s.id).messages.some(m => /already paused/.test(m.content)));
 });
 

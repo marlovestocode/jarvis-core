@@ -51,7 +51,9 @@ function forProvider(m) {
 // fastPath(text, { source }) → null | { reply, record?, tool, ok }: a skill that answers without the model
 // (media commands). An empty reply is silent; record is what the chat history keeps.
 const { repairCall } = require('./tools/constrain');
-const { unbackedClaim, stripClaims, softFail, ungroundedFigures, UNBACKED_FIX, NEEDS_OK } = require('./brain/guard');
+const { unbackedClaim, stripClaims, softFail, ungroundedFigures, NEEDS_OK } = require('./brain/guard');
+const { createTurnMachine } = require('./turn/machine');
+const { createGate } = require('./turn/gate');
 const { resolveFollowUp } = require('./livestate/followup');
 const { isContinue } = require('./context/workmem');
 const { liveContext } = require('./livestate/context');
@@ -147,7 +149,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     return st;
   }
 
-  // Stream one provider call. Resolves { text, toolCalls, usage }. Throws on abort/timeout/error.
+  // Stream one provider call. Resolves { toolCalls, usage }; the text goes to onText only. Throws on abort/timeout/error.
+  // Nothing here reaches the user: a round's text is a draft until the turn commits it through the reply gate (turn/gate.js).
   async function streamRound(p, messages, toolSpecs, ac, onText, hints) {
     const abortP = new Promise(res => {
       if (ac.signal.aborted) return res(ABORTED);
@@ -176,11 +179,12 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         arm();
         const c = r.value || {};
         if (c.type === 'token') {
-          const ev = { text: String(c.text ?? '') };
+          onText(String(c.text ?? ''));
+          // the orb and wallpaper spark per token while JARVIS drafts: a 'draft' event carries the token's weights, never its text
+          const ev = {};
           if (c.prob !== undefined) ev.prob = c.prob;
-          if (c.alts !== undefined) ev.alts = c.alts;
-          onText(ev.text);
-          bus.emit('token', ev);
+          if (Array.isArray(c.alts)) ev.alts = c.alts.map(a => ({ prob: a?.prob }));
+          bus.emit('draft', ev);
         } else if (c.type === 'reasoning') {
           bus.emit('reasoning', { chars: String(c.text ?? '').length });
         } else if (c.type === 'tool_call') {
@@ -205,6 +209,10 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     const owner = speaker === 'owner';
     const ac = new AbortController();
     current = ac;
+    let machine = null;   // the turn's state machine; the gate releases the reply only when it is COMPOSED
+    let gate = null;
+    // the one way reply text leaves a turn: mark it composed, then release it (kind: answer | question | decline | confirm)
+    const commit = (text, kind = 'answer') => { machine.reach('COMPOSED'); return gate.emit(text, kind); };
     const lookups = new Map();
     let inTool = false;
     const offNet = bus.on('net', ev => {
@@ -217,6 +225,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       // a non-owner message is marked, so later owner turns never read it as their own (recall, follow-ups) and a guest window can leave out the rest
       s.messages.push(owner ? { role: 'user', content: String(text), at: Date.now() } : { role: 'user', content: String(text), at: Date.now(), speaker });
       const turnStart = s.messages.length - 1;   // tool results before this message are old
+      machine = createTurnMachine({ turnId: `${s.id}:${turnStart}` });
+      gate = createGate({ bus, machine });
+      machine.to('PERCEIVING');
       sessions.save(s);
       if (memoryBlock && !owner) lastRecall = null;   // not the owner: no correction of the owner's recall, nothing learned
       else if (memoryBlock) {
@@ -267,7 +278,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
             bus.emit('tool', { id, name: fp.tool, phase: 'end', ok: !!fp.ok });
           }
           const reply = String(fp.reply || '');
-          if (reply) bus.emit('token', { text: reply });
+          commit(reply, fp.ask ? 'question' : 'answer');   // an empty reply is silent: the gate emits no text
           const msg = { role: 'assistant', content: String(fp.record ?? reply) };
           if (fp.tool) msg.skill = String(fp.tool);   // the chat lists the skill above the reply, like a tool call
           if (!reply) msg.silent = true;
@@ -345,7 +356,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         else if (say && !ac.signal.aborted) {
           bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null, ...(decision ? { decision } : {}) });
           bus.emit('clarify', { kind: d.action, reason: d.source === 'rule' ? 'rule' : 'model' });
-          bus.emit('token', { text: say });
+          commit(say, d.action === 'ask' ? 'question' : 'decline');
           s.messages.push({ role: 'assistant', content: say });
           if (d.action === 'ask' && owner) pendingAsk.set(s.id, routeText);
           sessions.save(s);
@@ -393,7 +404,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           else if (r.outcome === 'not_permitted' && !owner) {
             const say = spoken(speakerReason(offerTurn) || 'I only do that for my owner.');
             bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null });
-            bus.emit('token', { text: say });
+            commit(say, 'decline');
             s.messages.push({ role: 'assistant', content: say });
             sessions.save(s);
             if (source !== 'voice') bus.emit('state', { state: 'idle' });
@@ -472,9 +483,11 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let usage;
       let completionTokens = 0;
       let promptTokens = 0;
+      machine.reach('PLANNED');   // route, scope, budget and recall are fixed for the turn
 
       for (;;) {
         reply = '';
+        machine.reach('COMPOSING');   // each round drafts; a round that calls tools moves the turn to EXECUTING
         // a group loaded last round changes the tools and the system prompt for this one
         useTools = currentSpecs();
         if (scope) {
@@ -548,14 +561,15 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
             const lastTool = [...s.messages].reverse().find(m => m.role === 'tool');
             if (toolRounds > 0 && lastTool && !/^error/i.test(String(lastTool.content))) {
               reply = capText(lastTool.content, 400);
-              bus.emit('token', { text: reply });
             }
           }
-          // text chat: the model claimed an action or a media state without calling any tool. Take that reply back and make it use a tool,
-          // rather than leave a claim (voice has already spoken it, so voice only gets the correction below).
+          // The checks below read the draft before anyone sees or hears it (the reply gate holds it), so they apply to voice as well as text,
+          // and a failed draft is simply dropped: there is nothing to retract.
+          // the model claimed an action or a media state without calling any tool: make it use a tool rather than leave a claim.
           // the router took this for quick chat (no tools) but the reply claims an action or refuses a typed request: a router miss. Redo the turn as a tool turn once.
-          const refusal = REFUSAL.test(reply);
-          if (source !== 'voice' && !escalated && !useTools && hints?.tools === false && p.capabilities?.tools && tools && toolRounds === 0 && !error && (unbackedClaim(reply, okTools) || refusal)) {
+          // (a refusal like "I didn't catch that" is only a router miss on typed text; on voice it may be honest)
+          const refusal = source !== 'voice' && REFUSAL.test(reply);
+          if (!escalated && !useTools && hints?.tools === false && p.capabilities?.tools && tools && toolRounds === 0 && !error && (unbackedClaim(reply, okTools) || refusal)) {
             escalated = true;
             hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'escalated' };
             toolsOn = true;
@@ -569,48 +583,43 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
             useTools = currentSpecs();
             if (systemPrompt) sys = buildSys();
             nudge = refusal ? NUDGE_REDO : NUDGE_CLAIM;
-            bus.emit('retract', {});
             bus.emit('log', { level: 'warn', text: refusal ? 'Quick chat refused a typed request; redoing the turn with tools' : 'Quick chat claimed an action; redoing the turn with tools' });
             continue;
           }
-          if (source !== 'voice' && !claimRetried && useTools && toolRounds === 0 && !error && unbackedClaim(reply, okTools)) {
+          if (!claimRetried && useTools && toolRounds === 0 && !error && unbackedClaim(reply, okTools)) {
             claimRetried = true;
             nudge = NUDGE_CLAIM;
-            bus.emit('retract', {});
             bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed; asking again with a tool' });
             continue;
           }
           // globe_focus moved the globe and asked for a description via lookup_knowledge, but the small model answered from memory (and invented an excuse): ask once for the lookup
-          if (source !== 'voice' && !describeRetried && toolRounds > 0 && !error && !stopped) {
+          if (!describeRetried && toolRounds > 0 && !error && !stopped) {
             const turnTools = s.messages.slice(turnStart).filter(m => m.role === 'tool');
             const ask = turnTools.map(m => /call lookup_knowledge with the query "([^"]+)"/.exec(String(m.content))).filter(Boolean).pop();
             if (ask && !turnTools.some(m => m.name === 'lookup_knowledge') && (useTools || []).some(t => (t.name || t.function?.name) === 'lookup_knowledge')) {
               describeRetried = true;
               nudge = `Call lookup_knowledge with the query "${ask[1]}" now, then describe it from the passages it returns. Do not answer from memory.`;
-              bus.emit('retract', {});
               bus.emit('log', { level: 'warn', text: 'Globe moved but the description was not looked up; asking for the lookup' });
               continue;
             }
           }
-          if (source !== 'voice' && !gaveUpRetried && useTools && toolRounds === 0 && !error && !stopped && reply.trim() && GAVE_UP.test(reply)
+          if (!gaveUpRetried && useTools && toolRounds === 0 && !error && !stopped && reply.trim() && GAVE_UP.test(reply)
             && (picked || []).some(id => id !== 'core' && id !== 'knowledge')) {
             const names = (useTools || []).map(t => t.name || t.function?.name).filter(n => n && n !== 'more_skills' && n !== 'find_tools');
             if (names.length) {
               gaveUpRetried = true;
               nudge = nudgeGaveUp(names);
-              bus.emit('retract', {});
               bus.emit('log', { level: 'warn', text: 'Reply gave up without trying a tool; asking again with the tool names' });
               continue;
             }
           }
           // text chat, after tools ran: a precise figure in the answer that no tool result or message contains is checked once
-          if (source !== 'voice' && !groundRetried && toolRounds > 0 && !error && reply.trim()) {
+          if (!groundRetried && toolRounds > 0 && !error && reply.trim()) {
             const evidence = s.messages.slice(turnStart).filter(m => m.role === 'tool' || m.role === 'user').map(m => String(m.content));
             const figs = ungroundedFigures(reply, evidence);
             if (figs.length) {
               groundRetried = true;
               nudge = nudgeGround(figs);
-              bus.emit('retract', {});
               bus.emit('log', { level: 'warn', text: `Reply had figures no tool result contains (${figs.join(', ')}); asking again` });
               continue;
             }
@@ -638,6 +647,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           break;
         }
         toolRounds++;
+        machine.reach('EXECUTING');   // this round's text (a preamble like "let me check") stays a draft: it is saved with the call, never emitted
         if (round.toolCalls.every(c => c.name === 'find_tools' || c.name === 'more_skills')) metaRounds++;
         s.messages.push({ role: 'assistant', content: reply, toolCalls: round.toolCalls });
         const directs = [];   // each call's own result, when it can be the reply as it is
@@ -699,7 +709,6 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // every call was a simple tool whose result already reads as the answer (a timer set, a conversion): that is the reply; the model is not asked to repeat it
         if (!question && !reply.trim() && directs.length && directs.every(d => d)) {
           reply = directs.join(' ');
-          bus.emit('token', { text: reply });
           s.messages.push({ role: 'assistant', content: reply });
           bus.emit('log', { level: 'info', text: 'Tool result used as the reply; no second model call' });
           break;
@@ -707,7 +716,6 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // a risky action waits for the user's yes: ask exactly that, no more model rounds
         if (question) {
           reply = question;
-          bus.emit('token', { text: reply });
           s.messages.push({ role: 'assistant', content: reply, pending: true });
           asked = true;
           break;
@@ -756,15 +764,17 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const last = s.messages.at(-1);
       // the model said it DID something but no tool confirmed it: say so instead of leaving a false claim
       if (!error && !stopped && last?.role === 'assistant' && unbackedClaim(reply, okTools)) {
-        // text chat: the saved message (what the chat redraws when the turn ends) loses the false claim; voice already spoke it, so it hears the correction
-        const fixed = stripClaims(reply);
-        if (source === 'voice') bus.emit('token', { text: ' ' + UNBACKED_FIX });
-        reply = source === 'voice' ? reply + ' ' + UNBACKED_FIX : fixed;
+        // nothing has been shown or spoken yet: the claim is taken out before the reply is released, on voice and text alike
+        reply = stripClaims(reply);
         last.content = reply;
         bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed' });
       }
       if (last?.role === 'assistant' && lookups.size) last.lookups = [...lookups.values()];
       sessions.save(s);
+      // Emission: the only point a model-composed reply reaches the user, after every check above passed. A stopped or failed turn emits nothing.
+      if (error) machine.to('FAILED');
+      else if (stopped) machine.to('STOPPED');
+      else commit(reply, question ? 'confirm' : 'answer');
       if (error) {
         bus.emit('state', { state: 'error', detail: error });
         bus.emit('state', { state: 'idle' });
@@ -786,6 +796,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       if (error) out.error = error;
       return out;
     } finally {
+      // a turn that ended by an exception or an early return without release is closed, so nothing can be emitted for it later
+      if (machine && !machine.terminal) { try { machine.to(ac.signal.aborted ? 'STOPPED' : 'FAILED'); } catch { /* mid-emission: it finishes */ } }
       offNet();
       // messages appended during the turn go after it (never between a tool call and its result), then the session is saved once more
       if (flight?.queue.length) {

@@ -36,7 +36,7 @@ function setup(provider, opts = {}) {
 const of = (events, type) => events.filter(e => e.type === type);
 const states = events => of(events, 'state').map(e => e.state);
 
-test('text turn: user + assistant saved, tokens emitted in order, ends state idle', async () => {
+test('text turn: user + assistant saved, the committed reply emitted once (reply gate), ends state idle', async () => {
   const fp = createFakeProvider([{ type: 'token', text: 'Hel' }, { type: 'token', text: 'lo' }, { type: 'done' }]);
   const { events, sessions, orc, s } = setup(fp);
   const res = await orc.send(s.id, 'hi', { source: 'text' });
@@ -44,7 +44,8 @@ test('text turn: user + assistant saved, tokens emitted in order, ends state idl
   assert.equal(res.stopped, false);
   assert.equal(res.error, undefined);
   assert.deepEqual(sessions.load(s.id).messages.map(m => [m.role, m.content]), [['user', 'hi'], ['assistant', 'Hello']]);
-  assert.deepEqual(of(events, 'token').map(e => e.text), ['Hel', 'lo']);
+  assert.deepEqual(of(events, 'token').map(e => e.text), ['Hello']);
+  assert.equal(of(events, 'draft').length, 2, 'one text-free draft event per streamed token');
   assert.deepEqual(states(events), ['thinking', 'idle']);
   assert.equal(of(events, 'provider')[0].id, 'fake');
   assert.equal(of(events, 'context').length, 1);
@@ -215,13 +216,14 @@ test('tools not passed to provider when capabilities.tools is false', async () =
   assert.equal(fp.calls[0].tools, undefined);
 });
 
-test('alts/prob forwarded on token events', async () => {
+test('alts/prob forwarded on draft events, never the text of the token or its alternatives', async () => {
   const fp = createFakeProvider([{ type: 'token', text: 'a', prob: 0.3, alts: [{ text: 'b', prob: 0.2 }] }, { type: 'reasoning', text: 'hmmm' }, { type: 'done' }]);
   const { events, orc, s } = setup(fp);
   await orc.send(s.id, 'x', { source: 'text' });
-  const tok = of(events, 'token')[0];
-  assert.equal(tok.prob, 0.3);
-  assert.deepEqual(tok.alts, [{ text: 'b', prob: 0.2 }]);
+  const d = of(events, 'draft')[0];
+  assert.equal(d.prob, 0.3);
+  assert.deepEqual(d.alts, [{ prob: 0.2 }]);
+  assert.equal(d.text, undefined);
   assert.deepEqual(of(events, 'reasoning').map(e => e.chars), [4]);
   assert.equal(of(events, 'reasoning')[0].text, undefined);
 });

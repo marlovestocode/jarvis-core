@@ -96,11 +96,13 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
   };
   function publicEvent(ev) {
-    const out = { type: ev.type, t: ev.t };
-    const spec = PUBLIC_FIELDS[ev.type];
+    // a 'draft' token (JARVIS still composing; the reply gate holds the text) reaches the wallpaper as the same blank 'token' spark as before
+    const type = ev.type === 'draft' ? 'token' : ev.type;
+    const out = { type, t: ev.t };
+    const spec = PUBLIC_FIELDS[type];
     if (!spec) return out;
     for (const [k, ok] of Object.entries(spec)) { const v = ok(ev[k]); if (v !== undefined) out[k] = v; }
-    if (ev.type === 'token') {
+    if (type === 'token') {
       out.text = '';
       if (Array.isArray(ev.alts)) out.alts = ev.alts.slice(0, 8).map(a => ({ prob: num(a?.prob) ?? 0 }));
     }

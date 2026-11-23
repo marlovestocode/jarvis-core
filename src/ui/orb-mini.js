@@ -20,6 +20,7 @@
           state = ev.state;
           if (state === 'error') flash = 1;
           break;
+        case 'draft':   // a token being drafted (no text; the reply itself arrives as one 'token' when it is committed)
         case 'token':
           if (sparks.length >= MAX_SPARKS) sparks.shift();
           sparks.push({ age: 0, angle: Math.random() * Math.PI * 2 });
