@@ -183,3 +183,11 @@ test('G9: fast-path, clarify and direct-tool replies also leave through the gate
   assert.deepEqual(of(events, 'token').map(e => e.text), ['Quick answer.', 'It is noon.']);
   assert.equal(of(events, 'reply').length, 2);
 });
+
+test('G11: the bridge forwards draft sparks and the reply event without any text', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'bridge.js'), 'utf8');
+  assert.match(src, /reply: \{ kind: oneOf\('answer', 'question', 'decline', 'confirm'\), chars: num \}/);
+  assert.doesNotMatch(src, /retract/);
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'chat.js'), 'utf8');
+  assert.doesNotMatch(chat, /case 'retract'/);
+});

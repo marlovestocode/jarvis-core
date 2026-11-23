@@ -40,7 +40,7 @@ function dangling(text) {
   return DANGLING.has(norm(t).split(' ').pop());
 }
 
-function createVoiceController({ bus, orchestrator, engines, getConfig, getSessionId, setSessionId = () => {}, vadOptions, vadFactory = createVad, writeTrace = () => {}, continuationMs = 1500, speaker = null, confirmPending = () => false, fillerMs = 1500 }) {
+function createVoiceController({ bus, orchestrator, engines, getConfig, getSessionId, setSessionId = () => {}, vadOptions, vadFactory = createVad, writeTrace = () => {}, continuationMs = 1500, speaker = null, confirmPending = () => false }) {
   const vad = vadFactory(vadOptions);
   const trace = createTrace();   // per-turn timing; summary goes to the log + writeTrace at turn end
   const pick = k => (typeof engines[k] === 'function' ? engines[k]() : engines[k]);
@@ -418,21 +418,14 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     if (!text && WAKE_PREFIX.test(said)) { listen(); return; }   // just "Jarvis": wait for the command
     if (!text) { mode = 'idle'; setState('idle'); return; }
 
-    // Streaming speech: engines with createStream speak each sentence as soon as the model
-    // finishes writing it, instead of waiting for the whole reply.
+    // Speech starts only from the committed reply: the orchestrator's reply gate (src/core/turn/gate.js) emits it once, whole,
+    // after every check passed. Engines with createStream still speak it sentence by sentence, so the first sentence plays while
+    // the rest is synthesized. While JARVIS works the voice stays quiet (no filler line); the 'thinking' state and the orb show it.
     spoken = '';
     const tts = pick('tts');
     const streaming = typeof tts?.createStream === 'function';
     let stream = null, offTok = null, splitter = null;
-    const offTrace = bus.on('token', () => { if (my === turn) trace.mark('first_token'); });  // timing only; works for non-streaming TTS too
-    // a tool that starts with no reply text yet: after fillerMs say one short line so the silence is not mistaken for a hang
-    let gotText = false, filler = null, filled = false;
-    const offText = bus.on('token', () => { gotText = true; clearTimeout(filler); });
-    const offTool = bus.on('tool', ev => {
-      if (!streaming || ev.phase !== 'start' || gotText || filled || filler) return;
-      filler = setTimeout(() => { if (my === turn && !gotText && !filled) { filled = true; feedText(line('working')); } }, fillerMs);
-    });
-    const endFiller = () => { clearTimeout(filler); offText(); offTool(); };
+    const offTrace = bus.on('token', () => { if (my === turn) trace.mark('first_token'); });  // timing only (now: reply committed); works for non-streaming TTS too
     const feedText = s => {
       const t = speakable(s, { dialect: resolveDialect(getConfig().speech) });
       if (!t || my !== turn) return;
@@ -455,7 +448,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
       lastSend = sending.then(() => {}, () => {});
       res = await sending;
     } catch (err) {
-      offTok?.(); offTrace(); endFiller();
+      offTok?.(); offTrace();
       if (my !== turn) return;
       mode = 'idle';
       if (err?.message === 'BUSY') {
@@ -469,7 +462,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
       }
       return;
     }
-    offTok?.(); offTrace(); endFiller();
+    offTok?.(); offTrace();
     if (res?.sessionId) setSessionId(res.sessionId);
     if (my !== turn) return;
     if (res.error || res.stopped || !res.reply || !res.reply.trim()) {

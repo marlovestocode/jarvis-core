@@ -1,9 +1,8 @@
 # Gated reply pipeline: no output before the reply is committed
 
 Date: 2026-11-23. Code audited: `claude/jarvis-premature-response-fix-5c219c` after merging `feat/jarvis-audit-pass` (fdbe56e).
-Status: **P0 built** (2026-11-23): `src/core/turn/machine.js`, `src/core/turn/gate.js`, orchestrator wired through the gate, validators run for voice too, `retract` no longer emitted; token weights move to a text-free `draft` event (orb-mini and the bridge's wallpaper spark use it). `test/reply-gate.test.js` G1–G4 and G7–G9 pass; G5–G6 stay `todo` until P2. P1–P7 not started.
-
-Known side effect until P1: the voice filler line (`controller.js:433`) fires on any tool turn longer than 1.5 s, because draft text no longer counts as "got text". P1 removes the filler.
+Status: **P0 built** (2026-11-23): `src/core/turn/machine.js`, `src/core/turn/gate.js`, orchestrator wired through the gate, validators run for voice too, `retract` no longer emitted; token weights move to a text-free `draft` event (orb-mini and the bridge's wallpaper spark use it). `test/reply-gate.test.js` G1–G4 and G7–G9 pass; G5–G6 stay `todo` until P2.
+**P1 built** (2026-11-23): voice filler line and the dialect `working` strings removed (voice is silent until the committed reply, then speaks it sentence by sentence); chat UI no longer handles `retract`; bridge forwards `reply` (kind, length) instead of `retract`. Tests G10 (voice), G11 (bridge/UI). P2–P7 not started.
 
 ## 0. Assumptions and corrections to the brief
 

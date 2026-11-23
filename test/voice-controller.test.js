@@ -728,37 +728,29 @@ test('voice: a turn that throws or returns an error says so; a stopped turn stay
   assert.deepEqual(tts.spoken, []);
 });
 
-function toolOrchestrator(bus, { toolMs, tokenAt = null }) {
+// a turn shaped like the gated orchestrator: tools and text-free drafts while it works, then the committed reply as one 'token'
+function toolOrchestrator(bus, { toolMs }) {
   const o = { busy: false, stop() {} };
   o.send = async () => {
     bus.emit('tool', { id: 'c1', name: 'x', phase: 'start' });
-    if (tokenAt !== null) { await tick(tokenAt); bus.emit('token', { text: 'Working on it. ' }); }
+    bus.emit('draft', { prob: 0.9 });
     await tick(toolMs);
     bus.emit('tool', { id: 'c1', name: 'x', phase: 'end', ok: true });
-    bus.emit('token', { text: 'Done.' });
-    return { reply: 'Done.', stopped: false, sessionId: 's' };
+    bus.emit('token', { text: 'Done. The timer is set.' });
+    bus.emit('reply', { turnId: 't', kind: 'answer', chars: 23 });
+    return { reply: 'Done. The timer is set.', stopped: false, sessionId: 's' };
   };
   return o;
 }
-const fillerSetup = orcOpts => {
+
+test('G10 voice: nothing is spoken while a slow tool runs (no filler); the committed reply is spoken sentence by sentence', async () => {
   const bus = createBus(); const tts = streamingTts();
-  const vc = createVoiceController({ bus, orchestrator: toolOrchestrator(bus, orcOpts), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's', fillerMs: 40 });
-  return { tts, vc };
-};
-
-test('voice: a slow tool with no reply text yet gets one short filler', async () => {
-  const { tts, vc } = fillerSetup({ toolMs: 150 });
-  capture(vc); await tick(300);
-  assert.deepEqual(tts.pushes.map(p => p.s), [LINES.working, 'Done.']);
-});
-
-test('voice: no filler for a fast tool, or when reply text already arrived', async () => {
-  let r = fillerSetup({ toolMs: 5 });
-  capture(r.vc); await tick(150);
-  assert.deepEqual(r.tts.pushes.map(p => p.s), ['Done.']);
-  r = fillerSetup({ toolMs: 150, tokenAt: 5 });
-  capture(r.vc); await tick(300);
-  assert.ok(!r.tts.pushes.some(p => p.s === LINES.working));
+  const vc = createVoiceController({ bus, orchestrator: toolOrchestrator(bus, { toolMs: 150 }), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's' });
+  capture(vc);
+  await tick(100);   // mid-tool: well past the old 1.5 s-scaled filler point in test time
+  assert.deepEqual(tts.pushes, [], 'silent until the reply is committed');
+  await tick(200);
+  assert.deepEqual(tts.pushes.map(p => p.s), ['Done.', 'The timer is set.']);
 });
 
 test('voice: a model that is not running is named in the spoken failure', async () => {
