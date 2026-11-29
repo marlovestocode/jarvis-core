@@ -100,5 +100,5 @@ test('an idempotent write that times out is a plain failure too (a repeat is saf
 test('a finished call has no unknown flag and its text is unchanged', async () => {
   const tool = { name: 'fast', effect: 'external', timeoutMs: 500, params, run: async () => 'done' };
   const res = await createToolRunner([tool]).run('fast', {}, { turn: {} });
-  assert.deepEqual(res, { ok: true, text: 'done' });
+  assert.deepEqual(res, { ok: true, text: 'done', status: 'ok' });
 });

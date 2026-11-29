@@ -36,7 +36,7 @@
 /** @typedef {{ turnId: string, kind: 'answer' | 'question' | 'decline' | 'confirm', chars: number }} ReplyEvent  the reply was released; no text */
 /** @typedef {{ prob?: number, alts?: Array<{ prob?: number }> }} DraftEvent  a token while composing: weights only, never text */
 /** @typedef {{ chars: number }} ReasoningEvent */
-/** @typedef {{ turnId: string, trace: Array<{ state: string, ms: number }>, provider: string, source: string, model: string | null, tier: string | null, think: boolean, promptTokens: number, completionTokens: number, ms: number, tps: number | null, toolRounds: number }} TurnEvent  end of a turn */
+/** @typedef {{ turnId: string, trace: Array<{ state: string, ms: number, next?: string, why?: string }>, stages: Array<{ name: string, status: 'ok' | 'degraded' | 'skipped', ms: number, reason?: string }>, provider: string, source: string, model: string | null, tier: string | null, think: boolean, promptTokens: number, completionTokens: number, ms: number, tps: number | null, toolRounds: number }} TurnEvent  end of a turn */
 /** @typedef {{ id: string, name: string, label?: string, phase: 'start' | 'end', ok?: boolean, soft?: boolean, badArgs?: boolean, skipped?: boolean }} ToolEvent  start has no ok (a task step sends ok: true) */
 /** @typedef {{ tier: string | null, think: boolean, reason: string | null, model: string | null, decision?: unknown }} RouteEvent */
 /** @typedef {{ used: number, max: number | null }} ContextEvent */

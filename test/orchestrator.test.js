@@ -180,15 +180,31 @@ test('provider throws: error saved on message, state error', async () => {
   assert.equal(of(events, 'turn.phase').find(e => e.phase === 'error').detail, 'GPU on fire');
 });
 
-test('send while busy rejects with Error(BUSY)', async () => {
-  const fp = createFakeProvider([{ type: 'hang' }]);
-  const { sessions, orc, s } = setup(fp);
-  const p = orc.send(s.id, 'one', { source: 'text' });
-  await new Promise(r => setTimeout(r, 10));
-  await assert.rejects(orc.send(s.id, 'two', { source: 'text' }), { message: 'BUSY' });
-  orc.stop();
-  await p;
-  assert.deepEqual(sessions.load(s.id).messages.filter(m => m.role === 'user').map(m => m.content), ['one']);
+// was: "send while busy rejects with Error(BUSY)" at once. A request now waits for the running turn (turn/queue.js) and only gets BUSY when
+// its lane's cap runs out; a same-session follow-up replaces the running turn instead (test/reply-gate.test.js G5, test/turn-queue.test.js).
+test('send while another session turn runs waits, and rejects with Error(BUSY) only when the lane cap runs out', async () => {
+  test.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const fp = createFakeProvider([{ type: 'hang' }]);
+    const { sessions, orc, s } = setup(fp, { orc: { queueWaitMs: { text: 500 } } });
+    const other = sessions.create(); sessions.save(other);
+    const p = orc.send(s.id, 'one', { source: 'text' });
+    await new Promise(r => setImmediate(r));
+    assert.equal(orc.busy, true);
+    const two = orc.send(other.id, 'two', { source: 'text' });
+    const caught = two.catch(e => e);
+    await new Promise(r => setImmediate(r));
+    test.mock.timers.tick(499);
+    await new Promise(r => setImmediate(r));
+    assert.equal(orc.busy, true, 'still waiting inside the cap');
+    test.mock.timers.tick(2);
+    assert.equal((await caught).message, 'BUSY');
+    orc.stop();
+    await p;
+    assert.deepEqual(sessions.load(s.id).messages.filter(m => m.role === 'user').map(m => m.content), ['one']);
+    assert.deepEqual(sessions.load(other.id).messages, [], 'the request that gave up left nothing behind');
+    assert.equal(orc.busy, false);
+  } finally { test.mock.timers.reset(); }
 });
 
 test('contextMax 130: only the newest messages that fit are sent (content plus per-message overhead); session keeps all', async () => {

@@ -3,9 +3,7 @@
 // Written from src/core/tools/registry.js (header comment, exec()), skills/toolcards.js (toolContract) and tools/round.js.
 // A tool returns a STRING; the runner wraps it into a ToolResult. Flags are set only when true, so an ordinary result is { ok, text }.
 //
-// Later Core item (blueprint T7): one typed envelope, `ok | soft_fail | error | needs_confirm | unknown`, with an adapter for the
-// legacy strings below. Today those states are encoded in the text instead: 'Error: ...' = error, NEEDS_OK prefix
-// ('Needs your OK: ') = needs_confirm, brain/guard softFail(text) = soft_fail, ToolResult.unknown = unknown.
+// The envelope (blueprint T7): ToolResult.status, set by the runner on every result; tools/result.js has the rules and the adapter.
 
 /** @typedef {'safe' | 'confirm'} ToolRisk  confirm: only starts from the user's own words, and proposes instead of acting (pc/confirm.js) */
 /** @typedef {'read' | 'write' | 'external'} ToolEffect  skills/capability.js EFFECT_VALUES */
@@ -75,10 +73,19 @@
  */
 
 /**
- * What tools.run() resolves to today. Never throws: a failure is ok: false with 'Error: ...' text.
+ * ok: the tool did what was asked. soft_fail: it ran and said it did nothing ("Could not find..."). error: it failed ('Error: ...',
+ * or ok false). needs_confirm: a confirm tool proposed (NEEDS_OK prefix). unknown: timed out and may already have run.
+ * Rules and adapter: tools/result.js (first match wins, in that order: unknown, needs_confirm, error, soft_fail, ok).
+ * @typedef {'ok' | 'soft_fail' | 'error' | 'needs_confirm' | 'unknown'} ToolStatus
+ */
+
+/**
+ * What tools.run() resolves to. Never throws: a failure is ok: false with 'Error: ...' text. `status` is added by the runner to every
+ * result (additive: ok, text and the flags below keep their meaning).
  * @typedef {object} ToolResult
  * @property {boolean} ok
  * @property {string} text
+ * @property {ToolStatus} [status]   set by registry.run on every result it returns
  * @property {boolean} [untrusted]   only set when true
  * @property {boolean} [denied]      refused before running (guest/remote allowlist, tainted turn)
  * @property {boolean} [badArgs]     arguments did not fit the tool's schema

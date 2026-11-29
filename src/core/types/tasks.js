@@ -38,7 +38,8 @@
  * @property {Record<string, any>} args
  * @property {Expect} [expect]
  * @property {StepStatus} status
- * @property {number} attempts              tool calls made for this step (at most 2)
+ * @property {number} attempts              tool calls made in the latest run of this step (at most 2)
+ * @property {number} [calls]               tool calls ever made for this step: the journal key is taskId:stepId:calls (old files: absent)
  * @property {StepResult | null} result
  * @property {boolean} [asked]              the step is waiting on a confirm question
  * @property {string | null} [askedFor]     summary of that question (display and old files)
@@ -62,6 +63,7 @@
  */
 
 /** @typedef {{ id: string, title: string, status: TaskStatus, updated: number }} TaskSummary  store.list() */
+/** @typedef {{ id: string, title: string, status: TaskStatus, created: number, updated: number, tainted: boolean, done: number, total: number }} TaskHeader  store.headers(): the in-memory index entry */
 /** @typedef {{ ok: boolean, text: string, task?: Task }} TaskRunResult  what start, resume and replan return */
 /** @typedef {{ ok: boolean, steps?: Step[], text?: string }} PlanCheck  validatePlan(): steps when ok, text (the refusal) when not. Flat, not a union: narrowing on ok needs strictNullChecks */
 /** @typedef {{ ok: boolean, why?: string }} ExpectCheck  check(expect, result): why when not ok */
@@ -69,7 +71,7 @@
 /**
  * The injected tool runner as the task runner uses it (tools/registry.js createToolRunner).
  * @typedef {object} TaskTools
- * @property {(name: string, args: any, ctx?: { signal?: AbortSignal, turn?: import('./tools').ToolTurn }) => Promise<import('./tools').ToolResult>} run
+ * @property {(name: string, args: any, ctx?: { signal?: AbortSignal, turn?: import('./tools').ToolTurn, sessionId?: string, ledger?: object, turnId?: string, stepKey?: string }) => Promise<import('./tools').ToolResult>} run
  * @property {(name: string) => boolean} resolves
  */
 
@@ -80,6 +82,7 @@
  * @property {(id: string) => Task | null} get      a corrupt file is moved to broken/ and read as absent
  * @property {(task: Task) => void} save            caps result text, stamps updated; throws on a write error
  * @property {() => TaskSummary[]} list             newest first
+ * @property {() => TaskHeader[]} headers           newest first, from an in-memory index that save and remove keep current (T6)
  * @property {(id: string) => void} remove
  * @property {() => number} sweep                   running to interrupted after a restart; returns how many
  */
@@ -96,7 +99,13 @@
  * @property {(msg: string) => void} [log]
  * @property {number} [retryDelayMs]
  * @property {((tool: string) => boolean) | null} [canRetry]
+ * @property {LedgerLike | (() => LedgerLike | null) | null} [ledger]   the action journal's ledger (tools/ledger.js); a getter when it is built later; absent: the runner keeps an in-memory one
+ * @property {{ push(item: { kind?: string, text: string, key?: string, ask?: boolean }): void } | (() => { push(item: { kind?: string, text: string, key?: string, ask?: boolean }): void } | null) | null} [proactive]   where the end of a detached run is announced
+ * @property {boolean} [detach]   start, resume and replan return at once and the run goes on in the background. Default: on when a proactive engine is given (it announces the end), else they await the run as before
+ * @property {boolean} [strict]   an illegal status move throws; default: only in a test run, elsewhere it is logged
  */
+
+/** @typedef {{ checkKey?: (key: string, o?: { idempotent?: boolean }) => object | null, record: (sid: string, name: string, args: any, o?: object) => string }} LedgerLike */
 
 /**
  * @typedef {object} TaskRunner
@@ -110,7 +119,8 @@
  * @property {() => { id: string, status: TaskStatus } | null} current   the newest task still open for control
  * @property {(withinMs: number) => { id: string, status: TaskStatus } | null} lastFinished
  * @property {(task: Task) => string} describe
- * @property {(task: Task, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} execute
+ * @property {(task: Task, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} execute   runs inline under a signal linked to the caller's
+ * @property {() => Promise<void>} idle   resolves when every run in progress has stopped
  * @property {(id: string) => { ok: boolean, text: string }} pause
  * @property {(id: string) => { ok: boolean, text: string }} cancel
  */

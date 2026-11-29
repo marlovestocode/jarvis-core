@@ -221,6 +221,10 @@ ctx.sessions = createSessionStore(DATA_DIR, { onRemove: id => ctx.memorySystem?.
 ctx.providers = createRegistry();
 ctx.providers.add(NullProvider);
 ctx.providers.add(createOllamaProvider({ getConfig: () => ctx.config, log: ctx.log }));
+// every model call takes the one slot by lane (voice > text > remote > background): a turn never waits behind the memory summariser, which yields
+const { createArbiter } = require('../core/turn/arbiter');
+ctx.arbiter = createArbiter();
+ctx.providers = ctx.arbiter.wrapRegistry(ctx.providers);   // get(id) now returns an arbitrated provider (a new view each call: never compare them); add()/list() unchanged
 ctx.hardware = createHardwareProbe();
 ctx.getConfig = () => ctx.config;
 ctx.saveConfig = next => { saveConfig(DATA_DIR, next); ctx.config = loadConfig(DATA_DIR); return ctx.config; };
@@ -380,6 +384,10 @@ try {
     canRetry: n => { const t = ctx.tools?.get?.(n); if (!t) return false; const c = toolContract(t); return c.effect === 'read' || c.idempotent; },
     confirmPending: () => ctx.confirm.pending(),
     onCancel: () => ctx.confirm.clear(),   // a cancelled task's question must not stay answerable
+    // built later in this file, so passed as getters: step keys go through the shared ledger/journal, and a detached task
+    // announces its end (done, failed, needs your yes) through the proactive engine. Passing `proactive` is what turns detaching on.
+    ledger: () => ctx.ledger,
+    proactive: () => ctx.proactive,
   });
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
@@ -400,7 +408,7 @@ ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
 const embedTexts = (texts, o) => ctx.memorySystem.embed(texts, o);
-ctx.ledger = createLedger({});
+ctx.ledger = createLedger({ journal: ctx.actionLog });   // one append-only file (<data>/actions.log): effectful calls survive a restart; an unknown stays for 24 h
 ctx.workmem = createWorkMem({});   // owner-only, in memory, 15 min: what "that file" and "continue" refer to
 ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: embedTexts, eligible: eligibility });
 ctx.tools = createToolRunner(ctx.toolList, { groups: ctx.catalog.groups, toolIndex: ctx.toolIndex });
@@ -618,7 +626,12 @@ ctx.hourly.start();
     research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
     pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
     resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
-    brain: async text => { const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' }); remoteSession = r.sessionId || remoteSession; return r.reply || brainFallback(r); },
+    brain: async text => {
+      const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
+      remoteSession = r.sessionId || remoteSession;
+      if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
+      return r.reply || brainFallback(r);
+    },
   });
   ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
   ctx.remoteBot.start();

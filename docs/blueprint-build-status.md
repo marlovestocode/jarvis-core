@@ -26,15 +26,21 @@ Tests: baseline 2585 tests / 2583 pass. After Foundation: 2650 tests, 2648 pass,
 GAP tests for G7 and G8 in `test/baseline-security.test.js` were flipped to BOUNDARY; `docs/intelligence/phase0-baseline.md` updated.
 Vault: CL-0134 (G7), CL-0135 (main.js wiring).
 
-## Core refactor: not started
+## Core refactor: done (not yet run live)
 
-- [ ] Stage extraction + pipeline runner with deadlines, parallel recall (P3/P7)
-- [ ] Validator policy table
-- [ ] Voice statechart + injected clock
-- [ ] Model arbiter + per-session queue / supersession (P2)
-- [ ] `ToolResult` envelope with a legacy adapter
-- [ ] Action journal (ledger + actions-log), task step keys
-- [ ] Task transition table; detached execution with its own signal
+| Item | Status | Where |
+|---|---|---|
+| Stage extraction + pipeline runner with deadlines, parallel recall (P3/P7) | [x] | `src/core/turn/{pipeline,budget}.js`, `turn/stages/*` (9 stages); budget voice 20 s / text 60 s / remote 90 s, model load not charged; degrades warn on the bus; `turn` event carries `stages` |
+| Validator policy table | [x] | `src/core/turn/policy.js`: empty, escalate, claim, describe, gaveUp, ground (order pinned by a test) |
+| Voice statechart + injected clock | [x] | `src/core/voice/statechart.js` (11 states, 28 events, full matrix tested); controller rewritten; fake clock in voice tests |
+| Model arbiter + per-session queue / supersession (P2) | [x] | `src/core/turn/{arbiter,queue}.js`; lanes voice > text > remote > background; waits voice 20 s, text 30 s, remote 60 s then "busy, try again"; G5/G6 now pass; main.js wraps providers (CL-0138) |
+| `ToolResult` envelope with a legacy adapter | [x] | `src/core/tools/result.js`; `status` on every result (CL-0136) |
+| Action journal (ledger + actions-log), task step keys | [x] | `actions.log` holds `kind:"call"` lines; unknown kept 24 h across restarts; keys `taskId:stepId:n` (CL-0137 wiring) |
+| Task transition table; detached execution with its own signal | [x] | `src/core/tasks/status.js`; `task_run` returns at once, progress via proactive engine; per-task AbortController; header index in `store.js` |
+
+Also: four read-only tools now declare `effect: 'read'` (web_open, memory_list, self_config, connectivity_status), closing the allowlist-consistency todo.
+Tests after Core: 2821 tests, 2821 pass, 0 fail, 0 todo. `tsc`: 0 errors. Vault: CL-0136, CL-0137, CL-0138.
+Needs a live check: voice turns (statechart), a detached task announcing itself, a voice turn during memory summarising, two quick Discord messages.
 
 ## Expansion: not started
 

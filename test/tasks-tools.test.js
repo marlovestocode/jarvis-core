@@ -22,7 +22,7 @@ test('task_run forwards title, steps, turn, signal and returns the runner text',
   const [run] = createTaskTools({ runner: r });
   assert.equal(run.name, 'task_run');
   assert.equal(run.risk, 'safe');
-  assert.equal(run.timeoutMs, 600000);
+  assert.equal(run.timeoutMs, 30000);   // it only starts the task and returns
   assert.deepEqual(run.params.required, ['title', 'steps']);
   for (const w of ['s1', '$ref', 'pick', 'after', 'startsWith', 'contains', '12', 'expect']) assert.ok(run.description.includes(w), w);
   assert.ok(!/matches/.test(run.description), 'steer the model away from regexes');
@@ -43,7 +43,7 @@ test('NEEDS_OK text is returned unchanged', async () => {
 test('task_control dispatches each action', async () => {
   const r = stubRunner();
   const ctl = byName(createTaskTools({ runner: r }), 'task_control');
-  assert.equal(ctl.timeoutMs, 600000);
+  assert.equal(ctl.timeoutMs, 30000);
   assert.deepEqual(ctl.params.required, ['action']);
   const turn = { source: 'chat' }, signal = new AbortController().signal;
   const ctx = { turn, signal, sessionId: 'S' };

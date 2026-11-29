@@ -6,10 +6,12 @@
 // is not repeated. Monitor items (push({ monitor: true })) also drop the same key within cooldownMin (or the
 // item's cooldownMs) and fall back to notification only past maxPerHour spoken; timers are never capped.
 // isBusy() (e.g. a pending confirmation) holds speech like the state flag does and is re-polled every 2 s.
+// A detached task announces its end as kind 'task'. One that asks for a yes goes in with ask: true: the pending confirmation it
+// asks about would hold it through isBusy() until the question had expired, so only the presence flag (the user speaking) holds it.
 // speak(text) → Promise<boolean> (false: TTS missing, busy or cut by barge-in); notify(title, body); chime();
 // appendHistory({ role, content, proactive }).
-const PRIORITY = { alarm: 4, timer: 3, reminder: 2, info: 1 };
-const TITLES = { alarm: 'Alarm', timer: 'Timer done', reminder: 'Reminder', info: 'JARVIS' };
+const PRIORITY = { alarm: 4, timer: 3, reminder: 2, task: 2, info: 1 };
+const TITLES = { alarm: 'Alarm', timer: 'Timer done', reminder: 'Reminder', task: 'Task', info: 'JARVIS' };
 
 function clock(t) {
   const d = new Date(t);
@@ -49,15 +51,15 @@ function createProactiveEngine({ bus, getConfig, speak, chime = () => {}, notify
 
   const cfg = () => getConfig().proactive;
   const safeIsBusy = () => { try { return !!isBusy(); } catch { return false; } };
-  const held = () => busy || safeIsBusy();
+  const held = item => busy || (!item?.ask && safeIsBusy());
   const record = item => {
     try { notify(item.monitor ? 'JARVIS' : TITLES[item.kind] || 'JARVIS', item.text); } catch (err) { log(`notification failed: ${err.message}`); }
     try { appendHistory({ role: 'assistant', content: item.text, proactive: true }); } catch (err) { log(`proactive history failed: ${err.message}`); }
   };
 
-  function push({ kind = 'info', text, key, monitor = false, cooldownMs } = {}) {
+  function push({ kind = 'info', text, key, monitor = false, cooldownMs, ask = false } = {}) {
     if (!text) return;
-    const item = { kind: PRIORITY[kind] ? kind : 'info', text: String(text), key: key || `${kind}:${text}`, at: now(), monitor: !!monitor };
+    const item = { kind: PRIORITY[kind] ? kind : 'info', text: String(text), key: key || `${kind}:${text}`, at: now(), monitor: !!monitor, ask: !!ask };
     const c = cfg();
     if (!c.enabled || c.dnd || inQuiet(c, item.at)) { record(item); return; }   // silent: notification only
     if (queue.some(q => q.key === item.key)) return;
@@ -68,7 +70,7 @@ function createProactiveEngine({ bus, getConfig, speak, chime = () => {}, notify
       item.cooldownMs = cooldownMs ?? (c.cooldownMin ?? 15) * 60000;
     }
     queue.push(item);
-    queue.sort((a, b) => PRIORITY[b.kind] - PRIORITY[a.kind] || a.at - b.at);
+    queue.sort((a, b) => Number(b.ask) - Number(a.ask) || PRIORITY[b.kind] - PRIORITY[a.kind] || a.at - b.at);   // a question for a yes expires: it goes first
     pump();
   }
 
@@ -81,7 +83,7 @@ function createProactiveEngine({ bus, getConfig, speak, chime = () => {}, notify
       record(queue.shift());   // over the cap: notification only
     }
     if (!queue.length) return;
-    if (held()) {
+    if (held(queue[0])) {
       if (!busy && wait === null) wait = setTimer(() => { wait = null; pump(); }, 2000);   // no idle event follows a cleared confirm
       return;
     }

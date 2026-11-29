@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBus: createRawBus } = require('../src/core/bus');
 const { createPresence } = require('../src/core/presence');
@@ -6,11 +7,17 @@ const { createVoiceController } = require('../src/core/voice/controller');
 const { createEngineRegistries } = require('../src/core/voice/engines');
 const { DEFAULTS } = require('../src/core/config');
 const { SR, noise, tone } = require('./helpers/pcm');
+const { createFakeClock } = require('./helpers/fake-clock');
+
+// every wait below is fake time: the controller's timers and the test doubles' sleeps run on one clock, nothing is real-time
+let clock = createFakeClock();
+beforeEach(() => { clock = createFakeClock(); });
+const clk = () => clock.opts();
 
 // the same bus main.js builds: presence is the one writer of the legacy 'state' event these tests read
 function createBus() { const bus = createRawBus(); createPresence({ bus }); return bus; }
 
-const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const tick = (ms = 5) => clock.advance(ms);
 
 function fakeOrchestrator(reply = 'It is noon.', bus) {
   const sends = [];
@@ -56,7 +63,7 @@ function setup({ stt = fakeStt(), tts = fakeTts(), reply } = {}) {
   const events = [];
   bus.on('*', e => events.push(e));
   const orchestrator = fakeOrchestrator(reply, bus);
-  const vc = createVoiceController({
+  const vc = createVoiceController({ ...clk(),
     bus, orchestrator, engines: { stt, tts, wake: null },
     getConfig: () => ({ ...DEFAULTS, voiceRate: 1.5 }), getSessionId: () => 'sess-1',
   });
@@ -155,7 +162,7 @@ test('wake heard while speaking (TTS saying "Jarvis") does not cut the reply', a
   let onWake = null;
   const wake = { id: 'w', label: 'W', async status() { return { ready: true }; }, start(fn) { onWake = fn; }, stop() {} };
   const tts = fakeTts();
-  const vc = createVoiceController({ bus, orchestrator: fakeOrchestrator('I am Jarvis.', bus), engines: { stt: fakeStt(), tts, wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: fakeOrchestrator('I am Jarvis.', bus), engines: { stt: fakeStt(), tts, wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
   vc.applyWake();
   vc.listen();
   feedAll(vc, [...noise(300), ...tone(600), ...noise(900)]);
@@ -202,7 +209,7 @@ test('wake engine: applyWake starts it when enabled; wake → event + listening'
   let onWake = null, stops = 0;
   const wake = { id: 'w', label: 'W', async status() { return { ready: true }; }, start(fn) { onWake = fn; }, stop() { stops++; onWake = null; } };
   let cfg = { ...DEFAULTS, wakeEnabled: true };
-  const vc = createVoiceController({ bus, orchestrator: fakeOrchestrator(), engines: { stt: fakeStt(), tts: fakeTts(), wake }, getConfig: () => cfg, getSessionId: () => null });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: fakeOrchestrator(), engines: { stt: fakeStt(), tts: fakeTts(), wake }, getConfig: () => cfg, getSessionId: () => null });
   vc.applyWake();
   assert.equal(typeof onWake, 'function');
   onWake();
@@ -222,7 +229,7 @@ function streamingTts() {
     const done = new Promise(r => { finish = r; });
     signal?.addEventListener('abort', () => { t.aborted = true; finish(); }, { once: true });
     async function* levels() { yield 0.5; }
-    return { push: s => t.pushes.push({ s, at: Date.now() }), end: () => { t.ended = true; setTimeout(finish, 20); }, levels: levels(), done };
+    return { push: s => t.pushes.push({ s, at: clock.now() }), end: () => { t.ended = true; clock.setTimer(finish, 20); }, levels: levels(), done };
   };
   t.speak = () => { throw new Error('should stream'); };
   return t;
@@ -236,10 +243,10 @@ function streamingOrchestrator(bus, parts, gapMs = 15) {
     let reply = '';
     for (const p of parts) {
       if (o.stopped) break;
-      await new Promise(r => setTimeout(r, gapMs));
+      await clock.sleep(gapMs);
       reply += p; bus.emit('token', { text: p });
     }
-    o.busy = false; o.doneAt = Date.now();
+    o.busy = false; o.doneAt = clock.now();
     bus.emit('turn.phase', { turnId: 's:0', source: 'voice', phase: 'idle' });
     return { reply, stopped: !!o.stopped, sessionId: 's' };
   };
@@ -250,7 +257,7 @@ test('streaming: first sentence is spoken before the reply finishes; markdown is
   const bus = createBus(); const events = []; bus.on('*', e => events.push(e));
   const tts = streamingTts();
   const orc = streamingOrchestrator(bus, ['The energy is **2.48 eV**.', ' That is green ', 'light.', ' Anything else?']);
-  const vc = createVoiceController({ bus, orchestrator: orc, engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: orc, engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's' });
   vc.listen();
   feedAll(vc, [...noise(300), ...tone(600), ...noise(900)]);
   await tick(200);
@@ -270,7 +277,7 @@ function wakeSetup(sttText) {
   const wake = { id: 'w', label: 'W', async status() { return { ready: true }; }, start(fn) { onWake = fn; }, stop() {} };
   const stt = fakeStt(sttText);
   const orchestrator = fakeOrchestrator('It is noon.', bus);
-  const vc = createVoiceController({ bus, orchestrator, engines: { stt, tts: fakeTts(), wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator, engines: { stt, tts: fakeTts(), wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
   vc.applyWake();
   return { bus, events, stt, orchestrator, vc, wake: () => onWake() };
 }
@@ -314,7 +321,7 @@ function listenWakeSetup(sttTexts) {
   const stt = { id: 'w', label: 'W', calls: [], async status() { return { ready: true }; }, async transcribe(pcm) { this.calls.push(pcm.length); return queue.shift() ?? ''; } };
   const orchestrator = fakeOrchestrator('It is noon.', bus);
   const wake = { id: 'whisper', label: 'Whisper (your mic)', kind: 'listen', async status() { return { ready: true }; } };
-  const vc = createVoiceController({ bus, orchestrator, engines: { stt, tts: fakeTts(), wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator, engines: { stt, tts: fakeTts(), wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true }), getSessionId: () => 's' });
   vc.applyWake();
   return { bus, events, stt, orchestrator, vc };
 }
@@ -351,7 +358,7 @@ test('listen-wake: just "Jarvis" → chime-worthy wake, then listens for the com
 test('listen-wake: idle detection is off when the wake word is disabled', async () => {
   const w = listenWakeSetup(['Jarvis, hi']);
   w.vc.applyWake.call(null);
-  const vc2 = createVoiceController({ bus: w.bus, orchestrator: w.orchestrator, engines: { stt: w.stt, tts: fakeTts(), wake: { id: 'whisper', kind: 'listen' } }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: false }), getSessionId: () => 's' });
+  const vc2 = createVoiceController({ ...clk(), bus: w.bus, orchestrator: w.orchestrator, engines: { stt: w.stt, tts: fakeTts(), wake: { id: 'whisper', kind: 'listen' } }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: false }), getSessionId: () => 's' });
   vc2.applyWake();
   feedAll(vc2, [...noise(300), ...tone(1200), ...noise(700)]);
   await tick(30);
@@ -375,7 +382,7 @@ function safeTts() {
     return {
       push: s => { if (!finishing) t.pushes.push(s); },
       end: () => {},            // keeps "speaking" until finished/aborted so tests can talk over it
-      finishSentence: () => { finishing = true; t.finished++; setTimeout(resolve, 20); return done; },
+      finishSentence: () => { finishing = true; t.finished++; clock.setTimer(resolve, 20); return done; },
       levels: levels(), done,
     };
   };
@@ -387,7 +394,7 @@ function safeSetup(sttTexts, parts = ['It is sunny today.', ' Highs near 80.', '
   const tts = safeTts();
   const stt = queueStt(sttTexts);
   const orc = streamingOrchestrator(bus, parts, gap);
-  const vc = createVoiceController({ bus, orchestrator: orc, engines: { stt, tts, wake: null }, getConfig: () => ({ ...DEFAULTS, ...cfg }), getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: orc, engines: { stt, tts, wake: null }, getConfig: () => ({ ...DEFAULTS, ...cfg }), getSessionId: () => 's' });
   return { bus, events, tts, stt, orc, vc };
 }
 async function startSpeaking(s) {
@@ -489,7 +496,7 @@ test('vadFactory: builds the three VADs with their options; capture lifecycle un
   bus.on('*', e => events.push(e));
   const orchestrator = fakeOrchestrator(undefined, bus);
   const stt = fakeStt(), tts = fakeTts();
-  const vc = createVoiceController({
+  const vc = createVoiceController({ ...clk(),
     bus, orchestrator, engines: { stt, tts, wake: null }, vadOptions: { silenceMs: 700 },
     getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's',
     vadFactory: opts => { made.push(opts); return createVad(opts); },
@@ -605,7 +612,7 @@ function guardSetup(texts, cfg = { continuationGuard: true }) {
   const stt = { id: 'g', calls: [], async status() { return { ready: true }; }, async transcribe(pcm) { this.calls.push(pcm.length); return q.shift() ?? ''; } };
   const tts = fakeTts();
   const orchestrator = fakeOrchestrator('Okay.', bus);
-  const vc = createVoiceController({ bus, orchestrator, engines: { stt, tts, wake: null }, getConfig: () => ({ ...DEFAULTS, ...cfg }), getSessionId: () => 's', continuationMs: 80 });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator, engines: { stt, tts, wake: null }, getConfig: () => ({ ...DEFAULTS, ...cfg }), getSessionId: () => 's', continuationMs: 80 });
   return { bus, events, stt, tts, orchestrator, vc };
 }
 const burst = (vc, ms = 600) => feedAll(vc, [...tone(ms), ...noise(900)]);
@@ -741,7 +748,7 @@ function toolOrchestrator(bus, { toolMs }) {
   o.send = async () => {
     bus.emit('tool', { id: 'c1', name: 'x', phase: 'start' });
     bus.emit('draft', { prob: 0.9 });
-    await tick(toolMs);
+    await clock.sleep(toolMs);
     bus.emit('tool', { id: 'c1', name: 'x', phase: 'end', ok: true });
     bus.emit('token', { text: 'Done. The timer is set.' });
     bus.emit('reply', { turnId: 't', kind: 'answer', chars: 23 });
@@ -752,7 +759,7 @@ function toolOrchestrator(bus, { toolMs }) {
 
 test('G10 voice: nothing is spoken while a slow tool runs (no filler); the committed reply is spoken sentence by sentence', async () => {
   const bus = createBus(); const tts = streamingTts();
-  const vc = createVoiceController({ bus, orchestrator: toolOrchestrator(bus, { toolMs: 150 }), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: toolOrchestrator(bus, { toolMs: 150 }), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => DEFAULTS, getSessionId: () => 's' });
   capture(vc);
   await tick(100);   // mid-tool: well past the old 1.5 s-scaled filler point in test time
   assert.deepEqual(tts.pushes, [], 'silent until the reply is committed');
@@ -791,7 +798,7 @@ function verdictSetup({ texts, verdicts, cfg = {}, confirm = false, enrolled = t
   const wake = engine
     ? { id: 'kw', label: 'KW', async status() { return { ready: true }; }, start(fn) { onWake = fn; }, stop() {} }
     : { id: 'whisper', label: 'W', kind: 'listen', async status() { return { ready: true }; } };
-  const vc = createVoiceController({
+  const vc = createVoiceController({ ...clk(),
     bus, orchestrator, speaker, confirmPending: () => confirm,
     engines: { stt: queueStt(texts), tts, wake },
     getConfig: () => ({ ...DEFAULTS, wakeEnabled: true, ...cfg }), getSessionId: () => 's',
@@ -981,7 +988,7 @@ test('controller writes only voice.mode (never the legacy state event); presence
   const bus = createRawBus();
   const events = []; bus.on('*', e => events.push(e));
   const tts = fakeTts();
-  const vc = createVoiceController({ bus, orchestrator: fakeOrchestrator('It is noon.', bus), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 'sess-1' });
+  const vc = createVoiceController({ ...clk(), bus, orchestrator: fakeOrchestrator('It is noon.', bus), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 'sess-1' });
   vc.listen();
   feedAll(vc, [...noise(300), ...tone(1000), ...noise(900)]);
   await tick(20);
@@ -995,7 +1002,7 @@ test('controller: a stopped or failed turn returns voice.mode to idle (the orche
   for (const res of [{ reply: '', stopped: true, sessionId: 's' }, { reply: '', error: 'Model timed out', sessionId: 's' }]) {
     const bus = createBus(); const events = []; bus.on('*', e => events.push(e));
     const orchestrator = { busy: false, stop() {}, async send() { return res; } };
-    const vc = createVoiceController({ bus, orchestrator, engines: { stt: fakeStt(), tts: fakeTts(), wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's' });
+    const vc = createVoiceController({ ...clk(), bus, orchestrator, engines: { stt: fakeStt(), tts: fakeTts(), wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's' });
     vc.listen();
     feedAll(vc, [...noise(300), ...tone(1000), ...noise(900)]);
     await tick(30);

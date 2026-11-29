@@ -2,6 +2,9 @@
 // Persistent task runner: plans become stored tasks and run step by step through the injected tools.run.
 // Every step is saved as `running` before its tool is called and as `done`/`failed` after (write-ahead),
 // so a crash leaves an accurate record. Report text is built only from stored step records.
+// A task runs detached: start/resume/replan return at once, the run has its own AbortController (control() aborts the running
+// step), and the end is announced through the proactive engine. Each tool call carries a step key taskId:stepId:attempt that the
+// action journal (tools/ledger.js) uses so a step never runs twice; a write that timed out is unknown and asks before it reruns.
 /** @typedef {import('../types/tasks').Task} Task */
 /** @typedef {import('../types/tasks').Step} Step */
 /** @typedef {import('../types/tasks').StepInput} StepInput */
@@ -13,15 +16,19 @@ const { NEEDS_OK } = require('../brain/guard');
 const { fingerprint } = require('../pc/confirm');
 const { isReadOnly } = require('./effects');
 const { speakerReason } = require('../tools/speaker');
+const { setStatus } = require('./status');
+const { headerOf } = require('./store');
 
 const { NO_RETRY } = require('../tools/recover');
+const { createLedger } = require('../tools/ledger');
 const LINE_CAP = 160;
 const MAX_REPLANS = 2;
+const SAY_CAP = 220;
 const FINISHED = ['done', 'cancelled', 'failed'];
-/** @param {Task} t */
+/** @param {{ status: string }} t */
 const isFinished = t => FINISHED.includes(t.status);
 // A failed task can still be replanned or cancelled; only done and cancelled are closed.
-/** @param {Task} t */
+/** @param {{ status: string }} t */
 const isClosed = t => t.status === 'done' || t.status === 'cancelled';
 /** @param {Step} s */
 const settled = s => s.status === 'done' || s.status === 'skipped';
@@ -73,7 +80,16 @@ function reportFailed(task, step, why) {
  * @param {import('../types/tasks').TaskRunnerOptions} opts
  * @returns {import('../types/tasks').TaskRunner}
  */
-function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirmPending = () => null, onCancel = null, now = Date.now, log = () => {}, retryDelayMs = 0, canRetry = null }) {
+function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirmPending = () => null, onCancel = null, now = Date.now, log = () => {}, retryDelayMs = 0, canRetry = null, ledger = null, proactive = null, detach, strict }) {
+  // ledger and proactive may be an object or a getter (main.js builds them after the runner); none passed: the run still works
+  /** @param {any} x */
+  const dep = x => (typeof x === 'function' ? x() : x) || null;
+  /** @type {any} */
+  let ownLedger = null;
+  // no ledger passed (main.js passes the shared one): a private one, so a step still never runs twice
+  const ledgerOf = () => dep(ledger) || (ownLedger ||= createLedger({ now }));
+  /** @param {Task} task @param {import('../types/tasks').TaskStatus} to @param {string} [why] */
+  const set = (task, to, why) => setStatus(task, to, why, { strict, log });
   /** @param {'task' | 'tool'} type @param {any} payload */
   const emit = (type, payload) => { try { bus?.emit(type, payload); } catch { /* observers must not break a run */ } };
   /** @param {Task} task @param {Step} step */
@@ -88,15 +104,24 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // One tool call with at most one retry for transient errors.
-  /** @param {Step} step @param {any} args @param {{ signal?: AbortSignal, turn?: ToolTurn }} ctx @param {AbortSignal} [signal] @returns {Promise<import('../types/tools').ToolResult>} */
-  async function callWithRetry(step, args, ctx, signal) {
+  // Every call has its own journal key: step.calls counts them across runs, and runSteps counts the first one before it saves.
+  /** @param {Task} task @param {Step} step */
+  const stepKey = (task, step) => `${task.id}:${step.id}:${step.calls}`;
+  // The journal's session: the chat that started the task, or the task's own when a guest or unsure voice did.
+  /** @param {Task} task @param {ToolTurn} [turn] */
+  const journalSession = (task, turn) => (!turn?.speaker && task.origin?.sessionId) || `task:${task.id}`;
+
+  /** @param {Task} task @param {Step} step @param {any} args @param {{ signal?: AbortSignal, turn?: ToolTurn }} base @param {AbortSignal} [signal] @returns {Promise<import('../types/tools').ToolResult>} */
+  async function callWithRetry(task, step, args, base, signal) {
     let result;
     step.attempts = 0;
     step.result = null;
     while (step.attempts < 2) {
       step.attempts++;
+      if (step.attempts > 1) step.calls = (step.calls || 0) + 1;
+      const ctx = { ...base, sessionId: journalSession(task, base.turn), ledger: ledgerOf(), turnId: task.id, stepKey: stepKey(task, step) };
       try { result = await tools.run(step.tool, args, ctx); } catch (err) { result = { ok: false, text: String(err?.message || err) }; }
-      if (result?.ok || (canRetry && !canRetry(step.tool)) || NO_RETRY.test(String(result?.text ?? '')) || signal?.aborted || step.attempts >= 2) break;
+      if (result?.ok || result?.unknown || (canRetry && !canRetry(step.tool)) || NO_RETRY.test(String(result?.text ?? '')) || signal?.aborted || step.attempts >= 2) break;
       await sleep(retryDelayMs);
     }
     return result || { ok: false, text: 'tool returned nothing' };
@@ -106,7 +131,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   /** @param {Task} task @param {Step} step @param {string} why @returns {TaskRunResult} */
   function fail(task, step, why) {
     step.status = 'failed';
-    task.status = 'failed';
+    set(task, 'failed', 'step failed');
     const err = persist(task);
     if (!err) emit('task', { id: task.id, step: step.id, status: 'failed' });
     return { ok: false, text: err || reportFailed(task, step, why), task };
@@ -116,21 +141,91 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   const inFlight = new Set();
   /** @type {Map<string, 'paused' | 'cancelled'>} */
   const stops = new Map();   // id → 'paused' | 'cancelled', requested while the task is running
+  /** @type {Map<string, AbortController>} */
+  const aborts = new Map();  // id → the running task's own controller: control() aborts the step in flight
+  /** @type {Map<string, Promise<TaskRunResult>>} */
+  const runs = new Map();
 
-  // Runs pending steps in order. Shared by start, resume and replan.
-  /** @param {Task} task @param {RunOpts} [opts] @returns {Promise<TaskRunResult>} */
-  async function execute(task, opts = {}) {
+  // An inline run follows the caller's signal; a detached one does not, so a finished turn cannot cancel the task.
+  /** @param {AbortSignal | undefined} signal @param {AbortController} ac */
+  function link(signal, ac) {
+    if (!signal) return () => {};
+    const on = () => ac.abort(signal.reason);
+    if (signal.aborted) on(); else signal.addEventListener('abort', on, { once: true });
+    return () => signal.removeEventListener('abort', on);
+  }
+
+  // Runs pending steps in order under the task's own signal. Shared by start, resume and replan.
+  // detached: the run goes on after the caller returns and its end is announced; inline: the caller awaits it.
+  /** @param {Task} task @param {RunOpts & { detached?: boolean }} [opts] @returns {Promise<TaskRunResult>} */
+  function go(task, { turn, signal, detached = false } = {}) {
+    const ac = new AbortController();
+    const unlink = detached ? () => {} : link(signal, ac);
     inFlight.add(task.id);
-    try { return await runSteps(task, opts); } finally { inFlight.delete(task.id); stops.delete(task.id); }
+    aborts.set(task.id, ac);
+    const body = async () => {
+      if (detached) await null;   // the caller returns before the first step starts
+      /** @type {TaskRunResult} */
+      let res;
+      try { res = await runSteps(task, { turn, signal: ac.signal }); } catch (err) {
+        if (!detached) throw err;
+        res = crashed(task, err);
+      } finally { inFlight.delete(task.id); aborts.delete(task.id); stops.delete(task.id); unlink(); }
+      if (detached) tell(task, res);
+      return res;
+    };
+    const p = body();
+    runs.set(task.id, p);
+    const drop = () => { if (runs.get(task.id) === p) runs.delete(task.id); };
+    p.then(drop, drop);
+    return p;
+  }
+  /** @param {Task} task @param {RunOpts} [opts] */
+  const execute = (task, opts = {}) => go(task, opts);
+
+  // A run that threw (a bug, a full disk): pause it so it can be resumed, and say so.
+  /** @param {Task} task @param {any} err @returns {TaskRunResult} */
+  function crashed(task, err) {
+    log(`task ${task.id} run crashed: ${err?.stack || err}`);
+    try { if (task.status === 'running') { set(task, 'paused', 'crash'); persist(task); } } catch { /* already logged */ }
+    return { ok: false, text: `Task ${task.id} stopped unexpectedly: ${err?.message || err}.`, task };
+  }
+
+  // What the user hears when a detached run stops, or null when they asked for the stop themselves.
+  /** @param {Task} task @param {TaskRunResult} res @returns {{ text: string, ask?: boolean } | null} */
+  function announcement(task, res) {
+    const name = `"${task.title}"`;
+    const text = String(res.text ?? '');
+    if (task.status === 'done') return { text: `Your task ${name} is done.` };
+    if (task.status === 'cancelled') return null;
+    if (task.status === 'awaiting_confirm' && text.startsWith(NEEDS_OK)) return { text: `Your task ${name} needs your yes. ${text.slice(NEEDS_OK.length)}`, ask: true };
+    if (task.status === 'failed') return { text: `${clip(text.split('\n')[0].replace(/^Task \S+ /, 'Your task '), SAY_CAP)} Tell me to replan it or cancel it.` };
+    const unsure = task.steps.find(x => x.maybeRan === true);
+    if (task.status === 'paused' && unsure) return { text: `Your task ${name} paused at ${unsure.id}: that step may already have run. Say "resume the task" and I will ask before running it again.` };
+    if (task.status === 'paused' && !/could not save|stopped unexpectedly/.test(text)) return null;   // paused on request
+    return { text: clip(text, SAY_CAP) };
+  }
+
+  // The proactive engine keeps its own rules: never over the user, quiet hours, one item at a time. A question for a yes goes in
+  // with ask:true: the pending confirmation itself would otherwise make the engine hold it until the question has expired.
+  /** @param {Task} task @param {TaskRunResult} res */
+  function tell(task, res) {
+    try {
+      const engine = dep(proactive);
+      const line = engine && announcement(task, res);
+      if (!line) return;
+      const step = task.steps.find(x => !settled(x));
+      engine.push({ kind: 'task', text: line.text, key: `task:${task.id}:${step?.id ?? 'end'}:${task.status}`, ...(line.ask && { ask: true }) });
+    } catch (err) { log(`task ${task.id} announce failed: ${err?.message || err}`); }
   }
 
   /** @param {Task} task @param {RunOpts} [opts] @returns {Promise<TaskRunResult>} */
   async function runSteps(task, { turn, signal } = {}) {
-    task.status = 'running';
+    set(task, 'running', 'run');
     for (const step of task.steps) {
       if (settled(step)) continue;
       if (signal?.aborted || stops.has(task.id)) {
-        task.status = stops.get(task.id) || 'paused';
+        set(task, stops.get(task.id) || 'paused', 'stop');
         const err = persist(task);
         if (!err) emit('task', { id: task.id, step: step.id, status: task.status });
         return { ok: false, text: err || `Task ${task.id} ${task.status} before ${step.id}. ${describe(task)}`, task };
@@ -141,12 +236,13 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       if (!refs.ok) return fail(task, step, refs.text);
 
       step.status = 'running';
+      step.calls = (step.calls || 0) + 1;   // the first call's journal key is saved before the call
       const saveErr = persist(task);
       if (saveErr) return { ok: false, text: saveErr, task };
       emit('task', { id: task.id, step: step.id, status: 'running' });
 
       emit('tool', { id: toolId(task, step), name: step.tool, phase: 'start', ok: true });
-      const result = await callWithRetry(step, refs.args, { signal, turn }, signal);
+      const result = await callWithRetry(task, step, refs.args, { signal, turn }, signal);
       const text = String(result.text ?? '');
       step.result = { ok: !!result.ok, text, t: now() };
       if (result.untrusted) {
@@ -162,7 +258,8 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       delete step.askedFor;
       delete step.askedFp;
       delete step.maybeRan;
-      if (awaiting || (!verdict.ok && signal?.aborted)) {
+      const lost = !awaiting && isUnknown(step, result);   // timed out on a tool that may have acted: not a clean failure
+      if (awaiting || lost || (!verdict.ok && signal?.aborted)) {
         // A confirm tool only proposed its action: nothing ran, the question goes to the user as is.
         step.status = 'pending';
         if (awaiting) {
@@ -170,11 +267,16 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
           const p = pendingAction();
           step.askedFor = p?.summary ?? null;   // which proposal this step waits on: by fingerprint, the summary is for old files and display
           if (p) step.askedFp = fpOf(p); else delete step.askedFp;
-        } else if (mayAct(step)) step.maybeRan = true;   // cut off mid-call: it may have acted
-        task.status = awaiting ? 'awaiting_confirm' : 'paused';
+        } else if (mayAct(step)) {   // cut off mid-call or timed out: it may have acted; resume asks before it runs again
+          step.maybeRan = true;
+          journalUnknown(task, step, refs.args, turn, text);
+        }
+        const cancelled = !awaiting && stops.get(task.id) === 'cancelled';
+        set(task, awaiting ? 'awaiting_confirm' : cancelled ? 'cancelled' : 'paused', awaiting ? 'needs a yes' : lost ? 'unknown outcome' : 'stopped mid-call');
         const err = persist(task);
         if (!err) emit('task', { id: task.id, step: step.id, status: task.status });
-        return { ok: false, text: err || (awaiting ? text : `Task ${task.id} paused during ${step.id}. ${describe(task)}`), task };
+        const msg = awaiting ? text : lost ? `Task ${task.id} paused at ${step.id} (${step.tool}): it timed out and may already have run. Say "resume the task" and I will ask before running it again, or cancel the task.` : `Task ${task.id} ${task.status} during ${step.id}${cancelled && step.maybeRan ? ' (that step may already have run)' : ''}. ${describe(task)}`;
+        return { ok: false, text: err || msg, task };
       }
       if (!verdict.ok) return fail(task, step, verdict.why);
 
@@ -183,11 +285,26 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       if (err) return { ok: false, text: err, task };
       emit('task', { id: task.id, step: step.id, status: 'done' });
     }
-    task.status = 'done';
+    set(task, 'done', 'all steps done');
     const err = persist(task);
     if (!err) emit('task', { id: task.id, step: null, status: 'done' });
     return { ok: !err, text: err || reportDone(task), task };
   }
+
+  // The call lost its outcome. The registry journals a timeout itself; a cut-off call or a tool runner without a journal does not,
+  // so make sure the key has an unknown entry: a repeat of the same key is then refused.
+  /** @param {Task} task @param {Step} step @param {any} args @param {ToolTurn | undefined} turn @param {string} text */
+  function journalUnknown(task, step, args, turn, text) {
+    try {
+      const led = ledgerOf(), k = stepKey(task, step);
+      if (!led.checkKey?.(k)) led.record(journalSession(task, turn), step.tool, args, { effect: 'write', ok: false, unknown: true, text, turnId: task.id, stepKey: k });
+    } catch (err) { log(`task ${task.id} journal failed: ${err?.message || err}`); }
+  }
+
+  // A call whose outcome is unknown: the tool runner said so (G7), the journal holds an earlier unknown for this key,
+  // or it timed out and the tool is not one that can simply run again.
+  /** @param {Step} step @param {any} result */
+  const isUnknown = (step, result) => !result?.ok && (result?.unknown === true || result?.ledger === 'unknown' || (result?.timedOut === true && mayAct(step) && !(canRetry && canRetry(step.tool))));
 
   const pendingAction = () => { try { return confirmPending() || null; } catch { return null; } };
   // A step that may change something: not read-only, and not a confirm tool (which only proposes).
@@ -222,22 +339,27 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     const p = pendingAction();
     const asked = task.steps.find(s => s.asked);
     if (asked && p && sameProposal(asked, p.tool, p.summary, fpOf(p))) return task;
-    task.status = 'paused';
+    set(task, 'paused', 'question lost');
     persist(task);
     return task;
   }
 
-  function tasksNewestFirst() {
-    try { return store.list().map(t => store.get(t.id)).filter(Boolean); } catch (err) {
+  // T6: the store's header index, newest first, so the per-turn readers do not parse every task file.
+  /** @returns {import('../types/tasks').TaskHeader[]} */
+  function heads() {
+    try { return store.headers ? store.headers() : store.list().map(t => store.get(t.id)).filter(Boolean).map(headerOf); } catch (err) {
       log(`task list failed: ${err.message}`);
       return [];
     }
   }
+  // The status a task has once a stale question is cleared: only an awaiting task needs its file.
+  /** @param {import('../types/tasks').TaskHeader} h */
+  const liveStatus = h => (h.status === 'awaiting_confirm' ? reconcile(store.get(h.id))?.status ?? h.status : h.status);
 
   // Only one task may wait on the user's answer at a time.
   /** @param {string} [exceptId] */
   function blocker(exceptId) {
-    const t = tasksNewestFirst().find(x => x.id !== exceptId && reconcile(x).status === 'awaiting_confirm');
+    const t = heads().find(x => x.id !== exceptId && liveStatus(x) === 'awaiting_confirm');
     return t ? `Task ${t.id} "${t.title}" is waiting for your answer. Answer it or cancel that task first.` : null;
   }
 
@@ -245,6 +367,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   async function start({ title, steps, turn, sessionId, signal } = {}) {
     const plan = validate(steps, turn);
     if (!plan.ok) return { ok: false, text: plan.text };
+    if (signal?.aborted) return { ok: false, text: 'Not started: the turn was stopped.' };
     const busy = blocker();
     if (busy) return { ok: false, text: busy };
     let task;
@@ -259,7 +382,18 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       const err = persist(task);
       if (err) return { ok: false, text: err, task };
     }
-    return execute(task, { turn, signal });
+    return begin(task, { turn, signal }, `Started task ${task.id}: ${task.title}.`);
+  }
+
+  // Detached: the run starts in the background and the caller hears that it began. A turn stopped before this point stops the start;
+  // after it, the task has its own signal and only task_control stops it. Inline (detach: false): the caller awaits the run.
+  /** @param {Task} task @param {RunOpts} o @param {string} said @returns {Promise<TaskRunResult> | TaskRunResult} */
+  function begin(task, { turn, signal }, said) {
+    if (!(detach ?? !!dep(proactive))) return go(task, { turn, signal });   // nobody to announce a detached end to: stay inline
+    /** @type {ToolTurn | undefined} */
+    const own = turn && typeof turn === 'object' ? { ...turn } : turn;   // taint and speaker of this turn, kept for the whole run
+    go(task, { turn: own, detached: true });
+    return { ok: true, text: `${said} I'll tell you when it's done.`, task };
   }
 
   // Loads a task for resume/replan; returns { task } or { refusal }.
@@ -291,14 +425,14 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     else if (mid && mayAct(mid)) {
       mid.status = 'pending';
       mid.maybeRan = 'asked';
-      task.status = 'awaiting_confirm';
+      set(task, 'awaiting_confirm', 'may have run');
       const err = persist(task);
       if (err) return { ok: false, text: err };
       emit('task', { id, step: mid.id, status: 'awaiting_confirm' });
       const what = `${mid.tool} ${clip(JSON.stringify(mid.args ?? {}), 80)}`;
       return { ok: false, text: `${NEEDS_OK}Step ${mid.id} of task ${id} may already have run: ${what}. Run it again? Say "resume the task" to run it, or "cancel the task" to drop it.`, task };
     }
-    return execute(task, { turn, signal });
+    return begin(task, { turn, signal }, `Resumed task ${id}: ${task.title}.`);
   }
 
   /** @param {string} id @param {StepInput[]} steps @param {RunOpts} [o] @returns {Promise<TaskRunResult>} */
@@ -319,10 +453,11 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     task.steps = [...kept, ...plan.steps.slice(k)];
     task.replans = (task.replans || 0) + 1;
     if (turn.tainted) task.tainted = true;   // new steps from a tainted turn: the task stays tainted (saved by the run)
-    return execute(task, { turn, signal });
+    return begin(task, { turn, signal }, `Replanned task ${id}: ${task.title}. Running the new steps.`);
   }
 
-  // Pause or cancel an unfinished task; one running in this process stops at its next step boundary.
+  // Pause or cancel an unfinished task. One running in this process has its running step aborted through the task's own signal
+  // (a tool that ignores the signal finishes first); the run then stops at the boundary.
   /** @param {string} id @param {'paused' | 'cancelled'} to */
   function control(id, to) {
     const task = reconcile(store.get(id));   // a stale question is not this task's: cancelling must not clear another
@@ -330,11 +465,12 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     if (to === 'paused' ? isFinished(task) : isClosed(task)) return { ok: false, text: `Task ${id} is already ${task.status}; nothing to ${to === 'paused' ? 'pause' : 'cancel'}.` };
     if (inFlight.has(id)) {
       stops.set(id, to);
-      return { ok: true, text: `Task ${id} will be ${to} after its current step.` };
+      aborts.get(id)?.abort(Object.assign(new Error(`task ${to}`), { name: 'AbortError' }));
+      return { ok: true, text: `Task ${id} is being ${to === 'paused' ? 'paused' : 'cancelled'}: the step that is running was told to stop.` };
     }
     if (to === 'paused' && task.status === 'paused') return { ok: true, text: `Task ${id} is already paused.` };
     const wasAwaiting = task.status === 'awaiting_confirm';
-    task.status = to;
+    set(task, to, 'user');
     const err = persist(task);
     if (!err) emit('task', { id, step: null, status: to });
     // A cancelled task's question must not stay answerable: a later yes would run the dropped action.
@@ -348,20 +484,24 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     let task;
     if (id) task = store.get(id);
     else {
-      const all = tasksNewestFirst();
-      task = all.find(t => !isClosed(t)) || all[0];
+      const all = heads();
+      const h = all.find(t => !isClosed(t)) || all[0];
+      task = h && store.get(h.id);
     }
     if (!task) return { ok: false, text: id ? `No task ${id}.` : 'There are no tasks.' };
     if (task.tainted && turn && typeof turn === 'object') turn.tainted = true;
     return { ok: true, text: describe(reconcile(task)) };
   }
 
+  // Full tasks of the ones waiting on an answer (the header index says which).
+  const awaitingTasks = () => heads().filter(h => h.status === 'awaiting_confirm').map(h => store.get(h.id)).filter(Boolean);
+
   // Told by confirm once a proposal was answered or dropped. Matches the waiting step by tool and the
   // proposal's fingerprint, so another proposal never resolves a stale step. Returns a line for the user, or nothing.
   /** @param {Partial<import('../types/confirm').ResolvedEvent>} [r] @returns {string | undefined} */
   function onConfirmResolved({ tool, summary, fingerprint: fp, ok, text, declined, dropped } = {}) {
     const same = s => sameProposal(s, tool, summary, fp);
-    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(same));
+    const task = awaitingTasks().find(t => t.steps.some(same));
     if (!task) return undefined;
     const step = task.steps.find(same);
     delete step.asked;
@@ -372,7 +512,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     if (!declined) step.result = { ok: !!ok, text: String(text ?? ''), t: now() };
     const next = task.steps.find(s => !settled(s));
     // only a yes that settles the last step finishes the task; a no leaves it paused
-    task.status = step.status === 'failed' ? 'failed' : step.status === 'done' && !next ? 'done' : 'paused';
+    set(task, step.status === 'failed' ? 'failed' : step.status === 'done' && !next ? 'done' : 'paused', 'confirm answered');
     if (persist(task)) return undefined;
     emit('task', { id: task.id, step: step.id, status: step.status });
     return step.status === 'done' && next ? `Task ${task.id} paused at ${next.id}; say "resume the task" to finish it.` : undefined;
@@ -383,7 +523,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   /** @param {Task} task @param {Step} step */
   function dropStep(task, step) {
     step.status = 'pending';
-    task.status = 'paused';
+    set(task, 'paused', 'question dropped');
     if (!persist(task)) emit('task', { id: task.id, step: step.id, status: 'paused' });
     return undefined;
   }
@@ -393,7 +533,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   /** @param {Partial<import('../types/confirm').ReaskedEvent>} [r] */
   function onConfirmReasked({ tool, from, summary, fingerprint: fp, fromFingerprint } = {}) {
     const same = s => sameProposal(s, tool, from, fromFingerprint);
-    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(same));
+    const task = awaitingTasks().find(t => t.steps.some(same));
     if (!task) return;
     const step = task.steps.find(same);
     step.askedFor = summary ?? null;
@@ -402,25 +542,25 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   function active() {
-    const t = tasksNewestFirst().find(x => !isFinished(x));
-    if (!t) return null;
-    return { id: t.id, title: t.title, status: t.status, done: t.steps.filter(s => s.status === 'done').length, total: t.steps.length };
+    const t = heads().find(x => !isFinished(x));
+    return t ? { id: t.id, title: t.title, status: t.status, done: t.done, total: t.total } : null;
   }
 
   // The newest task still open for control (a failed one counts: it can be replanned or cancelled).
   function current() {
-    const t = tasksNewestFirst().find(x => !isClosed(x));
-    return t ? { id: t.id, status: reconcile(t).status } : null;
+    const t = heads().find(x => !isClosed(x));
+    return t ? { id: t.id, status: liveStatus(t) } : null;
   }
 
   /** @param {number} withinMs */
   function lastFinished(withinMs) {
-    const t = tasksNewestFirst().find(x => x.status === 'done' || x.status === 'failed');
+    const t = heads().find(x => x.status === 'done' || x.status === 'failed');
     return t && now() - (t.updated || 0) <= withinMs ? { id: t.id, status: t.status } : null;
   }
 
   return {
     start, resume, replan, status, onConfirmResolved, onConfirmReasked, active, current, lastFinished, describe, execute,
+    idle: () => Promise.allSettled([...runs.values()]).then(() => undefined),   // every run in progress has stopped
     pause: id => control(id, 'paused'),
     cancel: id => control(id, 'cancelled'),
   };

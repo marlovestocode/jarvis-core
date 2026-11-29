@@ -1,8 +1,7 @@
 // Reply gate contract (docs/specs/2026-11-23-gated-reply-pipeline-design.md §6).
 // Invariant: nothing the user can see or hear ('token' events, the voice splitter's input) is emitted before the turn's
 // composition is committed, and what is emitted is exactly the committed reply.
-// These are marked todo until the gate lands (change list P0–P2): they run, they fail on the current orchestrator
-// (that failure is the bug), and they do not fail `npm test`. Remove each `todo` as its change lands.
+// G1-G11 all pass now (P0-P2 built: the gate, the validators for voice, the turn queue and supersession).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,6 +34,8 @@ function setup(provider) {
 const of = (events, type) => events.filter(e => e.type === type);
 const emitted = events => of(events, 'token').map(e => e.text).join('');
 const tick = ms => new Promise(r => setTimeout(r, ms));
+// wait for a condition, not for a time (the follow-up must land at a known point of the first turn)
+const until = async cond => { for (let i = 0; i < 2000 && !cond(); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
 
 test('G1: text a model writes before a tool call is never emitted', async () => {
   const fp = createFakeProvider([
@@ -87,14 +88,14 @@ test('G4: stop() during composition emits nothing (a half sentence is never spok
   assert.equal(of(events, 'token').length, 0);
 });
 
-test('G5: a follow-up sent mid-pipeline supersedes the running turn; only one reply, built from both messages, is emitted', { todo: 'P2 turn supersession' }, async () => {
+test('G5: a follow-up sent mid-pipeline supersedes the running turn; only one reply, built from both messages, is emitted', async () => {
   const fp = createFakeProvider([
     [{ type: 'token', text: 'Setting a five' }, { type: 'hang' }],   // turn 1 is still composing when the follow-up lands
     [{ type: 'token', text: 'Ten minutes it is.' }, { type: 'done' }],
   ]);
   const { events, orc, s } = setup(fp);
   const first = orc.send(s.id, 'set a timer for five minutes', { source: 'text' });
-  await tick(30);
+  await until(() => fp.calls.length === 1 && of(events, 'draft').length === 1);   // turn 1 is mid-composition
   const second = orc.send(s.id, 'actually make it ten', { source: 'text' });   // today: rejects with BUSY
   const [r1, r2] = await Promise.all([first, second]).finally(() => orc.stop());   // stop: a failed run must not leave turn 1 hanging
   assert.equal(r1.superseded, true);
@@ -105,9 +106,10 @@ test('G5: a follow-up sent mid-pipeline supersedes the running turn; only one re
   assert.match(seen, /make it ten/);
 });
 
-test('G6: a follow-up that lands after a write tool ran does not cancel it; it waits its turn', { todo: 'P2 turn supersession' }, async () => {
+test('G6: a follow-up that lands after a write tool ran does not cancel it; it waits its turn', async () => {
   let release;
   const gateTool = new Promise(r => { release = r; });
+  let toolStarted = false;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-gate-'));
   const bus = createBus(); const events = []; bus.on('*', ev => events.push(ev));
   const sessions = createSessionStore(dir);
@@ -119,11 +121,11 @@ test('G6: a follow-up that lands after a write tool ran does not cancel it; it w
   ]);
   providers.add(fp);
   const wrote = [];
-  const tools = createToolRunner([{ name: 'set_thing', description: 'w', effect: 'write', params: {}, async run() { await gateTool; wrote.push(1); return 'Thing set.'; } }]);
+  const tools = createToolRunner([{ name: 'set_thing', description: 'w', effect: 'write', params: {}, async run() { toolStarted = true; await gateTool; wrote.push(1); return 'Thing set.'; } }]);
   const orc = createOrchestrator({ bus, sessions, providers, tools, getConfig: () => ({ ...DEFAULTS, provider: fp.id }) });
   const s = sessions.create(); sessions.save(s);
   const first = orc.send(s.id, 'set the thing', { source: 'text' });
-  await tick(20);
+  await until(() => toolStarted);   // the write is under way
   const second = orc.send(s.id, 'and what time is it', { source: 'text' });
   release();
   const [r1, r2] = await Promise.all([first, second]);
