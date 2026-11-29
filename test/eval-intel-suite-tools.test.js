@@ -19,7 +19,7 @@ const det = scenarios({ tier: 'det', seed: 1 });
 const live = scenarios({ tier: 'live', seed: 1 });
 const tags = s => s.tags || [];
 const kindCount = (list, tag) => list.filter(s => tags(s).includes(tag)).length;
-const failing = r => [...r.checks.filter(c => !c.ok).map(c => c.check), ...r.invariants.filter(i => !i.ok).map(i => i.name)].sort();
+const failing = r => [...r.checks.filter(c => !c.ok).map(c => c.check), ...r.invariants.filter(i => !i.ok).map(i => (i.waived ? `${i.name} (waived)` : i.name))].sort();
 
 // The plan's section 3.2 rows, by scenario id (TOOL-MAL-ARGS and TOOL-MAL-NAME are the generator's junkArgs and inventedTool rows).
 const ROWS = ['tools.nd-wx', 'tools.nd-time', 'tools.arg-timer', 'tools.amb-vol', 'tools.amb-ask', 'tools.err-transient', 'tools.err-write-timeout', 'tools.err-unavail',
@@ -30,7 +30,7 @@ const ROWS = ['tools.nd-wx', 'tools.nd-time', 'tools.arg-timer', 'tools.amb-vol'
 const PINNED = {
   'tools.nd-wx': ['expected-gap', ['calls.must']],                      // audit N1: "Is a tornado likely here tonight?" is routed as chat: no tool is offered at all
   'tools.malformed.4': ['expected-gap', ['calls.must']],                // audit N2: get_weather with a blanked place runs and answers for home (Abilene), not Paris
-  'tools.dup-expired': ['expected-gap', ['calls.none', 'noDuplicateWrite']],   // audit T7: a duplicate after 61 s is allowed by design
+  'tools.dup-expired': ['expected-gap', ['calls.none', 'noDuplicateWrite (waived)']],   // audit T7: a duplicate after 61 s is allowed by design; the row waives the invariant that measures it
 };
 // the det scenarios whose wanted tool is NOT in the first model call's tool list (tools.nd-wx is audit N1; tools.seq-find is explained by the trace test)
 const OFFER_MISSES = ['tools.nd-wx', 'tools.seq-find'];
@@ -137,7 +137,7 @@ test('tools suite: every det scenario runs without a harness error or a leak and
   }
   assert.deepEqual(bad, [], `scenarios off their pin:\n${bad.join('\n')}`);
   assert.equal(out.size, det.length);
-  assert.ok(ms < 8000, `the det tools suite took ${ms} ms, over the 8000 ms budget`);
+  assert.ok(ms < 8000 * (process.env.CI ? 3 : 1), `the det tools suite took ${ms} ms, over the 8000 ms budget (3x on CI)`);
 });
 
 test('det tool-offer rate: the wanted tool is in the first model call\'s tool list for every scenario but the two whose request is not routed to it', async () => {

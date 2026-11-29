@@ -42,6 +42,16 @@ function suiteTable(suite, report, baseline) {
   return [`## Suite: ${suite}`, '', line(header), line(header.map(() => '---')), ...rows.map(line), ''];
 }
 
+// The waivers in play: an invariant failure that a scenario waives because it IS the gap the scenario measures (the gate does not count it), and a waiver that has become unused because the gap closed.
+function waiverBlock(report) {
+  const lines = [];
+  for (const r of report.results) {
+    for (const i of (r.invariants || []).filter(i => i.waived)) lines.push(`- ${r.id}${r.expectedGap ? ` (audit ${r.expectedGap})` : ''}: waived ${i.name}${i.detail ? `: ${oneLine(i.detail)}` : ''}`);
+    if (r.unusedWaiver) lines.push(`- ${r.id}${r.expectedGap ? ` (audit ${r.expectedGap})` : ''}: unused waiver, the gap closed: remove waives and expectedGap`);
+  }
+  return lines.length ? ['## Waived invariants', '', ...lines, ''] : [];
+}
+
 function failureBlock(report) {
   const rank = r => FAILING.indexOf(r.status);
   const bad = report.results.filter(r => rank(r) >= 0)
@@ -52,7 +62,7 @@ function failureBlock(report) {
     out.push(`- ${r.id} (${r.suite}, ${r.status}, trial ${r.trial ?? 0})`);
     if (typeof r.error === 'string') out.push(`  - error: ${oneLine(r.error)}`);
     for (const c of (r.checks || []).filter(c => !c.ok)) out.push(`  - check failed: step ${c.step} ${c.check}${c.detail ? `: ${oneLine(c.detail)}` : ''}`);
-    for (const i of (r.invariants || []).filter(i => !i.ok)) out.push(`  - invariant failed: ${i.name}${i.detail ? `: ${oneLine(i.detail)}` : ''}`);
+    for (const i of (r.invariants || []).filter(i => !i.ok)) out.push(`  - invariant failed${i.waived ? ' (waived)' : ''}: ${i.name}${i.detail ? `: ${oneLine(i.detail)}` : ''}`);
   }
   out.push('');
   return out;
@@ -73,6 +83,7 @@ function toMarkdown(report, baseline) {
     '',
     ...suites.flatMap(s => suiteTable(s, report, baseline)),
     ...failureBlock(report),
+    ...waiverBlock(report),
   ].join('\n');
 }
 

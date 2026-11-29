@@ -93,7 +93,7 @@ test('memory suite: every det scenario runs without a harness error and scores a
   }
   assert.deepEqual(bad, [], `scenarios off their pin:\n${bad.join('\n')}`);
   assert.equal(out.size, det.length);
-  assert.ok(ms < 8000, `the det memory suite took ${ms} ms, over the 8000 ms budget`);
+  assert.ok(ms < 8000 * (process.env.CI ? 3 : 1), `the det memory suite took ${ms} ms, over the 8000 ms budget (3x on CI)`);
 });
 
 test('memory suite: the recall @ d metric exists for d = 1, 5 and 20, and every sweep slice answers', async () => {

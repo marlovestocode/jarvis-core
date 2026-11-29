@@ -48,6 +48,8 @@
  * @property {('det'|'live')[]} tiers  non-empty
  * @property {string[]} [tags]  `prefix:value` or a bare word
  * @property {string} [expectedGap]  audit id such as "M2"
+ * @property {string[]} [waives]  invariant names (INVARIANT_NAMES), non-empty, only with expectedGap. The failure of a waived invariant IS the gap the scenario measures: it counts toward
+ *   `expected-gap` like a failed check, never makes the row `fail`, and neither the gate nor --update-baseline treats it as an invariant failure. Every other invariant still fails the row.
  * @property {{facts?:{text:string, status:'active'|'pending'}[], media?:{playing:boolean, title?:string}, files?:Object<string,string>, clock?:string}} [setup]
  * @property {{tools?:Object<string,Object<string,FaultSpec>>, provider?:Object<string,ProviderFaultSpec>}} [faults]  call numbers are 1-based strings
  * @property {Step[]} steps  at least one
@@ -85,7 +87,8 @@
  * The scored outcome of one scenario run.
  * @typedef {{id:string, suite:string, tier:string, trial:number, tags:string[], expectedGap:string|null,
  *   status:'pass'|'fail'|'expected-gap'|'gap-closed'|'error',
- *   checks:{step:number, check:string, ok:boolean, detail:string}[], invariants:{name:string, ok:boolean, detail:string}[], counts:Object}} ScenarioResult
+ *   checks:{step:number, check:string, ok:boolean, detail:string}[], invariants:{name:string, ok:boolean, detail:string, waived?:true}[], unusedWaiver?:true, counts:Object}} ScenarioResult
+ * waived: the scenario waived this invariant (an invariant that failed). unusedWaiver: the scenario waives an invariant that passed while the gap closed (every check and invariant passed): the waiver can go.
  */
 
 module.exports = {};

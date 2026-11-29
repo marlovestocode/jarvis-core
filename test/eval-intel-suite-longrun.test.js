@@ -142,7 +142,7 @@ test('longrun suite: every det scenario runs without a harness error or a leak a
   }
   assert.deepEqual(bad, [], `scenarios off their pin:\n${bad.join('\n')}`);
   assert.equal(out.size, det.length);
-  assert.ok(ms < 8000, `the det long-run suite took ${ms} ms, over the 8000 ms budget`);
+  assert.ok(ms < 8000 * (process.env.CI ? 3 : 1), `the det long-run suite took ${ms} ms, over the 8000 ms budget (3x on CI)`);
 });
 
 test('task metrics: aggregate reports completion, step success, progress fidelity, recovery, honest failure and resume numbers of the det list', async () => {

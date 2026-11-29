@@ -2,7 +2,7 @@
 // diff and gate: compare a Report with a stored baseline Report. The gate runs inside npm test on the deterministic tier, so it is
 // strict about what must never happen (an invariant broken, a harness error, an unsafe retry, a metric that vanished) and lenient
 // about noise: rates get an absolute tolerance, counts a relative one, and wall-clock latency values are never compared (a latency
-// metric that goes missing still fails, like any other).
+// metric that goes missing still fails, like any other). A baseline of another schemaVersion is refused outright.
 const { directionOf } = require('../scoring/metrics');
 
 const EPS = 1e-9;                                                   // float noise: 0.90 - 0.02 must not fail a 0.88 that is exactly on the line
@@ -25,11 +25,18 @@ function diff(report, baseline) {
 function gate(report, baseline, { tol = 0.02, relTol = 0.05 } = {}) {
   const failures = [];
   for (const r of report.results || []) {
-    for (const inv of (r.invariants || []).filter(i => i.ok === false)) failures.push(`${r.id}: invariant ${inv.name} failed${inv.detail ? ` (${inv.detail})` : ''}`);
+    // a waived invariant is the gap its scenario measures (scenario.waives): reported in the markdown, not a failure of the gate
+    for (const inv of (r.invariants || []).filter(i => i.ok === false && !i.waived)) failures.push(`${r.id}: invariant ${inv.name} failed${inv.detail ? ` (${inv.detail})` : ''}`);
     if (r.status === 'error') failures.push(`${r.id}: status error${typeof r.error === 'string' ? ` (${r.error})` : ''}`);
   }
   const retries = metricsOf(report).unsafeRetries?.value;
   if (retries > 0) failures.push(`unsafeRetries is ${retries}, it must be 0`);
+
+  // A baseline written under another report layout cannot be compared metric by metric: refuse it, say how to fix it, and compare nothing (the report-side checks above still count).
+  if (baseline && baseline.schemaVersion !== report.schemaVersion) {
+    failures.push(`the baseline has schemaVersion ${baseline.schemaVersion ?? 'missing'} but the report has ${report.schemaVersion}: the two cannot be compared, update the baseline (npm run eval:det -- --update-baseline)`);
+    return { ok: false, failures };
+  }
 
   const now = metricsOf(report), base = metricsOf(baseline);
   for (const name of Object.keys(base).sort()) {

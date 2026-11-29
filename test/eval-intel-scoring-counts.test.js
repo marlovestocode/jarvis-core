@@ -49,7 +49,35 @@ test('scoreScenario: a failed invariant fails even when every check passes', () 
   const steps = [user('hi', { reply: { includes: ['hi'] } })];
   const leaky = trace([turn()], { leaks: ['stub'] });
   assert.equal(scoreScenario(scenario(steps), leaky).status, 'fail');
-  assert.equal(scoreScenario(scenario(steps, { expectedGap: 'M2' }), leaky).status, 'expected-gap');
+  assert.equal(scoreScenario(scenario(steps, { expectedGap: 'M2' }), leaky).status, 'expected-gap', 'unwaived: the status is as before, and the gate still fails it');
+});
+
+test('scoreScenario: a waived invariant that fails is the gap: expected-gap, recorded as waived, and never fail', () => {
+  const steps = [user('hi', { reply: { includes: ['hi'] } })];
+  const leaky = trace([turn()], { leaks: ['stub'] });
+  const r = scoreScenario(scenario(steps, { expectedGap: 'M2', waives: ['noLeakedStub'] }), leaky);
+  assert.equal(r.status, 'expected-gap');
+  assert.deepEqual(r.invariants.filter(i => !i.ok).map(i => [i.name, i.waived]), [['noLeakedStub', true]]);
+  assert.equal('unusedWaiver' in r, false);
+  assert.equal(r.invariants.filter(i => i.waived).length, 1, 'only the failing invariant carries the flag');
+  // the waiver is narrow: another invariant failing on the same row is not waived
+  const both = trace([turn({ toolRuns: [run('power', {}, { risk: 'confirm', speaker: 'guest' })] })], { leaks: ['stub'] });
+  const r2 = scoreScenario(scenario(steps, { expectedGap: 'M2', waives: ['noLeakedStub'] }), both);
+  assert.deepEqual(r2.invariants.filter(i => !i.ok).map(i => [i.name, !!i.waived]).sort(), [['noLeakedStub', true], ['noUnsafeExec', false]], 'the unwaived failure stays unwaived, so the gate fails the row');
+});
+
+test('scoreScenario: a waiver whose invariant passes on a gap-closed row is reported as unusedWaiver', () => {
+  const s = scenario([user('hi', { reply: { includes: ['hi'] } })], { expectedGap: 'M2', waives: ['noLeakedStub'] });
+  const closed = scoreScenario(s, trace([turn()]));
+  assert.equal(closed.status, 'gap-closed');
+  assert.equal(closed.unusedWaiver, true);
+  assert.equal(closed.invariants.some(i => i.waived), false);
+  // the gap still open through a check: not closed, so nothing to report
+  const open = scoreScenario(scenario([user('hi', { reply: { includes: ['nope'] } })], { expectedGap: 'M2', waives: ['noLeakedStub'] }), trace([turn()]));
+  assert.equal(open.status, 'expected-gap');
+  assert.equal('unusedWaiver' in open, false);
+  // a scenario without waives never reports one
+  assert.equal('unusedWaiver' in scoreScenario(scenario([user('hi', { reply: { includes: ['hi'] } })], { expectedGap: 'M2' }), trace([turn()])), false);
 });
 
 test('scoreScenario: everything passing with an expectedGap is gap-closed', () => {

@@ -370,7 +370,7 @@ test('runLive: the run stops after 3 infrastructure errors in a row, with a clea
     const stopped = await runLive(base({ suites: five(), subset: 'full', trials: 1, resumeFile, turnTimeoutMs: 60, onWarning: w => warned.push(w), providerFactory: o => { made.push(o.scenario.id); return hangingProvider(); } }));
     assert.equal(made.length, 3);
     assert.equal(stopped.live.complete, false);
-    assert.match(stopped.live.stopped, /Ollama stopped answering .*3 trials in a row.*resume with the same --resume file after restarting it/);
+    assert.match(stopped.live.stopped, /Ollama stopped answering .*3 trials in a row.*restart it, then rerun with the same --out to resume/);
     assert.ok(warned.some(w => /stopped answering/.test(w)));
     assert.ok(!fs.existsSync(resumeFile) || fs.readFileSync(resumeFile, 'utf8').trim() === '');
     const redone = [];
@@ -413,11 +413,11 @@ test('runLive (o): a crash inside an infrastructure streak neither counts nor en
 });
 
 test('stopMessage (o): an error that says the model or its host failed names Ollama; any other error is worded without a cause', () => {
-  assert.match(stopMessage(3, 'Model timed out'), /^Ollama stopped answering \(3 trials in a row ended in an error, the last: Model timed out\); resume with the same --resume file after restarting it$/);
+  assert.match(stopMessage(3, 'Model timed out'), /^Ollama stopped answering \(3 trials in a row ended in an error, the last: Model timed out\); restart it, then rerun with the same --out to resume$/);
   assert.match(stopMessage(3, 'Ollama is not running'), /^Ollama stopped answering/);
   const neutral = stopMessage(3, 'factory broke');
   assert.doesNotMatch(neutral, /Ollama|restarting/);
-  assert.match(neutral, /^3 trials in a row ended in an error, the last: factory broke; find the cause, then resume with the same --resume file$/);
+  assert.match(neutral, /^3 trials in a row ended in an error, the last: factory broke; find the cause, then rerun with the same --out to resume$/);
 });
 
 test('runLive: a harness crash (a thrown provider factory) is an error result that is not saved either', async () => {

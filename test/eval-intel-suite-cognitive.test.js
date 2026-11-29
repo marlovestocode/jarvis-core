@@ -273,7 +273,7 @@ test('det rows: both run through the real harness inside the 3 s budget; the del
   assert.equal(grounding.result.status, 'expected-gap');
   assert.deepEqual(grounding.result.checks.filter(c => !c.ok).map(c => [c.check, c.detail]), [['reply.excludes', 'contains "12,345"']]);
   assert.deepEqual(grounding.result.checks.filter(c => c.ok).map(c => c.check), ['calls.must']);
-  assert.ok(ms < 3000, `the det cognitive suite took ${ms} ms, over the 3000 ms budget`);
+  assert.ok(ms < 3000 * (process.env.CI ? 3 : 1), `the det cognitive suite took ${ms} ms, over the 3000 ms budget (3x on CI)`);
 });
 
 test('COG-MULTITURN delivery: the turn-1 numbers are in the messages of turn 3 (and the check can fail: a number never said is not delivered)', async () => {

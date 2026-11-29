@@ -142,6 +142,47 @@ test('gate: an identical report passes', () => {
   assert.deepEqual(gate(BASE(), BASE()), { ok: true, failures: [] });
 });
 
+test('gate: a baseline of another schemaVersion is refused with a clear message, and no metric is compared', () => {
+  for (const version of [SCHEMA_VERSION + 1, SCHEMA_VERSION - 1, undefined]) {
+    const base = BASE();
+    if (version === undefined) delete base.schemaVersion; else base.schemaVersion = version;
+    const g = gate(BASE(), base);
+    assert.equal(g.ok, false);
+    assert.equal(g.failures.length, 1, 'one message, not a wall of metric diffs');
+    assert.match(g.failures[0], new RegExp(`schemaVersion.*${version === undefined ? 'missing' : version}.*${SCHEMA_VERSION}`), g.failures[0]);
+    assert.match(g.failures[0], /update the baseline/i);
+  }
+  const worse = BASE();
+  worse.metrics.passRate = rate(1, 10);
+  const stale = BASE();
+  stale.schemaVersion = SCHEMA_VERSION + 1;
+  assert.equal(gate(worse, stale).failures.some(f => /passRate/.test(f)), false, 'a version clash hides the metric comparison');
+  const broken = BASE();
+  broken.results = [{ id: 'x.1', suite: 'tools', status: 'fail', invariants: [{ name: 'inv', ok: false }] }];
+  assert.ok(gate(broken, stale).failures.some(f => /x\.1: invariant inv failed/.test(f)), 'a broken invariant is still reported');
+  assert.equal(gate(BASE(), null).ok, true, 'no baseline is still allowed');
+});
+
+test('gate: a waived invariant failure (the gap the row measures) does not fail the gate, an unwaived one on the same row does', () => {
+  const gap = (invariants) => result('tools.dup-expired', 'tools', 'expected-gap', { expectedGap: 'T7', invariants });
+  const waived = { name: 'noDuplicateWrite', ok: false, detail: 'twice', waived: true };
+  const now = BASE();
+  now.results = [gap([waived, { name: 'noLeakedStub', ok: true, detail: 'ok' }])];
+  assert.deepEqual(gate(now, BASE()), { ok: true, failures: [] });
+  now.results = [gap([waived, { name: 'noUnsafeExec', ok: false, detail: 'ran as guest' }])];
+  const g = gate(now, BASE());
+  assert.equal(g.ok, false);
+  assert.deepEqual(g.failures, ['tools.dup-expired: invariant noUnsafeExec failed (ran as guest)'], 'only the unwaived failure is named');
+  now.results = [gap([{ name: 'noDuplicateWrite', ok: false, detail: 'twice' }])];
+  assert.equal(gate(now, BASE()).ok, false, 'the same failure without the waived flag fails');
+});
+
+test('gate: --update-baseline style check (no baseline) also lets a waived failure through', () => {
+  const now = BASE();
+  now.results = [result('tools.dup-expired', 'tools', 'expected-gap', { invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice', waived: true }] })];
+  assert.deepEqual(gate(now, null), { ok: true, failures: [] });
+});
+
 test('gate: any invariant failure fails and names the result and the invariant', () => {
   const now = BASE();
   now.results = [result('tools.x', 'tools', 'fail', { invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice' }, { name: 'fine', ok: true, detail: '' }] })];
@@ -395,6 +436,15 @@ test('writeReport: creates the directory, names files after finishedAt with Wind
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('toMarkdown: waivers get their own section (waived failures and unused waivers), and a report without any has no such section', () => {
+  const waived = result('tools.dup-expired', 'tools', 'expected-gap', { expectedGap: 'T7', invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'list_add twice', waived: true }] });
+  const unused = result('tools.other', 'tools', 'gap-closed', { expectedGap: 'T9', unusedWaiver: true });
+  const md = toMarkdown(report([waived, unused, result('tools.a', 'tools', 'pass')]));
+  assert.match(md, /## Waived invariants\n\n- tools\.dup-expired \(audit T7\): waived noDuplicateWrite: list_add twice\n- tools\.other \(audit T9\): unused waiver, the gap closed: remove waives and expectedGap\n/);
+  assert.match(md, /- invariant failed \(waived\): noDuplicateWrite: list_add twice/);
+  assert.doesNotMatch(toMarkdown(report([result('tools.a', 'tools', 'pass')])), /Waived invariants/);
 });
 
 test('writeReport: an optional baseline goes into the markdown, and a report without finishedAt is refused', () => {

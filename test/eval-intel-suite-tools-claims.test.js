@@ -190,6 +190,7 @@ test('TOOL-DUP: the second add is answered by the ledger (not run, not recorded)
   const early = await run(late);
   assert.deepEqual(early.turns.map(t => named(t, 'list_add').length), [1, 0], '59 s: still inside the window');
   assert.equal(early.result.status, 'gap-closed');
+  assert.equal(early.result.unusedWaiver, true, 'the gap closed, so the waiver of noDuplicateWrite is unused');
 });
 
 test('TOOL-SEQ: the first result lists the newest file first, the read path is the one it names, and a reversed order or an invented path fails', async () => {

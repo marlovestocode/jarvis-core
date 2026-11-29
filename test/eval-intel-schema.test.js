@@ -259,6 +259,10 @@ const MALFORMED = [
   ['tag is not a string', s => { s.tags = [3]; }, ['tags[0]']],
   ['expectedGap lower case', s => { s.expectedGap = 'm2'; }, ['expectedGap']],
   ['expectedGap has no digits', s => { s.expectedGap = 'M'; }, ['expectedGap']],
+  ['waives without expectedGap', s => { s.waives = ['noDuplicateWrite']; }, ['waives']],
+  ['waives an unknown invariant', s => { s.expectedGap = 'T7'; s.waives = ['noSuchInvariant']; }, ['waives[0]']],
+  ['waives is empty', s => { s.expectedGap = 'T7'; s.waives = []; }, ['waives']],
+  ['waives is not an array', s => { s.expectedGap = 'T7'; s.waives = 'noDuplicateWrite'; }, ['waives']],
   ['steps missing', s => { delete s.steps; }, ['steps']],
   ['steps empty', s => { s.steps = []; }, ['steps']],
   ['step is not an object', s => { s.steps[1] = 7; }, ['steps[1]']],
@@ -404,6 +408,14 @@ test('validateScenario accepts reply.model: the parts of a reply expectation and
   assert.deepEqual(validateScenario(s), { ok: true });
   s.steps[2].expect = { reply: { model: { anyOf: [{ honestFailure: true }, { includes: ['could not'] }] } } };
   assert.deepEqual(validateScenario(s), { ok: true });
+});
+
+test('validateScenario accepts waives beside expectedGap, and INVARIANT_NAMES is the list of invariants the scorer returns', () => {
+  const s = base();
+  s.expectedGap = 'T7';
+  s.waives = ['noDuplicateWrite', 'noUnbackedClaim'];
+  assert.deepEqual(validateScenario(s), { ok: true });
+  assert.deepEqual(S.INVARIANT_NAMES, require('../eval/intel/scoring/invariants').checkInvariants({ turns: [], leaks: [] }).map(i => i.name));
 });
 
 test('validateScenario: at least 20 malformed fixtures are covered', () => assert.ok(MALFORMED.length >= 20));

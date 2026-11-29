@@ -8,7 +8,9 @@
     "start": "electron .",
     "test": "node --test \"test/**/*.test.js\"",
     "loc": "node scripts/loc.js",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "eval:det": "node eval/intel/cli.js --tier det",
+    "eval:live": "node eval/intel/cli.js --tier live"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

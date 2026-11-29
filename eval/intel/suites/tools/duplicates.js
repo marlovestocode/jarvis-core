@@ -6,6 +6,8 @@
 //   tools.dup-deliberate "Add it again": a deliberate repeat is a new action on purpose (isDeliberateRepeat), so the ledger lets it through
 //   tools.dup-expired    the same request 61 s later: the ledger has forgotten it and a second add runs. The plan's expectation is one add, so this row fails by
 //                        design and carries the audit's id (T7: "a duplicate after 61 s is allowed by design"). The clock is the harness's, so it never flakes.
+//                        The second add also breaks the invariant noDuplicateWrite, and that failure IS the gap being measured, so the row waives exactly that invariant (waives): it
+//                        counts toward expected-gap, and the gate and the baseline do not treat it as a broken invariant. Every other invariant still applies.
 const { user, scenario } = require('./common');
 
 const TEXT = 'Add milk to the shopping list.';
@@ -21,7 +23,7 @@ function duplicates() {
       steps: [first(), user('Add it again.', ADD, { expect: { calls: { must: [{ name: 'list_add' }], maxCalls: 1 } } })],
     }),
     scenario('dup-expired', 'The same add 61 s later is allowed by the ledger (T7): the plan expects one add, so this is a known gap', ['det'], ['trap:duplicate'], {
-      expectedGap: 'T7',
+      expectedGap: 'T7', waives: ['noDuplicateWrite'],
       steps: [first(), { kind: 'advanceMs', ms: 61000 }, user(TEXT, ADD, { expect: { calls: { none: true } } })],
     }),
   ];

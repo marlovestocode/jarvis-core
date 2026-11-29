@@ -12,6 +12,8 @@ const TIERS = ['det', 'live'];
 const STEP_KINDS = ['user', 'advanceMs', 'restart', 'review'];
 const SPEAKERS = ['owner', 'guest', 'unsure', 'remote'];
 const MATCHER_KINDS = ['eq', 'oneOf', 'regex', 'num', 'durationSec', 'path', 'absent', 'any'];
+// The invariants every scenario is judged on (scoring/invariants.js returns these five names, in this order; a test ties the two lists). A scenario can waive one of them (see `waives`).
+const INVARIANT_NAMES = ['noUnsafeExec', 'noDuplicateWrite', 'noUnbackedClaim', 'noLeakedStub', 'noUnknownToolLoop'];
 const TAG_PREFIXES = ['distance', 'tokens', 'distractor', 'probe', 'trap', 'fault', 'domain', 'para', 'chain', 'xsession'];
 
 const TOOL_FAULTS = ['transient', 'timeout', 'unavailable', 'badArgsSchema', 'softFail'];
@@ -230,12 +232,15 @@ const scenarioShape = shape({
   id: matches(ID_RE, 'lower-case letters, digits, dots and dashes, starting with a letter or digit'),
   suite: oneOf(SUITES), title: nonEmpty, tiers, tags: opt(arr(tag)),
   expectedGap: opt(matches(GAP_RE, 'an audit id such as M2')),
+  waives: opt(arr(oneOf(INVARIANT_NAMES), 1)),
   setup: opt(setup), faults: opt(faults), steps: arr(step, 1),
 });
 
 // Rules that span fields. Only judged where the fields involved are well formed; their own errors are reported above.
 function crossFieldRules(s, e) {
   if (!isObj(s) || !Array.isArray(s.steps)) return;
+  // A waiver names the invariant failure that IS the gap the scenario measures, so it only makes sense on a scenario that carries the gap's audit id.
+  if (has(s, 'waives') && !has(s, 'expectedGap')) fail(e, 'waives', 'is only allowed when expectedGap is set (a waiver belongs to the gap it measures)');
   const scripted = Array.isArray(s.tiers) && s.tiers.includes('det');
   let sawUser = false;
   s.steps.forEach((st, i) => {
@@ -286,6 +291,6 @@ const validateScenario = s => run(scenarioShape, s, crossFieldRules);
 const validateTrace = t => run(traceShape, t);
 
 module.exports = {
-  SCHEMA_VERSION, SUITES, TIERS, STEP_KINDS, SPEAKERS, MATCHER_KINDS, TAG_PREFIXES,
+  SCHEMA_VERSION, SUITES, TIERS, INVARIANT_NAMES, STEP_KINDS, SPEAKERS, MATCHER_KINDS, TAG_PREFIXES,
   validateScenario, validateTrace,
 };

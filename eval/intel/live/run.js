@@ -51,8 +51,8 @@ const infraError = trace => (trace.turns || []).map(t => t.result?.error).find(e
 // Why the run stopped. Ollama is named only when the last error says the model or its host failed; any other error is worded without a cause (the same words would send the user to
 // restart a healthy Ollama)
 const stopMessage = (streak, error) => (INFRA.test(String(error))
-  ? `Ollama stopped answering (${streak} trials in a row ended in an error, the last: ${error}); resume with the same --resume file after restarting it`
-  : `${streak} trials in a row ended in an error, the last: ${error}; find the cause, then resume with the same --resume file`);
+  ? `Ollama stopped answering (${streak} trials in a row ended in an error, the last: ${error}); restart it, then rerun with the same --out to resume`
+  : `${streak} trials in a row ended in an error, the last: ${error}; find the cause, then rerun with the same --out to resume`);
 
 async function runLive({
   suites, subset = 'smoke', trials = 3, outDir, resumeFile, host = OLLAMA, model: modelArg, fetch: fetchImpl, onProgress, onWarning,
