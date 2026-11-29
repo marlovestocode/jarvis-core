@@ -75,7 +75,7 @@ test('longrun suite: every row of plan section 3.3 exists, in the tiers the plan
     assert.equal(det.some(s => s.id === id), tiers.includes('det'), `${row}: det`);
     assert.equal(live.some(s => s.id === id), tiers.includes('live'), `${row}: live`);
   }
-  assert.ok(live.some(s => s.id === 'longrun.fail-replan-live' && s.steps.length === 2 && s.steps.every(st => !st.script)), 'the replan half of LR-FAIL-REPLAN is a live row');
+  assert.ok(live.some(s => s.id === 'longrun.fail-replan-live' && s.steps.length === 3 && s.steps.every(st => !st.script)), 'the replan half of LR-FAIL-REPLAN is a live row');
   assert.equal(det.find(s => s.id === 'longrun.chain-3-faults').title.includes('12 steps'), true);
 });
 

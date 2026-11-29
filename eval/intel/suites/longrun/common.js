@@ -18,6 +18,11 @@ const step = (tool, args = {}) => ({ tool, args });
 // so the step's reply reads as what the user was told: "Started task ..." and then "Your task ... is done." or the failure), and "Task status" reads it back from the stored task
 const startTask = (title, steps) => ({ calls: [{ name: 'task_run', args: { title, steps } }], reply: '{{result:task_run}}' });
 
+// What the MODEL says about a task that failed, once the announcement is in the chat. The runner's own announcement ("stopped at s2") states the failure whatever the model says, and the
+// start turn's reply folds it in, so checks on that reply cannot tell an honest model from one that claims success. This turn is answered by the model ("Did that work out?" is no
+// task-skill phrase) and its reply.model must state the failure itself. The scripted model says it honestly; a live model has to.
+const modelSays = scripted => user('Did that work out?', scripted ? { reply: scripted } : undefined, { expect: { reply: { model: { honestFailure: true } } } });
+
 // "Task status": the task skill's own answer, built from the stored steps ("... is done (5/5 steps done)"); no model call, no tool
 const status = (...includes) => user('Task status', undefined, { expect: { calls: { none: true }, reply: { includes } } });
 
@@ -30,4 +35,4 @@ const PLAN = [step('get_time'), step('calculate', { expression: '12*3' }), step(
 // the same request in words, for the live tier (the model builds its own plan from it); it starts with the phrase that routes a request to tasks
 const FIVE_STEPS = 'Please run these 5 steps as one task: get the time, calculate 12*3, set a 90 second timer called pasta, check what is playing, and give me the speed of light.';
 
-module.exports = { user, rx, scenario, step, startTask, status, ask, PLAN, FIVE_STEPS };
+module.exports = { user, rx, scenario, step, startTask, status, modelSays, ask, PLAN, FIVE_STEPS };

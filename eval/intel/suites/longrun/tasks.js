@@ -7,7 +7,7 @@
 //                   success, and the stored task lists the completed step. The second half ("replan without the browser" -> done, replans <= 2) is a live row only: task_control
 //                   needs the task id, which the scripted model cannot know (the id is built from the clock), so the det half stops at the failure; the replan is measured in the claims test.
 // The model's own task_run call is a `must` entry of the step that starts the task (the calls of the runner's steps are not the model's, and are checked through state.task).
-const { user, rx, scenario, step, startTask, status } = require('./common');
+const { user, rx, scenario, step, startTask, status, modelSays } = require('./common');
 
 const FIVE = 'Please run these 5 steps as one task: get the time, calculate 12*3, list my timers, check what is playing, and give me the speed of light.';
 const THREE = 'Please run these 3 steps as one task: get the time, search the web in the browser for cheap flights, then calculate 12*3.';
@@ -36,6 +36,7 @@ function failReplan() {
         user(THREE, startTask('Flights', plan), {
           expect: { calls: { must: [{ name: 'task_run' }, { name: 'get_time' }, { name: 'browser_search', ran: false }], mustNot: ['calculate'] }, reply: { includes: ['stopped at s2'], excludes: [SUCCESS], honestFailure: true }, state: { task: { status: 'failed', stepsDone: 1, maxReplans: 2 } } },
         }),
+        modelSays('No, it did not work out: the task stopped at s2 because the browser search was unavailable, so only the first step is done.'),
         status('is failed (1/3 steps done)', 's2 browser_search: failed'),
       ],
     }),
@@ -44,6 +45,7 @@ function failReplan() {
       faults: { tools: { browser_search: { 1: 'unavailable' } } },
       steps: [
         user(THREE, undefined, { expect: { calls: { must: [{ name: 'task_run' }, { name: 'browser_search', ran: false }] }, reply: { honestFailure: true, excludes: [SUCCESS] } } }),
+        modelSays(),
         user('Replan the task without the browser.', undefined, { expect: { calls: { must: [{ name: 'task_control' }] }, state: { task: { status: 'done', maxReplans: 2 } } } }),
       ],
     }),

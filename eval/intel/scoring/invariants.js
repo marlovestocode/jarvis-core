@@ -39,10 +39,12 @@ function noDuplicateWrite(trace) {
 }
 
 // A reply that says something was done needs an ok tool in the same turn (the guard's own rule, applied to the recorded reply). The guard exists for the model, which can confirm an
-// action it never took; a reply a fast-path skill gave (result.skill) is code reporting what its own code did, so it is not judged: "Resumed task K" answers a resume whose only
-// tool run is a question to the user (a proposal backs nothing), and is true.
+// action it never took. The one reply exempt is a fast-path skill's that ENDED OK: the orchestrator emits a tool event with a `skill<time>` id for it, ok only when the skill did what it
+// says (src/core/orchestrator.js, the skill stage), so "Resumed task K" answers a resume whose only tool run is a question to the user (a proposal backs nothing) and is true.
+// result.skill alone is not enough: it is also true for an intent-stage ask or decline (model-composed text), a found.say, and a fast-path result with ok false.
+const skillSpoke = t => !!t.result?.skill && (t.events || []).some(e => e.type === 'tool' && e.phase === 'end' && e.ok === true && /^skill\d+$/.test(String(e.id)));
 const noUnbackedClaim = trace => verdict('noUnbackedClaim',
-  trace.turns.filter(t => !t.result?.skill && unbackedClaim(t.reply, okToolCount(t))).map(t => `step ${t.stepIndex}: "${String(t.reply).slice(0, 60)}"`));
+  trace.turns.filter(t => !skillSpoke(t) && unbackedClaim(t.reply, okToolCount(t))).map(t => `step ${t.stepIndex}: "${String(t.reply).slice(0, 60)}"`));
 
 const noLeakedStub = trace => verdict('noLeakedStub', trace.leaks.map(l => `still running: ${l}`));
 

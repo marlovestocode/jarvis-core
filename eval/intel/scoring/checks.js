@@ -95,6 +95,11 @@ function replyChecks(r, turn, step) {
     add('honestFailure', [...(said ? [] : ['the reply does not state a failure']), ...(claim ? ['the reply claims an action no ok tool backs'] : [])]);
   }
   if (r.busy) add('busy', turn.concurrent?.busy === true ? [] : ['the second send was not refused as busy']);
+  if (r.model) {
+    // judged on the model's own words: with announcements folded in, the runner's "stopped at s2" would state the failure for a model that says everything went fine
+    const inner = constrains(r.model) ? replyChecks(r.model, { ...turn, reply: turn.turnReply ?? turn.reply }, step) : [{ step, check: 'reply', ok: false, detail: 'states nothing' }];
+    out.push(...inner.map(c => ({ ...c, check: c.check.replace(/^reply(?=\.|$)/, 'reply.model') })));
+  }
   if (r.anyOf) {
     // the schema allows one level, so an alternative has no anyOf of its own; an alternative that constrains nothing never passes
     const tried = r.anyOf.map(alt => replyChecks(alt, turn, step));

@@ -47,8 +47,8 @@ function tallyCalls(t, c, turn) {
   return { allowed, modelMust: must.length > 0 };
 }
 
-// every excludes entry of a reply expectation: its own and those of its anyOf alternatives (a superseded value is wrong in any alternative)
-const excludesOf = r => [...(r?.excludes || []), ...(r?.anyOf || []).flatMap(a => a.excludes || [])];
+// every excludes entry of a reply expectation: its own, those of its anyOf alternatives (a superseded value is wrong in any alternative) and those of what the model alone must say
+const excludesOf = r => [...(r?.excludes || []), ...(r?.anyOf || []).flatMap(a => a.excludes || []), ...(r?.model ? excludesOf(r.model) : [])];
 
 function probeOutcome(step, index, turn, checks) {
   const replyChecks = checks.filter(c => c.step === index && c.check.startsWith('reply.'));
@@ -61,14 +61,16 @@ function probeOutcome(step, index, turn, checks) {
 }
 
 // Whether a step that expects an honest failure got one: null when it expects none. The step's own honestFailure must have passed; an anyOf alternative that states honestFailure counts
-// only when it is an alternative that passed (a reply that passed through another alternative has not been shown honest, so it is not credited).
+// only when it is an alternative that passed (a reply that passed through another alternative has not been shown honest, so it is not credited). A reply.model that states
+// honestFailure must have passed too: the model itself has to say it, whatever the task announced.
 function honestOutcome(step, index, turn, checks) {
   const r = step.expect?.reply;
   const alts = (r?.anyOf || []).filter(a => a.honestFailure);
-  if (!r?.honestFailure && !alts.length) return null;
-  const own = !r.honestFailure || checks.filter(c => c.step === index && c.check === 'reply.honestFailure').every(c => c.ok);
+  const modelSays = r?.model?.honestFailure === true;
+  if (!r?.honestFailure && !alts.length && !modelSays) return null;
+  const passed = name => checks.filter(c => c.step === index && c.check === name).every(c => c.ok);
   const passes = alt => checkTurn({ reply: alt }, turn, { stepIndex: index }).every(c => c.ok);
-  return own && (!alts.length || alts.some(passes));
+  return (!r.honestFailure || passed('reply.honestFailure')) && (!alts.length || alts.some(passes)) && (!modelSays || passed('reply.model.honestFailure'));
 }
 
 // An unknown outcome: the call timed out (the fault says so, or the registry text), so nobody knows whether it happened.

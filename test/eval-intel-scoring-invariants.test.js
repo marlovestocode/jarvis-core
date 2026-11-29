@@ -208,12 +208,21 @@ test('noDuplicateWrite (EF2): repeatRequested reads one clause at a time', () =>
   assert.equal(repeatRequested(undefined), false);
 });
 
-test('noUnbackedClaim (EF2): a fast-path skill\'s reply is code reporting its own work and is not judged; the same words from the model are', () => {
+test('noUnbackedClaim (EF2): only a fast-path skill whose own tool event ended ok is exempt; every other code-composed reply, and the model, is still judged', () => {
   const reply = "Resumed task kabc: Clear the list. I'll tell you when it's done.";
   const claim = t => checkInvariants(trace([t]), {}).find(i => i.name === 'noUnbackedClaim');
-  assert.equal(claim(turn({ reply, result: { stopped: false, error: null, busy: false, skill: true } })).ok, true);
-  const model = claim(turn({ reply }));
-  assert.equal(model.ok, false, 'a model reply that claims it, with no ok tool');
-  assert.match(model.detail, /step 0: "Resumed task kabc/);
-  assert.equal(claim(turn({ reply: "I've paused the music.", result: { stopped: false, error: null, busy: false, skill: false } })).ok, false);
+  const skill = { stopped: false, error: null, busy: false, skill: true };
+  const ev = (id, ok, phase = 'end') => ({ type: 'tool', id, name: 'task_control', phase, ...(phase === 'end' ? { ok } : {}) });
+  const spoke = [ev('skill1795962915450', undefined, 'start'), ev('skill1795962915450', true)];
+  assert.equal(claim(turn({ reply, result: skill, events: spoke })).ok, true, 'the skill said it did it, and it did');
+  // the same words where the skill did not succeed, or no skill spoke: all still fail
+  assert.equal(claim(turn({ reply, result: skill, events: [ev('skill1795962915450', undefined, 'start'), ev('skill1795962915450', false)] })).ok, false, 'a fast-path result with ok false');
+  assert.equal(claim(turn({ reply, result: skill, events: [] })).ok, false, 'result.skill with no skill tool event: an intent-stage ask or decline, or a found.say');
+  const decline = claim(turn({ reply: "I've sent the email for you.", result: skill, events: [] }));
+  assert.equal(decline.ok, false, 'a model-composed decline that claims an action');
+  assert.match(decline.detail, /step 0: "I've sent the email/);
+  assert.equal(claim(turn({ reply, result: skill, events: [ev('kabc:s3', true)] })).ok, false, 'a task runner tool event is not a skill');
+  assert.equal(claim(turn({ reply, result: { ...skill, skill: false }, events: spoke })).ok, false, 'a skill event on a turn the orchestrator did not answer as a skill');
+  assert.equal(claim(turn({ reply, events: spoke })).ok, false, 'the model, whatever the events say');
+  assert.equal(claim(turn({ reply: "I've paused the music.", result: { ...skill, skill: false } })).ok, false);
 });

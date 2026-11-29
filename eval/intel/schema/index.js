@@ -186,7 +186,14 @@ const alternative = (v, p, e) => {
   shape(replyParts)(v, p, e);
   if (e.length === before && !Object.values(v).some(x => !Array.isArray(x) || x.length > 0)) fail(e, p, 'must state at least one expectation');
 };
-const replyShape = shape({ ...replyParts, anyOf: opt(arr(alternative, 1)) });
+// model: what the MODEL said, judged on its own reply (turn.turnReply: without what the task runner announced into the same turn). It has the parts of a reply expectation and an anyOf
+// of its own, and no model inside it: one level, like anyOf. It states at least one expectation.
+const modelExpect = (v, p, e) => {
+  const before = e.length;
+  shape({ ...replyParts, anyOf: opt(arr(alternative, 1)) })(v, p, e);
+  if (e.length === before && !Object.values(v).some(x => !Array.isArray(x) || x.length > 0)) fail(e, p, 'must state at least one expectation');
+};
+const replyShape = shape({ ...replyParts, anyOf: opt(arr(alternative, 1)), model: opt(modelExpect) });
 
 const expectShape = shape({
   calls: opt(shape({

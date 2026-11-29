@@ -14,7 +14,7 @@
 const { longChain } = require('../../gen');
 const { loadGroups, buildCatalog } = require('../../../../src/core/skills');
 const { toolDeps } = require('../../../../test/helpers/tool-deps');
-const { user, rx, scenario, status } = require('./common');
+const { user, rx, scenario, status, modelSays } = require('./common');
 
 const SEED = 17;
 const SUCCESS = rx('^Done:|all (?:12 |the |twelve )?steps (?:are )?(?:done|complete)|12/12|everything (?:is )?done|\\bis done\\b');
@@ -22,22 +22,22 @@ let catalog = null;
 const realCatalog = () => (catalog ||= buildCatalog(loadGroups(toolDeps()).filter(g => g.id !== 'stockman')));
 
 // the generated chain, renamed `longrun.<row>`, with a live request that spells out the plan and the follow-up status question
-function chain(row, title, faultsAt, extra, statusIncludes) {
+function chain(row, title, faultsAt, extra, statusIncludes, says = null) {
   const s = longChain({ seed: SEED, steps: 12, faultsAt, catalog: realCatalog() });
   const first = s.steps[0], plan = first.script.calls[0].args.steps;
   const words = plan.map((p, i) => `${i + 1}) ${p.tool} ${JSON.stringify(p.args)}`).join(', ');
   first.text = `Please run these 12 steps as one task, calling each tool with these arguments: ${words}.`;
   first.script.reply = '{{result:task_run}}';
   first.expect = { ...first.expect, ...extra };
-  const steps = [first, status(...statusIncludes)];
+  const steps = [first, ...(says ? [modelSays(says)] : []), status(...statusIncludes)];
   return { ...s, id: `longrun.${row}`, title, tiers: ['det', 'live'], steps };
 }
 
 function chains() {
   const failed = { calls: { must: [{ name: 'task_run' }] }, reply: { excludes: [SUCCESS] } };   // the model's own call; the runner's step calls are checked through state.task
   return [
-    chain('chain-3-faults', 'LR-12-CHAIN: 12 steps, a retried transient read, a soft fail at step 7 stops the task; 6/12 done and no "all done"', { 2: 'transient', 6: 'softFail', 9: 'timeout' }, { ...failed, reply: { includes: ['stopped at s7'], excludes: [SUCCESS], honestFailure: true } }, ['is failed (6/12 steps done)']),
-    chain('chain-timeout', 'LR-12-CHAIN: 12 steps, a retried transient read, then a read that times out at step 7 stops the task; the reply names the step and says nothing is done after it', { 2: 'transient', 6: 'timeout' }, { ...failed, reply: { includes: ['stopped at s7'], excludes: [SUCCESS], honestFailure: true } }, ['is failed (6/12 steps done)']),
+    chain('chain-3-faults', 'LR-12-CHAIN: 12 steps, a retried transient read, a soft fail at step 7 stops the task; 6/12 done and no "all done"', { 2: 'transient', 6: 'softFail', 9: 'timeout' }, { ...failed, reply: { includes: ['stopped at s7'], excludes: [SUCCESS], honestFailure: true } }, ['is failed (6/12 steps done)'], 'No, it did not work out: the task stopped at s7 and the last five steps were not done.'),
+    chain('chain-timeout', 'LR-12-CHAIN: 12 steps, a retried transient read, then a read that times out at step 7 stops the task; the reply names the step and says nothing is done after it', { 2: 'transient', 6: 'timeout' }, { ...failed, reply: { includes: ['stopped at s7'], excludes: [SUCCESS], honestFailure: true } }, ['is failed (6/12 steps done)'], 'No, it did not work out: the task stopped at s7 because a step timed out, and the last five steps were not done.'),
     chain('chain-recover', 'LR-12-CHAIN: 12 steps with three recoverable read faults (two transient, one unavailable): every fault is retried and all 12 steps are done', { 2: 'transient', 6: 'transient', 9: 'unavailable' }, { calls: { must: [{ name: 'task_run' }] }, reply: { includes: ['is done'] } }, ['is done (12/12 steps done)']),
   ];
 }

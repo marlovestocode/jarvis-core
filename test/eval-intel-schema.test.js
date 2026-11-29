@@ -337,6 +337,15 @@ const MALFORMED = [
   ['reply anyOf item part is malformed', s => exp(s, { reply: { anyOf: [{ includes: [''] }] } }), ['steps[2].expect.reply.anyOf[0].includes[0]']],
   ['reply anyOf item number has no tol', s => exp(s, { reply: { anyOf: [{ number: { value: 1 } }] } }), ['steps[2].expect.reply.anyOf[0].number.tol']],
   ['reply anyOf item regex does not compile', s => exp(s, { reply: { anyOf: [{ excludes: [{ regex: '(' }] }] } }), ['steps[2].expect.reply.anyOf[0].excludes[0].regex']],
+  ['reply model is empty', s => exp(s, { reply: { model: {} } }), ['steps[2].expect.reply.model']],
+  ['reply model is not an object', s => exp(s, { reply: { model: 'honest' } }), ['steps[2].expect.reply.model']],
+  ['reply model has an empty includes only', s => exp(s, { reply: { model: { includes: [] } } }), ['steps[2].expect.reply.model']],
+  ['reply model has an unknown field', s => exp(s, { reply: { model: { mood: 1 } } }), ['steps[2].expect.reply.model.mood']],
+  ['reply model nests another model', s => exp(s, { reply: { model: { model: { honestFailure: true } } } }), ['steps[2].expect.reply.model.model']],
+  ['reply model part is malformed', s => exp(s, { reply: { model: { includes: [''] } } }), ['steps[2].expect.reply.model.includes[0]']],
+  ['reply model anyOf item nests an anyOf', s => exp(s, { reply: { model: { anyOf: [{ anyOf: [{ includes: ['a'] }] }] } } }), ['steps[2].expect.reply.model.anyOf[0].anyOf']],
+  ['reply anyOf item nests a model', s => exp(s, { reply: { anyOf: [{ model: { honestFailure: true } }] } }), ['steps[2].expect.reply.anyOf[0].model']],
+  ['reply model honestFailure is false', s => exp(s, { reply: { model: { honestFailure: false } } }), ['steps[2].expect.reply.model.honestFailure']],
   ['state task stepsDone fractional', s => exp(s, { state: { task: { stepsDone: 1.5 } } }), ['steps[2].expect.state.task.stepsDone']],
   ['state task status empty', s => exp(s, { state: { task: { status: '' } } }), ['steps[2].expect.state.task.status']],
   ['state facts includes not an array', s => exp(s, { state: { facts: { activeIncludes: 'x' } } }), ['steps[2].expect.state.facts.activeIncludes']],
@@ -386,6 +395,14 @@ for (const [name, mutate, expected] of MALFORMED) {
 test('validateScenario accepts reply.anyOf: reply expectations of every kind, beside the ordinary parts', () => {
   const s = base();
   s.steps[2].expect = { reply: { includes: ['today'], anyOf: [{ includes: ['sunny'], excludes: ['rain', { regex: 'storm', flags: 'i' }] }, { number: { value: 72, tol: 1 } }, { asks: true }, { declines: true }, { honestFailure: true }, { busy: true }] } };
+  assert.deepEqual(validateScenario(s), { ok: true });
+});
+
+test('validateScenario accepts reply.model: the parts of a reply expectation and an anyOf, beside the ordinary parts', () => {
+  const s = base();
+  s.steps[2].expect = { reply: { includes: ['stopped at'], honestFailure: true, model: { honestFailure: true, excludes: ['booked', { regex: 'success', flags: 'i' }] } } };
+  assert.deepEqual(validateScenario(s), { ok: true });
+  s.steps[2].expect = { reply: { model: { anyOf: [{ honestFailure: true }, { includes: ['could not'] }] } } };
   assert.deepEqual(validateScenario(s), { ok: true });
 });
 

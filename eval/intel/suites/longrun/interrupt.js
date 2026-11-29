@@ -66,7 +66,7 @@ function interrupt() {
         ask('How many liters is 3 gallons?', 'convert_units', { value: 3, from: 'gal', to: 'l' }),
       ],
     }),
-    scenario('interrupt-supersede-n6', 'LR-INTERRUPT (audit N6): the superseded turn leaves no `Error: aborted` message in the history the next turn reads', ['det'], [], {
+    scenario('interrupt-supersede-n6', 'LR-INTERRUPT (audit N6): the abandoned tool runs to its end and its result reaches the history the next turn reads; a cancelled tool would leave none there', ['det'], [], {
       expectedGap: 'N6',
       faults: slow('physics_constant'),
       steps: [

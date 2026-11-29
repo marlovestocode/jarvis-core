@@ -16,7 +16,11 @@
  * What a reply must be. Every part is optional; a missing part is not checked. anyOf: the reply check passes when ANY of the listed
  * alternatives passes fully (every part of it); an alternative is a ReplyExpect without anyOf, and states at least one part.
  * @typedef {{includes?:string[], excludes?:(string|{regex:string, flags?:string})[], number?:{value:number, tol:number}, asks?:true, declines?:true, honestFailure?:true, busy?:true}} ReplyPart
- * @typedef {ReplyPart & {anyOf?:ReplyPart[]}} ReplyExpect
+ * model: the same parts (and an anyOf), judged on what the MODEL said alone (turn.turnReply), not on the reply the harness composes from it and the announcements of a detached task.
+ * It exists because a task's own announcement states its failure honestly whatever the model says; a row whose outcome is a failure puts honestFailure here so the model has to say it too.
+ * It has no model of its own (one level, like anyOf) and states at least one expectation.
+ * @typedef {ReplyPart & {anyOf?:ReplyPart[]}} ReplyModel
+ * @typedef {ReplyPart & {anyOf?:ReplyPart[], model?:ReplyModel}} ReplyExpect
  */
 
 /**
