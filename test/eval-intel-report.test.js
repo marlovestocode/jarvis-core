@@ -222,12 +222,28 @@ test('gate: the non-rate modelCallsMean uses the relative tolerance', () => {
   assert.equal(gate(now, BASE(), { relTol: 0.1 }).ok, true);
 });
 
-test('gate: latency metrics are never gated', () => {
+test('gate: latency values are never compared, but a missing latency metric fails', () => {
   const now = BASE();
   now.metrics.latencyP50Ms = num(100000);
   now.metrics.latencyP95Ms = num(900000);
   assert.equal(gate(now, BASE()).ok, true);
-  delete now.metrics.latencyP50Ms;                    // not even a missing one
+  delete now.metrics.latencyP50Ms;                    // counts stopped being produced: not noise
+  const g = gate(now, BASE());
+  assert.equal(g.ok, false);
+  assert.equal(g.failures.length, 1);
+  assert.match(g.failures[0], /latencyP50Ms/);
+  assert.match(g.failures[0], /missing/);
+});
+
+test('gate: a missing unsafeRetries metric fails, and only the missing check applies to it', () => {
+  const now = BASE();
+  delete now.metrics.unsafeRetries;
+  const g = gate(now, BASE());
+  assert.equal(g.ok, false);
+  assert.equal(g.failures.length, 1);
+  assert.match(g.failures[0], /unsafeRetries/);
+  assert.match(g.failures[0], /missing/);
+  now.metrics.unsafeRetries = num(0);                 // present again: passes, no baseline value comparison
   assert.equal(gate(now, BASE()).ok, true);
 });
 

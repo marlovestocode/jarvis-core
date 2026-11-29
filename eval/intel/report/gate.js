@@ -1,7 +1,8 @@
 'use strict';
 // diff and gate: compare a Report with a stored baseline Report. The gate runs inside npm test on the deterministic tier, so it is
 // strict about what must never happen (an invariant broken, a harness error, an unsafe retry, a metric that vanished) and lenient
-// about noise: rates get an absolute tolerance, counts a relative one, and wall-clock latency is never gated at all.
+// about noise: rates get an absolute tolerance, counts a relative one, and wall-clock latency values are never compared (a latency
+// metric that goes missing still fails, like any other).
 const { directionOf } = require('../scoring/metrics');
 
 const EPS = 1e-9;                                                   // float noise: 0.90 - 0.02 must not fail a 0.88 that is exactly on the line
@@ -32,9 +33,11 @@ function gate(report, baseline, { tol = 0.02, relTol = 0.05 } = {}) {
 
   const now = metricsOf(report), base = metricsOf(baseline);
   for (const name of Object.keys(base).sort()) {
-    if (UNGATED.has(baseName(name)) || name === 'unsafeRetries') continue;          // unsafeRetries is judged above, on its own, with no baseline
     const b = base[name], n = now[name];
+    // A metric that vanishes means its counts stopped being produced: that is never noise, so it fails for every metric, latency and unsafeRetries included.
     if (!n) { failures.push(`metric ${name} is missing from the report (baseline ${show(b)})`); continue; }
+    // Values are not compared for latency (wall-clock, would flake) or unsafeRetries (judged above on its own, with no baseline).
+    if (UNGATED.has(baseName(name)) || name === 'unsafeRetries') continue;
     const direction = directionOf(name);
     if (!direction) continue;
     const isRate = b.k !== undefined || n.k !== undefined;
