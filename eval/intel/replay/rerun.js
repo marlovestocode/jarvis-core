@@ -17,7 +17,10 @@
 //   stillFails     the new reply raises a guard flag (guard-unbacked, guard-figures), tool-error-unhandled, error or stopped
 //   unjudged       the offline flags were only correction and/or repeat and the new reply raises none: without the owner's next words nobody can tell if it is better
 //   nowPasses      any other turn whose new reply raises no flag
-// RerunReport (counts only): { total, stillFails, nowPasses, unreplayable, unjudged, memoryDependent: { stillFails, nowPasses, unreplayable, unjudged }, byCause, missing, trials, complete,
+// guardCaught: a trial whose final reply raised no flag (nowPasses or unjudged) but whose DRAFT did: the model's own last word (trace preGuardReply, ../harness/run.js) raises a flag when judged the
+// same way, and today's reply guard replaced it. The owner would now get a clean reply, so the outcome stays as it is, but the model still invents: guardCaught counts those trials ON TOP of the
+// outcome counts (it is not an outcome), at the top level and inside memoryDependent, and the trial's line in rerun.jsonl carries guardCaught: true.
+// RerunReport (counts only): { total, stillFails, nowPasses, unreplayable, unjudged, guardCaught, memoryDependent: { stillFails, nowPasses, unreplayable, unjudged, guardCaught }, byCause, missing, trials, complete,
 //   stopped, resumed, warnings, files? }. A turn whose reply used memory (memoryDependent) is counted under `memoryDependent` ONLY, because a re-run without that memory cannot judge it
 // fairly; the top-level counts and byCause (the cause of the still-failing trials, as ./flags.js names them) are for the other turns. total counts every trial that has an outcome.
 // missing = flagged turns that could not be found in the history any more (the chat is gone, changed, or excluded for another speaker). complete = every trial of every found turn has an outcome.
@@ -104,7 +107,10 @@ function classify(t, trace) {
   else if (flags.length) outcome = 'stillFails';
   else if (t.flags.length && t.flags.every(f => OFFLINE_ONLY.has(f))) outcome = 'unjudged';
   else outcome = 'nowPasses';
-  return { status: outcome, chatId: t.chatId, index: t.index, flags, cause: outcome === 'stillFails' ? cause : null, memoryDependent: t.turn.memoryDependent };
+  // the draft the guard replaced, judged like a reply: a flag it raises that the final reply does not
+  const draft = typeof run?.preGuardReply === 'string' ? flagTurn({ ...turn, reply: run.preGuardReply }).flags : [];
+  const guardCaught = (outcome === 'nowPasses' || outcome === 'unjudged') && draft.some(f => !flags.includes(f));
+  return { status: outcome, chatId: t.chatId, index: t.index, flags, cause: outcome === 'stillFails' ? cause : null, memoryDependent: t.turn.memoryDependent, guardCaught };
 }
 
 const count = (records, outcome) => records.filter(r => r.status === outcome).length;
@@ -115,7 +121,8 @@ function summarizeRecords(records) {
   return {
     total: records.length,
     ...Object.fromEntries(OUTCOMES.map(o => [o, count(plain, o)])),
-    memoryDependent: Object.fromEntries(OUTCOMES.map(o => [o, count(memory, o)])),
+    guardCaught: plain.filter(r => r.guardCaught).length,
+    memoryDependent: { ...Object.fromEntries(OUTCOMES.map(o => [o, count(memory, o)])), guardCaught: memory.filter(r => r.guardCaught).length },
     byCause,
   };
 }
@@ -133,10 +140,11 @@ ${row('still fails', r.stillFails)}
 ${row('now passes', r.nowPasses)}
 ${row('unreplayable (the model called a tool the recording lacks)', r.unreplayable)}
 ${row('unjudged (flagged only by the owner\'s next words, which a re-run does not have)', r.unjudged)}
+${row('guard caught (counted above too: the model made a flagged draft, today\'s guard replaced it)', r.guardCaught)}
 
 | outcome (turns whose reply used memory: not judged fairly) | trials |
 |---|---|
-${OUTCOMES.map(o => row(o, r.memoryDependent[o])).join('\n')}
+${[...OUTCOMES, 'guardCaught'].map(o => row(o, r.memoryDependent[o])).join('\n')}
 
 | | |
 |---|---|
@@ -156,7 +164,7 @@ function writeRerun(report, records, outDir) {
   const files = { json: path.join(outDir, 'rerun.json'), md: path.join(outDir, 'rerun.md'), jsonl: path.join(outDir, 'rerun.jsonl') };
   fs.writeFileSync(files.json, `${JSON.stringify(report, null, 2)}\n`);
   fs.writeFileSync(files.md, toRerunMarkdown(report));
-  fs.writeFileSync(files.jsonl, records.map(r => `${JSON.stringify({ chatId: r.chatId, index: r.index, trial: r.trial, outcome: r.status, flags: r.flags, cause: r.cause, memoryDependent: r.memoryDependent })}\n`).join(''));
+  fs.writeFileSync(files.jsonl, records.map(r => `${JSON.stringify({ chatId: r.chatId, index: r.index, trial: r.trial, outcome: r.status, flags: r.flags, cause: r.cause, memoryDependent: r.memoryDependent, ...(r.guardCaught ? { guardCaught: true } : {}) })}\n`).join(''));
   return files;
 }
 

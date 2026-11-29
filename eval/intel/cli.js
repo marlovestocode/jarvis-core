@@ -329,8 +329,8 @@ async function mainRerun(opts, { stdout, stderr, env, runRerun: run, gitState })
     if (r.resumed) stdout(`resumed ${r.resumed} finished trial${r.resumed > 1 ? 's' : ''} from ${path.join(opts.out, 'rerun-resume.jsonl')}\n`);
     const mem = r.memoryDependent;
     stdout(`replay --rerun: counts only, no chat text is printed
-${row('trials', r.total)}${row('still fails', r.stillFails)}${row('now passes', r.nowPasses)}${row('unreplayable', r.unreplayable)}${row('unjudged', r.unjudged)}`
-      + `${row('memory: still fails', mem.stillFails)}${row('memory: now passes', mem.nowPasses)}${row('memory: unreplayable', mem.unreplayable)}${row('memory: unjudged', mem.unjudged)}${row('not in history', r.missing)}`
+${row('trials', r.total)}${row('still fails', r.stillFails)}${row('now passes', r.nowPasses)}${row('unreplayable', r.unreplayable)}${row('unjudged', r.unjudged)}${row('guard caught', r.guardCaught)}`
+      + `${row('memory: still fails', mem.stillFails)}${row('memory: now passes', mem.nowPasses)}${row('memory: unreplayable', mem.unreplayable)}${row('memory: unjudged', mem.unjudged)}${row('memory: guard caught', mem.guardCaught)}${row('not in history', r.missing)}`
       + `still failing, by cause
 ${Object.entries(r.byCause).map(([k, n]) => row(k, n)).join('')}`
       + `outcomes: ${r.files.jsonl}

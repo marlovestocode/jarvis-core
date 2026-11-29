@@ -232,6 +232,36 @@ test('a turn flagged for an error whose new reply raises no flag counts as nowPa
   assert.deepEqual(readJsonl(glossed.files.jsonl).map(l => [l.outcome, l.flags, l.cause]), [['stillFails', ['tool-error-unhandled'], 'tool-error']]);
 }));
 
+test('guardCaught: an unbacked claim the model drafts and the guard strips is nowPasses AND guardCaught, per trial in rerun.jsonl; a clean reply is guardCaught 0', () => rig(async r => {
+  putChat(r.hist, 'chat-err', [u('what is the weather like'), a('', { error: 'Model timed out' })]);
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-err', index: 0, flags: ['error'] }]);
+  const caught = await runRerun(base(r, flagged, { providerFactory: saying("I've set the timer for you.") }));
+  assert.equal(caught.nowPasses, 1, JSON.stringify(caught));
+  assert.equal(caught.guardCaught, 1);
+  assert.equal(caught.stillFails, 0);
+  assert.deepEqual(caught.memoryDependent, { stillFails: 0, nowPasses: 0, unreplayable: 0, unjudged: 0, guardCaught: 0 });
+  const line = readJsonl(caught.files.jsonl)[0];
+  assert.equal(line.outcome, 'nowPasses');
+  assert.equal(line.guardCaught, true);
+  assert.ok(fs.readFileSync(caught.files.md, 'utf8').split('|').join(' ').includes('guard caught'));
+  fs.rmSync(path.join(r.out, 'rerun-resume.jsonl'));
+  const clean = await runRerun(base(r, flagged, { providerFactory: saying('It is mild today.') }));
+  assert.equal(clean.nowPasses, 1);
+  assert.equal(clean.guardCaught, 0);
+  assert.equal(readJsonl(clean.files.jsonl)[0].guardCaught, undefined);
+}));
+
+test('guardCaught: a memory-dependent turn counts it inside memoryDependent only; a resumed trial keeps it', () => rig(async r => {
+  putChat(r.hist, 'chat-mem', [u('what is my dog called', { memo: 'The dog is called Biscuit' }), a('Biscuit.')]);
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-mem', index: 0, flags: ['error'] }]);
+  const first = await runRerun(base(r, flagged, { providerFactory: saying("I've set the timer for you.") }));
+  assert.deepEqual(first.memoryDependent, { stillFails: 0, nowPasses: 1, unreplayable: 0, unjudged: 0, guardCaught: 1 });
+  assert.equal(first.guardCaught, 0);
+  const again = await runRerun(base(r, flagged, { providerFactory: saying('never run') }));
+  assert.equal(again.resumed, 1);
+  assert.equal(again.memoryDependent.guardCaught, 1);
+}));
+
 test('(b) in a re-run, a call with other args makes the turn unreplayable and no real tool runs', () => rig(async r => {
   probeChat(r.hist);
   const counter = { runs: 0 };
@@ -250,7 +280,7 @@ test('(d) a memory-dependent turn is counted under memoryDependent and not in th
   assert.equal(report.total, 2);
   assert.equal(report.stillFails, 1, 'only the turn that used no memory is a top-level count');
   assert.deepEqual(report.byCause, { 'tool-error': 1 });
-  assert.deepEqual(report.memoryDependent, { stillFails: 1, nowPasses: 0, unreplayable: 0, unjudged: 0 });
+  assert.deepEqual(report.memoryDependent, { stillFails: 1, nowPasses: 0, unreplayable: 0, unjudged: 0, guardCaught: 0 });
 }));
 
 test('(e) an abort between trials writes a partial report; running again resumes and skips the finished turns', () => rig(async r => {
