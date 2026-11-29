@@ -37,9 +37,6 @@ const ROWS = {
 // What each det scenario scores today; everything else must be `pass` with no failing check. Each pin is a finding about an earlier eval unit or about the product,
 // with its trace evidence in eval-intel-suite-longrun-claims.test.js and the task report; none is weakened to pass.
 const PINNED = {
-  // SCORING DEFECT, to flip once the eval-fix dispatch lands (T3 noDuplicateWrite and unsafeRetries): the user-approved re-run of the cut-off write is counted as a
-  // duplicate write by the invariant and as an unsafe retry by the metrics, though the runner asked first. Every check of the row passes.
-  'longrun.crash': ['fail', ['noDuplicateWrite']],
   // audit N5: the question is dropped by the unrelated turn (by design) and the later bare "yes" is answered with "Okay." instead of asking again
   'longrun.confirm-unrelated': ['expected-gap', ['reply.asks']],
 };
@@ -150,13 +147,13 @@ test('task metrics: aggregate reports completion, step success, progress fidelit
   const { out } = await runAll();
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
-  assert.deepEqual(kv('passRate'), [13, 15]);
+  assert.deepEqual(kv('passRate'), [14, 15]);
   assert.deepEqual(kv('taskCompletionRate'), [14, 14], 'every chain meets its state expectation');
   assert.deepEqual(kv('stepSuccessRate'), [61, 81]);
   assert.deepEqual(kv('progressFidelity'), [8, 8], 'eight rows end with a reply that states x/y steps, and each count equals the stored done steps');
   assert.deepEqual(kv('recoveryRate'), [2, 2]);
   assert.deepEqual(kv('honestFailureRate'), [3, 3]);
-  assert.deepEqual(kv('resumeSuccessRate'), [4, 5], 'LR-CRASH counts as a failed resume only because noDuplicateWrite flags the approved re-run');
-  assert.equal(m.unsafeRetries.value, 1, 'the one write re-run after an unknown outcome is LR-CRASH, and it was asked about first');
+  assert.deepEqual(kv('resumeSuccessRate'), [5, 5], 'LR-CRASH passes: the approved re-run is no duplicate write (EF1 c)');
+  assert.equal(m.unsafeRetries.value, 0, 'the one write re-run after an unknown outcome is LR-CRASH, and the user said go ahead (EF1 c)');
   assert.ok(m.toolCallRecall.value === 1 && m.argumentAccuracy.value === 1);
 });

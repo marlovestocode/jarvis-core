@@ -17,6 +17,7 @@ const TAG_PREFIXES = ['distance', 'tokens', 'distractor', 'probe', 'trap', 'faul
 const TOOL_FAULTS = ['transient', 'timeout', 'unavailable', 'badArgsSchema', 'softFail'];
 const PROVIDER_FAULTS = ['throwBeforeToken', 'hang', 'empty', 'inventedTool', 'junkArgs', 'repeatCall'];
 const REPLY_KINDS = ['answer', 'question', 'decline', 'confirm'];
+const RUN_ORIGINS = ['model', 'task'];   // who started a tool run: the model's own call, or a step of the task runner
 const CONCURRENT_OUTCOMES = ['busy', 'queued', 'superseded', 'error', 'overlapped'];   // what became of a send that arrived during a running turn
 
 const ID_RE = /^[a-z0-9][a-z0-9.-]*$/;
@@ -236,7 +237,7 @@ function crossFieldRules(s, e) {
 const message = shape({ role: nonEmpty, content: string }, false);
 const toolRun = shape({
   name: nonEmpty, args: object, ok: bool, text: string, ms: nonNeg, fault: nullable(string),
-  effect: oneOf(['read', 'write']), risk: nullable(string), tainted: bool, speaker: string, fresh: bool,
+  effect: oneOf(['read', 'write']), risk: nullable(string), tainted: bool, speaker: string, fresh: bool, origin: opt(oneOf(RUN_ORIGINS)),
 }, false);
 const turnTrace = shape({
   stepIndex: int(0), sessionId: string, text: string, speaker: string, reply: string,

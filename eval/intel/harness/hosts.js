@@ -7,10 +7,20 @@
 //   knowledgePassage the answer of the stub knowledge host: a deterministic passage of about 2,500 characters per query
 const fs = require('node:fs');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
 
 const DENIED = 'network disabled in eval';
 const deniedFetch = async () => { throw new Error(DENIED); };
 const deniedSync = () => { throw new Error(DENIED); };
+// The https.request stand-in of the web service: a request that fails on the next tick, as a refused connection does. A request that THROWS instead
+// would leave public-fetch's 10 s timeout armed (it is set before the request is made and only the error path of the request clears it), and an open
+// timer keeps a process, a test file included, alive for those 10 s.
+function deniedRequest() {
+  const req = new EventEmitter();
+  req.end = () => { process.nextTick(() => req.emit('error', new Error(DENIED))); };
+  req.destroy = () => {};
+  return req;
+}
 
 // ---- stub knowledge host ----------------------------------------------------------------------------------------------------
 
@@ -107,4 +117,4 @@ function filesSandbox(dataDir, files = {}) {
   return { roots, binDir, written };
 }
 
-module.exports = { DENIED, deniedFetch, deniedSync, knowledgePassage, fakeMediaHost, filesSandbox, hashOf, mulberry32 };
+module.exports = { DENIED, deniedFetch, deniedSync, deniedRequest, knowledgePassage, fakeMediaHost, filesSandbox, hashOf, mulberry32 };

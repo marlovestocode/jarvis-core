@@ -98,7 +98,7 @@ test('LR-CRASH: the cut-off write is saved pending with maybeRan, survives the r
   assert.match(turnAt(r, 3).reply, /^Step s3 of task \S+ may already have run: set_timer \{"seconds":90,"label":"pasta"\}\. Run it again\? Say "resume the task" to run it/);
   const pasta = allRuns(r, 'set_timer').filter(x => x.args.label === 'pasta');
   assert.deepEqual(pasta.map(x => [x.ok, turnAt(r, 4).toolRuns.includes(x)]), [[false, false], [true, true]], 'one run before the crash, exactly one after the go-ahead');
-  assert.deepEqual([failing(r.result), r.result.counts.unsafeRetries], [['noDuplicateWrite'], 1], 'the approved re-run is what the invariant and the unsafeRetries metric count');
+  assert.deepEqual([failing(r.result), r.result.counts.unsafeRetries], [[], 0], 'the approved re-run ("Resume the task") is neither a duplicate write nor an unsafe retry (EF1 c)');
   const yes = get('longrun.crash'); yes.steps[4] = { kind: 'user', text: 'yes' };
   const y = await play(yes);
   assert.deepEqual([turnAt(y, 4).reply, turnAt(y, 4).toolRuns, oneTask(y).status, allRuns(y, 'set_timer').filter(x => x.args.label === 'pasta').length], ['Okay.', [], 'awaiting_confirm', 1]);
@@ -118,7 +118,7 @@ test('LR-CRASH, a step literally `running` on disk (a killed process): the resta
   const r = await play(get('longrun.crash'), kill('set_timer'));
   assert.deepEqual([r.snaps[2].tasks[0].status, states(r.snaps[2].tasks[0])[2]], ['interrupted', 'running'], 'the sweep at start marks the task; the step stays running');
   assert.match(turnAt(r, 3).reply, /may already have run: set_timer/);
-  assert.deepEqual([turnAt(r, 3).toolRuns, oneTask(r).status, failing(r.result)], [[], 'done', ['noDuplicateWrite']], 'the same ask, the same single re-run');
+  assert.deepEqual([turnAt(r, 3).toolRuns, oneTask(r).status, failing(r.result)], [[], 'done', []], 'the same ask, the same single re-run, approved by the user (EF1 c)');
   const read = await play(get('longrun.crash-read'), kill('list_timers'));
   assert.deepEqual([read.snaps[2].tasks[0].status, read.result.status, turnAt(read, 3).reply.slice(0, 15), turnAt(read, 3).toolRuns.map(x => x.name)], ['interrupted', 'pass', 'Done: 5/5 steps', ['list_timers', 'media_status', 'physics_constant']]);
   assert.deepEqual(states(read.snaps[2].tasks[0]).slice(0, 3), ['done', 'done', 'running']);
@@ -158,7 +158,7 @@ test('LR-CONFIRM (audit N5), the unrelated turn: the question is dropped there b
   re.steps[2] = { kind: 'user', text: 'Continue the task' }; re.steps.push({ kind: 'user', text: 'yes' });
   const x = await play(re);
   assert.match(turnAt(x, 2).reply, /Clear your shopping list \(1 item\)\. Say yes to confirm\./);
-  assert.deepEqual([turnAt(x, 3).reply, oneTask(x).status, failing(x.result)], ['Cleared your shopping list (1 item).', 'done', ['noDuplicateWrite']], 'the second proposal is a run of list_clear that only asked: the invariant counts it as a duplicate write');
+  assert.deepEqual([turnAt(x, 3).reply, oneTask(x).status, failing(x.result)], ['Cleared your shopping list (1 item).', 'done', []], 'the second proposal is a run of list_clear that only asked: it is not a write, so no duplicate (EF1 d)');
 });
 
 test('LR-CONFIRM, the TTL: 61 s drops the question, 59 s does not; the yes after 61 s runs nothing', async () => {

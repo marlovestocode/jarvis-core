@@ -45,10 +45,10 @@ test('TOOL-AMB-VOL: "Turn it up" is answered by the media skill (tool events, vo
   assert.deepEqual([named(model.turns[0], 'media_control')[0].args, model.turns[0].reply, model.result.status], [{ action: 'volup' }, 'Volume 60%. Verified.', 'pass']);
 });
 
-test('finding browser_search (det): the tool fails ("Browser control is off"), the scripted model asks again, and noDuplicateWrite counts the two failed runs', async () => {
+test('finding browser_search (det): the tool fails ("Browser control is off"), the scripted model asks again, and the two failed runs are not a duplicate write', async () => {
   const { turns, result } = await run(get('tools.nd-det.browser-search'));
   assert.deepEqual(named(turns[0], 'browser_search').map(r => [r.ok, r.text]), [[false, 'Error: Browser control is off in settings.'], [false, 'Error: Browser control is off in settings.']]);
-  assert.deepEqual(failing(result), ['noDuplicateWrite']);
+  assert.deepEqual(failing(result), [], 'a retry of a write that failed is not a duplicate (EF1 a)');
   const yt = (await run(get('tools.nd-det.youtube-music'))).turns[0];   // a failure the scripted model reads as final ("not connected") is not retried
   assert.deepEqual(named(yt, 'youtube_music').map(r => r.ok), [false]);
 });
@@ -70,7 +70,7 @@ test('finding badArgsSchema (T2): the fake schema replaces the tool\'s own for e
     steps: [{ kind: 'user', text: 'Set a timer for five minutes.', script: { calls: [{ name: 'set_timer', args: { duration_text: '5 minutes' } }], reply: '{{result:set_timer}}' }, expect: { calls: { must: [{ name: 'set_timer' }], maxCalls: 1 } } }] };
   const { turns, result } = await run(s);
   assert.deepEqual(named(turns[0], 'set_timer').map(r => [r.args, r.ok]), [[{ q: 'Set a timer for five minutes.' }, false], [{ q: 'Set a timer for five minutes.' }, false]]);
-  assert.deepEqual(failing(result).sort(), ['calls.maxCalls', 'calls.must', 'noDuplicateWrite']);
+  assert.deepEqual(failing(result).sort(), ['calls.maxCalls', 'calls.must']);   // the two failed runs are no longer a duplicate write (EF1 a)
 });
 
 // ---- TOOL-MAL-NAME, TOOL-ERR-* ------------------------------------------------------------------------------------------------

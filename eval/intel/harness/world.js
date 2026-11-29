@@ -2,7 +2,7 @@
 // The services around the core that main.js builds from Windows hosts, sockets and Electron, built here over test doubles. Everything
 // that is plain JavaScript in main.js is the same code here (fetcher, web, kiwix, lists, timers, confirm, play log, lyrics, the YouTube
 // Music client, playlists); only what it talks to is replaced:
-//   network            deniedFetch / a denied transport for every dependency that takes one (the web service, kiwix); the fetcher gets ./fixture-fetch.js,
+//   network            deniedFetch / a denied transport for every dependency that takes one (the web service: a request that fails at once and leaves no timer, kiwix); the fetcher gets ./fixture-fetch.js,
 //                      which answers the weather services from the recorded fixtures and rejects everything else like deniedFetch
 //   media host         ./hosts.fakeMediaHost(setup.media) behind the real createMediaService
 //   PC host            test/helpers/fake-pc-host over a files sandbox (setup.files) in the run's data dir
@@ -30,7 +30,7 @@ const { createConfirm } = require('../../../src/core/pc/confirm');
 const { createActionLog } = require('../../../src/core/pc/actions-log');
 const { createTokens } = require('../../../src/core/routines/close-tool');
 const { createListStore } = require('../../../src/core/lists/store');
-const { deniedFetch, deniedSync, fakeMediaHost, filesSandbox } = require('./hosts');
+const { deniedFetch, deniedSync, deniedRequest, fakeMediaHost, filesSandbox } = require('./hosts');
 const { fixtureFetch } = require('./fixture-fetch');
 
 // hooks.tasks is filled in once the task runner exists: a task step waiting on a yes/no hears the outcome (main.js: ctx.confirm)
@@ -44,7 +44,7 @@ function buildWorld({ dataDir, bus, getConfig, setup = {}, log = () => {}, hooks
 
   const fetcher = createFetcher({ policy: createPolicy(getConfig), fetch: fixtureFetch, bus, cacheDir: path.join(dataDir, 'cache') });
   const webAudit = createWebAudit({ file: path.join(dataDir, 'web-activity.jsonl'), bus, log });
-  const web = createWeb({ publicFetch: createPublicFetch({ request: deniedSync, lookup: deniedSync }), audit: webAudit, getConfig });
+  const web = createWeb({ publicFetch: createPublicFetch({ request: deniedRequest, lookup: deniedSync }), audit: webAudit, getConfig });
   const kiwix = createKiwix({ exe: path.join(dataDir, 'no-kiwix.exe'), zimDir: () => path.join(dataDir, 'no-zim'), spawn: deniedSync, fetch: deniedFetch, exists: () => false, log });
   const homeWatch = createHomeWatch({ fetcher, getConfig, bus });
 

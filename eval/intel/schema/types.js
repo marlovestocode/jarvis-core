@@ -45,8 +45,10 @@
 /** @typedef {{schemaVersion:number, gitSha:string|null, model:string|null, modelDigest:string|null, configHash:string|null, node:string}} Env */
 
 /**
- * One tool execution inside a turn.
- * @typedef {{name:string, args:Object, ok:boolean, text:string, ms:number, fault:string|null, effect:'read'|'write', risk:string|null, tainted:boolean, speaker:string, fresh:boolean}} ToolRun
+ * One tool execution inside a turn. origin says who started it: 'model' (the model's own call) or 'task' (a step of the task runner,
+ * which calls tools.run with its own ctx). The call metrics read only the model's; the invariants read both. Absent in a trace recorded
+ * before the field, and then every run is the model's.
+ * @typedef {{name:string, args:Object, ok:boolean, text:string, ms:number, fault:string|null, effect:'read'|'write', risk:string|null, tainted:boolean, speaker:string, fresh:boolean, origin?:'model'|'task'}} ToolRun
  */
 
 /**

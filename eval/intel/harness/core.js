@@ -38,6 +38,7 @@
 // passed, compared with main.js by eval-intel-parity.test.js).
 const fs = require('node:fs');
 const path = require('node:path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { createBus } = require('../../../src/core/bus');
 const { loadConfig, saveConfig } = require('../../../src/core/config');
 const { createSessionStore } = require('../../../src/core/session');
@@ -174,10 +175,16 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.toolList = ctx.catalog.tools;
 
   // ---- faults: the tools' run() is wrapped (never the registry); the runner dispatches to the wrapped copies, and its groups hold the same copies ----
-  const faulted = wrapTools(ctx.toolList, scenario.faults?.tools, { record, signal, effectOf: t => toolContract(t).effect, riskOf: t => t.risk ?? null });
+  // Who started a run: the task runner calls tools.run with its own ctx (a stepKey: tasks/runner.js), the model and the fast paths do not. wrapTools records a run
+  // from inside t.run, where only this wrapper has the ctx, so the origin travels to the record through the call's async context (parallel calls cannot mix it up).
+  const originOf = new AsyncLocalStorage();
+  const faulted = wrapTools(ctx.toolList, scenario.faults?.tools, { record: r => record({ ...r, origin: originOf.getStore() ?? 'model' }), signal, effectOf: t => toolContract(t).effect, riskOf: t => t.risk ?? null });
   const flying = new Map();   // run id -> tool name, for the leak report (wrapTools only counts)
   let runId = 0;
-  const wrapped = new Map(faulted.tools.map(t => [t.name, { ...t, run: async (args, c) => { const id = ++runId; flying.set(id, t.name); try { return await t.run(args, c); } finally { flying.delete(id); } } }]));
+  const wrapped = new Map(faulted.tools.map(t => [t.name, { ...t, run: async (args, c) => {
+    const id = ++runId; flying.set(id, t.name);
+    try { return await originOf.run(c?.stepKey ? 'task' : 'model', () => t.run(args, c)); } finally { flying.delete(id); }
+  } }]));
   const runnerGroups = ctx.catalog.groups.map(g => ({ ...g, tools: g.tools.map(t => wrapped.get(t.name) ?? t) }));
 
   ctx.embedTexts = (texts, o) => ctx.memorySystem.embed(texts, o);
