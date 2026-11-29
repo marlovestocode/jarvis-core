@@ -95,19 +95,31 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
     });
   }
 
-  // the next round of tool calls, or null when the script is done (or has given up on what is left)
-  function nextCalls(script, results, offered) {
-    const list = script.calls || [];
-    const state = states(script, results);
-    const open = list.map((c, i) => ({ c, i })).filter(x => state[x.i] === 'pending' || state[x.i] === 'retry');
-    const ready = open.filter(x => offered.has(x.c.name));
-    if (ready.length) return (script.parallel ? ready : ready.slice(0, 1)).map(x => ({ name: x.c.name, args: x.c.args ?? {} }));
-    const lost = open[0];
-    if (!lost) return null;
-    // an unoffered tool: find_tools once with the request, then more_skills for its group, then give up on the call
+  // find_tools once with the request, then more_skills for the tool's group; null when there is nothing left to try
+  function discovery(name, results, offered) {
     if (offered.has('find_tools') && !results.has('find_tools')) return [{ name: 'find_tools', args: { query: String(st.step.text) } }];
-    const group = groupOf(lost.c.name);
+    const group = groupOf(name);
     if (group && offered.has('more_skills') && !results.has('more_skills')) return [{ name: 'more_skills', args: { group } }];
+    return null;
+  }
+
+  // The next round of tool calls, or null when the script is done (or has given up on what is left).
+  // Sequential: the first open call decides. Offered, it is called; not offered, discovery runs for IT before any later call,
+  // and only when discovery has nothing left does the script move on to the next open call (so the order is kept).
+  // Parallel: every offered open call goes in one round; when none is offered, discovery runs for the first unoffered one.
+  function nextCalls(script, results, offered) {
+    const state = states(script, results);
+    const open = (script.calls || []).filter((c, i) => state[i] === 'pending' || state[i] === 'retry');
+    const call = c => ({ name: c.name, args: c.args ?? {} });
+    if (script.parallel) {
+      const ready = open.filter(c => offered.has(c.name));
+      if (ready.length) return ready.map(call);
+    }
+    for (const c of open) {
+      if (offered.has(c.name)) return [call(c)];
+      const d = discovery(c.name, results, offered);
+      if (d) return d;
+    }
     return null;
   }
 

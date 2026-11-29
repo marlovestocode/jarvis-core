@@ -13,6 +13,11 @@ const { NullProvider } = require('../src/core/providers/null-provider');
 const { createToolRunner } = require('../src/core/tools/registry');
 const { DEFAULTS } = require('../src/core/config');
 const { createOrchestrator } = require('../src/core/orchestrator');
+const { buildCatalog } = require('../src/core/skills');
+const { selectGroups } = require('../src/core/skills/select');
+const { createToolIndex } = require('../src/core/skills/toolindex');
+const { eligibility } = require('../src/core/tools/registry');
+const { createLedger } = require('../src/core/tools/ledger');
 const { createExtractor, PROMPT } = require('../src/core/memory/extract');
 const { createScriptedModel } = require('../eval/intel/models/scripted');
 
@@ -142,6 +147,59 @@ test('an unoffered tool without a group skips more_skills; without find_tools of
   assert.deepEqual(calls(await collect(m.chat({ messages: base, tools: meta }))).map(c => c.name), ['find_tools']);
   assert.equal(text(await collect(m.chat({ messages: [...base, tool('find_tools', 'none')], tools: meta }))), 'R');
   assert.equal(text(await collect(m.chat({ messages: base, tools: [] }))), 'R');
+});
+
+test('sequential order is kept when an earlier call is not offered: discovery runs for it before the later call', async () => {
+  const m = createScriptedModel({ groupOf: n => (n === 'ghost' ? 'extra' : null) });
+  m.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'ghost' }, { name: 'b' }], reply: 'R' } }, {});
+  const base = [{ role: 'user', content: 'go' }];
+  const meta = offer('find_tools', 'more_skills', 'b');
+  const names = async msgs => calls(await collect(m.chat({ messages: msgs, tools: meta }))).map(c => c.name);
+  assert.deepEqual(await names(base), ['find_tools']);
+  assert.deepEqual(await names([...base, tool('find_tools', 'none')]), ['more_skills']);
+  // discovery has nothing left for ghost: only now does the script move on to b
+  assert.deepEqual(await names([...base, tool('find_tools', 'none'), tool('more_skills', 'ok')]), ['b']);
+  // ghost became offered: it goes first again
+  const offered = calls(await collect(m.chat({ messages: [...base, tool('find_tools', 'x')], tools: [...meta, ...offer('ghost')] })));
+  assert.deepEqual(offered.map(c => c.name), ['ghost']);
+  // parallel batches what is offered, then runs discovery for the rest
+  const p = createScriptedModel({});
+  p.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'ghost' }, { name: 'b' }], parallel: true } }, {});
+  assert.deepEqual(calls(await collect(p.chat({ messages: base, tools: meta }))).map(c => c.name), ['b']);
+  assert.deepEqual(calls(await collect(p.chat({ messages: [...base, tool('b', 'fine')], tools: meta }))).map(c => c.name), ['find_tools']);
+});
+
+test('real orchestrator: discovery for an unoffered first call fires before the later call runs', async () => {
+  const ran = [];
+  const P = { type: 'object', properties: { q: { type: 'string' } } };
+  const mk = (name, description, out) => ({ name, description, params: P, sideEffects: 'read', async run() { ran.push(name); return out; } });
+  const meta = [
+    { name: 'more_skills', description: 'Load a group.', params: { type: 'object', properties: { group: { type: 'string' } } }, risk: 'safe', async run(a, ctx) { return ctx.skills.load(a.group).text; } },
+    { name: 'find_tools', description: 'Find tools.', params: { type: 'object', properties: { query: { type: 'string' } } }, risk: 'safe', effect: 'read', async run(a, ctx) { return ctx.skills.find(a.query, ctx); } },
+  ];
+  const groups = [
+    { id: 'core', label: 'Core', triggers: [], tools: [mk('get_time', 'Tell the time.', 'NOON'), ...meta] },
+    { id: 'notes', label: 'Notes', triggers: [], tools: [mk('search_notes', 'Frobnicate widgets.', 'note')] },
+  ];
+  const catalog = buildCatalog(groups);
+  const m = createScriptedModel({ groupOf: n => (n === 'search_notes' ? 'notes' : null) });
+  m.constrain = undefined;   // no interpreter call: the group is not pre-loaded, so the loop has to discover it
+  const providers = createRegistry(); providers.add(NullProvider); providers.add(m);
+  const sessions = createSessionStore(fs.mkdtempSync(path.join(os.tmpdir(), 'jc-scripted-')));
+  const toolIndex = createToolIndex({ catalog, embed: null, embedMs: 50, eligible: eligibility });
+  const orc = createOrchestrator({
+    bus: createBus(), sessions, providers, catalog, toolIndex, ledger: createLedger({}), tools: createToolRunner(groups.flatMap(g => g.tools), { groups, toolIndex }),
+    getConfig: () => ({ ...DEFAULTS, provider: m.id }), selectGroups: (t, o) => selectGroups(t, o, catalog),
+    route: () => ({ tier: 'deep', think: false, tools: true, steps: 2, reason: 'test' }),
+  });
+  const s = sessions.create(); sessions.save(s);
+  const step = { kind: 'user', text: 'what time is it, then do the other thing', script: { calls: [{ name: 'search_notes' }, { name: 'get_time' }], reply: 'Done.' } };
+  m.setStep(step, {});
+  const res = await orc.send(s.id, step.text, { source: 'text' });
+  assert.equal(res.reply, 'Done.');
+  assert.ok(m.calls[0].tools.includes('get_time') && !m.calls[0].tools.includes('search_notes'), 'the later call is offered, the first is not');
+  assert.deepEqual(sessions.load(s.id).messages.filter(x => x.role === 'tool').map(x => x.name), ['find_tools', 'more_skills', 'search_notes', 'get_time']);
+  assert.deepEqual(ran, ['search_notes', 'get_time']);
 });
 
 test('a failed call is retried once, unless the failure is final; results of an earlier turn do not count', async () => {
