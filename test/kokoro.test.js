@@ -41,6 +41,16 @@ test('g2p: unknown words go to espeak in one run per gap, with its symbols mappe
   assert.equal(fromEspeak('dʒˈeɪmz tʃˈaɪld həʊm bˈɔɪ ˈaʊə kˈæt bˈeə'), 'ʤˈAmz ʧˈIld hQm bˈY ˈWə kˈat bˈɛː');
 });
 
+test('g2p: "am" is never swallowed, and a time\'s am / pm is read as letters', async () => {
+  const p = g2p();
+  assert.equal(await p.phonemes('I am'), 'tˈɛst ˌam');
+  assert.equal(await p.phonemes('Am I'), 'ˌam tˈɛst');
+  for (const t of ['9 am', '9am', '9 a.m.', '9 AM']) assert.match(await p.phonemes(t), /ˌAˈɛm\.?$/, t);
+  assert.match(await p.phonemes('9 a.m. tomorrow'), /ˌAˈɛm tˈɛst$/, 'mid-sentence the dot of a.m. is not a full stop');
+  assert.match(await p.phonemes('at 5 pm.'), /pˌiːˈɛm\.$/);
+  assert.match(await p.phonemes('9 amps'), /tˈɛst$/, 'only a.m. on its own');
+});
+
 test('g2p: written forms are expanded before reading', async () => {
   const calls = [];
   await g2p(calls).phonemes('cats vs dogs, e.g. Dr. Smith & co');

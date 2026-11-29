@@ -6,13 +6,17 @@
 //     gold, silver: { word: ipa | { DEFAULT: ipa, ... } }      espeak(text) → Promise<string> (RP phonemes, words separated by spaces)
 
 // our own words, checked first: names the dictionaries do not have or say wrong
-const OWN = { jarvis: 'ʤˈɑːvɪs', kokoro: 'kˈQkəɹQ', ollama: 'əlˈɑːmə', linux: 'lˈɪnʊks', kiwix: 'kˈiːwɪks', wifi: 'wˈIfI', stockman: 'stˈɒkman' };
+// am: the dictionary leaves it unstressed, and Kokoro swallows a short unstressed word that starts with a vowel ("rm"); ayem/peeem are
+// the spoken a.m. and p.m. that EXPAND writes after a number
+const OWN = { am: 'ˌam', ayem: 'ˌAˈɛm', peeem: 'pˌiːˈɛm', jarvis: 'ʤˈɑːvɪs', kokoro: 'kˈQkəɹQ', ollama: 'əlˈɑːmə', linux: 'lˈɪnʊks', kiwix: 'kˈiːwɪks', wifi: 'wˈIfI', stockman: 'stˈɒkman' };
 
 // written forms a voice should expand before reading
 const EXPAND = [
   [/\bvs\.?(?=\s)/gi, 'versus'], [/\be\.g\.,?/gi, 'for example,'], [/\bi\.e\.,?/gi, 'that is,'], [/\betc\./gi, 'et cetera.'],
   [/\bDr\.(?=\s+[A-Z])/g, 'Doctor'], [/\bMr\.(?=\s+[A-Z])/g, 'Mister'], [/\bMrs\.(?=\s+[A-Z])/g, 'Missus'], [/\bMs\.(?=\s+[A-Z])/g, 'Miz'],
   [/\bSt\.(?=\s+[A-Z])/g, 'Saint'], [/&/g, ' and '],
+  // a.m. / p.m. after a number; a final dot stays when it also ends the sentence
+  [/(\d)\s*a\.?m(?:\.(?=\s+[a-z]))?(?![a-z])/gi, '$1 ayem'], [/(\d)\s*p\.?m(?:\.(?=\s+[a-z]))?(?![a-z])/gi, '$1 peeem'],
 ];
 
 // espeak (RP) symbols → misaki's British set; longest first

@@ -1,4 +1,4 @@
-// Text-to-speech with Kokoro-82M (local neural voice, Apache-2.0) on onnxruntime, in this process. The voice is a blend of
+// Text-to-speech with Kokoro-82M (local neural voice, Apache-2.0) on onnxruntime, in its own process (kokoro-process.js). The voice is a blend of
 // Kokoro's British male voices (each is a table of style vectors; a blend is their weighted sum), read slightly slower than the
 // model's own pace, in British RP. Sentences play in order while later ones are still being made (sentence-stream.js).
 // Files under dir (engines/kokoro, see engines/MODELS.md): model.onnx, tokenizer.json, gb_gold.json, gb_silver.json, voices/<name>.bin
@@ -52,17 +52,18 @@ function blend(tables) {
   return out;
 }
 
-function createKokoroTts({
-  dir, play, mix = VOICE_MIX, baseSpeed = BASE_SPEED, label = 'Kokoro neural (British, George and Lewis)',
-  threads = Math.max(2, Math.min(6, Math.floor(os.cpus().length / 2))),
-  ort = null, espeak = null,   // tests pass fakes; the app loads onnxruntime-node and phonemizer (espeak-ng) on first use
-  exists = p => fs.existsSync(p), readFile = p => fs.readFileSync(p), log = () => {},
+const FILES = ['model.onnx', 'tokenizer.json', 'gb_gold.json', 'gb_silver.json'];
+const voiceFile = v => path.join('voices', v + '.bin');
+
+// The model itself: text → 24 kHz samples. Runs where it is created; the app creates it in kokoro-worker.js (its own process,
+// so the ~350 MB model is not counted against Jarvis's own memory), tests create it here with a fake onnxruntime.
+//   createKokoroSynth({ dir, mix, threads, ort, espeak, readFile, log }) → { synth(text, speed) → Promise<Int16Array>, close() }
+function createKokoroSynth({
+  dir, mix = VOICE_MIX, threads = Math.max(2, Math.min(6, Math.floor(os.cpus().length / 2))),
+  ort = null, espeak = null,   // tests pass fakes; otherwise onnxruntime-node and phonemizer (espeak-ng) load on first use
+  readFile = p => fs.readFileSync(p), log = () => {},
 }) {
   const file = name => path.join(dir, name);
-  const voiceFile = v => file(path.join('voices', v + '.bin'));
-  const needed = () => ['model.onnx', 'tokenizer.json', 'gb_gold.json', 'gb_silver.json'].map(file).concat(Object.keys(mix).map(voiceFile));
-  const installed = () => needed().every(p => exists(p));
-
   let loading = null;
   function load() {
     if (loading) return loading;
@@ -73,7 +74,7 @@ function createKokoroTts({
       const vocab = json('tokenizer.json').model.vocab;
       const g2p = createG2p({ gold: json('gb_gold.json'), silver: json('gb_silver.json'), espeak: say });
       const style = blend(Object.entries(mix).map(([v, w]) => {
-        const b = readFile(voiceFile(v));
+        const b = readFile(file(voiceFile(v)));
         return [new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), w];
       }));
       // no spin-waiting between runs: the default thread pool keeps cores busy while idle
@@ -87,11 +88,10 @@ function createKokoroTts({
     return loading;
   }
 
-  let chain = Promise.resolve();   // one session, one run at a time, in the order sentences were pushed
-  function synth(text, rate) {
+  let chain = Promise.resolve();   // one session, one run at a time, in the order sentences arrive
+  function synth(text, speed) {
     const job = chain.then(async () => {
       const { rt, vocab, g2p, style, session } = await load();
-      const speed = Math.max(0.5, Math.min(2, baseSpeed * rate));
       const parts = [];
       for (const ps of pieces(await g2p.phonemes(text))) {
         const ids = [...ps].map(c => vocab[c]).filter(x => x !== undefined);
@@ -114,21 +114,35 @@ function createKokoroTts({
     return job;
   }
 
+  return { synth, close() { loading?.then(m => m.session.release?.(), () => {}); loading = null; } };
+}
+
+// The engine Jarvis picks: availability, the voice rate, and sentence-by-sentence playback. synthesizer is where the model runs
+// (main.js passes the worker process, kokoro-process.js); without one it runs here.
+function createKokoroTts({
+  dir, play, mix = VOICE_MIX, baseSpeed = BASE_SPEED, label = 'Kokoro neural (British, George and Lewis)',
+  exists = p => fs.existsSync(p), synthesizer = null, ...synthOpts
+}) {
+  const engine = synthesizer || createKokoroSynth({ dir, mix, ...synthOpts });
+  const installed = () => FILES.concat(Object.keys(mix).map(voiceFile)).every(f => exists(path.join(dir, f)));
+  const usable = () => installed() && (engine.healthy?.() ?? true);   // a worker that keeps dying is not usable: Piper takes over
+  const speedOf = rate => Math.max(0.5, Math.min(2, baseSpeed * rate));
+
   function createStream({ rate = 1, signal } = {}) {
     if (!installed()) throw new Error('Kokoro is not installed');
-    return createSentenceStream({ synth: t => synth(t, rate), toPcm: pcm => pcm, play, sampleRate: SAMPLE_RATE, signal });
+    return createSentenceStream({ synth: t => engine.synth(t, speedOf(rate)), toPcm: pcm => pcm, play, sampleRate: SAMPLE_RATE, signal });
   }
 
   return {
     id: 'kokoro', label,
-    async status() { return installed() ? { ready: true, detail: `${label}, local` } : { ready: false, detail: 'Kokoro is not installed' }; },
-    available: () => installed(),
+    async status() { return usable() ? { ready: true, detail: `${label}, local` } : { ready: false, detail: installed() ? 'the Kokoro process keeps stopping' : 'Kokoro is not installed' }; },
+    available: () => usable(),
     // load the model and make one short sound, so the first reply does not wait for either
-    warm() { if (installed()) synth('Ready.', 1).catch(() => {}); },
+    warm() { if (installed()) engine.synth('Ready.', baseSpeed).catch(() => {}); },
     createStream,
     speak(text, opts = {}) { const s = createStream(opts); s.push(text); s.end(); return { levels: s.levels, done: s.done, finishSentence: s.finishSentence }; },
-    close() { loading?.then(m => m.session.release?.(), () => {}); loading = null; },
+    close() { engine.close(); },
   };
 }
 
-module.exports = { createKokoroTts, soften, pieces, VOICE_MIX, BASE_SPEED, SAMPLE_RATE };
+module.exports = { createKokoroTts, createKokoroSynth, soften, pieces, VOICE_MIX, BASE_SPEED, SAMPLE_RATE };

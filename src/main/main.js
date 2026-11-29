@@ -96,6 +96,7 @@ const { createWhisperStt, whisperModelPath, pickSttModel } = require('../core/vo
 const { sttPrompt, withTerms } = require('../core/voice/stt-prompt');
 const { createPiperTts } = require('../core/voice/piper');
 const { createKokoroTts } = require('../core/voice/kokoro');
+const { createKokoroProcess } = require('../core/voice/kokoro-process');
 const { createModelVad } = require('../core/voice/vad-model');
 const { createEnginePick } = require('../core/voice/engine-pick');
 const { createSileroProvider } = require('../core/voice/silero-provider');
@@ -527,7 +528,8 @@ ctx.piper = createPiperTts({
 ctx.engines.stt.add(ctx.whisper);
 ctx.engines.tts.add(ctx.piper);
 // Kokoro, the default voice: George and Lewis blended, British RP (engines/kokoro); Piper is next when its files are missing
-ctx.kokoro = createKokoroTts({ dir: path.join(ENGINES, 'kokoro'), play: (pcm, rate, o) => ctx.mic.play(pcm, rate, o), log: ctx.log });
+// the model runs in its own process (core/voice/kokoro-worker.js), so its ~350 MB stays out of this one
+ctx.kokoro = createKokoroTts({ dir: path.join(ENGINES, 'kokoro'), play: (pcm, rate, o) => ctx.mic.play(pcm, rate, o), synthesizer: createKokoroProcess({ dir: path.join(ENGINES, 'kokoro'), log: ctx.log }) });
 ctx.engines.tts.add(ctx.kokoro);
 // wake word heard by Whisper on the mic chosen in settings (Windows' recognizer only hears the default device)
 ctx.engines.wake.add({
