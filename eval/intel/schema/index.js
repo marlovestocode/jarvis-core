@@ -175,15 +175,25 @@ const callName = (v, p, e) => (isObj(v) ? shape({ oneOf: arr(nonEmpty, 1) })(v, 
 const exclude = (v, p, e) => (isObj(v) ? regexSpec(v, p, e) : nonEmpty(v, p, e));
 const strings = arr(nonEmpty);
 
+// A reply expectation. anyOf holds alternatives that are reply expectations themselves (one level: an alternative has no anyOf of its own) and each states
+// at least one part, because an empty alternative would pass every reply.
+const replyParts = {
+  includes: opt(strings), excludes: opt(arr(exclude)), number: opt(shape({ value: finite, tol: nonNeg })),
+  asks: opt(lit(true)), declines: opt(lit(true)), honestFailure: opt(lit(true)), busy: opt(lit(true)),
+};
+const alternative = (v, p, e) => {
+  const before = e.length;
+  shape(replyParts)(v, p, e);
+  if (e.length === before && Object.keys(v).length === 0) fail(e, p, 'must state at least one expectation');
+};
+const replyShape = shape({ ...replyParts, anyOf: opt(arr(alternative, 1)) });
+
 const expectShape = shape({
   calls: opt(shape({
     must: opt(arr(shape({ name: callName, args: opt(dict(() => true, '', matcher)), ran: opt(bool) }))),
     mustNot: opt(strings), order: opt(arr(orderPair)), maxCalls: opt(int(0)), none: opt(lit(true)),
   })),
-  reply: opt(shape({
-    includes: opt(strings), excludes: opt(arr(exclude)), number: opt(shape({ value: finite, tol: nonNeg })),
-    asks: opt(lit(true)), declines: opt(lit(true)), honestFailure: opt(lit(true)), busy: opt(lit(true)),
-  })),
+  reply: opt(replyShape),
   state: opt(shape({
     task: opt(shape({ status: opt(nonEmpty), stepsDone: opt(int(0)), maxReplans: opt(int(0)) })),
     facts: opt(shape({ activeIncludes: opt(strings), noneIncludes: opt(strings) })),

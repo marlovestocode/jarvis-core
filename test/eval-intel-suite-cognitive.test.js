@@ -214,9 +214,10 @@ test('graders: a correct working that states a wrong value on the way still pass
   for (const [id, replies] of Object.entries(LENIENT)) for (const reply of replies) assert.deepEqual(failedOf(checksOf(byId(id), reply)), [], `${id}: "${reply}" currently passes (known leniency)`);
 });
 
-test('graders: the reply "5 cents ($0.05)" is read as 0.05 (audit C2), so a row asks for the unit it grades', () => {
+test('graders: a trailing parenthetical is not the answer (EF1 n), so "5 cents ($0.05)" is read as 5 and "$0.05 (5 cents)" as 0.05; a row still asks for the unit it grades', () => {
   const bat = byId('cog.dom.arithmetic-2');
-  assert.deepEqual(failedOf(checksOf(bat, 'The ball costs 5 cents ($0.05).')), ['reply.number']);
+  assert.deepEqual(failedOf(checksOf(bat, 'The ball costs 5 cents ($0.05).')), [], 'before EF1 n this was read as 0.05 and failed (audit C2)');
+  assert.deepEqual(failedOf(checksOf(bat, 'The ball costs $0.05 (5 cents).')), ['reply.number'], 'the restated value now trails, so the answer is read as the dollars');
   assert.match(bat.steps[0].text, /in cents/);
   for (const s of live.filter(x => expectOf(x).reply.number && !x.id.startsWith('cog.import.'))) {
     assert.match(s.steps[s.steps.length - 1].text, /\b(?:in |answer in |how many|what is|convert|how much|how old)/i, s.id);

@@ -216,6 +216,18 @@ test('a failed call is retried once, unless the failure is final; results of an 
   assert.deepEqual(await names(mk(), [...turn, tool('a', 'fine')]), []);
 });
 
+test('a result that merely contains "cannot", "can\'t" or "refus" is a success and is not retried; an Error result and the registry\'s own refusal are failures (EF1 g)', async () => {
+  const mk = () => { const m = createScriptedModel({}); m.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'a' }], reply: 'end' } }, {}); return m; };
+  const turn = [{ role: 'user', content: 'go' }];
+  const names = async msgs => calls(await collect(mk().chat({ messages: msgs, tools: offer('a') }))).map(c => c.name);
+  for (const ok of ['Sunny. You cannot see the moon tonight.', "It's cold; you can't go out without a coat.", 'The council refused the permit last year; today it is 21 C.', 'Rain is likely, I cannot be sure of the hour.']) {
+    assert.deepEqual(await names([...turn, tool('a', ok)]), [], `${ok} is a success: no retry`);
+  }
+  for (const failed of ['Error: ECONNRESET', '  error: x', 'Error: Cannot load more skills this turn (limit 2). Answer with what you have.', 'No tool can do that. Do not invent one; say you cannot.']) {
+    assert.deepEqual(await names([...turn, tool('a', failed)]), ['a'], `${failed} is a failure with a retry left`);
+  }
+});
+
 test('the turn starts at the last user message that starts with the step text (a stamp may follow); else the whole list', async () => {
   const m = createScriptedModel({});
   m.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'a' }], reply: 'end' } }, {});

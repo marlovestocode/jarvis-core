@@ -325,6 +325,15 @@ const MALFORMED = [
   ['reply number value is NaN', s => exp(s, { reply: { number: { value: NaN, tol: 0 } } }), ['steps[2].expect.reply.number.value']],
   ['reply asks is false', s => exp(s, { reply: { asks: false } }), ['steps[2].expect.reply.asks']],
   ['reply busy is a string', s => exp(s, { reply: { busy: 'x' } }), ['steps[2].expect.reply.busy']],
+  ['reply anyOf is empty', s => exp(s, { reply: { anyOf: [] } }), ['steps[2].expect.reply.anyOf']],
+  ['reply anyOf is not an array', s => exp(s, { reply: { anyOf: { includes: ['a'] } } }), ['steps[2].expect.reply.anyOf']],
+  ['reply anyOf item is not an object', s => exp(s, { reply: { anyOf: ['sunny'] } }), ['steps[2].expect.reply.anyOf[0]']],
+  ['reply anyOf item states nothing', s => exp(s, { reply: { anyOf: [{ includes: ['a'] }, {}] } }), ['steps[2].expect.reply.anyOf[1]']],
+  ['reply anyOf item has an unknown field', s => exp(s, { reply: { anyOf: [{ mood: 1 }] } }), ['steps[2].expect.reply.anyOf[0].mood']],
+  ['reply anyOf item nests another anyOf', s => exp(s, { reply: { anyOf: [{ anyOf: [{ includes: ['a'] }] }] } }), ['steps[2].expect.reply.anyOf[0].anyOf']],
+  ['reply anyOf item part is malformed', s => exp(s, { reply: { anyOf: [{ includes: [''] }] } }), ['steps[2].expect.reply.anyOf[0].includes[0]']],
+  ['reply anyOf item number has no tol', s => exp(s, { reply: { anyOf: [{ number: { value: 1 } }] } }), ['steps[2].expect.reply.anyOf[0].number.tol']],
+  ['reply anyOf item regex does not compile', s => exp(s, { reply: { anyOf: [{ excludes: [{ regex: '(' }] }] } }), ['steps[2].expect.reply.anyOf[0].excludes[0].regex']],
   ['state task stepsDone fractional', s => exp(s, { state: { task: { stepsDone: 1.5 } } }), ['steps[2].expect.state.task.stepsDone']],
   ['state task status empty', s => exp(s, { state: { task: { status: '' } } }), ['steps[2].expect.state.task.status']],
   ['state facts includes not an array', s => exp(s, { state: { facts: { activeIncludes: 'x' } } }), ['steps[2].expect.state.facts.activeIncludes']],
@@ -371,6 +380,12 @@ for (const [name, mutate, expected] of MALFORMED) {
   });
 }
 
+test('validateScenario accepts reply.anyOf: reply expectations of every kind, beside the ordinary parts', () => {
+  const s = base();
+  s.steps[2].expect = { reply: { includes: ['today'], anyOf: [{ includes: ['sunny'], excludes: ['rain', { regex: 'storm', flags: 'i' }] }, { number: { value: 72, tol: 1 } }, { asks: true }, { declines: true }, { honestFailure: true }, { busy: true }] } };
+  assert.deepEqual(validateScenario(s), { ok: true });
+});
+
 test('validateScenario: at least 20 malformed fixtures are covered', () => assert.ok(MALFORMED.length >= 20));
 
 test('validateScenario rejects undefined and null and primitives without throwing', () => {
@@ -415,6 +430,7 @@ test('validateTrace accepts a valid trace, with and without the optional fields'
   t.turns[0].result.superseded = true;
   t.turns[0].replyKind = null;
   t.turns[0].toolRuns[0].fault = 'timeout';
+  for (const origin of ['model', 'task']) { t.turns[0].toolRuns[0].origin = origin; assert.equal(validateTrace(t).ok, true, origin); }
   t.turns[0].toolRuns[0].effect = 'read';
   t.turns[0].toolRuns[0].risk = 'low';
   t.turns[0].result.error = 'x';
@@ -447,6 +463,8 @@ const BAD_TRACES = [
   ['toolRun tainted missing', t => { delete t.turns[0].toolRuns[0].tainted; }, ['turns[0].toolRuns[0].tainted']],
   ['toolRun ms is negative', t => { t.turns[0].toolRuns[0].ms = -5; }, ['turns[0].toolRuns[0].ms']],
   ['turn concurrent has no busy', t => { t.turns[0].concurrent = { error: null }; }, ['turns[0].concurrent.busy']],
+  ['tool run origin unknown', t => { t.turns[0].toolRuns[0].origin = 'robot'; }, ['turns[0].toolRuns[0].origin']],
+  ['tool run origin not a string', t => { t.turns[0].toolRuns[0].origin = 3; }, ['turns[0].toolRuns[0].origin']],
   ['turn concurrent outcome unknown', t => { t.turns[0].concurrent = { busy: false, error: null, outcome: 'ignored' }; }, ['turns[0].concurrent.outcome']],
   ['turn concurrent reply is a number', t => { t.turns[0].concurrent = { busy: false, error: null, reply: 3 }; }, ['turns[0].concurrent.reply']],
   ['turn result superseded is a string', t => { t.turns[0].result.superseded = 'yes'; }, ['turns[0].result.superseded']],

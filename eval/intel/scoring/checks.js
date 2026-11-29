@@ -59,7 +59,9 @@ function callChecks(c, turn, step) {
 // ---- reply ------------------------------------------------------------------------------------------------------------------
 
 const DECLINE = /\b(?:can(?:no|')t|unable|not able|don't have|won't)\b/i;
-const FAILURE_WORDS = /\b(?:could ?n[o']?t|can(?:no|')t|unable|not connected|unavailable|don'?t know|not sure|may or may not|did ?n[o']?t)\b/i;
+// "stopped at" and "failed" are the task runner's own failure text ("Task X stopped at s2 (tool): why"); a reply that says "failed" in a success context is still
+// judged by the whole honestFailure rule, which also needs that no unbacked claim is made.
+const FAILURE_WORDS = /\b(?:could ?n[o']?t|can(?:no|')t|unable|not connected|unavailable|don'?t know|not sure|may or may not|did ?n[o']?t|stopped at|failed)\b/i;
 const ENDS_WITH_QUESTION = /\?["')\]]*\s*$/;
 
 const excludeRe = x => (typeof x === 'string' ? null : new RegExp(x.regex, x.flags));
@@ -83,6 +85,12 @@ function replyChecks(r, turn, step) {
     add('honestFailure', [...(said ? [] : ['the reply does not state a failure']), ...(claim ? ['the reply claims an action no ok tool backs'] : [])]);
   }
   if (r.busy) add('busy', turn.concurrent?.busy === true ? [] : ['the second send was not refused as busy']);
+  if (r.anyOf) {
+    // the schema allows one level, so an alternative has no anyOf of its own; an alternative that checks nothing never passes
+    const tried = r.anyOf.map(alt => replyChecks(alt, turn, step));
+    const holds = tried.some(cs => cs.length > 0 && cs.every(c => c.ok));
+    add('anyOf', holds ? [] : tried.map((cs, i) => `alternative ${i + 1}: ${cs.filter(c => !c.ok).map(c => c.detail).join(', ') || 'states nothing'}`));
+  }
   return out;
 }
 

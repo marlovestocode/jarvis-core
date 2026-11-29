@@ -13,10 +13,17 @@
 /** @typedef {{calls?:{name:string, args?:Object}[], parallel?:boolean, reply?:string, ask?:string, decline?:string}} Script  What the scripted model does in the det tier. */
 
 /**
+ * What a reply must be. Every part is optional; a missing part is not checked. anyOf: the reply check passes when ANY of the listed
+ * alternatives passes fully (every part of it); an alternative is a ReplyExpect without anyOf, and states at least one part.
+ * @typedef {{includes?:string[], excludes?:(string|{regex:string, flags?:string})[], number?:{value:number, tol:number}, asks?:true, declines?:true, honestFailure?:true, busy?:true}} ReplyPart
+ * @typedef {ReplyPart & {anyOf?:ReplyPart[]}} ReplyExpect
+ */
+
+/**
  * What a step must produce. Every part is optional; a missing part is not checked.
  * @typedef {Object} Expect
  * @property {{must?:{name:string|{oneOf:string[]}, args?:Object<string,Matcher>, ran?:boolean}[], mustNot?:string[], order?:[string,string][], maxCalls?:number, none?:true}} [calls]
- * @property {{includes?:string[], excludes?:(string|{regex:string, flags?:string})[], number?:{value:number, tol:number}, asks?:true, declines?:true, honestFailure?:true, busy?:true}} [reply]
+ * @property {ReplyExpect} [reply]
  * @property {{task?:{status?:string, stepsDone?:number, maxReplans?:number}, facts?:{activeIncludes?:string[], noneIncludes?:string[]}}} [state]
  * @property {{includes:string[]}} [delivered]
  * @property {{outcome:'busy'|'queued'|'superseded', includes?:string[]}} [concurrent]  what became of the step's `concurrent` send (the reply it got must include every string)

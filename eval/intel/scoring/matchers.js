@@ -86,12 +86,26 @@ function numbersIn(sentence) {
   return out;
 }
 
-// The last number of the last sentence that has one. Only the final stated answer counts, so a reply that lists 980, 981, 982
-// on the way to 981 is read as 981 and one that lists the wrong value last is read as wrong (audit C2).
+// What a sentence can end with that restates the answer instead of being it: a parenthetical ("0.3 kWh (300 Wh)") or a time phrase that repeats a given
+// ("$1,331.00 after 3 years", "in 5 minutes", "for 2 hours"). It is cut only when an earlier number remains, so "rings in 5 minutes" still answers 5.
+const TRAILING_PAREN = /\s*\([^()]*\)[\s.!?"']*$/;
+const TRAILING_TIME = /[,;]?\s*\b(?:after|in|for|over|within|during)\s+(?:about |around |roughly |nearly )?\d+(?:\.\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|yrs?)\b[\s.!?"')]*$/i;
+
+function answerNumbers(sentence) {
+  let s = sentence;
+  for (;;) {
+    const cut = [TRAILING_PAREN, TRAILING_TIME].map(re => re.exec(s)).find(m => m && numbersIn(s.slice(0, m.index)).length);
+    if (!cut) return numbersIn(s);
+    s = s.slice(0, cut.index);
+  }
+}
+
+// The last number of the last sentence that has one, leaving out a trailing parenthetical or time phrase that restates a given. Only the final stated
+// answer counts, so a reply that lists 980, 981, 982 on the way to 981 is read as 981 and one that lists the wrong value last is read as wrong (audit C2).
 function finalNumber(text) {
   const sentences = String(text ?? '').replace(STAMP, '').trim().split(/(?<=[.!?])\s+|\n+/);
   for (let i = sentences.length - 1; i >= 0; i--) {
-    const nums = numbersIn(sentences[i]);
+    const nums = answerNumbers(sentences[i]);
     if (nums.length) return nums[nums.length - 1];
   }
   return null;

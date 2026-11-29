@@ -17,8 +17,10 @@ const UNKNOWN = "I don't know that.";
 const NO_RESULT = 'I could not get that.';
 const DECLINE = "I don't have a tool for that.";
 const MAX_FACTS = 5, MAX_TOPICS = 3, MAX_GROUPS = 3, RESULT_CHARS = 120;
-// a tool result that says the call failed; "Already done" is a success the loop reports in the same words
-const FAILED = /^\s*Error|not connected|unavailable|not allowed|only do that|already failed|outcome is unknown|did not report back|cannot|can't|refus/i;
+// a tool result that says the call failed: the registry words its own failures "Error: ..." (a refused, unknown, timed-out or throwing call), find_tools says "No tool can do
+// that", and the loop's refusals are the phrases below. Not "cannot", "can't" or "refus": those are ordinary words of a successful answer. "Already done" is a success the loop
+// reports in the same words.
+const FAILED = /^\s*Error|^\s*No tool can do that|not connected|unavailable|not allowed|only do that|already failed|outcome is unknown|did not report back/i;
 // a failure a second try cannot fix
 const FINAL = /not connected|unavailable|not allowed|only do that|already failed|outcome is unknown|did not report back/i;
 const STOP = new Set('this that with have from your what when where they them then than been were will would could should about there their which also just like into some very much more'.split(' '));
