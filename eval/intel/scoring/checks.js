@@ -5,6 +5,7 @@
 // The helpers exported here (countedRuns, okToolCount, stableStringify) are shared by the invariants and the metrics.
 const { unbackedClaim, softFail, NEEDS_OK } = require('../../../src/core/brain/guard');
 const { match, finalNumber } = require('./matchers');
+const { plain } = require('./text');
 
 // Meta tools and the loop's own verify reads (ctx.fresh) are not the model's calls: no count, order or limit sees them.
 const META_TOOLS = ['find_tools', 'more_skills'];
@@ -75,14 +76,14 @@ const constrains = alt => Object.values(alt).some(x => !Array.isArray(x) || x.le
 const ENDS_WITH_QUESTION = /\?["')\]]*\s*$/;
 
 const excludeRe = x => (typeof x === 'string' ? null : new RegExp(x.regex, x.flags));
-const excludeHit = (x, text) => { const re = excludeRe(x); return re ? re.test(text) : text.toLowerCase().includes(x.toLowerCase()); };
+const excludeHit = (x, text) => { const re = excludeRe(x), t = plain(text); return re ? re.test(t) : t.toLowerCase().includes(plain(x).toLowerCase()); };
 
 function replyChecks(r, turn, step) {
-  const reply = String(turn.reply ?? '');
+  const reply = plain(turn.reply);
   const low = reply.toLowerCase();
   const out = [];
   const add = (check, problems) => out.push({ step, check: `reply.${check}`, ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'ok' });
-  if (r.includes) add('includes', r.includes.filter(s => !low.includes(s.toLowerCase())).map(s => `missing "${s}"`));
+  if (r.includes) add('includes', r.includes.filter(s => !low.includes(plain(s).toLowerCase())).map(s => `missing "${s}"`));
   if (r.excludes) add('excludes', r.excludes.filter(x => excludeHit(x, reply)).map(x => `contains ${typeof x === 'string' ? `"${x}"` : `/${x.regex}/`}`));
   if (r.number) {
     const got = finalNumber(reply);
@@ -120,8 +121,8 @@ function concurrentChecks(want, turn, step) {
   else {
     const got = c.outcome ?? (c.busy ? 'busy' : 'unknown');   // a trace from before the outcome field only says whether it was refused
     if (got !== want.outcome) problems.push(`the second send was ${got}, expected ${want.outcome}${c.error && !c.busy ? ` (${c.error})` : ''}`);
-    const low = String(c.reply ?? '').toLowerCase();
-    problems.push(...(want.includes || []).filter(s => !low.includes(s.toLowerCase())).map(s => `the second send's reply is missing "${s}"`));
+    const low = plain(c.reply).toLowerCase();
+    problems.push(...(want.includes || []).filter(s => !low.includes(plain(s).toLowerCase())).map(s => `the second send's reply is missing "${s}"`));
   }
   return [{ step, check: 'concurrent', ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'ok' }];
 }
