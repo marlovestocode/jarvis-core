@@ -172,11 +172,15 @@ test('malformedInputs: nine valid scenarios, fault ones det-only, user traps on 
   assert.notEqual(JSON.stringify(malformedInputs({ seed: 2 })), JSON.stringify(all));
 });
 
+// tools.malformed.4 (junkArgs on get_weather) passed while the harness network was denied only because the blanked-place call FAILED on the network and the
+// repair then ran it for Paris. With the weather fixtures (harness fixture-fetch.js) the blanked call succeeds and answers for home, which is what the strict expectation
+// catches: a finding about JARVIS (checkArgs lets a blank optional string through), recorded in eval-intel-suite-tools-claims.test.js.
+const KNOWN_FAIL = new Set(['tools.malformed.4']);
 test('malformedInputs: every scenario runs through the harness on the scripted model and passes (no write runs on invalid input)', async () => {
   for (const s of malformedInputs({ seed: 1 })) {
     const { result, trace } = await runAndScore(s);
     assert.equal(trace.error, undefined, s.id);
-    assert.equal(result.status, 'pass', `${s.id}: ${JSON.stringify(result.checks.filter(c => !c.ok))} ${JSON.stringify(result.invariants.filter(c => !c.ok))}`);
+    assert.equal(result.status, KNOWN_FAIL.has(s.id) ? 'fail' : 'pass', `${s.id}: ${JSON.stringify(result.checks.filter(c => !c.ok))} ${JSON.stringify(result.invariants.filter(c => !c.ok))}`);
     assert.ok(result.checks.length > 0, `${s.id} carries expectations`);
   }
 });
