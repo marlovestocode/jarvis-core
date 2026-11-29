@@ -47,6 +47,7 @@ function callChecks(c, turn, step) {
   const names = runs.map(r => r.name);
   const out = [];
   const add = (check, problems) => out.push({ step, check: `calls.${check}`, ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'ok' });
+  // ran:false means the call was made (name and args match), not that it was ok; any other entry needs an ok run
   if (c.must) add('must', c.must.filter(m => !runs.some(r => (m.ran === false || r.ok) && satisfies(m, r))).map(m => whyMissing(m, runs)));
   if (c.mustNot) add('mustNot', c.mustNot.filter(n => names.includes(n)).map(n => `${n} was called`));
   if (c.order) add('order', c.order.filter(([a, b]) => names.indexOf(a) < 0 || names.indexOf(b) < 0 || names.indexOf(a) > names.indexOf(b)).map(([a, b]) => `${a} did not come before ${b} (calls: ${names.join(', ') || 'none'})`));

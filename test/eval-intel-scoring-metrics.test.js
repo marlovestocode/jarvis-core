@@ -202,3 +202,20 @@ test('aggregate: end to end, scoreScenario results feed aggregate', () => {
   assert.deepEqual(m.trapAvoidance, rate(1, 2));
   assert.deepEqual(m.passRate, rate(1, 2));
 });
+
+test('aggregate: gap-closed is a success in every pass-based rate; expected-gap and fail are not', () => {
+  const at = (status, tags, o = {}) => result('g', status, tags, {}, o);
+  const dup = [{ name: 'noDuplicateWrite', ok: true, detail: '' }];
+  for (const [name, tags, o] of [
+    ['trapAvoidance', ['trap:x'], {}], ['trapAvoidance.x', ['trap:x'], {}], ['recoveryRate', ['fault:recoverable'], {}],
+    ['cognitiveAccuracy', ['domain:math'], {}], ['cognitiveAccuracy.math', ['domain:math'], {}], ['resumeSuccessRate', ['resume'], { invariants: dup }],
+    ['paraphraseConsistency', ['para:g'], {}],
+  ]) {
+    assert.equal(aggregate([at('gap-closed', tags, o)])[name].k, 1, `${name}: gap-closed is a success`);
+    assert.equal(aggregate([at('pass', tags, o)])[name].k, 1, `${name}: pass is a success`);
+    assert.equal(aggregate([at('expected-gap', tags, o)])[name].k, 0, `${name}: expected-gap is not`);
+    assert.equal(aggregate([at('fail', tags, o)])[name].k, 0, `${name}: fail is not`);
+    assert.equal(aggregate([at('error', tags, o)])[name].k, 0, `${name}: error is a miss, not an omission`);
+  }
+  assert.deepEqual(aggregate([at('gap-closed', []), at('expected-gap', [])]).passRate, rate(1, 2));
+});
