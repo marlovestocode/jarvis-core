@@ -20,7 +20,7 @@ async function preflight({ host = OLLAMA, model = DEFAULTS.ollama.model, fetch: 
   const wanted = withTag(model);
   const fail = error => ({ ok: false, model: wanted, digest: null, warnings: [], error });
   const base = localOrigin(host, OLLAMA);
-  if (!base) return fail(`host ${host} is not this PC: the live eval only talks to a local Ollama (127.0.0.1, localhost or [::1]) — pass a local --host`);
+  if (!base) return fail(`host ${host} is not this PC: the live eval only talks to a local Ollama (127.0.0.1, localhost or [::1]): the host must be local`);
   if (!wanted) return fail('no model chosen — pass --model <name>');
   let tags;
   try { tags = await getJson(fetchImpl, base, '/api/tags', timeoutMs); } catch (err) {

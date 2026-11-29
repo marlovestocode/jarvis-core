@@ -106,6 +106,8 @@ test('preflight: a non-local host is refused before any request is made', async 
     const r = await preflight({ host, model: 'jarvis-worker', fetch });
     assert.equal(r.ok, false, host);
     assert.match(r.error, /not this PC/);
+    assert.match(r.error, /the host must be local/);
+    assert.doesNotMatch(r.error, /--host/, 'there is no --host flag to pass');
   }
   assert.equal(fetch.calls.length, 0);
 });
