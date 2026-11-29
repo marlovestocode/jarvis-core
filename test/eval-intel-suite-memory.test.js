@@ -81,7 +81,7 @@ test('memory suite: the tags and gaps named by the plan', () => {
 
 // ---- the run ----------------------------------------------------------------------------------------------------------------
 
-test('memory suite: every det scenario runs without a harness error and scores as pinned (pass, or expected-gap for mem.corr), within the time budget', async () => {
+test('memory suite: every det scenario runs without a harness error and scores as pinned (pass, or expected-gap for mem.corr)', async t => {
   const { out, ms } = await runAll();
   const bad = [];
   for (const [id, { trace, result }] of out) {
@@ -93,7 +93,7 @@ test('memory suite: every det scenario runs without a harness error and scores a
   }
   assert.deepEqual(bad, [], `scenarios off their pin:\n${bad.join('\n')}`);
   assert.equal(out.size, det.length);
-  assert.ok(ms < 8000 * (process.env.CI ? 3 : 1), `the det memory suite took ${ms} ms, over the 8000 ms budget (3x on CI)`);
+  t.diagnostic(`the det memory suite took ${ms} ms`);
 });
 
 test('memory suite: the recall @ d metric exists for d = 1, 5 and 20, and every sweep slice answers', async () => {

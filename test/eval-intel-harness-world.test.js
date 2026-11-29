@@ -40,14 +40,14 @@ test('denied web request (b), control: the old transport (a request that throws 
   await new Promise(resolve => setTimeout(resolve, 120));   // let it fire so this test leaves nothing behind
 });
 
-test('denied web request (b): a process that makes one denied search ends at once instead of waiting out the 10 s request timer', () => {
+test('denied web request (b): a process that makes one denied search ends at once instead of waiting out the 10 s request timer', t => {
   const code = `const { createPublicFetch } = require('./src/core/net/public-fetch'); const { deniedRequest, deniedSync } = require('./eval/intel/harness/hosts');
     createPublicFetch({ request: deniedRequest, lookup: deniedSync }).get('https://example.com/').then(() => console.log('resolved'), e => console.log(e.code));`;
-  const t0 = Date.now();
+  const t0 = Date.now();   // logged, not asserted: a timer that kept the process open runs past the 8 s spawn timeout, which fails the status check below
   const r = spawnSync(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 8000 });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'NETWORK');
-  assert.ok(Date.now() - t0 < 5000, `the process took ${Date.now() - t0} ms: a timer kept it open`);
+  t.diagnostic(`the process took ${Date.now() - t0} ms`);
 });
 
 // ---- (e) the origin of a tool run -----------------------------------------------------------------------------------------------

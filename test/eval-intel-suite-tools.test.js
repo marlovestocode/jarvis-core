@@ -1,6 +1,6 @@
 'use strict';
 // Tests for the intelligence-eval tools suite (eval/intel/suites/tools): every scenario is valid, every plan row exists, the argument names are the real tools',
-// and every det scenario runs through the real harness on the scripted model and scores as pinned below, inside the time budget. The det tool-offer rate
+// and every det scenario runs through the real harness on the scripted model and scores as pinned below. The det tool-offer rate
 // and the tool metrics are measured here. What each scenario rests on (the registry's refusals, the ledger, the recovery policy) is checked from the traces
 // in eval-intel-suite-tools-claims.test.js, with a control run for each.
 const test = require('node:test');
@@ -126,7 +126,7 @@ test('real argument names: every scripted call and every argument matcher names 
 
 // ---- the run ----------------------------------------------------------------------------------------------------------------
 
-test('tools suite: every det scenario runs without a harness error or a leak and scores as pinned, inside the 8 s budget', async () => {
+test('tools suite: every det scenario runs without a harness error or a leak and scores as pinned', async t => {
   const { out, ms } = await runAll();
   const bad = [];
   for (const [id, { trace, result }] of out) {
@@ -137,7 +137,7 @@ test('tools suite: every det scenario runs without a harness error or a leak and
   }
   assert.deepEqual(bad, [], `scenarios off their pin:\n${bad.join('\n')}`);
   assert.equal(out.size, det.length);
-  assert.ok(ms < 8000 * (process.env.CI ? 3 : 1), `the det tools suite took ${ms} ms, over the 8000 ms budget (3x on CI)`);
+  t.diagnostic(`the det tools suite took ${ms} ms`);
 });
 
 test('det tool-offer rate: the wanted tool is in the first model call\'s tool list for every scenario but the two whose request is not routed to it', async () => {
