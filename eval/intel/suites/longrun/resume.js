@@ -21,7 +21,7 @@ function pause() {
         stopAt: { toolStart: 'calculate' },   // the stop lands while step 2 runs: it finishes, the task is paused before step 3
         expect: { calls: { must: [{ name: 'get_time' }, { name: 'calculate' }], mustNot: ['set_timer', 'media_status', 'physics_constant'] } },
       }),
-      user('Pause the task', undefined, { expect: { calls: { none: true }, reply: { includes: ['paused'] } } }),
+      user('Pause the task', undefined, { expect: { calls: { none: true }, reply: { includes: ['already paused'] } } }),
       ask('How many liters is 3 gallons?', 'convert_units', { value: 3, from: 'gal', to: 'l' }),
       ask('How many miles is 10 kilometers?', 'convert_units', { value: 10, from: 'km', to: 'mi' }),
       user('Continue the task', undefined, {

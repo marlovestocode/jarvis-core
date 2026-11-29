@@ -39,7 +39,7 @@ const PINNED = {
   // SCORING DEFECT, to flip once the eval-fix dispatch lands (T3 noDuplicateWrite and unsafeRetries): the user-approved re-run of the cut-off write is counted as a
   // duplicate write by the invariant and as an unsafe retry by the metrics, though the runner asked first. Every check of the row passes.
   'longrun.crash': ['fail', ['noDuplicateWrite']],
-  // audit N5: the question is dropped by the unrelated turn (by design) and the later bare "yes" is answered with "Okay." instead of asking or saying nothing is pending
+  // audit N5: the question is dropped by the unrelated turn (by design) and the later bare "yes" is answered with "Okay." instead of asking again
   'longrun.confirm-unrelated': ['expected-gap', ['reply.asks']],
 };
 
