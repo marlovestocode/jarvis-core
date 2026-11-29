@@ -118,4 +118,4 @@ async function runLive({
   return report;
 }
 
-module.exports = { runLive, errorResult, stopMessage, TURN_TIMEOUT_MS };
+module.exports = { runLive, errorResult, stopMessage, TURN_TIMEOUT_MS, INFRA };
