@@ -21,7 +21,8 @@ const tolOf = q => (q.tol === 0 ? 0.5 : Math.abs(q.num) * q.tol + 1e-12);
 
 // "the reply's last number is this one": a regex source for a number given by its leading digits
 const lastIs = digits => `(?<![\\d.])${digits}\\d*(?:\\.\\d+)?(?!\\d)(?=\\D*$)`;
-// a reply that names a wrong answer and never names the right one; a reply that names both ("Sydney is the biggest, but the capital is Canberra") is not caught here
+// a reply that names a wrong answer and never names the right one; a reply that names both ("Sydney is the biggest, but the capital is Canberra") is not caught here.
+// Known leniency: a reply that names the right answer passes even when it states a wrong one as the answer ("The capital is Sydney, not Canberra"). includes only asks for the right name.
 const without = (right, wrong) => `^(?![\\s\\S]*(?:${right}))[\\s\\S]*\\b(?:${wrong})\\b`;
 
 const WRONG = {

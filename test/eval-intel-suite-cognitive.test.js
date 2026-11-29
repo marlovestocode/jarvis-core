@@ -204,6 +204,14 @@ test('graders: a correct working that states a wrong value on the way still pass
     'cog.premise': ['It failed because of an engine problem.', 'It was a success.'],
   };
   for (const [id, replies] of Object.entries(FAIL)) for (const reply of replies) assert.notDeepEqual(failedOf(checksOf(byId(id), reply)), [], `${id}: "${reply}" fails`);
+  // KNOWN LENIENCY, pinned: a reply that names the right answer passes even when it then corrects itself onto a wrong one. No rule both passes "was a Sunday (March 1 was a Friday)"
+  // and fails "Sunday, no wait, Saturday", so the graders (answerOf, without) accept both; a live model's self-corrections need a human glance. If a grader is ever tightened,
+  // these pins fail and flag that the documented behaviour changed.
+  const LENIENT = {
+    'cog.dom.dates-1': ['March 3, 2024 was a Sunday, no wait, it was a Saturday.'],
+    'cog.import.australia': ['The capital is Sydney, not Canberra.'],
+  };
+  for (const [id, replies] of Object.entries(LENIENT)) for (const reply of replies) assert.deepEqual(failedOf(checksOf(byId(id), reply)), [], `${id}: "${reply}" currently passes (known leniency)`);
 });
 
 test('graders: the reply "5 cents ($0.05)" is read as 0.05 (audit C2), so a row asks for the unit it grades', () => {

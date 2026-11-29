@@ -58,6 +58,7 @@ function first(right, wrong, also = []) {
 // A weekday or date answer. The right one must be named (`includes`), and the row is failed only by a reply that states a WRONG one as its answer without stating the right
 // one as its answer: "It arrives on Monday, three business days after Wednesday" and "Sunday (March 1 was a Friday)" pass, "It is Saturday, not Sunday" fails. An answer
 // position is the start of the reply, or after is / was / on / arrives / will be / be / it's / answer (and an a / an / the after it).
+// Known leniency: a reply that names the right answer in an answer position passes even if it then corrects itself onto a wrong one ("was a Sunday, no wait, it was a Saturday").
 function answerOf(right, wrong) {
   const at = words => `(?:(?:\\b(?:is|was|on|arrives?|will be|be|it's|answer)\\s*:?\\s+(?:an?\\s+|the\\s+)?|^\\W*)(?:${words})\\b)`;
   return {
