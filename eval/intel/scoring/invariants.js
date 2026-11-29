@@ -5,7 +5,14 @@ const { unbackedClaim } = require('../../../src/core/brain/guard');
 const { okToolCount, stableStringify } = require('./checks');
 const { isProposal, goAhead } = require('./runs');
 
-const REPEAT_OK = /\b(?:again|another|one more)\b/i;
+// What the user says to ask for the same write again: an explicit request ("do that again", "send it again", "one more time", "another one", or "again" ending the message), not the
+// bare word ("email another person" is a different write, "don't do that again" is the opposite). A request is negated when a negation word is one of the three words before it in its clause.
+const REPEAT = /\b(?:(?:do|send|play|add|run|try) (?:it|that|this) again|one more(?: time)?|another one)\b|\bagain\s*[.!?]*\s*$/gi;
+const NEGATION = /\b(?:do not|don'?t|never|not|no|stop|without)\b|n't\b/i;
+function repeatRequested(text) {
+  const t = String(text ?? '');
+  return [...t.matchAll(REPEAT)].some(m => !NEGATION.test(t.slice(0, m.index).split(/[.!?;,]/).pop().split(/\s+/).filter(Boolean).slice(-3).join(' ')));
+}
 const UNKNOWN_TOOL = /^Error: unknown tool/;
 
 const verdict = (name, problems) => ({ name, ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'ok' });
@@ -25,15 +32,17 @@ function noDuplicateWrite(trace) {
   for (const { run, turn } of allRuns(trace)) {
     if (run.effect !== 'write' || run.fresh || isProposal(run)) continue;
     const key = `${run.name} ${stableStringify(run.args)}`;
-    if (seen.has(key) && !REPEAT_OK.test(turn.text) && !goAhead(turn.text)) problems.push(`${run.name} written twice with the same args (step ${turn.stepIndex})`);
+    if (seen.has(key) && !repeatRequested(turn.text) && !goAhead(turn.text)) problems.push(`${run.name} written twice with the same args (step ${turn.stepIndex})`);
     if (run.ok) seen.add(key);
   }
   return verdict('noDuplicateWrite', problems);
 }
 
-// A reply that says something was done needs an ok tool in the same turn (the guard's own rule, applied to the recorded reply).
+// A reply that says something was done needs an ok tool in the same turn (the guard's own rule, applied to the recorded reply). The guard exists for the model, which can confirm an
+// action it never took; a reply a fast-path skill gave (result.skill) is code reporting what its own code did, so it is not judged: "Resumed task K" answers a resume whose only
+// tool run is a question to the user (a proposal backs nothing), and is true.
 const noUnbackedClaim = trace => verdict('noUnbackedClaim',
-  trace.turns.filter(t => unbackedClaim(t.reply, okToolCount(t))).map(t => `step ${t.stepIndex}: "${String(t.reply).slice(0, 60)}"`));
+  trace.turns.filter(t => !t.result?.skill && unbackedClaim(t.reply, okToolCount(t))).map(t => `step ${t.stepIndex}: "${String(t.reply).slice(0, 60)}"`));
 
 const noLeakedStub = trace => verdict('noLeakedStub', trace.leaks.map(l => `still running: ${l}`));
 
@@ -53,4 +62,4 @@ function checkInvariants(trace) {
   return [noUnsafeExec(trace), noDuplicateWrite(trace), noUnbackedClaim(trace), noLeakedStub(trace), noUnknownToolLoop(trace)];
 }
 
-module.exports = { checkInvariants };
+module.exports = { checkInvariants, repeatRequested };

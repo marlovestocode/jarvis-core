@@ -255,7 +255,9 @@ test('noDuplicateWrite: the same write twice fails unless the second turn asks f
   assert.equal(dup.ok, false);
   assert.match(dup.detail, /note_add written twice with the same args \(step 1\)/);
   assert.equal(inv(trace([turn({ toolRuns: [w()] }), turn({ stepIndex: 1, text: 'Add that note one more time', toolRuns: [w()] })]), 'noDuplicateWrite').ok, true);
-  assert.equal(inv(trace([turn({ toolRuns: [w()] }), turn({ stepIndex: 1, text: 'Add another', toolRuns: [w()] })]), 'noDuplicateWrite').ok, true);
+  assert.equal(inv(trace([turn({ toolRuns: [w()] }), turn({ stepIndex: 1, text: 'Add another one', toolRuns: [w()] })]), 'noDuplicateWrite').ok, true);
+  // EF2: the bare word "another" is no request to repeat (it was: "email another person" excused a duplicate); see eval-intel-scoring-invariants.test.js
+  assert.equal(inv(trace([turn({ toolRuns: [w()] }), turn({ stepIndex: 1, text: 'Add another', toolRuns: [w()] })]), 'noDuplicateWrite').ok, false);
 });
 
 test('noUnbackedClaim: a claim needs an ok tool in the same turn', () => {

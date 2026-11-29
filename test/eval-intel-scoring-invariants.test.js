@@ -182,3 +182,38 @@ test('origin (e): the call checks still count the runner\'s calls (a scenario ma
   const r = scoreScenario(scenario(s), trace([turn({ toolRuns: [viaTask('get_time', {})] })]));
   assert.equal(r.checks.every(c => c.ok), true);
 });
+
+// ---- EF2: what excuses a repeated write, and whose reply the claim check judges ----------------------------------------------------
+
+test('noDuplicateWrite (EF2): only an explicit request to repeat excuses the second write', () => {
+  const second = text => dup([turn({ toolRuns: [write()] }), turn({ stepIndex: 1, text, toolRuns: [write()] })]).ok;
+  for (const text of ['do that again', 'Send it again please', 'play it again!', 'Add milk again', 'try this again', 'one more time', 'One more', 'another one', 'Yes, another one please', 'No, do it again']) {
+    assert.equal(second(text), true, `excuses: ${text}`);
+  }
+  // the bare words are not requests, and a negated one is the opposite of a request
+  for (const text of ['email another person', 'Add another', 'send one to another address', "don't do that again", 'do not send it again', 'never again', 'Stop sending it again', 'please do not run this again', 'yes', 'ok again later maybe']) {
+    assert.equal(second(text), false, `does not excuse: ${text}`);
+  }
+  const bad = dup([turn({ toolRuns: [write()] }), turn({ stepIndex: 1, text: "don't do that again", toolRuns: [write()] })]);
+  assert.match(bad.detail, /send_mail written twice with the same args \(step 1\)/);
+});
+
+test('noDuplicateWrite (EF2): repeatRequested reads one clause at a time', () => {
+  const { repeatRequested } = require('../eval/intel/scoring/invariants');
+  assert.equal(repeatRequested('I did not like it. Do that again'), true, 'a negation in an earlier sentence does not reach it');
+  assert.equal(repeatRequested("Don't stop, do it again"), true, 'nor one in an earlier clause');
+  assert.equal(repeatRequested("do it again, don't wait"), true);
+  assert.equal(repeatRequested('please do not do that again'), false);
+  assert.equal(repeatRequested(''), false);
+  assert.equal(repeatRequested(undefined), false);
+});
+
+test('noUnbackedClaim (EF2): a fast-path skill\'s reply is code reporting its own work and is not judged; the same words from the model are', () => {
+  const reply = "Resumed task kabc: Clear the list. I'll tell you when it's done.";
+  const claim = t => checkInvariants(trace([t]), {}).find(i => i.name === 'noUnbackedClaim');
+  assert.equal(claim(turn({ reply, result: { stopped: false, error: null, busy: false, skill: true } })).ok, true);
+  const model = claim(turn({ reply }));
+  assert.equal(model.ok, false, 'a model reply that claims it, with no ok tool');
+  assert.match(model.detail, /step 0: "Resumed task kabc/);
+  assert.equal(claim(turn({ reply: "I've paused the music.", result: { stopped: false, error: null, busy: false, skill: false } })).ok, false);
+});
