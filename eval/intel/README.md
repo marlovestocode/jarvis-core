@@ -50,7 +50,7 @@ node eval/intel/cli.js diagnose --from PATH [--ablations a,b] [--trials N] [--se
 
 ## Replay (F2)
 
-The live and det rows are written by us. `replay` asks the same question of the owner's real chats: which of their turns look like failures. This part is **offline**: it reads the history folder and flags turns, with no model and no network. Design: [F1 and F2 design](../../docs/eval/2026-11-29-f1-f2-design.md).
+The live and det rows are written by us. `replay` asks the same question of the owner's real chats: which of their turns look like failures. `replay --offline` reads the history folder and flags turns, with no model and no network; `replay --rerun` then puts the flagged turns to today's JARVIS again (below). Design: [F1 and F2 design](../../docs/eval/2026-11-29-f1-f2-design.md).
 
 ```
 node eval/intel/cli.js replay --offline [--history DIR] [--out DIR]
@@ -61,6 +61,28 @@ node eval/intel/cli.js replay --offline [--history DIR] [--out DIR]
 - **Skipped.** `skipped.malformed`: a file that is not JSON or has no `messages` array (an empty file too). `skipped.empty`: a valid chat with no user turn. `skipped.excludedSpeaker` and `excludedTurns`: the excluded chats and their user turns.
 - **Flags** (`replay/flags.js`, a hint and not a verdict): `correction` (the next owner turn begins with "no, ...", "that's wrong", "not what I meant", "incorrect" and similar, or is a short message holding one), `repeat` (one of the next 2 owner turns has a Jaccard similarity of at least 0.6 to this one, with at least 3 content tokens; the earlier turn is the one flagged), `guard-unbacked` and `guard-figures` (the reply guards of `src/core/brain/guard.js`, applied as `test/helpers/replay.js` does), `tool-error-unhandled` (a tool failed and the reply states no failure), `error` and `stopped`. Each flagged turn gets a cause of the F1 taxonomy: `invented` (the guards), `tool-error`, `infra` (error, stopped), else `other`; a correction or repeat becomes `tool-error` when a tool of the turn failed and `invented` when a turn without a tool asserts a figure the user did not say.
 - **Output.** `offline.json` and `offline.md` (counts: `chats, turns, flagged, skipped, excludedTurns, byFlag, byCause, memoryDependent`) and `flagged.jsonl` (an excerpt of each flagged owner turn: user, reply, tool names and results, no tool arguments). `memoryDependent` counts the flagged turns whose reply used memory (`memo`, `memoIds` or `wm` on the assistant message): a replay without that memory cannot judge them fairly.
+
+### Re-run on today's JARVIS (`replay --rerun`)
+
+```
+node eval/intel/cli.js replay --rerun [--from PATH] [--history DIR] [--trials N] [--model NAME] [--out DIR]
+```
+
+- **The owner runs it.** It reads the household's private chats and runs them through the local model, so it is not part of any test or automated run, and nothing of a chat is printed: the console shows counts, outcomes and paths only. Run `replay --offline` first (same `--history` and `--out`).
+- **It uses the GPU.** The run goes through the same safety as a live run (`live/preflight.js`: a local host only, a pinned model, a 120 s turn timeout) and prints preflight's warnings; the JARVIS that starts with Windows uses the same Ollama, so run it when nothing else needs the model. A turn can take up to 120 s; `--trials` multiplies the run. `--model` should name the production model (e.g. `jarvis-worker8`).
+- **What runs.** `--from` is the `offline.json` of the offline pass (default `<out>/offline.json`) or its `flagged.jsonl`; it names the flagged turns by chat id and turn index. The turns themselves, with the arguments of their tool calls, are read again from the history (`flagged.jsonl` holds no tool arguments), so a chat that is gone, changed or excluded for another speaker is counted as `missing`. Each turn becomes one synthetic scenario (suite `replay`, tier live, one user step with the real owner text, no expectations) run with two harness options: `seedHistory` (the owner's chat before that turn is written as the first session's history, so the orchestrator meets it as earlier turns) and `playback`.
+- **Tool playback** (`replay/playback.js`). Every tool run, the model's or a task step's, fetch-based or not, is answered from the recording instead of running the real tool, so no tool, network or PC action happens. A call matches a recorded one on its name plus its arguments (key order does not matter, whitespace around string values is trimmed); a recorded failure plays back as the same failure. Any other call, another value, an extra or missing key, another tool, gets `Error: not recorded (eval replay)`, and the turn is `unreplayable`: the fixture never invents a result. A skill turn (answered by a fast-path skill, no model) is answered by today's skill.
+- **Judging.** The new reply is flagged like an offline turn but without the next turns, so only the guard flags, `tool-error-unhandled`, `error` and `stopped` can be raised. Outcome per trial: `unreplayable`; else `stillFails` (a flag is raised); else `unjudged` when the offline flags were only `correction` and/or `repeat` (only the owner's next words could settle those); else `nowPasses`. Note that today's reply guard may already replace a false claim before the reply is judged, which reads as `nowPasses`: that is what the owner would see now.
+- **Report.** `rerun.json` and `rerun.md` (counts: `total, stillFails, nowPasses, unreplayable, unjudged, memoryDependent {stillFails, nowPasses, unreplayable, unjudged}, byCause, missing, trials, complete`) and `rerun.jsonl` (one line per trial: chat id, turn index, trial, outcome, flags, cause, never chat text). Every count counts trials. A turn whose reply used memory (`memoryDependent`) is counted under `memoryDependent` only, because a re-run without that memory cannot judge it fairly; the top-level counts and `byCause` are for the other turns. `rerun.jsonl` and `rerun-resume.jsonl` hold chat ids and outcomes only, but keep them out of commits all the same.
+- **Resume and Ctrl-C.** Each finished trial is appended to `rerun-resume.jsonl` in `--out`, keyed `replay:<chat id>:<turn index>` and fingerprinted with a hash of the turn's content (its text, its recorded tools, the chat before it) and the git state, so an edited history or changed code is redone. Ctrl-C stops between trials (up to 120 s) and writes a partial report with `complete: false`; run the same command again to resume. Three infrastructure errors in a row stop the run. Exit code 1 on a preflight failure or an incomplete run; with nothing to re-run it says so, does no preflight and exits 0.
+
+## Summary (`summary`)
+
+```
+node eval/intel/cli.js summary [--diagnose PATH] [--offline PATH] [--rerun PATH]
+```
+
+One table over the causes of the taxonomy, sorted by synthetic + real: **synthetic** is how many of our failing scenarios have the cause (`diagnose`), **real** how many of the owner's flagged turns (`replay --offline`), **real, still failing** how many of those still fail on today's JARVIS (`replay --rerun`). Each path defaults to the newest `*-diagnose.json`, `offline.json` and `rerun.json` under `eval/intel/out/`; a report that is not there counts 0 and is named. It reads counts only and prints counts only.
 
 ## Metrics
 

@@ -7,6 +7,10 @@
 //   adapt        options.adapt({ provider, catalog, scenario, stepIndex }) → provider (the diagnose ablations, ../diagnose/ablations.js). It wraps the recorder, so it changes what the
 //                model is called with and providerCalls record what the model actually got. It is asked per chat call of a user step (never for the memory extractor of a restart step),
 //                with the catalog of the core running then. Absent: nothing is wrapped and the run is the one the baseline was made with
+//   seedHistory  options.seedHistory (Message[], the shape src/core/session.js stores): written as the messages of the FIRST session, before step 0, so the orchestrator meets them as earlier turns
+//                (the replay re-run, ../replay/rerun.js). A later `session: 'new'` step starts empty. Absent: the first session starts empty, as always
+//   playback     options.playback(name, args) -> { ok, text } | null answers every tool run in place of the real tool (./core.js), so no real tool, network or PC action runs; a run it answers
+//                with null fails with "not recorded (eval replay)" and its tool name is added to trace.unreplayable (absent when none). Absent: the real tools run, as always
 //   tools        buildCore wraps the tools' run() with the fault plan; each user step gets its own AbortController (chained to the scenario's) that is aborted when the
 //                step ends and one tick waited, so a `timeout` stub settles inside the turn that called it; a run still in flight after that is a leak (trace.leaks)
 //   clock        setup.clock and advanceMs move a Date.now offset (./clock.js), restored in `finally`; node:test's mock.timers is not used, and no timer is faked
@@ -93,7 +97,7 @@ async function settled(tasks) {
   try { await Promise.race([tasks.idle(), late]); } finally { clearTimeout(timer); }
 }
 
-async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep, adapt } = {}) {
+async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep, adapt, seedHistory, playback } = {}) {
   const trace = { scenarioId: String(scenario?.id ?? ''), tier, trial, seed, env: envInfo({}), turns: [], leaks: [] };
   const realFetch = globalThis.fetch;
   let dir = dataDir, clock = null;
@@ -118,15 +122,25 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
   // det: the scripted model answers at once, so a provider `hang` fault must end in seconds; live keeps main.js's 120000 for a cold model load
   const build = async seedSetup => {
     core = await buildCore({
-      dataDir: dir, provider: model, scenario, record, signal: stepSignal, embed, extraTools, seedSetup, modelTimeoutMs: modelTimeoutMs ?? (tier === 'det' ? 2000 : 120000),
+      dataDir: dir, provider: model, scenario, record, signal: stepSignal, embed, extraTools, seedSetup, modelTimeoutMs: modelTimeoutMs ?? (tier === 'det' ? 2000 : 120000), playback: playback ? played : undefined,
       session: () => sessionId, owner: () => owner, onBegin: () => { const before = owner; owner = current; return () => { owner = before; }; },
     });
     coreSeq++;
     return core;
   };
   const collectLeaks = () => { for (const f of core?.inFlight() || []) { const key = `${coreSeq}:${f.id}`; if (!reported.has(key)) { reported.add(key); trace.leaks.push(f.name); } } };
-  const newSession = () => { const s = core.sessions.create(); s.id = `${hex(seed, 8)}-${hex(trial, 4)}-4000-8000-${hex(++sessionSeq, 12)}`; core.sessions.save(s); return s.id; };
+  let seeded = false;
+  const newSession = () => {
+    const s = core.sessions.create();
+    if (seedHistory && !seeded) s.messages = JSON.parse(JSON.stringify(seedHistory));   // a copy: the session store and the orchestrator mutate what they hold
+    seeded = true;
+    s.id = `${hex(seed, 8)}-${hex(trial, 4)}-4000-8000-${hex(++sessionSeq, 12)}`;
+    core.sessions.save(s);
+    return s.id;
+  };
   let model = null;
+  // the playback the core is given: a tool it has no record of is noted on the trace (the re-run reads it as unreplayable)
+  const played = (name, args) => { const r = playback(name, args); if (!r) (trace.unreplayable ||= []).push(String(name)); return r; };
 
   async function userStep(i, step) {
     current = i;

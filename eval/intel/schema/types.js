@@ -82,7 +82,8 @@
  * @property {number} ms
  */
 
-/** @typedef {{scenarioId:string, tier:'det'|'live', trial:number, seed:number, env:Env, turns:TurnTrace[], leaks:string[], error?:string}} Trace */
+/** @typedef {{scenarioId:string, tier:'det'|'live', trial:number, seed:number, env:Env, turns:TurnTrace[], leaks:string[], error?:string, unreplayable?:string[]}} Trace
+ *  unreplayable: only on a replay re-run (harness option `playback`, ../replay): the names of the tools the model called that the recording has no answer for (the call failed with "not recorded (eval replay)") */
 
 /**
  * The scored outcome of one scenario run.

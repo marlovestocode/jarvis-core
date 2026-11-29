@@ -28,7 +28,7 @@
 // is the inline mode (the turn ends when the task does), kept for the parity test that shows both; no scenario uses it. ./hold.js holds a detached task at a tool's start and kills
 // it, which is how a scenario pauses, interrupts or crashes a task that runs on its own.
 //
-// buildCore({ dataDir, provider, scenario, record, signal, embed, modelTimeoutMs, extraTools, seedSetup, proactive, session, owner, onBegin }) is ASYNC (the cortex is reopened with the embedder first).
+// buildCore({ dataDir, provider, scenario, record, signal, embed, modelTimeoutMs, extraTools, seedSetup, proactive, session, owner, onBegin, playback }) is ASYNC (the cortex is reopened with the embedder first).
 //   provider      registered under its own id, which becomes config.provider; the caller wraps it (faults, recording) as runScenario does
 //   record, signal  go to the tool fault wrapper (T2 wrapTools): record(run) per settled run, signal settles `timeout` hangs. Call counts of the tool fault plan start at 1
 //                 in every buildCore, so after a restart step they start again; the provider plan lives in the wrapped provider and keeps counting
@@ -36,6 +36,9 @@
 //   extraTools    test-only tools, in a group of their own (id evaltest); seedSetup false = do not seed setup.facts again (a rebuild over the same dir)
 //   proactive     an engine-like { push(item) }: the task runner detaches its runs and announces their end to it. Omitted: the recording announcer (core.announcer); null: inline
 //   session, owner  getters for the announcer: the chat an announcement is added to, and the step that began the run it belongs to
+//   playback      (name, args) -> { ok, text } | null (the replay re-run, ../replay/playback.js). When given, EVERY tool run (the model's, a task step's, a fetch-based tool's) is answered by it in place of
+//                 the real tool, so no real tool, network or PC action runs. A result that is not ok is thrown as the tool's own failure (the registry words it "Error: ..."); null is the failure
+//                 "not recorded (eval replay)". The fault plan and the record wrap it as they wrap a tool. Absent: nothing changes
 //   onBegin       called when a call to the runner may start a detached run; returns an undo, called when it did not (a refusal), so run.js can say which step owns a run
 // It also returns announcer (null when proactive was given), hold(tool) and kill() (./hold.js), captureNow(sessionId), inFlight() / inFlightNames() (tool runs not settled yet, for the leak report), orchestratorKeys and taskRunnerKeys (the option keys it
 // passed, compared with main.js by eval-intel-parity.test.js).
@@ -94,7 +97,15 @@ async function buildCore(options = {}) {
   }
 }
 
-async function assemble({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true, proactive, session = () => null, owner = () => null, onBegin } = {}, opened) {
+// one tool run answered by a playback: its failure is thrown (wrapTools records it as not ok), and so is "nothing recorded"
+async function played(playback, name, args) {
+  const r = playback(name, args);
+  if (!r) throw new Error('not recorded (eval replay)');
+  if (!r.ok) throw new Error(String(r.text ?? '').replace(/^\s*Error:\s*/i, ''));
+  return String(r.text ?? '');
+}
+
+async function assemble({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true, proactive, session = () => null, owner = () => null, onBegin, playback } = {}, opened) {
   if (!dataDir || !provider) throw new TypeError('buildCore needs a dataDir and a provider');
   fs.mkdirSync(dataDir, { recursive: true });
   const setup = scenario.setup || {};
@@ -195,7 +206,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   // Who started a run: the task runner calls tools.run with its own ctx (a stepKey: tasks/runner.js), the model and the fast paths do not. wrapTools records a run
   // from inside t.run, where only this wrapper has the ctx, so the origin travels to the record through the call's async context (parallel calls cannot mix it up).
   const originOf = new AsyncLocalStorage();
-  const faulted = wrapTools(ctx.toolList, scenario.faults?.tools, { record: r => record({ ...r, origin: originOf.getStore() ?? 'model' }), signal, effectOf: t => toolContract(t).effect, riskOf: t => t.risk ?? null });
+  const faulted = wrapTools(playback ? ctx.toolList.map(t => ({ ...t, run: async args => played(playback, t.name, args) })) : ctx.toolList, scenario.faults?.tools, { record: r => record({ ...r, origin: originOf.getStore() ?? 'model' }), signal, effectOf: t => toolContract(t).effect, riskOf: t => t.risk ?? null });
   const flying = new Map();   // run id -> tool name, for the leak report (wrapTools only counts)
   let runId = 0;
   const wrapped = new Map(faulted.tools.map(t => [t.name, { ...t, run: async (args, c) => {

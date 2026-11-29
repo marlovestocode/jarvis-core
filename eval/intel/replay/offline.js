@@ -83,4 +83,4 @@ async function runOffline({ dir, outDir }) {
   return { ...counts, files };
 }
 
-module.exports = { runOffline };
+module.exports = { runOffline, inside };
