@@ -178,10 +178,13 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     }
   }
 
+  // A list that approves nothing is a broken scenario (a typo, or a fact that was never proposed), and the probe after it would then pass or fail for the wrong reason: it ends the run
   function review(approve) {
     const mem = core.memorySystem.memory;
     const wants = approve === 'all' ? null : approve.map(s => String(s).toLowerCase());
-    for (const f of mem.pending()) if (!wants || wants.some(w => f.text.toLowerCase().includes(w))) mem.approve(f.id);
+    const chosen = mem.pending().filter(f => !wants || wants.some(w => f.text.toLowerCase().includes(w)));
+    if (wants && !chosen.length) throw new Error(`review: approve ${JSON.stringify(approve)} matched no pending fact`);
+    for (const f of chosen) mem.approve(f.id);
   }
 
   const readState = () => ({

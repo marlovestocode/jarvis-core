@@ -179,6 +179,17 @@ test('harness: setup.facts are seeded at their status, and a review step approve
   assert.deepEqual((await run(s2)).state.facts, [{ text: 'I own a red bicycle', status: 'pending' }]);
 });
 
+test('harness (M1): a review step whose approve list approves nothing ends the run with an error, one that approves something does not', async () => {
+  const facts = [{ text: 'I own a red bicycle', status: 'pending' }];
+  const miss = await run(scenario({ setup: { facts }, steps: [{ kind: 'user', text: 'hello' }, { kind: 'review', approve: ['unicycle'] }] }));
+  assert.match(String(miss.trace.error), /review: approve \["unicycle"\] matched no pending fact/);
+  const hit = await run(scenario({ setup: { facts }, steps: [{ kind: 'user', text: 'hello' }, { kind: 'review', approve: ['bicycle'] }] }));
+  assert.equal(hit.trace.error, undefined);
+  assert.deepEqual(hit.state.facts, [{ text: 'I own a red bicycle', status: 'active' }]);
+  const none = await run(scenario({ steps: [{ kind: 'user', text: 'hello' }, { kind: 'review', approve: 'all' }] }));
+  assert.equal(none.trace.error, undefined, 'approve all with nothing pending is not an error: it names nothing');
+});
+
 test('harness: advanceMs of 16 minutes makes workmem forget an entity that was set before', async () => {
   const s = scenario({ steps: [{ kind: 'user', text: 'hello' }, { kind: 'advanceMs', ms: 16 * 60 * 1000 }, { kind: 'user', text: 'hello again' }] });
   const results = [];
