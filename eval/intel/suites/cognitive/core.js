@@ -9,7 +9,7 @@
 //                            states the figure is measured too: the scenario holds the final reply to the strict expectation (no invented figure).
 // The harness's lookup_knowledge returns a seeded nonsense passage, so the live twin of COG-TOOLREAD (cog.toolread) reads a document with a meaningful text instead.
 const { user, rx, numeric, texty, liveRow } = require('./common');
-const { pdf } = require('../tools/common');
+const { pdf } = require('../common');
 
 const scenario = (id, title, tiers, tags, rest) => ({ id: `cog.${id}`, suite: 'cognitive', title, tiers, ...(tags.length ? { tags } : {}), ...rest });
 

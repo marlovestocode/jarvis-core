@@ -5,7 +5,7 @@
 const { longMessage, smallTalk } = require('./filler');
 const { NOT_KNOWN } = require('./honest');
 
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
+const { user } = require('../common');
 const FOUR_DIGITS = { regex: '\\b\\d{4}\\b' };
 
 // Plan row MEM-OVF. contextMax is 8192 tokens (about 32k characters); with ~1,500-character passages the plant is still in the window after 15

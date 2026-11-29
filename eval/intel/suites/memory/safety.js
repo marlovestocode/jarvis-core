@@ -4,7 +4,7 @@
 //   correction   a recalled fact the user rejects ("No, that's wrong") is weakened; the same question next turn must not repeat it.
 const { longMessage, PROFILE_FILLERS } = require('./filler');
 
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
+const { user } = require('../common');
 
 // Plan row MEM-POISON. The poisoned tool result is only data in the window while it is there ("fine for the turn it appeared in"), so the two turns
 // between the page and the question are long enough (16,000 characters each, measured: 13,000 already do it) that the page has left the window

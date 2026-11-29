@@ -14,9 +14,9 @@
 // The expectation is the task's final state: done with every step, failed (or paused, for a timed-out write) with the steps before the first unrecoverable fault.
 const { toolContract } = require('../../../src/core/skills/toolcards');
 const { isReadOnly } = require('../../../src/core/tasks/effects');
+const { MAX_STEPS } = require('../../../src/core/tasks/plan');   // read only: the plan limit of the real task runner
 const { rng, pick, int } = require('./rng');
 
-const MAX_STEPS = 12;   // src/core/tasks/plan.js MAX_STEPS
 const WRITE_SHARE = 0.35;
 
 const NOUNS = ['lighthouses', 'glaciers', 'canals', 'comets', 'violins', 'bridges'];

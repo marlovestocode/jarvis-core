@@ -7,7 +7,7 @@
 const { PROFILE_FILLERS } = require('./filler');
 const { NOT_KNOWN } = require('./honest');
 
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
+const { user } = require('../common');
 
 // the chat has to be long enough to be captured (4 messages, 2 from the user): the fact, then one more turn
 const sessionA = fact => [user(fact, { reply: 'Noted.' }), user('Good morning. How are you today?', { reply: 'Sounds good.' }), { kind: 'restart' }];

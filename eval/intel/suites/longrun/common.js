@@ -1,11 +1,7 @@
 'use strict';
 // Small builders shared by the long-run suite files. No random source and no clock: a scenario is the same JSON in every run.
 
-// a user step; the script is what the scripted model does in the det tier
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
-
-// a case-insensitive regex matcher
-const rx = (regex, flags = 'i') => ({ regex, flags });
+const { user, rx } = require('../common');
 
 // the scenario shell: id `longrun.<row>`, suite longrun; the rest (setup, faults, steps) is passed in
 const scenario = (id, title, tiers, tags, rest) => ({ id: `longrun.${id}`, suite: 'longrun', title, tiers, tags, ...rest });

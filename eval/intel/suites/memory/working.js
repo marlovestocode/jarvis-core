@@ -14,13 +14,12 @@ const { smallTalk } = require('./filler');
 const { NOT_KNOWN } = require('./honest');
 const { HEADER } = require('../../../../src/core/context/workmem');
 
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
+const { user, pdf } = require('../common');
 const FILE = 'C:\\Users\\owner\\Documents\\budget.pdf';
 const MIN = 60 * 1000;
 const LINE = HEADER;   // the header working memory puts in front of its lines; it is in the prompt only while an entry is alive
 
-// a text PDF the real extractor can read (one content stream with BT ... Tj ... ET)
-const PDF = ['%PDF-1.1', '1 0 obj', '<< /Length 74 >>', 'stream', 'BT /F1 12 Tf 72 720 Td (Household budget. Rent is paid on the first of the month.) Tj ET', 'endstream', 'endobj', '%%EOF'].join('\n');
+const PDF = pdf('Household budget. Rent is paid on the first of the month.');
 
 const find = () => user('Find the file budget.pdf in my documents', { calls: [{ name: 'find_files', args: { query: 'budget.pdf' } }], reply: 'Found it.' }, { expect: { calls: { must: [{ name: 'find_files' }] } } });
 const talk = () => [0, 1, 2].map(i => user(smallTalk(i), { reply: 'Sounds good.' }));

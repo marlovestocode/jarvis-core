@@ -9,11 +9,7 @@
 // Every builder also returns the reply a right answer would give and some wrong replies. liveRow records them in CASES, so the suite test can show that each
 // grader passes the right answer and fails every wrong one (a grader that cannot fail proves nothing).
 
-// a user step; the script is what the scripted model does in the det tier (a live-only row has none)
-const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
-
-// a case-insensitive regex matcher
-const rx = (regex, flags = 'i') => ({ regex, flags });
+const { user, rx } = require('../common');
 
 // ---- numbers inside a reply -----------------------------------------------------------------------------------------------
 // tok(n): the digits of n as one whole-number token; an integer of 4+ digits also matches with thousands commas (1300 matches 1,300)

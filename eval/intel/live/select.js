@@ -8,16 +8,17 @@
 const SUITE_NAMES = ['memory', 'tools', 'longrun', 'cognitive'];
 const PER_SUITE = 10;
 
+const { GENERATED_ID } = require('../gen');
+
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-const GENERATED = /\.(sweep|malformed|chain)\./;   // the id formats of eval/intel/gen
 const stride = (sorted, k) => (sorted.length <= k ? sorted : Array.from({ length: k }, (_, i) => sorted[Math.floor(i * sorted.length / k)]));
 
 function smokeOf(list, per = PER_SUITE) {
   const sorted = [...list].sort(byId);
-  const hand = sorted.filter(s => !GENERATED.test(s.id));
+  const hand = sorted.filter(s => !GENERATED_ID.test(s.id));
   if (hand.length >= per) return stride(hand, per);
-  return [...hand, ...stride(sorted.filter(s => GENERATED.test(s.id)), per - hand.length)].sort(byId);
+  return [...hand, ...stride(sorted.filter(s => GENERATED_ID.test(s.id)), per - hand.length)].sort(byId);
 }
 
 function loadSuite(entry) {
