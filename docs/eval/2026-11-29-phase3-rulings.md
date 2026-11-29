@@ -79,3 +79,23 @@ Copied verbatim from the build ledger, in the order they were made. Each line sa
 - Ruling (I3): fingerprint = scenario JSON hash + gitSha + dirty flag; mismatch → redo with warning.
 - Ruling (I6): add per-scenario passes/N, pass^N, flake list, scenario-level passAllRate with Wilson over scenarios; note pooled CI over-states certainty.
 - Ruling (M3): remove per-suite wall-clock asserts (constraint: no wall-clock assertions), keep only the gate budget.
+
+## Follow-ups F1 (diagnose) and F2 (real-chat replay), 2026-11-29
+
+Owner rulings: owner-only turns; Claude sees counts only; build without the GPU, the owner runs it; F2 = offline mining + re-run. Design: `2026-11-29-f1-f2-design.md`; plan: `2026-11-29-f1-f2-plan.md`.
+
+- Ruling (preflight, T4): T4 may add an export to scoring/checks.js (no behaviour change) — eval code, not src — cost if wrong: one extra export
+- Ruling (preflight, T1): for a failing reply.* check, the guard-replaced test runs before the reply-row mapping; CAUSES order is only the display/tie order — cost: none, both readings attribute the same check
+- Ruling (preflight, T5): drop it. A rerun turn whose offline flags were only correction/repeat and whose new reply raises no guard/tool flag is `unjudged` (new RerunReport count), never `nowPasses` — without the next turn nobody can tell — cost if wrong: a smaller nowPasses number, honest
+- Ruling: guard-blocked becomes reachable in Task 2 — the provider recorder (harness/run.js, inside the eval) stores the model's raw final content of the turn as `turn.preGuardReply`; attribute already reads it — harness-only, no src — cost if wrong: one more trace field.
+- Ruling: uncovered rows → `other` accepted as implemented (honest; `other` share is reported) — cost: a larger other bucket.
+- Ruling: test (d) pinned sha hashes of src prompt output will break whenever another session edits a system prompt in src (shared repo) — replace with an in-run comparison: no-adapt vs identity adapt, plus no-option vs explicit `adapt: undefined`, same normalisation — cost if wrong: loses the "vs. before the change" proof, which the full det gate already gives.
+- Ruling (Task 4): no-user-turn chat counted under skipped.empty (brief interface has the key) not malformed — the review-focus line loosely said malformed — cost: none, both are counted.
+- Ruling: keep Task 4's additive Turn.skill and the guard/tool-flag skip for fast-path skill replies — history stores no tool event for a skill turn, so the guard would flag every one; mirrors the phase-3 narrow noUnbackedClaim skill exemption — cost if wrong: a skill that lies about acting goes unflagged offline (the det/live suites still test it).
+- Ruling (Task 5): a guard-stripped re-run reply must not read as a plain nowPasses — the harness records turn.preGuardReply (Task 2); report it as `guardCaught` (subset of nowPasses: the user now gets a clean reply, but the model still invents) — cost if wrong: one extra count.
+- Ruling: guardCaught also counts on unjudged trials (final reply clean either way) — accepted, it measures the model's draft, not the outcome — cost: none.
+- Ruling: I1 det-sourced cause keeps its id but lean 'pipeline', causeFrom det — the spec says a det failure is never a model cause; the plan's wording loosened it — cost if wrong: none.
+- Ruling: I4 realStill = distinct turns failing in ≥1 trial, labelled "(any trial)" — conservative and labelled — cost if wrong: overstates a flaky turn as still failing.
+- Ruling: I5 gate test asserts CPU time < 30 s + wall < 90 s (×3 CI), logs both — wall time under parallel test load is not the code's speed — cost if wrong: a real slowdown under 90 s wall but < 30 s CPU goes unflagged.
+- Ruling: I3 blank re-run reply = stillFails/other unless the original was a silent skill reply — an unknown is never a pass — cost: none.
+- Parked (final review): vacuous I1 markdown regex — Ruling: real but minor; the same test's lean and byCauseDet assertions pin I1; no second fix wave per process; listed for the owner and the Fable review — cost: the markdown wording of the det section is unpinned.
