@@ -6,6 +6,7 @@ const { SUITES } = require('../schema');
 const { aggregate } = require('../scoring/metrics');
 const { wilson } = require('./stats');
 const { STATUSES } = require('./build');
+const { newScenarios } = require('./gate');
 
 const MAX_FAILURES = 10;
 const FAILING = ['fail', 'error', 'expected-gap'];                  // listing order
@@ -52,6 +53,12 @@ function waiverBlock(report) {
   return lines.length ? ['## Waived invariants', '', ...lines, ''] : [];
 }
 
+// A scenario the baseline has never seen is not a failure, but the owner should see it: the baseline does not cover it until it is regenerated.
+function newBlock(report, baseline) {
+  const ids = newScenarios(report, baseline).sort();
+  return ids.length ? ['## New scenarios (not in baseline)', '', ...ids.map(id => `- ${id}`), ''] : [];
+}
+
 function failureBlock(report) {
   const rank = r => FAILING.indexOf(r.status);
   const bad = report.results.filter(r => rank(r) >= 0)
@@ -82,6 +89,7 @@ function toMarkdown(report, baseline) {
     `Status: ${counts}`,
     '',
     ...suites.flatMap(s => suiteTable(s, report, baseline)),
+    ...newBlock(report, baseline),
     ...failureBlock(report),
     ...waiverBlock(report),
   ].join('\n');
