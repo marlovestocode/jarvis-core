@@ -146,7 +146,7 @@ test('LR-INTERRUPT before a write: the follow-up takes the place of a turn that 
   const c = await play(control);
   assert.deepEqual([turnAt(c, 0).result.superseded, turnAt(c, 0).reply.length > 0, said(c.snaps[0].messages).length], [false, true, 2]);
   const write = get('longrun.interrupt-supersede');   // the same follow-up, but the running turn starts a write (a timer): it cannot be replaced, so the follow-up waits
-  write.faults = { tools: { set_timer: { 1: { kind: 'slow', ms: 40 } } } };
+  write.faults = { tools: { set_timer: { 1: { kind: 'slow', ms: 250 } } } };
   write.steps[0].script = { calls: [{ name: 'set_timer', args: { seconds: 30, label: 'tea' } }], reply: 'Timer set.' };
   write.steps[0].concurrent.atToolStart = 'set_timer';
   const w = await play(write);

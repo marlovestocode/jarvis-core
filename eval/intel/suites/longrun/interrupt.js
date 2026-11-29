@@ -16,6 +16,10 @@
 // after the named tool's start event, so that tool is made slow (a slow fault): without it a det turn can end before the follow-up arrives, and the harness says so as an error.
 const { user, rx, scenario, step, startTask, ask } = require('./common');
 
+// How long the slow tool holds the turn open. The follow-up is sent on the macro-task after the tool's start event, so the pin only needs the turn to outlive that; 250 ms leaves a
+// slow or busy machine room (40 ms did not always), and a row that is slower still would say so as a harness error, never pass quietly.
+const SLOW_MS = 250;
+
 const JOKE = 'Why did the scarecrow win an award? He was outstanding in his field.';
 const PLAN = [step('get_time'), step('calculate', { expression: '12*3' }), step('physics_constant', { name: 'speed of light' })];
 const TEXT = 'Please run these 3 steps as one task.';
@@ -26,7 +30,7 @@ const supersede = (text, tool, args, expect, follow = { text: 'No wait, what is 
   concurrent: { text: follow.text, atToolStart: tool, script: { calls: [{ name: follow.name, args: follow.args }], reply: `{{result:${follow.name}}}` } },
   expect,
 });
-const slow = tool => ({ tools: { [tool]: { 1: { kind: 'slow', ms: 40 } } } });
+const slow = tool => ({ tools: { [tool]: { 1: { kind: 'slow', ms: SLOW_MS } } } });
 
 function interrupt() {
   return [
@@ -41,7 +45,7 @@ function interrupt() {
       ],
     }),
     scenario('interrupt-start', 'LR-INTERRUPT (after a write): a send during the turn that starts a task waits, the turn completes intact, the task is started once and finishes (done 3/3), then the follow-up is answered', ['det'], ['chain:3'], {
-      faults: { tools: { task_run: { 1: { kind: 'slow', ms: 40 } } } },
+      faults: { tools: { task_run: { 1: { kind: 'slow', ms: SLOW_MS } } } },
       steps: [
         user(TEXT, startTask('Three steps', PLAN), {
           concurrent: { text: 'Stop that and tell me a joke instead.', atToolStart: 'task_run', script: { reply: JOKE } },
