@@ -17,7 +17,7 @@ test('skill tools: every tool has a name, description and object schema', () => 
 });
 
 test('calculate: exact and decimal results', async () => {
-  assert.deepEqual(await run('calculate', { expression: '2^100' }), { ok: true, text: '2^100 = 1267650600228229401496703205376 (exact)' });
+  assert.deepEqual(await run('calculate', { expression: '2^100' }), { ok: true, text: '2^100 = 1267650600228229401496703205376 (exact)', status: 'ok' });
   assert.equal((await run('calculate', { expression: '23.7^3.2' })).text, '23.7^3.2 = 25072.3306882');
   const bad = await run('calculate', { expression: '2 +' });
   assert.equal(bad.ok, false);

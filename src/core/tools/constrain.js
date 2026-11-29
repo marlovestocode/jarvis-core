@@ -45,6 +45,7 @@ const firstSentence = (s, n = 110) => { const t = String(s || '').replace(/\s+/g
 // call: { name, args }; specs: the tools in scope ({ name, description, params }); resolves(name): true when the runner can act on
 // the name anyway (an alias, a known mistake, a skill group). provider.constrain({ messages, schema, signal, hints }) → object | null.
 // → { name, args, how: ['name'?, 'args'?] } when it changed something, else null. Never throws.
+/** @param {{ provider: any, window?: any, call: any, specs: any[], resolves?: (name: string) => boolean, signal?: AbortSignal, hints?: any, log?: (msg: string) => void }} o */
 async function repairCall({ provider, window, call, specs, resolves = () => false, signal, hints, log = () => {} }) {
   try {
     if (!provider?.constrain || !specs?.length) return null;

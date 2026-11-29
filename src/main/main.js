@@ -95,6 +95,8 @@ const { createVoiceController } = require('../core/voice/controller');
 const { createWhisperStt, whisperModelPath, pickSttModel } = require('../core/voice/whisper');
 const { sttPrompt, withTerms } = require('../core/voice/stt-prompt');
 const { createPiperTts } = require('../core/voice/piper');
+const { createKokoroTts } = require('../core/voice/kokoro');
+const { createKokoroProcess } = require('../core/voice/kokoro-process');
 const { createModelVad } = require('../core/voice/vad-model');
 const { createEnginePick } = require('../core/voice/engine-pick');
 const { createSileroProvider } = require('../core/voice/silero-provider');
@@ -136,12 +138,13 @@ function rotateIfBig(file) {
   if (fs.existsSync(file) && fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.old');
 }
 
+const configLog = [];   // what the first config load refused or migrated; written to the log once ctx.log exists
 const ctx = {
   dataDir: DATA_DIR,
   version,
   startedAt: Date.now(),
   bootLog: [],   // every boot stage result, for the self-check
-  config: loadConfig(DATA_DIR),
+  config: loadConfig(DATA_DIR, { log: line => configLog.push(line) }),
   sessionId: null,
   hotkeys: { failed: [], registered: [] },
   bridge: null,
@@ -158,6 +161,10 @@ const ctx = {
 };
 
 ctx.bus = createBus({ onError: err => ctx.log('listener error:', err?.message) });
+for (const line of configLog) ctx.log(line);
+// the one writer of the legacy 'state' event; turns, voice and the mic write their own channels (core/presence.js)
+const { createPresence } = require('../core/presence');
+ctx.presence = createPresence({ bus: ctx.bus });
 // JARVIS's own numbers (turns, skill calls, errors, memory, connections), kept as small facts in <data>/metrics. Local only; read by the
 // analytics dashboard (core/bridge.js serves it) and by the analytics_summary tool. No conversation text is stored.
 const seenUp = {};   // a connection that never came up (no extension, no wallpaper) is "not in use", not "down": it is sampled only after its first time up
@@ -204,9 +211,7 @@ ctx.openDashboard = async ({ range = 'day' } = {}) => {
   await shell.openExternal(url);
   return url;
 };
-// the StockMan page (src/ui/stockman): served by the same bridge at /ai/stockman, numbers from the engine process (worker op `dashboard`)
-const STOCKMAN_UI = path.join(__dirname, '../ui/stockman');
-const readStockman = f => { try { return fs.readFileSync(path.join(STOCKMAN_UI, f)); } catch { return Buffer.from(''); } };
+// the StockMan page (src/ui/stockman) is served by the same bridge at /ai/stockman; its files and numbers come from the stockman plugin's route (core/stockman/plugin.js)
 ctx.openStockman = async () => {
   if (!ctx.bridge) return null;
   const url = `http://127.0.0.1:${ctx.bridge.port}/ai/stockman`;
@@ -218,9 +223,13 @@ ctx.sessions = createSessionStore(DATA_DIR, { onRemove: id => ctx.memorySystem?.
 ctx.providers = createRegistry();
 ctx.providers.add(NullProvider);
 ctx.providers.add(createOllamaProvider({ getConfig: () => ctx.config, log: ctx.log }));
+// every model call takes the one slot by lane (voice > text > remote > background): a turn never waits behind the memory summariser, which yields
+const { createArbiter } = require('../core/turn/arbiter');
+ctx.arbiter = createArbiter();
+ctx.providers = ctx.arbiter.wrapRegistry(ctx.providers);   // get(id) now returns an arbitrated provider (a new view each call: never compare them); add()/list() unchanged
 ctx.hardware = createHardwareProbe();
 ctx.getConfig = () => ctx.config;
-ctx.saveConfig = next => { saveConfig(DATA_DIR, next); ctx.config = loadConfig(DATA_DIR); return ctx.config; };
+ctx.saveConfig = next => { saveConfig(DATA_DIR, next); ctx.config = loadConfig(DATA_DIR, { log: ctx.log }); return ctx.config; };
 
 // What jarvis_status reports: this PC plus the live state of every JARVIS part.
 async function jarvisStatus() {
@@ -283,8 +292,8 @@ if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
 // no turn in flight, voice not listening or speaking, 30 s since the last turn.
-let voiceState = 'idle', lastActivity = Date.now();
-const memoryIdle = () => !ctx.orchestrator?.busy && voiceState !== 'listening' && voiceState !== 'speaking' && Date.now() - lastActivity >= 30000;
+let lastActivity = Date.now();
+const memoryIdle = () => !ctx.orchestrator?.busy && !ctx.presence.presence().busy && Date.now() - lastActivity >= 30000;
 // the chat model answers the extractor (quick tier, no thinking); runs only when idle, so it never competes with a turn
 async function completeQuick(messages, { signal } = {}) {
   const p = ctx.providers.get(ctx.config.provider);
@@ -353,17 +362,14 @@ ctx.actionLog = createActionLog({ file: path.join(DATA_DIR, 'actions.log'), log:
 ctx.confirm = createConfirm({ actionLog: ctx.actionLog, onResolved: r => ctx.tasks?.onConfirmResolved(r), onReasked: r => ctx.tasks?.onConfirmReasked(r) });   // a task step waiting on this yes/no hears the outcome
 ctx.timerStore = createTimerStore({ file: path.join(DATA_DIR, 'timers.json'), log: ctx.log });
 ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: ctx.bus, log: ctx.log });
-ctx.lists = require('../core/lists/store').createListStore({ file: path.join(DATA_DIR, 'lists.json'), log: ctx.log });
-// StockMan engine (src/core/stockman, vault: Finance/StockMan, D16): its own child process, started at boot and stopped on quit, which
-// owns <data>/stockman.db. jarvis only supervises it (restart after a crash) and asks it through messages. The worker builds its own
-// fetcher with the same host policy and is told jarvis's online switches, so online.finance still applies. A failure here leaves JARVIS without it.
-try {
-  ctx.stockman = require('../core/stockman/process').createStockmanProcess({ bus: ctx.bus, log: ctx.log, getConfig: ctx.getConfig, dataDir: DATA_DIR });
-} catch (err) { ctx.log(`stockman unavailable: ${err.message}`); }
-// closed StockMan paper trades → cortex (vault D30): a writer outside any turn, source tool/stockman-engine, numbers from the ledger only
-try {
-  if (ctx.stockman && ctx.cortex) { ctx.stockmanCortex = require('../core/stockman/jarvis/cortex-writer').createCortexWriter({ cortex: ctx.cortex, request: (op, args) => ctx.stockman.request(op, args), bus: ctx.bus, log: ctx.log }); ctx.stockmanCortex.start(); }
-} catch (err) { ctx.log(`stockman cortex writer unavailable: ${err.message}`); }
+// Plugins (core/plugins): parts that join jarvis through one manifest instead of hand wiring here. Listed in boot order; each one's create() runs where
+// its hand wiring used to. stockman: the engine child process, the cortex writer, its skill group, the dashboard route, its boot stage, the hourly
+// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). A failing plugin is
+// logged as "<id> unavailable" and leaves jarvis without it.
+ctx.plugins = require('../core/plugins/host').createPluginHost({ ctx, log: ctx.log })
+  .use(require('../core/lists/plugin').listsPlugin)
+  .use(require('../core/stockman/plugin').stockmanPlugin);
+ctx.plugins.create();
 // Saved multi-step tasks (src/core/tasks): steps run through ctx.tools, which is built after the catalog, so it is read lazily.
 // Any failure here leaves JARVIS without task tools, as before.
 try {
@@ -377,6 +383,10 @@ try {
     canRetry: n => { const t = ctx.tools?.get?.(n); if (!t) return false; const c = toolContract(t); return c.effect === 'read' || c.idempotent; },
     confirmPending: () => ctx.confirm.pending(),
     onCancel: () => ctx.confirm.clear(),   // a cancelled task's question must not stay answerable
+    // built later in this file, so passed as getters: step keys go through the shared ledger/journal, and a detached task
+    // announces its end (done, failed, needs your yes) through the proactive engine. Passing `proactive` is what turns detaching on.
+    ledger: () => ctx.ledger,
+    proactive: () => ctx.proactive,
   });
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
@@ -392,12 +402,12 @@ const visionResize = async png => {
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
-ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, lists: ctx.lists, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...(ctx.stockman ? { stockman: ctx.stockman } : {}) });
+ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
 const embedTexts = (texts, o) => ctx.memorySystem.embed(texts, o);
-ctx.ledger = createLedger({});
+ctx.ledger = createLedger({ journal: ctx.actionLog });   // one append-only file (<data>/actions.log): effectful calls survive a restart; an unknown stays for 24 h
 ctx.workmem = createWorkMem({});   // owner-only, in memory, 15 min: what "that file" and "continue" refer to
 ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: embedTexts, eligible: eligibility });
 ctx.tools = createToolRunner(ctx.toolList, { groups: ctx.catalog.groups, toolIndex: ctx.toolIndex });
@@ -517,6 +527,10 @@ ctx.piper = createPiperTts({
 });
 ctx.engines.stt.add(ctx.whisper);
 ctx.engines.tts.add(ctx.piper);
+// Kokoro, the default voice: George and Lewis blended, British RP (engines/kokoro); Piper is next when its files are missing
+// the model runs in its own process (core/voice/kokoro-worker.js), so its ~350 MB stays out of this one
+ctx.kokoro = createKokoroTts({ dir: path.join(ENGINES, 'kokoro'), play: (pcm, rate, o) => ctx.mic.play(pcm, rate, o), synthesizer: createKokoroProcess({ dir: path.join(ENGINES, 'kokoro'), log: ctx.log }) });
+ctx.engines.tts.add(ctx.kokoro);
 // wake word heard by Whisper on the mic chosen in settings (Windows' recognizer only hears the default device)
 ctx.engines.wake.add({
   id: 'whisper', label: 'Whisper on your mic', kind: 'listen',
@@ -554,7 +568,7 @@ ctx.startVoice = () => {
 };
 // JARVIS speaks unasked (timers): waits while you talk, quiet hours / DND give a toast only
 ctx.proactive = createProactiveEngine({
-  bus: ctx.bus, getConfig: ctx.getConfig, log: ctx.log,
+  bus: ctx.bus, presence: ctx.presence, getConfig: ctx.getConfig, log: ctx.log,
   isBusy: () => { const s = ctx.live.snapshot(); return !!s.confirm || ['listening', 'thinking', 'speaking'].includes(s.voice); },
   speak: text => ctx.voice.announce(text),
   chime: () => { ctx.mic?.play(chime(), 22050).catch(() => {}); },
@@ -594,14 +608,8 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   // stored tasks from the task store (titles and status only); no task system → none
   createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
 // hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
-ctx.stockInfo = async () => {
-  const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
-  if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
-  return info;
-};
-const hourlyReport = require('../core/stockman/jarvis/hourly-report');
-ctx.hourly = hourlyReport.createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text), getInfo: ctx.stockInfo });
-ctx.hourly.start();
+ctx.plugins.start();   // second phase: the StockMan hourly reporter and ctx.stockInfo (they need ctx.alertNow, made above)
+const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remote chat's status command builds the same report
 // remote chat (CL-0104, vault D34): the owner's direct messages to the Discord bot reach jarvis. Needs online.alerts true, JARVIS_DISCORD_BOT_TOKEN and JARVIS_DISCORD_OWNER_ID; only the
 // owner's id is read. A few commands are plain code (status, research, pause, resume with a one-time code); the rest goes to the brain as a 'remote' turn with read-only tools only.
 {
@@ -615,7 +623,12 @@ ctx.hourly.start();
     research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
     pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
     resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
-    brain: async text => { const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' }); remoteSession = r.sessionId || remoteSession; return r.reply || brainFallback(r); },
+    brain: async text => {
+      const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
+      remoteSession = r.sessionId || remoteSession;
+      if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
+      return r.reply || brainFallback(r);
+    },
   });
   ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
   ctx.remoteBot.start();
@@ -628,12 +641,13 @@ ctx.bus.on('tool', ev => {
   const why = ctx.tools.stats().get(ev.name)?.lastError;
   ctx.log(`tool failed: ${ev.name}${why ? ` (${why})` : ''}`);
 });
-ctx.bus.on('state', ev => { if (ev.state === 'error') ctx.log(`turn error: ${ev.detail}`); });
-// memory jobs wait for quiet: any turn or voice activity resets the idle clock, and a turn starting stops a capture job
-ctx.bus.on('state', ev => {
-  voiceState = ev.state;
+ctx.bus.on('turn.phase', ev => { if (ev.phase === 'error') ctx.log(`turn error: ${ev.detail}`); });
+// memory jobs wait for quiet: any turn (remote too: the model is shared) or voice activity resets the idle clock, and becoming busy stops a capture job
+let wasBusy = false;
+ctx.presence.onChange(p => {
   lastActivity = Date.now();
-  if (ev.state === 'thinking' || ev.state === 'listening') ctx.memorySystem.scheduler.abort();
+  if (p.busy && !wasBusy) ctx.memorySystem.scheduler.abort();
+  wasBusy = p.busy;
 });
 // logging is synchronous (appendFileSync), so flush = best-effort cleanup of the quit hooks; then exit non-zero
 installCrashHandlers({
@@ -645,7 +659,7 @@ installCrashHandlers({
 ctx.bus.on('wake', () => { ctx.log('wake word heard'); ctx.mic?.play(chime(), 22050).catch(() => {}); });
 ctx.updateMic = () => { if (!ctx.mic) return; if (ctx.voice.active || ctx.config.wakeEnabled) ctx.mic.start(); else ctx.mic.stop(); };
 // mic open only while voice is active
-ctx.bus.on('state', () => {
+ctx.bus.on('voice.mode', () => {
   if (!ctx.mic) return;
   // with the wake word on, the mic stays open (local only) so "Jarvis, <command>" keeps its first words
   if (ctx.voice.active || ctx.config.wakeEnabled) ctx.mic.start(); else ctx.mic.stop();
@@ -660,7 +674,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());
@@ -683,7 +697,7 @@ app.whenReady().then(async () => {
       // the skill groups (and their tool names) are neurons too: a tool call fires its group
       skills: () => ctx.catalog.groups.map(g => ({ id: g.id, label: g.label, tools: g.tools.map(t => t.name) })) },
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
-    stockman: ctx.stockman ? { state: () => ctx.stockman.request('dashboard'), files: { html: readStockman('index.html'), js: readStockman('stockman.js'), css: readStockman('stockman.css'), echarts: readUi('vendor/echarts.min.js') } } : null,
+    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
     onOpen: mode => { ctx.log(`open from wallpaper: ${mode}`); if (mode === 'voice') ctx.startVoice(); else ctx.windows?.showChat(); },
   });
   bridgeStarting.catch(() => {});
@@ -699,10 +713,11 @@ app.whenReady().then(async () => {
     onFrame: (pcm, rate) => { if (ctx.enrollBuf) ctx.enrollBuf.push({ pcm: Int16Array.from(pcm), rate }); else ctx.voice.feed(pcm, rate); },
     onStatus: s => {
       ctx.bus.emit('mic', { ok: s.ok, reason: s.reason });
+      ctx.bus.emit('mic.status', { ok: s.ok, reason: s.reason });   // presence keeps it and, when not ok, shows "Mic unavailable: <reason>" on the legacy state
       if (s.ok) { ctx.micOk = true; return; }
       ctx.micOk = false;
       ctx.voice.cancel();
-      ctx.bus.emit('state', { state: 'idle', detail: `Mic unavailable: ${s.reason}` });
+      // the legacy "Mic unavailable" state is emitted by presence from mic.status, so chat.js still disables the mic button
     },
     log: ctx.log,
   });
@@ -768,12 +783,7 @@ app.whenReady().then(async () => {
     } },
     { stage: 'pc', run: async () => `${(await pcAllowlist()).length} apps allowed` },
     { stage: 'timers', run: async () => { let r; try { r = ctx.scheduler.start(); } finally { ctx.monitors.start(); } return `${r.armed} set${r.fired ? `, ${r.fired} missed while off` : ''}`; } },
-    { stage: 'stockman', run: async () => {
-      if (!ctx.stockman) return { ok: false, detail: 'unavailable' };
-      await ctx.stockman.start();
-      const h = ctx.stockman.health();
-      return h.started ? `database v${h.db.version}, ${h.stocks.provider}` : { ok: false, detail: 'off' };
-    } },
+    ...ctx.plugins.bootStages(),   // stockman
     { stage: 'sysmon', run: async () => {
       return (await sysmonUp(fetch, 1000)) ? 'linked' : { ok: false, detail: 'not running' };
     } },

@@ -7,12 +7,16 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test \"test/**/*.test.js\"",
-    "loc": "node scripts/loc.js"
+    "loc": "node scripts/loc.js",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "electron": "^45.2.3"
+    "@types/node": "24.19.2",
+    "electron": "^45.2.3",
+    "typescript": "6.0.3"
   },
   "dependencies": {
-    "onnxruntime-node": "1.31.1"
+    "onnxruntime-node": "1.31.1",
+    "phonemizer": "1.2.1"
   }
 }

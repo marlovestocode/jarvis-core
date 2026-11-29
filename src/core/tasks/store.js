@@ -4,20 +4,39 @@
 // Task: { id, v: 1, title, status, origin, created, updated, replans, steps }
 const fs = require('node:fs');
 const path = require('node:path');
+const { setStatus } = require('./status');
 
 const MAX_TASKS = 50;
 const TTL_MS = 14 * 24 * 3600 * 1000;
 const RESULT_CAP = 4096;
 const ID_RE = /^[a-z0-9]{4,24}$/;
 const FINISHED = ['done', 'cancelled', 'failed'];
+/** @param {{ status: string }} t */
 const isFinished = t => FINISHED.includes(t.status);
 
+/** @typedef {import('../types/tasks').Task} Task */
+/** @typedef {import('../types/tasks').TaskHeader} TaskHeader */
+
+/** @param {Task} t @returns {TaskHeader} */
+const headerOf = t => ({ id: t.id, title: t.title, status: t.status, created: t.created, updated: t.updated, tainted: !!t.tainted, done: t.steps.filter(s => s.status === 'done').length, total: t.steps.length });
+
+/**
+ * @param {{ dir: string, now?: () => number, log?: (msg: string) => void }} opts
+ * @returns {import('../types/tasks').TaskStore}
+ */
 function createTaskStore({ dir, now = Date.now, log = () => {} }) {
   let seq = 0;
+  // T6: headers of every task, kept in memory. Built on first use; save and remove keep it current, a failed write or
+  // a quarantine drops the entry, so the context providers that call active() every turn do not re-read every file.
+  /** @type {Map<string, TaskHeader> | null} */
+  let index = null;
+  /** @param {string} id */
   const fileOf = id => path.join(dir, id + '.json');
 
+  /** @param {string} id @param {string} why */
   function quarantine(id, why) {
     log(`task ${id} unreadable (${why}), moved to broken/`);
+    index?.delete(id);
     try {
       const broken = path.join(dir, 'broken');
       fs.mkdirSync(broken, { recursive: true });
@@ -25,6 +44,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     } catch { /* best effort */ }
   }
 
+  /** @param {unknown} id @returns {Task | null} */
   function get(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return null;
     let text;
@@ -45,8 +65,22 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     } catch { return []; }
   }
 
-  const all = () => ids().map(get).filter(Boolean);
+  /** @returns {Map<string, TaskHeader>} */
+  function built() {
+    if (!index) {
+      const m = new Map();
+      for (const id of ids()) { const t = get(id); if (t) m.set(id, headerOf(t)); }
+      index = m;
+    }
+    return index;
+  }
 
+  // newest first; equal stamps keep id order
+  function headers() {
+    return [...built().values()].map(h => ({ ...h })).sort((a, b) => (b.updated || 0) - (a.updated || 0) || (a.id < b.id ? -1 : 1));
+  }
+
+  /** @param {Task} task */
   function write(task) {
     fs.mkdirSync(dir, { recursive: true });
     const file = fileOf(task.id);
@@ -55,30 +89,30 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     fs.renameSync(tmp, file);
   }
 
+  /** @param {Task} task */
   function save(task) {
     for (const s of task.steps || []) {
       if (s && s.result && typeof s.result.text === 'string' && s.result.text.length > RESULT_CAP) s.result.text = s.result.text.slice(0, RESULT_CAP);
     }
     task.updated = now();
-    write(task);
+    try { write(task); } catch (err) { index = null; throw err; }
+    index?.set(task.id, headerOf(task));
   }
 
+  /** @param {unknown} id */
   function remove(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return;
     try { fs.unlinkSync(fileOf(id)); } catch { /* already gone */ }
+    index?.delete(id);
   }
 
-  function list() {
-    return all()
-      .map(t => ({ id: t.id, title: t.title, status: t.status, updated: t.updated }))
-      .sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  }
+  const list = () => headers().map(h => ({ id: h.id, title: h.title, status: h.status, updated: h.updated }));
 
   function prune() {
     const t0 = now();
-    let tasks = all();
+    let tasks = headers();
     for (const t of tasks) if (isFinished(t) && t0 - (t.updated || 0) > TTL_MS) remove(t.id);
-    tasks = all();
+    tasks = headers();
     const finished = tasks.filter(isFinished).sort((a, b) => (a.updated || 0) - (b.updated || 0));
     let excess = tasks.length - (MAX_TASKS - 1);
     for (const t of finished) {
@@ -89,11 +123,13 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     if (excess > 0) throw new Error(`Too many open tasks (${MAX_TASKS}). Finish or cancel one first.`);
   }
 
+  /** @param {{ title: string, steps: Task['steps'], origin: Task['origin'] }} o @returns {Task} */
   function create({ title, steps, origin }) {
     prune();
     let id;
     do { id = 'k' + now().toString(36) + (seq++).toString(36); } while (fs.existsSync(fileOf(id)));
     const t0 = now();
+    /** @type {Task} */
     const task = { id, v: 1, title, status: 'planned', origin, created: t0, updated: t0, replans: 0, steps };
     save(task);
     return task;
@@ -101,15 +137,17 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
 
   function sweep() {
     let n = 0;
-    for (const t of all()) {
-      if (t.status !== 'running') continue;
-      t.status = 'interrupted';
+    for (const h of headers()) {
+      if (h.status !== 'running') continue;
+      const t = get(h.id);
+      if (!t) continue;
+      setStatus(t, 'interrupted', 'restart', { log });
       try { save(t); n++; } catch (err) { log(`task ${t.id} sweep save failed: ${err.message}`); }
     }
     return n;
   }
 
-  return { create, get, save, list, remove, sweep };
+  return { create, get, save, list, headers, remove, sweep };
 }
 
-module.exports = { createTaskStore, MAX_TASKS, TTL_MS, RESULT_CAP };
+module.exports = { createTaskStore, headerOf, MAX_TASKS, TTL_MS, RESULT_CAP };

@@ -24,6 +24,7 @@ function classify(res) {
   return 'fatal';
 }
 
+/** @param {string} cls @param {{ effect?: string, idempotent?: boolean, attempt?: number }} [opts] */
 function plan(cls, { effect, idempotent, attempt = 0 } = {}) {
   const safe = (effect === 'read' || idempotent === true) && attempt === 0;
   switch (cls) {

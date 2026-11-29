@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2023",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "lib": ["es2023"],
+    "types": ["node"],
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": [
+    "src/core/types/**/*.js",
+    "src/core/bus.js",
+    "src/core/presence.js",
+    "src/core/turn/**/*.js",
+    "src/core/pc/confirm.js",
+    "src/core/tasks/**/*.js"
+  ]
+}

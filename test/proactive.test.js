@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { createBus } = require('../src/core/bus');
 const { createProactiveEngine } = require('../src/core/proactive/engine');
 const { DEFAULTS } = require('../src/core/config');
+const { createPresence } = require('../src/core/presence');
+const { drive } = require('./helpers/presence-drive');
 
 // 7:30 PM local; quiet hours 22:00-07:00 by default
 const at = (h, m = 0) => new Date(2026, 10, 10, h, m).getTime();
@@ -13,9 +15,10 @@ function setup({ time = at(19, 30), cfg = {}, speakOk = true, isBusy } = {}) {
   const timers = new Map(); let seq = 0;
   const calls = [];
   const bus = createBus();
+  const presence = createPresence({ bus });
   const config = { ...DEFAULTS, proactive: { ...DEFAULTS.proactive, ...cfg } };
   const engine = createProactiveEngine({
-    bus, getConfig: () => config,
+    bus, presence, getConfig: () => config,
     speak: async text => { calls.push(['speak', text]); return typeof speakOk === 'function' ? speakOk(text) : speakOk; },
     chime: () => calls.push(['chime']),
     notify: (title, body) => calls.push(['notify', title, body]),
@@ -61,14 +64,14 @@ test('proactive: wording for an unlabeled alarm, a reminder and an unlabeled tim
 
 test('proactive: queued while busy, delivered on idle', async () => {
   const { bus, spoken } = setup();
-  bus.emit('state', { state: 'thinking' });
+  drive(bus, 'thinking');
   fire(bus);
   await tick();
   assert.deepEqual(spoken(), []);
-  bus.emit('state', { state: 'speaking' });
+  drive(bus, 'speaking');
   await tick();
   assert.deepEqual(spoken(), []);
-  bus.emit('state', { state: 'idle' });
+  drive(bus, 'idle');
   await tick();
   assert.deepEqual(spoken(), ['Your pasta timer is done.']);
 });
@@ -109,11 +112,11 @@ test('proactive: at most one spoken item per minGapSec', async () => {
 
 test('proactive: priority alarm > timer > reminder when queued together', async () => {
   const { bus, spoken, advance } = setup();
-  bus.emit('state', { state: 'listening' });
+  drive(bus, 'listening');
   fire(bus, { id: 'r', kind: 'reminder', label: 'call mum' });
   fire(bus, { id: 't', kind: 'timer', label: 'tea' });
   fire(bus, { id: 'a', kind: 'alarm', label: 'wake', due: at(19, 30) });
-  bus.emit('state', { state: 'idle' });
+  drive(bus, 'idle');
   await tick();
   await advance(30000);
   assert.deepEqual(spoken(), ["It's 7:30 PM. Your wake alarm.", 'Your tea timer is done.', 'Reminder: call mum.']);
@@ -121,10 +124,10 @@ test('proactive: priority alarm > timer > reminder when queued together', async 
 
 test('proactive: duplicates collapse', async () => {
   const { bus, spoken, engine, advance } = setup();
-  bus.emit('state', { state: 'thinking' });
+  drive(bus, 'thinking');
   engine.push({ kind: 'info', text: 'Build finished.' });
   engine.push({ kind: 'info', text: 'Build finished.' });
-  bus.emit('state', { state: 'idle' });
+  drive(bus, 'idle');
   await advance(30000);
   assert.deepEqual(spoken(), ['Build finished.']);
 });
@@ -294,4 +297,89 @@ test('hourly cap holds for items queued while busy', async () => {
     assert.equal(calls.filter(c => c[0] === 'notify' && c[2] === `item ${k}`).length, 1);
     assert.equal(calls.filter(c => c[0] === 'history' && c[1].content === `item ${k}`).length, 1);
   }
+});
+
+test('proactive: a remote (Discord) turn does not hold speech, a local turn does', async () => {
+  const { bus, spoken } = setup();
+  bus.emit('turn.phase', { turnId: 'r:1', source: 'remote', phase: 'thinking' });
+  fire(bus);
+  await tick();
+  assert.deepEqual(spoken(), ['Your pasta timer is done.']);
+  const b = setup();
+  drive(b.bus, 'thinking');
+  fire(b.bus);
+  await tick();
+  assert.deepEqual(b.spoken(), []);
+  drive(b.bus, 'idle');
+  await tick();
+  assert.deepEqual(b.spoken(), ['Your pasta timer is done.']);
+});
+
+test('proactive: without presence only isBusy holds speech (state events are not read any more)', async () => {
+  const bus = createBus();
+  const spoken = [];
+  createProactiveEngine({ bus, getConfig: () => ({ ...DEFAULTS, proactive: { ...DEFAULTS.proactive } }), speak: async t => { spoken.push(t); return true; }, now: () => at(19, 30) });
+  bus.emit('state', { state: 'thinking' });
+  bus.emit('timer', { id: 't1', kind: 'timer', label: 'pasta', due: at(19, 30), missed: false });
+  await tick();
+  assert.deepEqual(spoken, ['Your pasta timer is done.']);
+});
+
+// detached tasks announce their end as kind 'task'
+test('proactive: a task item is chimed, spoken and notified like any other', async () => {
+  const { engine, calls, spoken } = setup();
+  engine.push({ kind: 'task', text: 'Your task "Report" is done.', key: 'task:k1:end:done' });
+  await tick();
+  assert.deepEqual(spoken(), ['Your task "Report" is done.']);
+  assert.deepEqual(calls.find(c => c[0] === 'notify').slice(1), ['Task', 'Your task "Report" is done.']);
+  assert.equal(calls.find(c => c[0] === 'history')[1].proactive, true);
+});
+
+test('proactive: a task item never talks over the user and waits for the turn to end', async () => {
+  const { bus, engine, spoken } = setup();
+  drive(bus, 'thinking');
+  engine.push({ kind: 'task', text: 'done', key: 'task:k1:end:done' });
+  await tick();
+  assert.deepEqual(spoken(), []);
+  drive(bus, 'idle');
+  await tick();
+  assert.deepEqual(spoken(), ['done']);
+});
+
+test('proactive: a task item in quiet hours or do-not-disturb is a notification only', async () => {
+  for (const o of [{ time: at(23, 0) }, { cfg: { dnd: true } }]) {
+    const { engine, calls } = setup(o);
+    engine.push({ kind: 'task', text: 'done', key: 'task:k1:end:done' });
+    await tick();
+    const kinds = calls.map(c => c[0]);
+    assert.ok(kinds.includes('notify') && !kinds.includes('speak'));
+  }
+});
+
+test('proactive: a question for a yes is held by the user speaking, not by the pending confirmation it asks about', async () => {
+  let confirmPending = true;
+  const { engine, spoken, advance } = setup({ isBusy: () => confirmPending });
+  engine.push({ kind: 'task', text: 'Delete x? Say yes.', key: 'task:k1:s2:awaiting_confirm', ask: true });
+  engine.push({ kind: 'info', text: 'plain info', key: 'i1' });
+  await advance(5000);
+  assert.deepEqual(spoken(), ['Delete x? Say yes.'], 'only the question gets past the confirmation hold');
+  confirmPending = false;
+  await advance(15000);
+  assert.deepEqual(spoken(), ['Delete x? Say yes.', 'plain info']);
+  // and a user who is speaking still holds it
+  const b = setup({ isBusy: () => true });
+  drive(b.bus, 'listening');
+  b.engine.push({ kind: 'task', text: 'Delete y? Say yes.', key: 'k', ask: true });
+  await tick();
+  assert.deepEqual(b.spoken(), []);
+});
+
+test('proactive: a question for a yes goes ahead of queued items', async () => {
+  const { bus, engine, spoken, advance } = setup();
+  drive(bus, 'thinking');
+  engine.push({ kind: 'reminder', text: 'call mum', key: 'r1' });
+  engine.push({ kind: 'task', text: 'Delete x? Say yes.', key: 'q1', ask: true });
+  drive(bus, 'idle');
+  await advance(30000);
+  assert.deepEqual(spoken(), ['Delete x? Say yes.', 'call mum']);
 });

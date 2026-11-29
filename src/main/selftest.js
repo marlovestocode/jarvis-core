@@ -80,10 +80,10 @@ async function run(ctx, outDir) {
       await wait(90);
       await shot('orb-streaming');
       await wait(2000);
-      ctx.bus.emit('state', { state: 'error', detail: 'selftest' });
+      ctx.bus.emit('turn.phase', { turnId: 'selftest', source: 'text', phase: 'error', detail: 'selftest' });   // presence turns it into the orb's error state
       await wait(60);
       await shot('orb-error');
-      ctx.bus.emit('state', { state: 'idle' });
+      ctx.bus.emit('turn.phase', { turnId: 'selftest', source: 'text', phase: 'idle' });
       step('orb', await dom());
     } else if (mode === 'voice') {
       // Real STT/TTS through the speech host; synthesized speech is fed instead of the mic.
@@ -343,7 +343,7 @@ async function run(ctx, outDir) {
           const ev = {}; let first = 0, firstTool = 0;
           const off = ctx.bus.on('*', e => {
             const now = Date.now();
-            if (e.type === 'state' && e.state === 'thinking') ev.thinking = now;
+            if (e.type === 'turn.phase' && e.phase === 'thinking') ev.thinking = now;
             if (e.type === 'route') { ev.route = now; ev.tier = e.tier; ev.think = e.think; }
             if (e.type === 'token' && !first) first = now;
             if (e.type === 'tool' && e.phase === 'start' && !firstTool) firstTool = now;

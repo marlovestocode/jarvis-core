@@ -19,17 +19,24 @@ function cleanTranscript(t) {
 function createWhisperStt({
   // gpu: CUDA + flash attention, full audio context (small.en-q5_1 encodes in ~0.12 s, ~0.5 GB VRAM).
   // CPU: -ng and a ~15 s audio window (base.en answers in ~0.2-0.3 s) so VRAM stays free for the LLM.
-  // A GPU server that will not start (no CUDA, no VRAM) restarts once on the CPU with cpuModel.
+  // A GPU server that will not start (no CUDA, no VRAM, or just a slow start at boot) restarts on the CPU with cpuModel,
+  // so voice works at once; the GPU is then tried again while idle (gpuRetryMs: 1 min, then 10 min, at most gpuRetries times),
+  // and the server's last output lines go into the log, so a failed start says why.
   // Longer speech is split at its quietest point.
   exe, model, cpuModel = model, gpu = false, minLogprob = -1.0, port = 47810, threads = Math.max(4, Math.min(10, os.cpus().length - 2)), prompt = '', extraArgs, maxChunkSec = 14,
   spawn = childProcess.spawn, fetch: doFetch = (...a) => globalThis.fetch(...a), exists = p => fs.existsSync(p),
   startTimeoutMs = 30000, log = () => {},
+  gpuRetryMs = [60000, 600000, 600000], setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   let proc = null, starting = null;
   const base = `http://127.0.0.1:${port}`;
   const installed = () => exists(exe) && exists(model);
   let useGpu = !!gpu;
+  let busy = 0, retryTimer = null, retries = 0, closed = false;
   const args = () => (extraArgs || (useGpu ? ['-fa'] : ['-ng', '-ac', '768']));
+  const TAIL = 1500;
+  // the last lines a server printed (whisper.cpp logs to stderr), one line, for the log when it fails to start
+  const tailOf = kid => String(kid.outTail || '').trim().split(/\r?\n/).slice(-6).join(' | ').slice(-600);
 
   async function waitUp() {
     const t0 = Date.now();
@@ -49,14 +56,47 @@ function createWhisperStt({
     proc = kid;
     kid.on('exit', code => { if (proc === kid) { proc = null; log(`whisper server exited (${code})`); } });
     kid.on('error', err => { if (proc === kid) { proc = null; log('whisper server error: ' + err.message); } });
-    kid.stderr?.on?.('data', () => {});
-    kid.stdout?.on?.('data', () => {});
-    starting = waitUp().then(() => { starting = null; }, err => {
+    kid.outTail = '';
+    const keep = d => { kid.outTail = (kid.outTail + String(d)).slice(-TAIL); };
+    kid.stderr?.on?.('data', keep);
+    kid.stdout?.on?.('data', keep);
+    const onGpu = useGpu;
+    starting = waitUp().then(() => {
+      starting = null;
+      if (onGpu && retries) log('whisper back on the GPU');
+    }, err => {
       starting = null; try { kid.kill(); } catch { /* gone */ } if (proc === kid) proc = null;
-      if (useGpu && exists(cpuModel)) { useGpu = false; log('whisper GPU did not start; falling back to CPU: ' + err.message); return ensure(); }
+      const why = tailOf(kid);
+      if (useGpu && exists(cpuModel)) {
+        useGpu = false;
+        log(`whisper GPU did not start; falling back to CPU: ${err.message}${why ? ` (server said: ${why})` : ''}`);
+        scheduleGpuRetry();
+        return ensure();
+      }
+      if (why) log(`whisper server did not start: ${why}`);
       throw err;
     });
     return starting;
+  }
+
+  // On the CPU because the GPU would not start: try the GPU again later, only between transcriptions.
+  function scheduleGpuRetry() {
+    if (!gpu || closed || retries >= gpuRetryMs.length || retryTimer) return;
+    retryTimer = setTimer(retryGpu, gpuRetryMs[retries]);
+    retryTimer?.unref?.();
+  }
+  function retryGpu() {
+    retryTimer = null;
+    if (closed || useGpu) return;
+    if (busy || starting) { retryTimer = setTimer(retryGpu, 5000); retryTimer?.unref?.(); return; }   // mid-phrase: a little later
+    retries++;
+    const old = proc;
+    proc = null;   // its exit is ours, not a crash
+    useGpu = true;
+    // the CPU server must be gone before the GPU one binds the same port (and before waitUp could see the old one answer)
+    const gone = old ? new Promise(res => { const t = setTimer(res, 3000); old.once?.('exit', () => { clearTimer(t); res(); }); try { old.kill(); } catch { clearTimer(t); res(); } }) : Promise.resolve();
+    starting = gone.then(() => { starting = null; return ensure(); });
+    starting.catch(() => { /* logged; ensure() fell back to the CPU again and scheduled the next try */ });
   }
 
   return {
@@ -67,12 +107,19 @@ function createWhisperStt({
     available: () => installed(),
     warm: () => ensure().then(() => true, () => false),
     async transcribe(pcm16, sampleRate, signal) {
-      await ensure();
-      const parts = [];
-      for (const chunk of splitAtQuiet(pcm16, sampleRate, maxChunkSec)) parts.push(await infer(chunk, sampleRate, signal));
-      return cleanTranscript(parts.join(' '));
+      busy++;
+      try {
+        await ensure();
+        const parts = [];
+        for (const chunk of splitAtQuiet(pcm16, sampleRate, maxChunkSec)) parts.push(await infer(chunk, sampleRate, signal));
+        return cleanTranscript(parts.join(' '));
+      } finally { busy--; }
     },
-    close() { if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; } },
+    close() {
+      closed = true;
+      if (retryTimer) { clearTimer(retryTimer); retryTimer = null; }
+      if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; }
+    },
   };
 
   async function infer(pcm16, sampleRate, signal) {

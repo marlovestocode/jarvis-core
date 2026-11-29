@@ -5,9 +5,14 @@
 //   createGate({ bus, machine }) → { emit(text, kind) }
 //   'token' { text }: the whole reply in one event (chat, voice and the orb read it as before)
 //   'reply' { turnId, kind, chars }: the turn's reply was released (no text: the bridge forwards the type only)
+/**
+ * @param {{ bus: import('../types/bus').Bus, machine: import('../types/turn').TurnMachine }} deps
+ * @returns {import('../types/turn').ReplyGate}
+ */
 function createGate({ bus, machine }) {
   let sent = false;
   return {
+    /** @param {string} text @param {import('../types/turn').ReplyKind} [kind] */
     emit(text, kind = 'answer') {
       machine.assert('COMPOSED');   // throws GateClosedError: an early emission is a bug, never silently allowed
       if (sent) throw new Error(`turn ${machine.turnId}: reply already emitted`);

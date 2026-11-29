@@ -184,3 +184,15 @@ test('brainFallback: names the failure instead of a blank-sounding line', () => 
   assert.equal(brainFallback({ reply: '' }), 'I have nothing to say to that.');
   assert.equal(brainFallback(undefined), 'I have nothing to say to that.');
 });
+
+// a brain that returns null (a Discord turn that a quicker follow-up replaced: main.js returns null for r.superseded) posts nothing at all
+test('a null brain reply passes through the chat and the bot posts nothing for it, while the next message is still answered', async () => {
+  const chat = createRemoteChat({ brain: async t => (t === 'first' ? null : `got ${t}`), status: async () => 's', research: async () => 'r', pause: async () => 'p', resume: async () => 'u' });
+  assert.equal(await chat.handle('first'), null);
+  const { d, bot } = rig({ handler: t => chat.handle(t) });
+  d.say(OWNER, 'baseline');
+  await bot.tick();
+  d.say(OWNER, 'first'); d.say(OWNER, 'second');
+  assert.deepEqual(await bot.tick(), { handled: 2 });
+  assert.deepEqual(d.posts.map(p => p.content), ['got second']);
+});
