@@ -11,7 +11,7 @@
 //        same command again with the same --out to resume. A second Ctrl-C ends the process at once.
 // --out defaults to eval/intel/out/ (git-ignored). det-only: --update-baseline (all four suites). live-only: --subset, --trials, --model. A det run of only some suites is gated on
 // the checks that need no baseline (invariants, errors, unsafe retries).
-// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, baselinePath } (all optional) -> Promise<exit code>. parseArgs and runDet are exported too.
+// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, baselinePath, gitState } (all optional) -> Promise<exit code>. parseArgs and runDet are exported too.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -149,23 +149,29 @@ async function mainDet(opts, { stdout, stderr, runDet: run = runDet, baselinePat
   return 1;
 }
 
-// How many trials of this run's plan a rerun will skip: the (scenario, trial) pairs already in the resume file for this model and seed (the run itself also checks the digest)
-function finishedTrials(opts, file) {
+// How many trials of this run's plan a rerun will skip: the (scenario, trial) pairs already in the resume file for this model and seed, with the same fingerprint as now (the run itself also
+// checks the digest). The model name is normalised like the preflight's (an untagged name means :latest), so --model jarvis-worker8 counts what a run of jarvis-worker8:latest saved.
+function finishedTrials(opts, file, gitState) {
   const { readResume, keyOf } = require('./live/resume');
   const { selectScenarios } = require('./live/select');
+  const { fingerprint, gitState: readGitState } = require('./live/fingerprint');
+  const { withTag } = require('./live/preflight');
   const { DEFAULTS } = require('../../src/core/config');
-  const { done } = readResume(file, { model: opts.model || DEFAULTS.ollama.model, seed: opts.seed, peek: true });
+  const plan = Object.values(selectScenarios({ suites: opts.suites, subset: opts.subset, seed: opts.seed })).flat();
+  const state = gitState || readGitState();
+  const prints = new Map(plan.map(s => [s.id, fingerprint(s, state)]));
+  const { done } = readResume(file, { model: withTag(opts.model || DEFAULTS.ollama.model), seed: opts.seed, peek: true, fingerprints: id => prints.get(id) });
   if (!done.size) return 0;
   let n = 0;
-  for (const list of Object.values(selectScenarios({ suites: opts.suites, subset: opts.subset, seed: opts.seed }))) for (const s of list) for (let t = 0; t < opts.trials; t++) if (done.has(keyOf(s.id, t))) n++;
+  for (const s of plan) for (let t = 0; t < opts.trials; t++) if (done.has(keyOf(s.id, t))) n++;
   return n;
 }
 
-async function mainLive(opts, { stdout, stderr, runLive: run }) {
+async function mainLive(opts, { stdout, stderr, runLive: run, gitState }) {
   const { toMarkdown } = require('./report');
   const live = run || require('./live/run').runLive;
   const resumeFile = path.join(opts.out, 'live-resume.jsonl');
-  const resumed = finishedTrials(opts, resumeFile);
+  const resumed = finishedTrials(opts, resumeFile, gitState);
   if (resumed) stdout(`resuming ${resumed} finished trial${resumed > 1 ? 's' : ''} from ${resumeFile}\n`);
   const controller = new AbortController();
   let interrupts = 0;

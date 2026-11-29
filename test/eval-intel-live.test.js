@@ -207,7 +207,8 @@ const fakeProvider = (reply = 'Otters are playful animals.') => ({
 });
 const suites = (...lists) => lists.map((l, i) => ({ name: ['tools', 'memory', 'cognitive', 'longrun'][i], scenarios: () => l }));
 const three = () => suites([sc('live.one'), sc('live.two'), sc('live.three')]);
-const base = o => ({ host: 'http://127.0.0.1:11434', model: 'jarvis-worker:latest', fetch: fakeOllama(), ...o });
+// gitState is fixed, so a resume here never depends on the state of the repository the tests run in (the fingerprint tests are in eval-intel-live-fingerprint.test.js)
+const base = o => ({ host: 'http://127.0.0.1:11434', model: 'jarvis-worker:latest', fetch: fakeOllama(), gitState: { gitSha: 'a'.repeat(40), dirty: false, tree: null }, ...o });
 const ALL_SIX = ['live.one#0', 'live.one#1', 'live.three#0', 'live.three#1', 'live.two#0', 'live.two#1'];
 
 test('runLive: 3 scenarios x 2 trials with a fake provider give a valid live report with Wilson intervals and a resume file', async () => {

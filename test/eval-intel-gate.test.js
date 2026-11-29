@@ -278,14 +278,18 @@ test('main live: prints how many finished trials a rerun resumes from, counting 
   try {
     const { selectScenarios } = require('../eval/intel/live/select');
     const { DEFAULTS } = require('../src/core/config');
-    const ids = selectScenarios({ suites: ['tools'], subset: 'smoke', seed: 1 }).tools.map(s => s.id);
+    const { fingerprint } = require('../eval/intel/live/fingerprint');
+    const git = { gitSha: 'a'.repeat(40), dirty: false, tree: null };
+    const scenarios = selectScenarios({ suites: ['tools'], subset: 'smoke', seed: 1 }).tools;
+    const ids = scenarios.map(s => s.id);
+    const prints = Object.fromEntries(scenarios.map(s => [s.id, fingerprint(s, git)]));
     const file = path.join(dir, 'live-resume.jsonl');
-    const line = (id, trial, o = {}) => JSON.stringify({ id, trial, model: DEFAULTS.ollama.model, digest: 'd', seed: 1, result: { status: 'pass' }, ...o });
+    const line = (id, trial, o = {}) => JSON.stringify({ id, trial, model: DEFAULTS.ollama.model, digest: 'd', seed: 1, fp: prints[id], result: { status: 'pass' }, ...o });
     const lines = [line(ids[0], 0), line(ids[0], 1), line(ids[1], 0), line(ids[2], 0, { seed: 2 }), line(ids[3], 0, { model: 'other' }), line('not.in.plan', 0), line(ids[4], 5)];
     fs.writeFileSync(file, `${lines.join('\n')}\n`);
     const resumes = async extra => {
       const c = capture();
-      assert.equal(await main(['--tier', 'live', '--suite', 'tools', '--trials', '2', '--out', dir, ...extra], { ...c.io, runLive: async () => liveReport() }), 0);
+      assert.equal(await main(['--tier', 'live', '--suite', 'tools', '--trials', '2', '--out', dir, ...extra], { ...c.io, gitState: git, runLive: async () => liveReport() }), 0);
       return /resuming (\d+) finished trials? from (.+)\n/.exec(c.text());
     };
     const same = await resumes([]);
