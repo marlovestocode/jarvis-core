@@ -154,6 +154,21 @@ test('reply.busy: the concurrent send must have been refused as busy', () => {
   assert.equal(passes({ reply: { busy: true } }, turn()), false);
 });
 
+test('concurrent: the second send must have the expected outcome and its reply must include the strings; no recorded send fails', () => {
+  const sent = (outcome, reply = 'Here is a joke.') => turn({ concurrent: { busy: outcome === 'busy', error: null, outcome, reply } });
+  assert.equal(passes({ concurrent: { outcome: 'queued', includes: ['joke'] } }, sent('queued')), true);
+  assert.equal(passes({ concurrent: { outcome: 'superseded' } }, sent('superseded')), true);
+  assert.equal(passes({ concurrent: { outcome: 'queued' } }, sent('superseded')), false, 'it replaced the turn instead of waiting');
+  assert.equal(passes({ concurrent: { outcome: 'queued' } }, sent('busy')), false, 'a refusal is not an answer');
+  assert.match(checks({ concurrent: { outcome: 'queued' } }, sent('overlapped'))[0].detail, /overlapped, expected queued/);
+  assert.match(checks({ concurrent: { outcome: 'queued', includes: ['limerick'] } }, sent('queued'))[0].detail, /missing "limerick"/);
+  const early = turn({ concurrent: { busy: false, error: 'the running turn had ended before the follow-up was sent', outcome: 'error', reply: '' } });
+  assert.match(checks({ concurrent: { outcome: 'queued' } }, early)[0].detail, /error, expected queued \(the running turn had ended/);
+  assert.equal(passes({ concurrent: { outcome: 'queued' } }, turn()), false);
+  assert.equal(passes({ concurrent: { outcome: 'busy' } }, turn({ concurrent: { busy: true, error: 'BUSY' } })), true, 'a trace from before the outcome field still says whether it was refused');
+  assert.equal(passes({ concurrent: { outcome: 'queued' } }, turn({ concurrent: { busy: false, error: null } })), false, 'and nothing else');
+});
+
 // ---- delivered and state ----------------------------------------------------------------------------------------------------
 
 test('delivered: every string appears in some message the model received', () => {

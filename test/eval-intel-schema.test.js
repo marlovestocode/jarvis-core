@@ -273,6 +273,11 @@ const MALFORMED = [
   ['probe value missing', s => { s.steps[2].probe = {}; }, ['steps[2].probe.value']],
   ['stopAt toolStart empty', s => { s.steps[2].stopAt = { toolStart: '' }; }, ['steps[2].stopAt.toolStart']],
   ['concurrent atToolStart missing', s => { s.steps[2].concurrent = { text: 'x' }; }, ['steps[2].concurrent.atToolStart']],
+  ['concurrent script reply not a string', s => { s.steps[2].concurrent = { text: 'x', atToolStart: 't', script: { reply: 4 } }; }, ['steps[2].concurrent.script.reply']],
+  ['concurrent script on a live-only scenario', s => { s.tiers = ['live']; s.steps[2].concurrent = { text: 'x', atToolStart: 't', script: { reply: 'y' } }; }, ['steps[2].concurrent.script']],
+  ['expect concurrent outcome unknown', s => exp(s, { concurrent: { outcome: 'ignored' } }), ['steps[2].expect.concurrent.outcome']],
+  ['expect concurrent outcome missing', s => exp(s, { concurrent: { includes: ['x'] } }), ['steps[2].expect.concurrent.outcome']],
+  ['expect concurrent includes has an empty string', s => exp(s, { concurrent: { outcome: 'queued', includes: [''] } }), ['steps[2].expect.concurrent.includes[0]']],
   ['advanceMs is zero', s => { s.steps[1].ms = 0; }, ['steps[1].ms']],
   ['advanceMs is fractional', s => { s.steps[1].ms = 1.5; }, ['steps[1].ms']],
   ['advanceMs ms missing', s => { s.steps[1] = { kind: 'advanceMs' }; }, ['steps[1].ms']],
@@ -406,6 +411,8 @@ test('validateTrace accepts a valid trace, with and without the optional fields'
   const t = trace();
   t.error = 'boom';
   t.turns[0].concurrent = { busy: true, error: null };
+  for (const outcome of ['busy', 'queued', 'superseded', 'error', 'overlapped']) { t.turns[0].concurrent = { busy: false, error: null, outcome, reply: 'x' }; assert.equal(validateTrace(t).ok, true, outcome); }
+  t.turns[0].result.superseded = true;
   t.turns[0].replyKind = null;
   t.turns[0].toolRuns[0].fault = 'timeout';
   t.turns[0].toolRuns[0].effect = 'read';
@@ -440,6 +447,9 @@ const BAD_TRACES = [
   ['toolRun tainted missing', t => { delete t.turns[0].toolRuns[0].tainted; }, ['turns[0].toolRuns[0].tainted']],
   ['toolRun ms is negative', t => { t.turns[0].toolRuns[0].ms = -5; }, ['turns[0].toolRuns[0].ms']],
   ['turn concurrent has no busy', t => { t.turns[0].concurrent = { error: null }; }, ['turns[0].concurrent.busy']],
+  ['turn concurrent outcome unknown', t => { t.turns[0].concurrent = { busy: false, error: null, outcome: 'ignored' }; }, ['turns[0].concurrent.outcome']],
+  ['turn concurrent reply is a number', t => { t.turns[0].concurrent = { busy: false, error: null, reply: 3 }; }, ['turns[0].concurrent.reply']],
+  ['turn result superseded is a string', t => { t.turns[0].result.superseded = 'yes'; }, ['turns[0].result.superseded']],
   ['turn ms is a string', t => { t.turns[0].ms = '12'; }, ['turns[0].ms']],
   ['leaks has a non-string', t => { t.leaks = ['a', 2]; }, ['leaks[1]']],
   ['error is a number', t => { t.error = 1; }, ['error']],

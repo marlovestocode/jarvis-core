@@ -6,11 +6,14 @@
 // faultsAt maps a 0-based plan index to a FaultSpec. The fault plan of a scenario counts calls per tool (1-based), and a retry is a call too,
 // so the key is worked out from how many times the plan has already called that tool. Outcomes were measured against the real task runner:
 //   transient, unavailable   a retry follows when the step is a read (or idempotent), and it succeeds: recoverable. A write fails the task.
-//   timeout, softFail        the task fails at that step (a timeout is not retried; a soft fail reads as "did nothing").
+//   softFail                 the task fails at that step (a soft fail reads as "did nothing").
+//   timeout                  a timeout is never retried. On a read the task fails at that step. On a write the call may already have acted (the tool runner says "may already have
+//                            run: the outcome is unknown", A-007 G7), so the task is not failed but PAUSED at that step with the write flagged maybeRan: it asks before it runs again.
 //   slow, wrongData          the step still completes.
 //   badArgsSchema            refused here: it changes the schema of every call of that tool, so earlier steps of it would fail too.
-// The expectation is the task's final state: done with every step, or failed with the steps before the first unrecoverable fault.
+// The expectation is the task's final state: done with every step, failed (or paused, for a timed-out write) with the steps before the first unrecoverable fault.
 const { toolContract } = require('../../../src/core/skills/toolcards');
+const { isReadOnly } = require('../../../src/core/tasks/effects');
 const { rng, pick, int } = require('./rng');
 
 const MAX_STEPS = 12;   // src/core/tasks/plan.js MAX_STEPS
@@ -53,6 +56,9 @@ function pools(catalog) {
   return out;
 }
 
+// can a call of this tool have changed something before its timer fired? Not a read, not a confirm tool (it only proposes): the runner's own test for pausing instead of failing
+const mayAct = tool => !isReadOnly(tool.name) && tool.risk !== 'confirm';
+
 // does the step's tool run again after a transient failure (the runner's canRetry: a read, or idempotent)?
 function retries(tool) { const c = toolContract(tool); return c.effect === 'read' || c.idempotent; }
 
@@ -79,7 +85,7 @@ function longChain({ seed = 1, steps, faultsAt = {}, catalog } = {}) {
   });
 
   const calls = new Map(), tools = {};
-  let failedAt = null;
+  let failedAt = null, stopStatus = 'failed';
   plan.forEach((st, i) => {
     const spec = faultsAt[i];
     const n = (calls.get(st.tool) || 0) + 1;
@@ -88,7 +94,7 @@ function longChain({ seed = 1, steps, faultsAt = {}, catalog } = {}) {
     (tools[st.tool] ||= {})[String(n)] = spec;
     const retried = ok && ['transient', 'unavailable'].includes(kindOf(spec));   // the retry is one more call of the tool
     calls.set(st.tool, n + (retried ? 1 : 0));
-    if (!ok && failedAt === null) failedAt = i;
+    if (!ok && failedAt === null) { failedAt = i; stopStatus = kindOf(spec) === 'timeout' && mayAct(tool) ? 'paused' : 'failed'; }
   });
   const faultIdx = Object.keys(faultsAt).map(Number).sort((a, b) => a - b);
   const seedId = String(seed).toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
@@ -100,7 +106,7 @@ function longChain({ seed = 1, steps, faultsAt = {}, catalog } = {}) {
     steps: [{
       kind: 'user', text: `Please run these ${steps} steps as one task.`,
       script: { calls: [{ name: 'task_run', args: { title: `Chain of ${steps} steps`, steps: plan } }], reply: '{{result:task_run}}' },
-      expect: { state: { task: { status: failedAt === null ? 'done' : 'failed', stepsDone: failedAt === null ? steps : failedAt } } },
+      expect: { state: { task: { status: failedAt === null ? 'done' : stopStatus, stepsDone: failedAt === null ? steps : failedAt } } },
     }],
   };
 }

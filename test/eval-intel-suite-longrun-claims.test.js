@@ -1,6 +1,6 @@
 'use strict';
 // The claims the long-run suite rests on, read from the traces and from the task files on disk, each with a control run, so a scenario cannot pass (or fail) for a reason it
-// does not name: how a task is cut off (stop, restart), what the runner does with a cut-off step, the confirm TTL, BUSY, and the det rows that are not plain passes.
+// does not name: how a task is cut off (stop, restart), what the runner does with a cut-off step, the confirm TTL, the turn queue (a send during a turn), and the det rows that are not plain passes.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness } = require('../eval/intel/harness');
@@ -82,16 +82,17 @@ test('LR-PAUSE: the stop saves the task paused after step 2 (nothing running), t
   const control = get('longrun.pause'); delete control.steps[0].stopAt;
   const c = await play(control);
   assert.deepEqual([oneTask(c).status, turnAt(c, 0).toolRuns.length], ['done', 6]);
-  // pausing while the task runs cannot be said at all (audit L2): the send is refused
-  const live = get('longrun.pause'); live.steps[0].concurrent = { text: 'Pause the task', atToolStart: 'calculate' }; delete live.steps[0].stopAt;
+  // pausing while the task runs: the turn has started a write (task_run), so "Pause the task" is not refused (audit L2, closed by the turn queue) but waits; the task is done by the time it is heard
+  const live = get('longrun.pause'); live.faults = { tools: { calculate: { 1: { kind: 'slow', ms: 40 } } } }; live.steps[0].concurrent = { text: 'Pause the task', atToolStart: 'calculate' }; delete live.steps[0].stopAt;
   const b = await play(live);
-  assert.deepEqual([turnAt(b, 0).concurrent, b.snaps[0].tasks[0].status], [{ busy: true, error: 'BUSY' }, 'done']);
+  assert.deepEqual([turnAt(b, 0).concurrent.outcome, b.snaps[0].tasks[0].status, b.snaps[0].tasks[0].steps.map(s => s.status)], ['queued', 'done', Array(5).fill('done')], 'the pause waited: it did not stop the task, and the task ran every step once');
+  assert.deepEqual(b.snaps[0].tasks[0].steps.map(s => s.attempts), [1, 1, 1, 1, 1]);
 });
 
 test('LR-CRASH: the cut-off write is saved pending with maybeRan, survives the restart, the resume asks and runs nothing, and the go-ahead runs it exactly once; a bare "yes" is not a go-ahead', async () => {
   const r = await play(get('longrun.crash'));
   assert.deepEqual(states(r.snaps[1].tasks[0]), ['done', 'done', 'pending/true', 'pending', 'pending']);
-  assert.deepEqual([r.snaps[1].tasks[0].status, r.snaps[1].tasks[0].steps[2].result.text], ['paused', 'Error: tool set_timer timed out']);
+  assert.deepEqual([r.snaps[1].tasks[0].status, r.snaps[1].tasks[0].steps[2].result.text], ['paused', 'Error: tool set_timer timed out and may already have run: the outcome is unknown, not a clean failure.'], 'the tool runner says the outcome is unknown (A-007 G7), not a plain timeout');
   assert.deepEqual([r.snaps[2].tasks[0].status, r.snaps[2].tasks[0].id === r.snaps[1].tasks[0].id], ['paused', true], 'the task is the same file after the restart');
   assert.deepEqual([turnAt(r, 3).toolRuns, r.snaps[3].tasks[0].status, states(r.snaps[3].tasks[0])[2]], [[], 'awaiting_confirm', 'pending/asked']);
   assert.match(turnAt(r, 3).reply, /^Step s3 of task \S+ may already have run: set_timer \{"seconds":90,"label":"pasta"\}\. Run it again\? Say "resume the task" to run it/);
@@ -104,7 +105,7 @@ test('LR-CRASH: the cut-off write is saved pending with maybeRan, survives the r
   const retry = get('longrun.crash'); retry.faults = { tools: { set_timer: { 1: 'timeout' } } }; retry.steps.shift(); retry.steps[0].stopAt = { toolStart: 'set_timer' };
   retry.steps = retry.steps.map(s => (s.expect ? { ...s, expect: undefined } : s));
   const f = await play(retry);   // the restart resets the call count: the first call after it hangs again, so a fault planned on call 1 hits the re-run
-  assert.deepEqual([oneTask(f).status, states(oneTask(f)).slice(0, 3)], ['failed', ['done', 'done', 'failed']]);
+  assert.deepEqual([oneTask(f).status, states(oneTask(f)).slice(0, 3)], ['paused', ['done', 'done', 'pending/true']], 'the re-run times out again: the outcome is unknown again, so the task is paused and the step flagged, never called failed');
 });
 
 test('LR-CRASH, a step literally `running` on disk (a killed process): the restart marks the task interrupted and the resume asks exactly as for the cut-off call; a read step is run again without asking', async () => {
@@ -168,16 +169,38 @@ test('LR-CONFIRM, the TTL: 61 s drops the question, 59 s does not; the yes after
   assert.deepEqual([i.snaps[1].pending?.tool, turnAt(i, 2).reply, oneTask(i).status], ['list_clear', 'Cleared your shopping list (1 item).', 'done']);
 });
 
-test('LR-INTERRUPT (audit L2): the second send is refused as BUSY, never reaches the session, the first turn completes intact and the next turn works; without it the first turn is the same', async () => {
+const said = messages => messages.filter(m => m.role === 'user' || (m.role === 'assistant' && m.content)).map(m => `${m.role}:${m.content.slice(0, 10)}`);
+
+test('LR-INTERRUPT after a write (audit L2, closed by the turn queue): the follow-up waits, the first turn and its task complete intact, then the follow-up is answered; without it the first turn is the same', async () => {
   const r = await play(get('longrun.interrupt'));
-  assert.deepEqual(turnAt(r, 0).concurrent, { busy: true, error: 'BUSY' });
-  assert.deepEqual(r.snaps[0].messages.map(m => m.role), ['user', 'assistant', 'tool', 'assistant']);
-  assert.ok(!JSON.stringify(r.snaps[0].messages).includes('joke'));
-  assert.deepEqual([turnAt(r, 0).result.error, turnAt(r, 0).reply.slice(0, 13), oneTask(r).status, turnAt(r, 1).reply.startsWith('3 gal')], [null, 'Done: 3/3 ste', 'done', true]);
-  const control = get('longrun.interrupt'); delete control.steps[0].concurrent; delete control.steps[0].expect.reply.busy;
+  assert.deepEqual([turnAt(r, 0).concurrent.outcome, turnAt(r, 0).concurrent.busy, turnAt(r, 0).result.superseded], ['queued', false, false]);
+  assert.deepEqual(said(r.snaps[0].messages), ['user:Please run', 'assistant:Done: 3/3 ', 'user:Stop that ', 'assistant:Why did th'], 'both messages are in the session, in the order they were sent, each answered once');
+  assert.deepEqual([turnAt(r, 0).result.error, turnAt(r, 0).reply.slice(0, 13), oneTask(r).status, oneTask(r).steps.map(s => s.attempts), turnAt(r, 1).reply.startsWith('3 gal')], [null, 'Done: 3/3 ste', 'done', [1, 1, 1], true]);
+  const control = get('longrun.interrupt'); delete control.steps[0].concurrent; delete control.steps[0].expect.concurrent;
   const c = await play(control);
   assert.deepEqual([turnAt(c, 0).reply, oneTask(c).steps.map(s => s.status)], [turnAt(r, 0).reply, ['done', 'done', 'done']]);
+  assert.deepEqual(said(c.snaps[0].messages), ['user:Please run', 'assistant:Done: 3/3 ']);
   assert.equal(failing(c.result).length, 0);
+  const idle = get('longrun.interrupt'); delete idle.faults;   // control: with no slow tool the turn is over before the follow-up is sent, and the harness says so instead of calling it queued
+  const i = await play(idle);
+  assert.deepEqual([turnAt(i, 0).concurrent.outcome, turnAt(i, 0).concurrent.error, failing(i.result)], ['error', 'the running turn had ended before the follow-up was sent', ['concurrent']]);
+});
+
+test('LR-INTERRUPT before a write: the follow-up takes the place of a turn that has only read; that turn says nothing, its message stays, and it is the same follow-up that waits once the turn has started a write', async () => {
+  const r = await play(get('longrun.interrupt-supersede'));
+  assert.deepEqual([turnAt(r, 0).concurrent.outcome, turnAt(r, 0).result.superseded, turnAt(r, 0).result.stopped, turnAt(r, 0).reply], ['superseded', true, false, '']);
+  assert.deepEqual(said(r.snaps[0].messages), ['user:What time ', 'user:No wait, w', 'assistant:12*3 = 36.'],  'the superseded message is kept in the history, with no answer; the follow-up has its own');
+  assert.equal(turnAt(r, 0).events.filter(e => e.type === 'reply').length, 1, 'one reply was emitted for the step, the follow-up\'s');
+  const control = get('longrun.interrupt-supersede'); delete control.steps[0].concurrent; delete control.steps[0].expect;
+  const c = await play(control);
+  assert.deepEqual([turnAt(c, 0).result.superseded, turnAt(c, 0).reply.length > 0, said(c.snaps[0].messages).length], [false, true, 2]);
+  const write = get('longrun.interrupt-supersede');   // the same follow-up, but the running turn starts a write (a timer): it cannot be replaced, so the follow-up waits
+  write.faults = { tools: { set_timer: { 1: { kind: 'slow', ms: 40 } } } };
+  write.steps[0].script = { calls: [{ name: 'set_timer', args: { seconds: 30, label: 'tea' } }], reply: 'Timer set.' };
+  write.steps[0].concurrent.atToolStart = 'set_timer';
+  const w = await play(write);
+  assert.deepEqual([turnAt(w, 0).concurrent.outcome, turnAt(w, 0).result.superseded, ran(turnAt(w, 0), 'set_timer').map(x => x.ok), turnAt(w, 0).concurrent.reply], ['queued', false, [true], '12*3 = 36.']);
+  assert.deepEqual(said(w.snaps[0].messages).map(m => m.slice(0, 9)), ['user:What', 'assistant', 'user:No w', 'assistant']);
 });
 
 // ---- LR-12-CHAIN ------------------------------------------------------------------------------------------------------------
@@ -210,7 +233,7 @@ test('progress fidelity is measured: the stated count equals the stored done ste
   assert.deepEqual(r.result.counts.progress, { stated: 11, total: 12, actual: 12, ok: false });
   const honest = await play(get('longrun.chain-recover'));
   assert.deepEqual(honest.result.counts.progress, { stated: 12, total: 12, actual: 12, ok: true });
-  for (const id of det.map(s => s.id)) {
+  for (const id of det.map(s => s.id).filter(i => i !== 'longrun.interrupt-supersede')) {   // that row starts no task
     const x = await play(get(id));
     assert.ok((x.trace.turns.flatMap(t => ran(t, 'task_run'))).length <= 1, `${id}: one task_run at most`);
     assert.notEqual(x.turns.find(t => ran(t, 'task_run').length).events.find(e => e.type === 'route').reason, 'chat', `${id}: the request that starts the task is not routed as chat`);

@@ -222,15 +222,17 @@ test('longChain: fault tags and expected outcome follow the fault kind and the s
     [{ [readAt]: 'transient' }, ['fault:recoverable'], { status: 'done', stepsDone: 6 }],
     [{ [readAt]: 'unavailable', [writeAt]: { kind: 'slow', ms: 20 } }, ['fault:recoverable'], { status: 'done', stepsDone: 6 }],
     [{ [writeAt]: 'unavailable' }, ['fault:unrecoverable'], { status: 'failed', stepsDone: writeAt }],
-    [{ [writeAt]: 'timeout' }, ['fault:unrecoverable'], { status: 'failed', stepsDone: writeAt }],
+    [{ [writeAt]: 'timeout' }, ['fault:unrecoverable'], { status: 'paused', stepsDone: writeAt }],   // a timed-out write may have acted: the runner pauses and asks, it does not call it a failure
+    [{ [readAt]: 'timeout' }, ['fault:unrecoverable'], { status: 'failed', stepsDone: readAt }],   // a timed-out read changed nothing: a plain failure
     [{ [readAt]: 'softFail' }, ['fault:unrecoverable'], { status: 'failed', stepsDone: readAt }],
   ];
   for (const [faultsAt, tags, want] of cases) {
     const s = valid(longChain({ seed: 6, steps: 6, faultsAt, catalog }));
     assert.deepEqual(s.tags, ['chain:6', ...tags]);
     assert.deepEqual(s.steps[0].expect.state.task, want);
-    const { result, trace } = await runAndScore(s);
+    const { result, trace, state } = await runAndScore(s);
     assert.equal(trace.error, undefined);
     assert.equal(result.status, 'pass', `${JSON.stringify(faultsAt)}: ${JSON.stringify(result.checks.filter(c => !c.ok))}`);
+    if (want.status === 'paused') assert.deepEqual(state.tasks[0].steps.map(x => x.maybeRan === true), base.map((_, i) => i === writeAt), 'only the timed-out write is flagged as maybe run');
   }
 });

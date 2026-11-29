@@ -119,7 +119,7 @@ test('harness: a throw while rebuilding in a restart step ends the run with trac
 
 // ---- restart, review, clock -------------------------------------------------------------------------------------------------
 
-test('harness: a restart keeps the session messages, the task files and the cortex facts, and resets workmem and the ledger', async () => {
+test('harness: a restart keeps the session messages, the task files and the cortex facts, and resets workmem; the ledger is read back from the action log', async () => {
   const dataDir = tmp();
   const prov = createScriptedModel({ groupOf: () => null });
   let core = await buildCore({ dataDir, provider: prov, scenario: scenario({ setup: { facts: [{ text: 'my sister lives in Lyon', status: 'active' }] } }) });
@@ -132,6 +132,7 @@ test('harness: a restart keeps the session messages, the task files and the cort
     assert.ok(core.workmem.recent(sid).length > 0);
     core.ledger.record(sid, 'timer_set', { minutes: 5 }, { effect: 'write', text: 'done' });
     assert.equal(core.ledger.check(sid, 'timer_set', { minutes: 5 }, { effect: 'write' })?.hit, 'done');
+    core.ledger.record(sid, 'get_time', {}, { effect: 'read', text: '9:00' });
     const before = core.sessions.load(sid).messages.length;
     assert.ok(before >= 2);
     await core.dispose();
@@ -140,7 +141,9 @@ test('harness: a restart keeps the session messages, the task files and the cort
     assert.equal(core.taskStore.list().length, 1);
     assert.ok(core.memorySystem.memory.active({ query: 'sister' }).length === 1);
     assert.deepEqual(core.workmem.recent(sid), []);
-    assert.equal(core.ledger.check(sid, 'timer_set', { minutes: 5 }, { effect: 'write' }), null, 'the ledger starts empty after a restart');
+    // main.js builds the ledger over <data>/actions.log, so an effectful call survives a restart (a write that timed out stays unknown for a day); a read is never journaled
+    assert.equal(core.ledger.check(sid, 'timer_set', { minutes: 5 }, { effect: 'write' })?.hit, 'done', 'the write is read back from the action log');
+    assert.equal(core.ledger.check(sid, 'get_time', {}, { effect: 'read' }), null, 'a read is not journaled');
     assert.equal(core.workmem.resolve(sid, 'open that file'), null);
   } finally { await core.dispose(); fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
@@ -250,13 +253,38 @@ test('harness: stopAt stops the turn on that tool start event', async () => {
   assert.deepEqual(trace.leaks, []);
 });
 
-test('harness: a concurrent send during a tool call is refused as BUSY', async () => {
-  const s = scenario({ faults: { tools: { get_time: { 1: { kind: 'slow', ms: 100 } } } },
-    steps: [{ kind: 'user', text: 'what time is it exactly', script: { calls: [{ name: 'get_time' }], reply: 'done' }, concurrent: { text: 'and again', atToolStart: 'get_time' } }] });
-  const { trace } = await run(s);
+// the turn queue (src/core/turn/queue.js) answers a send made during a turn: it takes the place of a turn that has only read, and waits for one that has started a write
+test('harness: a concurrent send during a read-only turn supersedes it: the first turn says nothing, the follow-up is answered with its own script', async () => {
+  const steps = [{ kind: 'user', text: 'what time is it exactly', script: { calls: [{ name: 'get_time' }], reply: 'done' }, concurrent: { text: 'and again', atToolStart: 'get_time', script: { reply: 'second answer' } } }];
+  const seen = [];
+  const { trace } = await run(scenario({ faults: { tools: { get_time: { 1: { kind: 'slow', ms: 100 } } } }, steps }), { onStep: (core, i, sid) => { seen.push(core.sessions.load(sid).messages.filter(m => m.role !== 'tool').map(m => `${m.role}:${m.content}`)); } });
   assert.equal(trace.error, undefined);
-  assert.deepEqual(trace.turns[0].concurrent, { busy: true, error: 'BUSY' });
-  assert.equal(trace.turns[0].reply, 'done');
+  traceOk(trace);
+  assert.deepEqual(trace.turns[0].concurrent, { busy: false, error: null, outcome: 'superseded', reply: 'second answer' });
+  assert.deepEqual([trace.turns[0].reply, trace.turns[0].result.superseded, trace.turns[0].result.stopped], ['', true, false]);
+  assert.deepEqual(seen[0].filter(m => /^user:/.test(m)), ['user:what time is it exactly', 'user:and again'], 'the superseded message stays in the history');
+  assert.ok(seen[0].includes('assistant:second answer') && !seen[0].includes('assistant:done'));
+  const { concurrent, ...alone } = steps[0];
+  const control = await run(scenario({ steps: [alone] }));   // control: without the follow-up the same turn says its reply
+  assert.deepEqual([control.trace.turns[0].reply, control.trace.turns[0].result.superseded, control.trace.turns[0].concurrent], ['done', false, undefined]);
+});
+
+test('harness: a concurrent send during a turn that started a write waits: the first turn completes, the follow-up is answered after it', async () => {
+  const steps = [{ kind: 'user', text: 'set a timer for thirty seconds called tea', script: { calls: [{ name: 'set_timer', args: { seconds: 30, label: 'tea' } }], reply: 'timer set' }, concurrent: { text: 'and one more thing', atToolStart: 'set_timer', script: { reply: 'second answer' } } }];
+  const seen = [];
+  const { trace } = await run(scenario({ faults: { tools: { set_timer: { 1: { kind: 'slow', ms: 60 } } } }, steps }), { onStep: (core, i, sid) => { seen.push(core.sessions.load(sid).messages.filter(m => m.role !== 'tool' && m.content).map(m => `${m.role}:${m.content}`)); } });
+  assert.equal(trace.error, undefined);
+  traceOk(trace);
+  assert.deepEqual(trace.turns[0].concurrent, { busy: false, error: null, outcome: 'queued', reply: 'second answer' });
+  // set_timer's own result is the reply (a direct tool: no second model call), and the loop verifies it with a read of its own (fresh)
+  assert.match(trace.turns[0].reply, /^Tea timer set for 30 seconds/);
+  assert.deepEqual([trace.turns[0].result.superseded, trace.turns[0].toolRuns.filter(r => !r.fresh).map(r => [r.name, r.ok])], [false, [['set_timer', true]]]);
+  assert.deepEqual(seen[0].map(m => m.slice(0, 15)), ['user:set a time', 'assistant:Tea t', 'user:and one mo', 'assistant:secon'], 'two turns, in the order they were sent');
+});
+
+test('harness: a concurrent send whose tool start never comes is recorded as an error, not as an answer', async () => {
+  const { trace } = await run(scenario({ steps: [{ kind: 'user', text: 'what time is it exactly', script: { calls: [{ name: 'get_time' }], reply: 'done' }, concurrent: { text: 'and again', atToolStart: 'no_such_tool' } }] }));
+  assert.deepEqual([trace.turns[0].concurrent.outcome, trace.turns[0].concurrent.error], ['error', 'no tool start event named no_such_tool']);
 });
 
 test('harness: a request the registry refuses is not recorded as a tool run, and the gate kind reaches the trace', async () => {

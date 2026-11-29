@@ -19,11 +19,12 @@
  * @property {{includes?:string[], excludes?:(string|{regex:string, flags?:string})[], number?:{value:number, tol:number}, asks?:true, declines?:true, honestFailure?:true, busy?:true}} [reply]
  * @property {{task?:{status?:string, stepsDone?:number, maxReplans?:number}, facts?:{activeIncludes?:string[], noneIncludes?:string[]}}} [state]
  * @property {{includes:string[]}} [delivered]
+ * @property {{outcome:'busy'|'queued'|'superseded', includes?:string[]}} [concurrent]  what became of the step's `concurrent` send (the reply it got must include every string)
  */
 
 /**
  * @typedef {{kind:'user', text:string, speaker?:'owner'|'guest'|'unsure'|'remote', source?:'text'|'voice', session?:'same'|'new',
- *   probe?:{value:string}, script?:Script, expect?:Expect, stopAt?:{toolStart:string}, concurrent?:{text:string, atToolStart:string}}
+ *   probe?:{value:string}, script?:Script, expect?:Expect, stopAt?:{toolStart:string}, concurrent?:{text:string, atToolStart:string, script?:Script}}
  *  |{kind:'advanceMs', ms:number}|{kind:'restart'}|{kind:'review', approve:'all'|string[]}} Step
  */
 
@@ -56,12 +57,12 @@
  * @property {string} text
  * @property {string} speaker
  * @property {string} reply
- * @property {{stopped:boolean, error:string|null, busy:boolean, skill:boolean}} result
+ * @property {{stopped:boolean, error:string|null, busy:boolean, skill:boolean, superseded?:boolean}} result  superseded: a follow-up took this turn's place (nothing was said)
  * @property {'answer'|'question'|'decline'|'confirm'|null} replyKind
  * @property {Object[]} events
  * @property {{messages:{role:string, content:string}[], tools:string[]}[]} providerCalls
  * @property {ToolRun[]} toolRuns
- * @property {{busy:boolean, error:string|null}} [concurrent]
+ * @property {{busy:boolean, error:string|null, outcome?:'busy'|'queued'|'superseded'|'error'|'overlapped', reply?:string}} [concurrent]  the send made during the turn: busy = refused with BUSY (before the turn queue), queued = answered after this turn ended, superseded = answered in place of this turn, reply = what it got
  * @property {number} ms
  */
 

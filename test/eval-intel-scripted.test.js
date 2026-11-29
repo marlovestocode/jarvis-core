@@ -340,3 +340,21 @@ test('constrain: an extraction request (the PROMPT in its messages) is answered 
   assert.deepEqual(out.facts.map(f => f.text), ['My tea is green.']);
   assert.equal(typeof out.summary, 'string');
 });
+
+test('a concurrent follow-up with its own script: the turn whose newest user message is the follow-up follows that script, every other turn the step\'s', async () => {
+  const m = createScriptedModel({});
+  const step = { kind: 'user', text: 'what time is it', script: { reply: 'first reply' }, concurrent: { text: 'no wait, a joke', atToolStart: 'get_time', script: { reply: 'second reply' } } };
+  m.setStep(step, {});
+  const say = messages => collect(m.chat({ messages })).then(c => c.filter(x => x.type === 'token').map(x => x.text).join(''));
+  const first = [{ role: 'user', content: 'what time is it' }];
+  assert.equal(await say(first), 'first reply');
+  assert.equal(await say([...first, { role: 'assistant', content: '' }, { role: 'user', content: 'no wait, a joke' }]), 'second reply');
+  assert.equal(await say([{ role: 'user', content: 'no wait, a joke' }, { role: 'user', content: 'what time is it' }]), 'first reply', 'the newest of the two texts decides');
+  assert.equal(await say([{ role: 'system', content: 'be brief' }]), 'first reply', 'no match: the step\'s own script');
+  const asked = text => m2.constrain({ messages: [{ role: 'user', content: text }], schema: { type: 'object', properties: { groups: { items: { enum: ['x'] } } } } });
+  const m2 = createScriptedModel({ groupOf: () => 'x' });
+  m2.setStep({ ...step, script: { calls: [{ name: 'get_time' }] } }, {});
+  assert.deepEqual([(await asked('what time is it')).groups, (await asked('no wait, a joke')).kind], [['x'], 'chat'], 'the group question follows the same pick: the step wants a group, its follow-up only talks');
+  m.setStep({ kind: 'user', text: 'what time is it', script: { reply: 'first reply' } }, {});
+  assert.equal(await say([{ role: 'user', content: 'no wait, a joke' }]), 'first reply', 'a step without a follow-up script has one script only');
+});

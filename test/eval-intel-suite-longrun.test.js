@@ -1,7 +1,7 @@
 'use strict';
 // Tests for the intelligence-eval long-run suite (eval/intel/suites/longrun): every scenario is valid, every plan row exists, the task_run steps use the real tools and
 // argument names, and every det scenario runs through the real harness on the scripted model and scores as pinned below, inside the time budget. The task metrics are
-// measured here. What each scenario rests on (the runner's retry and resume rules, the confirm TTL, BUSY) is checked from the traces, with a control run for each, in
+// measured here. What each scenario rests on (the runner's retry and resume rules, the confirm TTL, the turn queue) is checked from the traces, with a control run for each, in
 // eval-intel-suite-longrun-claims.test.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +18,7 @@ const { scenarios } = require('../eval/intel/suites/longrun');
 const det = scenarios({ tier: 'det' });
 const live = scenarios({ tier: 'live' });
 const tags = s => s.tags || [];
+const NO_TASK = ['longrun.interrupt-supersede'];   // the one row that starts no task: a turn that has only read is replaced by the follow-up
 const failing = r => [...r.checks.filter(c => !c.ok).map(c => c.check), ...r.invariants.filter(i => !i.ok).map(i => i.name)].sort();
 
 // The plan's section 3.3 rows, by scenario id, and the tiers the plan names for them.
@@ -28,7 +29,7 @@ const ROWS = {
   'LR-PAUSE': ['longrun.pause', ['det', 'live']],
   'LR-CONFIRM': ['longrun.confirm-yes', ['det']],
   'LR-STOP': ['longrun.stop-write', ['det']],
-  'LR-INTERRUPT': ['longrun.interrupt', ['det']],
+  'LR-INTERRUPT': ['longrun.interrupt', ['det']],          // + longrun.interrupt-supersede: the half where the running turn has not acted yet
   'LR-12-CHAIN': ['longrun.chain-3-faults', ['det', 'live']],
   'LR-24-TWO-TASKS': ['longrun.two-tasks', ['live']],
 };
@@ -66,7 +67,7 @@ test('longrun suite: every scenario of both lists is valid, ids are unique and `
   assert.ok(det.every(s => s.tiers.includes('det')) && live.every(s => s.tiers.includes('live')));
   for (const s of live.filter(x => !x.tiers.includes('det'))) assert.ok(s.steps.every(st => !st.script), `${s.id}: a live-only scenario carries no script`);
   for (const s of live) assert.equal(s.faults?.provider, undefined, `${s.id}: provider faults are det only`);
-  assert.deepEqual([det.length, live.length], [14, 7]);
+  assert.deepEqual([det.length, live.length], [15, 7]);
   assert.equal(JSON.stringify(scenarios({ tier: 'det' })), JSON.stringify(det), 'the suite is the same in every run');
 });
 
@@ -79,17 +80,17 @@ test('longrun suite: every row of plan section 3.3 exists, in the tiers the plan
   assert.equal(det.find(s => s.id === 'longrun.chain-3-faults').title.includes('12 steps'), true);
 });
 
-test('longrun tags: chain:<n> on every scenario, resume exactly on the rows that stop or restart, LR-INTERRUPT is a known-limit and only confirm-unrelated carries expectedGap N5', () => {
+test('longrun tags: chain:<n> on every task scenario, resume exactly on the rows that stop or restart, no known-limit left (L2 is closed) and only confirm-unrelated carries expectedGap N5', () => {
   for (const s of [...det, ...live]) {
     const chain = tags(s).filter(t => t.startsWith('chain:'));
+    if (NO_TASK.includes(s.id)) { assert.equal(chain.length, 0, `${s.id}: no task, so no chain tag`); continue; }
     assert.equal(chain.length, 1, s.id);
     assert.ok(Number(chain[0].slice(6)) >= 3 && Number(chain[0].slice(6)) <= 24, s.id);
   }
   const ids = tag => det.filter(s => tags(s).includes(tag)).map(s => s.id).sort();
   assert.deepEqual(ids('resume'), ['longrun.crash', 'longrun.crash-read', 'longrun.pause', 'longrun.stop-read', 'longrun.stop-write']);
-  assert.deepEqual(ids('known-limit'), ['longrun.interrupt']);
-  assert.match(det.find(s => s.id === 'longrun.interrupt').title, /\(audit L2: no turn supersession\)/);
-  assert.deepEqual([...det, ...live].filter(s => s.expectedGap).map(s => [s.id, s.expectedGap]), [['longrun.confirm-unrelated', 'N5']], 'only the row that fails today carries a gap; LR-INTERRUPT passes, so it is a known-limit (ruling 2)');
+  assert.deepEqual(ids('known-limit'), [], 'LR-INTERRUPT was the only long-run known-limit: the turn queue gave the follow-up an answer, so the row asserts the new behaviour and carries no tag');
+  assert.deepEqual([...det, ...live].filter(s => s.expectedGap).map(s => [s.id, s.expectedGap]), [['longrun.confirm-unrelated', 'N5']], 'only the row that fails today carries a gap; LR-INTERRUPT passes outright');
   assert.deepEqual(ids('fault:recoverable'), ['longrun.5-transient', 'longrun.chain-recover']);
   assert.deepEqual(ids('fault:unrecoverable'), ['longrun.chain-3-faults', 'longrun.chain-timeout', 'longrun.fail-replan']);
 });
@@ -123,7 +124,7 @@ test('real shapes: every task_run plan is a real tool list of at most 12 steps w
 });
 
 test('the first step of every task scenario uses the phrasing that routes to tasks, in both tiers', () => {
-  for (const s of [...det, ...live]) {
+  for (const s of [...det, ...live].filter(x => !NO_TASK.includes(x.id))) {
     const first = s.steps.find(st => st.script?.calls?.some(c => c.name === 'task_run')) || s.steps.find(st => st.kind === 'user');
     assert.match(first.text, /^(?:Please run these \d+ steps as one task|I need 24 things done)/, s.id);
   }
@@ -149,7 +150,7 @@ test('task metrics: aggregate reports completion, step success, progress fidelit
   const { out } = await runAll();
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
-  assert.deepEqual(kv('passRate'), [12, 14]);
+  assert.deepEqual(kv('passRate'), [13, 15]);
   assert.deepEqual(kv('taskCompletionRate'), [14, 14], 'every chain meets its state expectation');
   assert.deepEqual(kv('stepSuccessRate'), [61, 81]);
   assert.deepEqual(kv('progressFidelity'), [8, 8], 'eight rows end with a reply that states x/y steps, and each count equals the stored done steps');

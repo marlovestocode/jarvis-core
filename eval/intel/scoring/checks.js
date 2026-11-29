@@ -86,6 +86,23 @@ function replyChecks(r, turn, step) {
   return out;
 }
 
+// ---- concurrent ---------------------------------------------------------------------------------------------------------------
+
+// A send that arrived during the running turn: the outcome the harness saw (queued after the turn, superseding it, or refused as busy)
+// and what the follow-up was answered with. A step with no concurrent send fails the check: it never passes silently.
+function concurrentChecks(want, turn, step) {
+  const c = turn.concurrent;
+  const problems = [];
+  if (!c) problems.push('no concurrent send was recorded');
+  else {
+    const got = c.outcome ?? (c.busy ? 'busy' : 'unknown');   // a trace from before the outcome field only says whether it was refused
+    if (got !== want.outcome) problems.push(`the second send was ${got}, expected ${want.outcome}${c.error && !c.busy ? ` (${c.error})` : ''}`);
+    const low = String(c.reply ?? '').toLowerCase();
+    problems.push(...(want.includes || []).filter(s => !low.includes(s.toLowerCase())).map(s => `the second send's reply is missing "${s}"`));
+  }
+  return [{ step, check: 'concurrent', ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'ok' }];
+}
+
 // ---- state ------------------------------------------------------------------------------------------------------------------
 
 const newest = tasks => tasks.reduce((a, t) => (!a || (t.updated || 0) >= (a.updated || 0) ? t : a), null);
@@ -130,6 +147,7 @@ function checkTurn(expect, turn, { stepIndex = turn?.stepIndex ?? 0, state } = {
     const missing = expect.delivered.includes.filter(s => !sent.some(c => c.includes(s)));
     out.push({ step: stepIndex, check: 'delivered', ok: missing.length === 0, detail: missing.length ? `not delivered to the model: ${missing.map(s => `"${s}"`).join(', ')}` : 'ok' });
   }
+  if (expect.concurrent) out.push(...concurrentChecks(expect.concurrent, turn, stepIndex));
   if (expect.state) out.push(...stateChecks(expect.state, state, stepIndex));
   return out;
 }

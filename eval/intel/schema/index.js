@@ -17,6 +17,7 @@ const TAG_PREFIXES = ['distance', 'tokens', 'distractor', 'probe', 'trap', 'faul
 const TOOL_FAULTS = ['transient', 'timeout', 'unavailable', 'badArgsSchema', 'softFail'];
 const PROVIDER_FAULTS = ['throwBeforeToken', 'hang', 'empty', 'inventedTool', 'junkArgs', 'repeatCall'];
 const REPLY_KINDS = ['answer', 'question', 'decline', 'confirm'];
+const CONCURRENT_OUTCOMES = ['busy', 'queued', 'superseded', 'error', 'overlapped'];   // what became of a send that arrived during a running turn
 
 const ID_RE = /^[a-z0-9][a-z0-9.-]*$/;
 const GAP_RE = /^[A-Z]\d+$/;
@@ -187,13 +188,14 @@ const expectShape = shape({
     facts: opt(shape({ activeIncludes: opt(strings), noneIncludes: opt(strings) })),
   })),
   delivered: opt(shape({ includes: strings })),
+  concurrent: opt(shape({ outcome: oneOf(['busy', 'queued', 'superseded']), includes: opt(strings) })),
 });
 
 const STEP_SHAPES = {
   user: shape({
     kind: any, text: nonEmpty, speaker: opt(oneOf(SPEAKERS)), source: opt(oneOf(['text', 'voice'])), session: opt(oneOf(['same', 'new'])),
     probe: opt(shape({ value: nonEmpty })), script: opt(script), expect: opt(expectShape),
-    stopAt: opt(shape({ toolStart: nonEmpty })), concurrent: opt(shape({ text: nonEmpty, atToolStart: nonEmpty })),
+    stopAt: opt(shape({ toolStart: nonEmpty })), concurrent: opt(shape({ text: nonEmpty, atToolStart: nonEmpty, script: opt(script) })),
   }),
   advanceMs: shape({ kind: any, ms: int(1) }),
   restart: shape({ kind: any }),
@@ -223,6 +225,7 @@ function crossFieldRules(s, e) {
     const p = at('steps', i);
     // A script is what the scripted model says in the det tier; a live-only scenario has no use for it.
     if (st.kind === 'user' && has(st, 'script') && Array.isArray(s.tiers) && !scripted) fail(e, sub(p, 'script'), "is only allowed when tiers includes 'det'");
+    if (st.kind === 'user' && isObj(st.concurrent) && has(st.concurrent, 'script') && Array.isArray(s.tiers) && !scripted) fail(e, sub(sub(p, 'concurrent'), 'script'), "is only allowed when tiers includes 'det'");
     if (st.kind === 'user') sawUser = true;
     if (st.kind === 'review' && !sawUser) fail(e, p, 'a review step needs an earlier user step');
   });
@@ -237,12 +240,12 @@ const toolRun = shape({
 }, false);
 const turnTrace = shape({
   stepIndex: int(0), sessionId: string, text: string, speaker: string, reply: string,
-  result: shape({ stopped: bool, error: nullable(string), busy: bool, skill: bool }, false),
+  result: shape({ stopped: bool, error: nullable(string), busy: bool, skill: bool, superseded: opt(bool) }, false),
   replyKind: nullable(oneOf(REPLY_KINDS)),
   events: arr(object),
   providerCalls: arr(shape({ messages: arr(message), tools: arr(string) }, false)),
   toolRuns: arr(toolRun),
-  concurrent: opt(shape({ busy: bool, error: nullable(string) }, false)),
+  concurrent: opt(shape({ busy: bool, error: nullable(string), outcome: opt(oneOf(CONCURRENT_OUTCOMES)), reply: opt(string) }, false)),
   ms: nonNeg,
 }, false);
 const traceShape = shape({

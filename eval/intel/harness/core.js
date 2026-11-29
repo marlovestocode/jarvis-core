@@ -137,6 +137,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
     canRetry: n => { const t = ctx.tools?.get?.(n); if (!t) return false; const c = toolContract(t); return c.effect === 'read' || c.idempotent; },
     confirmPending: () => ctx.confirm.pending(),
     onCancel: () => ctx.confirm.clear(),
+    ledger: () => ctx.ledger,   // the one shared ledger: a task step's key goes through the same journal as a turn's call
   });
   hooks.tasks = ctx.tasks;
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
@@ -165,7 +166,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   const runnerGroups = ctx.catalog.groups.map(g => ({ ...g, tools: g.tools.map(t => wrapped.get(t.name) ?? t) }));
 
   ctx.embedTexts = (texts, o) => ctx.memorySystem.embed(texts, o);
-  ctx.ledger = createLedger({});
+  ctx.ledger = createLedger({ journal: ctx.actionLog });   // the action log file of the data dir: an unknown write survives the restart step
   ctx.workmem = createWorkMem({});   // owner-only, in memory, 15 min; a restart resets it
   ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: ctx.embedTexts, eligible: eligibility });
   ctx.tools = createToolRunner([...wrapped.values()], { groups: runnerGroups, toolIndex: ctx.toolIndex });

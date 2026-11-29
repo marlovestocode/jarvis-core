@@ -2,7 +2,8 @@
 // The deterministic tier's stand-in for the LLM. It measures the PIPELINE, not a model: a memory probe is answered only when the
 // value really reached the model in the messages of that chat call, so a failure proves that fitWindow, recall or a TTL dropped it.
 // The harness calls setStep(step, { scenario }) before each user step; the step's `script` (see ../schema/types.js) says which
-// tools to call, in what shape, and what to say. Per chat() call it
+// tools to call, in what shape, and what to say. A step with a `concurrent` follow-up may give it a script of its own: the turn whose last user message
+// starts with the follow-up's text (it runs after the first turn ends, or in its place) follows that script, every other turn the step's. Per chat() call it
 //   1. answers the memory extractor (its PROMPT is in the messages) with JSON made of the user's own sentences,
 //   2. reads this turn's tool results and emits the next scripted call that has no settled result,
 //   3. finds an unoffered tool the way today's loop does (find_tools once, then more_skills for its group), else gives up on it,
@@ -62,7 +63,19 @@ const isExtraction = messages => messages.some(m => (m.role === 'system' || m.ro
 
 function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192 } = {}) {
   const calls = [], constrained = [];
-  const st = { step: null, scenario: null };
+  const st = { step: null, main: null, alt: null, scenario: null };
+
+  // which step's script this call follows: the follow-up's when the newest user message that starts with either text is the follow-up's
+  function pick(messages) {
+    if (!st.alt) return st.main;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role !== 'user') continue;
+      const c = contentOf(messages[i]);
+      if (c.startsWith(st.alt.text)) return st.alt;
+      if (c.startsWith(st.main.text)) return st.main;
+    }
+    return st.main;
+  }
 
   // this turn's tool messages: the turn starts at the last user message that starts with the step's text (the orchestrator
   // appends a stamp and memo, and adds status notes as user messages); without such a message the whole list is the turn
@@ -138,6 +151,7 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
     calls.push({ messages: messages.map(m => ({ ...m })), tools: (tools || []).map(nameOf).filter(Boolean), hints });
     if (signal?.aborted) throw abortError();
     if (isExtraction(messages)) { yield { type: 'token', text: extraction(messages) }; yield { type: 'done' }; return; }
+    st.step = pick(messages);
     const script = st.step?.script;
     if (!script) { yield { type: 'token', text: OKAY }; yield { type: 'done' }; return; }
     const results = turnResults(messages);
@@ -164,6 +178,7 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
     constrained.push(req);
     const props = req.schema?.properties || {};
     if ((req.messages || []).some(m => contentOf(m).includes(PROMPT))) return JSON.parse(extraction(req.messages));
+    if (st.main) st.step = pick(req.messages || []);
     const want = st.step?.script?.calls || [];
     if (props.groups) return groupAnswer(req);
     if (props.tool) return { tool: want.map(c => c.name).find(n => props.tool.enum?.includes(n)) || 'none' };
@@ -178,7 +193,11 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
   return {
     id: 'scripted', label: 'Scripted', capabilities: { tools: true, logprobs: false, reasoning: false },
     seed, calls, constrained,
-    setStep(step, { scenario = null } = {}) { st.step = step ?? null; st.scenario = scenario; },
+    setStep(step, { scenario = null } = {}) {
+      st.step = st.main = step ?? null;
+      st.alt = step?.concurrent?.script ? { text: step.concurrent.text, script: step.concurrent.script } : null;
+      st.scenario = scenario;
+    },
     async status() { return { ready: true, detail: 'scripted', contextMax }; },
     chat, constrain,
   };

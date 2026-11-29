@@ -35,6 +35,15 @@ function recordCalls(provider, calls) {
   };
 }
 
+// What became of a send that arrived during a running turn (turn queue, src/core/turn/queue.js): refused (BUSY), answered after the running turn finished (queued), answered
+// in place of the running turn, which ended SUPERSEDED (superseded), or something else went wrong (error, or overlapped: two turns ran at once, which the queue forbids)
+function outcomeOf(second, firstOut) {
+  if (second.busy) return 'busy';
+  if (second.error) return 'error';
+  if (second.overlapped) return 'overlapped';
+  return firstOut?.superseded === true ? 'superseded' : 'queued';
+}
+
 async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep } = {}) {
   const trace = { scenarioId: String(scenario?.id ?? ''), tier, trial, seed, env: envInfo({}), turns: [], leaks: [] };
   const realFetch = globalThis.fetch;
@@ -69,21 +78,29 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     stepAc = new AbortController();
     const chain = () => stepAc.abort('scenario ended');
     scenarioAc.signal.addEventListener('abort', chain, { once: true });
-    let stopped = false, concurrent = null;
+    let stopped = false, concurrent = null, firstDone = false;
     const off = core.bus.on('tool', ev => {
       if (ev.phase !== 'start') return;
       if (step.stopAt && !stopped && ev.name === step.stopAt.toolStart) { stopped = true; core.orc.stop(); }
       if (step.concurrent && !concurrent && ev.name === step.concurrent.atToolStart) {
-        concurrent = core.orc.send(sessionId, step.concurrent.text, { source, speaker: step.speaker })
-          .then(() => ({ busy: false, error: null }), e => ({ busy: e?.message === 'BUSY', error: String(e?.message || e) }));
+        // The follow-up is sent on the next macro-task, the way a message from the chat box arrives: inside the start event itself the turn has not yet marked that it
+        // started a write, so a send made there would replace a turn that is about to act. firstDone says whether the first turn had ended by then (the scenario needs a slow
+        // fault on that tool to keep it running), and whether it had ended when the follow-up was answered.
+        concurrent = new Promise(resolve => setImmediate(() => {
+          if (firstDone) return resolve({ busy: false, error: 'the running turn had ended before the follow-up was sent', reply: '', overlapped: false });
+          core.orc.send(sessionId, step.concurrent.text, { source, speaker: step.speaker })
+            .then(o => resolve({ busy: false, error: null, reply: String(o?.reply ?? ''), overlapped: !firstDone }), e => resolve({ busy: e?.message === 'BUSY', error: String(e?.message || e), reply: '', overlapped: false }));
+        }));
       }
     });
     const t0 = performance.now();
     let out = null, thrown = null;
-    try { out = await core.orc.send(sessionId, step.text, { source, speaker: step.speaker }); } catch (e) { thrown = e; }
+    const first = core.orc.send(sessionId, step.text, { source, speaker: step.speaker });
+    first.then(() => { firstDone = true; }, () => { firstDone = true; });
+    try { out = await first; } catch (e) { thrown = e; }
     const ms = Math.round(performance.now() - t0);
     off();
-    const second = concurrent ? await concurrent : step.concurrent ? { busy: false, error: `no tool start event named ${step.concurrent.atToolStart}` } : null;
+    const second = concurrent ? await concurrent : step.concurrent ? { busy: false, error: `no tool start event named ${step.concurrent.atToolStart}`, reply: '', overlapped: false } : null;
     stepAc.abort('step ended');   // settles every hang this step started, so each one is recorded in this turn
     scenarioAc.signal.removeEventListener('abort', chain);
     await tick();
@@ -92,9 +109,9 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     const done = events.find(e => e.type === 'reply');
     trace.turns.push({
       stepIndex: i, sessionId, text: step.text, speaker: step.speaker || 'owner', reply: String(out?.reply ?? ''),
-      result: { stopped: !!out?.stopped, error: thrown ? String(thrown.message || thrown) : out?.error ? String(out.error) : null, busy: thrown?.message === 'BUSY', skill: !!out?.skill },
+      result: { stopped: !!out?.stopped, error: thrown ? String(thrown.message || thrown) : out?.error ? String(out.error) : null, busy: thrown?.message === 'BUSY', skill: !!out?.skill, superseded: out?.superseded === true },
       replyKind: done?.kind ?? null, events, providerCalls: calls.slice(from.calls).map(c => ({ messages: c.messages, tools: c.tools })), toolRuns: runs.slice(),
-      ...(second ? { concurrent: second } : {}), ms,
+      ...(second ? { concurrent: { busy: second.busy, error: second.error, outcome: outcomeOf(second, out), reply: second.reply } } : {}), ms,
     });
     if (thrown) throw thrown;
   }
