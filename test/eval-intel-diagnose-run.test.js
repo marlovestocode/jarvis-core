@@ -144,12 +144,19 @@ test('det overrides the live cause: the live model runs the wrong tool (wrong-to
   const s = report.byScenario['syn.override'];
   assert.equal(s.causeFrom, 'det');
   assert.equal(s.cause, 'not-called');
+  assert.equal(s.lean, 'pipeline', 'a fault that shows without a model is a pipeline fault, although not-called leans to the model');
+  assert.deepEqual(report.byCauseDet, { 'not-called': { count: 1, share: 1, lean: 'pipeline' } });
+  assert.deepEqual(report.byCause, {}, 'a det-sourced scenario is not counted in the live buckets');
+  assert.match(toDiagnoseMarkdown(report), /Causes found by the det cross-check[sS]*| not-called | pipeline | 1 | 100% |/);
   // the same scenario with det passing keeps the live cause
   const passingDet = { ...syn, id: 'syn.livecause', steps: [{ ...syn.steps[0], script: { calls: [{ name: 'get_time', args: {} }], reply: 'Noon.' } }] };
   const live = await runDiagnose(base({ from: liveReport([ROW('syn.livecause')]), suites: [{ name: 'tools', scenarios: () => [passingDet] }], ablations: [], trials: 1, providerFactory: wrongTool }));
   assert.equal(live.det['syn.livecause'], 'pass');
   assert.equal(live.byScenario['syn.livecause'].causeFrom, 'live');
   assert.equal(live.byScenario['syn.livecause'].cause, 'wrong-tool');
+  assert.equal(live.byScenario['syn.livecause'].lean, 'model', 'a live-sourced cause keeps its own lean');
+  assert.deepEqual(live.byCause, { 'wrong-tool': { count: 1, share: 1, lean: 'model' } });
+  assert.deepEqual(live.byCauseDet, {});
 });
 
 test('a scenario with no det tier has det "n/a" and keeps its live cause', async () => {
@@ -279,4 +286,71 @@ test('progress lines carry ids, arms, trials and statuses only', async () => {
   assert.equal(lines.length, 4);
   assert.deepEqual(Object.keys(lines[0]).sort(), ['arm', 'done', 'id', 'status', 'trial']);
   assert.deepEqual(lines.map(l => l.arm), ['control', 'control', 'offer-expected', 'offer-expected']);
+});
+
+// ---- final review fixes: T3 #2 (a mixed resume file) and T3 #1 (parse errors say where, never what) ----------------------------------
+
+const line = (id, trial, over = {}) => JSON.stringify({ id, trial, model: 'jarvis-worker:latest', seed: 1, result: ROW(id), ...over });
+const runFrom = async (dir, lines, over = {}) => {
+  const file = path.join(dir, 'live-resume.jsonl');
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+  const warnings = [];
+  const report = await runDiagnose(base({ from: file, ablations: [], trials: 1, providerFactory: () => saying(REPLY), onWarning: w => warnings.push(w), ...over }));
+  return { report, warnings };
+};
+
+test('T3 #2: a resume file that mixes models keeps the lines of the NEWEST line\'s model and seed, defaults to that model, and warns with the count dropped', async () => {
+  await withTmp(async dir => {
+    const { report, warnings } = await runFrom(dir, [
+      line(IDS[0], 0, { model: 'old-model:1b', seed: 7 }),
+      line(IDS[1], 0, { model: 'old-model:1b', seed: 7 }),
+      line(IDS[1], 1, { model: 'jarvis-worker:latest', seed: 1 }),
+    ]);
+    assert.deepEqual(report.failed, [IDS[1]], 'the failures of the other model are not diagnosed');
+    assert.equal(report.seed, 1);
+    assert.equal(report.env.model, 'jarvis-worker:latest');
+    const note = warnings.find(w => /another model or seed/.test(w));
+    assert.ok(note, JSON.stringify(warnings));
+    assert.match(note, /2 lines of another model or seed dropped/);
+    assert.ok(report.warnings.includes(note), 'the warning is in the report too');
+  });
+});
+
+test('T3 #2: a file of one model and seed drops and warns about nothing; a line that records no model is kept', async () => {
+  await withTmp(async dir => {
+    const { report, warnings } = await runFrom(dir, [line(IDS[0], 0), line(IDS[1], 0, { model: undefined, seed: undefined })]);
+    assert.deepEqual(report.failed, IDS.slice().sort());
+    assert.deepEqual(warnings.filter(w => /another model or seed/.test(w)), []);
+  });
+});
+
+test('T3 #2: of repeated id#trial lines the LAST one counts (a later pass wins over an earlier failure, a later failure over an earlier pass)', async () => {
+  await withTmp(async dir => {
+    const { report } = await runFrom(dir, [
+      line(IDS[0], 0), line(IDS[0], 0, { result: ROW(IDS[0], 'pass') }),   // fail, then pass: passes
+      line(IDS[1], 0, { result: ROW(IDS[1], 'pass') }), line(IDS[1], 0),    // pass, then fail: fails
+      line(IDS[0], 1),                                                       // another trial of the first one: still a failure
+    ]);
+    assert.deepEqual(report.failed, IDS.slice().sort());
+    const second = await runFrom(dir, [line(IDS[0], 0), line(IDS[0], 0, { result: ROW(IDS[0], 'pass') })]);
+    assert.deepEqual(second.report.failed, [], 'the last line of the only trial is a pass');
+  });
+});
+
+test('T3 #1: a file that is not JSON, and a bad line of a jsonl, are named by position only: no JSON.parse message and no file text is echoed', async () => {
+  await withTmp(async dir => {
+    const secret = 'QUOKKA-FILE-TEXT';
+    const bad = path.join(dir, 'live.json');
+    fs.writeFileSync(bad, `{ "results": [ ${secret} `);
+    await assert.rejects(runDiagnose(base({ from: bad })), err => {
+      assert.match(err.message, /the file is not valid JSON/);
+      assert.doesNotMatch(err.message, /QUOKKA|Unexpected|position|token/i);
+      return true;
+    });
+    const { report, warnings } = await runFrom(dir, [line(IDS[0], 0), `{ "id": ${secret}`, line(IDS[1], 0)]);
+    assert.deepEqual(report.failed, IDS.slice().sort(), 'the good lines are still read');
+    const note = warnings.find(w => /not valid JSON/.test(w));
+    assert.match(note, /line 2 is not valid JSON/);
+    assert.doesNotMatch(JSON.stringify(warnings), /QUOKKA|Unexpected/);
+  });
 });

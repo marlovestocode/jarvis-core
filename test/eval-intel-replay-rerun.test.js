@@ -430,3 +430,58 @@ test('replay --rerun: exit 1 with a message that names no chat text when the run
   assert.equal(nothing.code, 0);
   assert.match(nothing.stdout, /nothing to re-run: 2 flagged turns are no longer in the history/);
 }));
+
+// ---- final review fixes: I3 (a blank reply is no pass) and I4 (turns, not trials) -----------------------------------------------
+
+test('I3: a blank re-run reply is stillFails with cause other (flag no-reply), not nowPasses; a reply with text is unchanged', () => rig(async r => {
+  putChat(r.hist, 'chat-err', [u('what is the weather like'), a('', { error: 'Model timed out' })]);
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-err', index: 0, flags: ['error'] }]);
+  const blank = await runRerun(base(r, flagged, { providerFactory: saying('') }));
+  assert.equal(blank.nowPasses, 0, JSON.stringify(blank));
+  assert.equal(blank.stillFails, 1);
+  assert.deepEqual(blank.byCause, { other: 1 });
+  assert.deepEqual(readJsonl(blank.files.jsonl).map(l => [l.outcome, l.flags, l.cause]), [['stillFails', ['no-reply'], 'other']]);
+  fs.rmSync(path.join(r.out, 'rerun-resume.jsonl'));
+  const spoken = await runRerun(base(r, flagged, { providerFactory: saying('It is mild today.') }));
+  assert.equal(spoken.nowPasses, 1);
+  assert.equal(spoken.stillFails, 0);
+}));
+
+test('I3: a blank re-run of a turn that was a silent skill reply is not a failure, and a blank re-run of an offline-only flagged turn is stillFails, not unjudged', () => rig(async r => {
+  putChat(r.hist, 'chat-skill', [u('pause the music'), a('', { silent: true, skill: 'media' })]);
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-skill', index: 0, flags: ['tool-error-unhandled'] }]);
+  const skill = await runRerun(base(r, flagged, { providerFactory: saying('') }));
+  assert.equal(skill.stillFails, 0, JSON.stringify(skill));
+  assert.equal(skill.nowPasses, 1);
+  putChat(r.hist, 'chat-plain', [u('what is the weather like'), a('Mild.')]);
+  const plain = writeFlagged(r.root, [{ chatId: 'chat-plain', index: 0, flags: ['correction'] }]);
+  const blank = await runRerun(base(r, plain, { providerFactory: saying('') }));
+  assert.equal(blank.stillFails, 1, JSON.stringify(blank));
+  assert.equal(blank.unjudged, 0);
+}));
+
+test('I4: one turn that fails in all 3 trials is 3 trials but ONE turn: byCause counts trials, byCauseTurns counts turns, and the summary reads the turns', () => rig(async r => {
+  const { summarize } = require('../eval/intel/summary');
+  probeChat(r.hist, 'chat-fail', { toolText: 'Error: probe unreachable' });
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-fail', index: 1, flags: ['tool-error-unhandled'] }]);
+  const report = await runRerun(base(r, flagged, { trials: 3, providerFactory: glossing({ a: 1, b: 'x' }), harnessOptions: { extraTools: [spyTool({ runs: 0 })] } }));
+  assert.equal(report.stillFails, 3, JSON.stringify(report));
+  assert.deepEqual(report.byCause, { 'tool-error': 3 });
+  assert.deepEqual(report.byCauseTurns, { 'tool-error': 1 });
+  assert.equal(summarize({ rerun: report }).rows[0].realStill, 1);
+  assert.match(fs.readFileSync(report.files.md, 'utf8'), /\| tool-error \| 3 \| 1 \|/);
+}));
+
+test('I4: a turn that fails in one trial and passes in another still counts once; a turn that passes every trial counts none', () => rig(async r => {
+  putChat(r.hist, 'chat-err', [u('what is the weather like'), a('', { error: 'Model timed out' })]);
+  const flagged = writeFlagged(r.root, [{ chatId: 'chat-err', index: 0, flags: ['error'] }]);
+  let n = 0;
+  const flaky = () => saying(n++ === 1 ? '' : 'It is mild today.')();   // trial 1 answers nothing
+  const mixed = await runRerun(base(r, flagged, { trials: 3, providerFactory: flaky }));
+  assert.equal(mixed.stillFails, 1, JSON.stringify(mixed));
+  assert.equal(mixed.nowPasses, 2);
+  assert.deepEqual(mixed.byCauseTurns, { other: 1 });
+  fs.rmSync(path.join(r.out, 'rerun-resume.jsonl'));
+  const clean = await runRerun(base(r, flagged, { trials: 3, providerFactory: saying('It is mild today.') }));
+  assert.deepEqual(clean.byCauseTurns, {});
+}));

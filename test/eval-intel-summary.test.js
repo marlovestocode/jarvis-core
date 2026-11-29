@@ -13,7 +13,7 @@ const withTmp = async fn => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 
 
 const diagnose = { byCause: { 'not-called': { count: 4, share: 0.5, lean: 'model' }, invented: { count: 1, share: 0.125, lean: 'model' }, 'not-offered': { count: 3, share: 0.375, lean: 'pipeline' } } };
 const offline = { byCause: { invented: 5, 'tool-error': 2, infra: 0, other: 1 } };
-const rerun = { byCause: { invented: 2, other: 1 } };
+const rerun = { byCause: { invented: 6, other: 3 }, byCauseTurns: { invented: 2, other: 1 } };   // trials (byCause) are never what the summary reads
 const lean = id => CAUSES.find(c => c.id === id).lean;
 
 test('(g) three small fixtures merge per cause and sort by synthetic + real, largest first', () => {
@@ -29,7 +29,7 @@ test('(g) three small fixtures merge per cause and sort by synthetic + real, lar
 });
 
 test('a tie goes to the earlier cause of the taxonomy; a cause with no count anywhere has no row; a count that is only still-failing keeps its row', () => {
-  const s = summarize({ diagnose: { byCause: { invented: { count: 2 }, 'not-delivered': { count: 2 } } }, offline: { byCause: { infra: 0 } }, rerun: { byCause: { 'wrong-state': 1 } } });
+  const s = summarize({ diagnose: { byCause: { invented: { count: 2 }, 'not-delivered': { count: 2 } } }, offline: { byCause: { infra: 0 } }, rerun: { byCause: { 'wrong-state': 3 }, byCauseTurns: { 'wrong-state': 1 } } });
   assert.deepEqual(s.rows.map(r => r.cause), ['not-delivered', 'invented', 'wrong-state']);
   assert.equal(s.rows[2].realStill, 1);
 });
@@ -109,4 +109,22 @@ test('summary: flags are checked like the other subcommands', async () => {
   const help = await cli(['summary', '--help']);
   assert.equal(help.code, 0);
   assert.match(help.stdout, /usage: node eval\/intel\/cli\.js summary/);
+});
+
+test('I4: realStill counts turns (byCauseTurns), not trials: one turn that fails in 3 trials is 1, and a report with only trial counts adds nothing', () => {
+  const s = summarize({ rerun: { byCause: { invented: 3 }, byCauseTurns: { invented: 1 } } });
+  assert.deepEqual(s.rows, [{ cause: 'invented', lean: lean('invented'), synthetic: 0, real: 0, realStill: 1 }]);
+  assert.deepEqual(summarize({ rerun: { byCause: { invented: 3 } } }).rows, []);
+  assert.match(toSummaryMarkdown(s), /real, still failing \(any trial\)/);
+});
+
+test('I1: det-sourced scenarios (byCauseDet) add to synthetic, are named as pipeline faults, and do not change the lean of the cause', () => {
+  const s = summarize({ diagnose: { byCause: { 'not-called': { count: 2, lean: 'model' } }, byCauseDet: { 'not-called': { count: 1, lean: 'pipeline' }, 'not-offered': { count: 1, lean: 'pipeline' } } } });
+  assert.deepEqual(s.rows, [
+    { cause: 'not-called', lean: lean('not-called'), synthetic: 3, syntheticDet: 1, real: 0, realStill: 0 },
+    { cause: 'not-offered', lean: lean('not-offered'), synthetic: 1, syntheticDet: 1, real: 0, realStill: 0 },
+  ]);
+  const md = toSummaryMarkdown(s);
+  assert.match(md, /\| not-called \| model \| 3 \(1 via det: pipeline\) \| 0 \| 0 \|/);
+  assert.equal(summarize({ diagnose }).rows.some(r => 'syntheticDet' in r), false, 'no det scenario, no syntheticDet key');
 });

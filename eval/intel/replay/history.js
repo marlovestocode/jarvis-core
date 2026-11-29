@@ -72,11 +72,18 @@ function ownerTurns(chat) {
     if (!isOwner(msgs[i]) || !user.trim()) { i = end - 1; continue; }
     const body = msgs.slice(i + 1, end);
     const assistants = body.filter(m => m.role === 'assistant' && !m.proactive);
-    const calls = new Map(assistants.flatMap(m => (Array.isArray(m.toolCalls) ? m.toolCalls : [])).filter(isObject).map(c => [String(c.id), c]));
-    const tools = body.filter(m => m.role === 'tool' && calls.has(String(m.toolCallId))).map(m => {
-      const call = calls.get(String(m.toolCallId)), content = text(m.content);
-      return { name: text(m.name) || text(call.name), args: isObject(call.args) ? call.args : {}, text: content, ok: toolOk(content, m) };
-    });
+    // A tool message answers a call of the NEAREST assistant message before it that has toolCalls: the Ollama provider numbers call ids per chat call (call0, call1, ...), so every tool round of a
+    // turn starts again at call0 and an id is only unique inside its round. (The orchestrator pushes the assistant message, then its tool messages.)
+    const tools = [];
+    let round = null;
+    for (const m of body) {
+      if (m.role === 'assistant' && !m.proactive) {
+        if (Array.isArray(m.toolCalls) && m.toolCalls.length) round = new Map(m.toolCalls.filter(isObject).map(c => [String(c.id), c]));
+      } else if (m.role === 'tool' && round?.has(String(m.toolCallId))) {
+        const call = round.get(String(m.toolCallId)), content = text(m.content);
+        tools.push({ name: text(m.name) || text(call.name), args: isObject(call.args) ? call.args : {}, text: content, ok: toolOk(content, m) });
+      }
+    }
     const answers = assistants.filter(m => !m.silent && !(Array.isArray(m.toolCalls) && m.toolCalls.length) && text(m.content).trim());   // a silent message was never spoken
     turns.push({
       chatId: chat.id, index: pos, user,

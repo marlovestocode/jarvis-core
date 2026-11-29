@@ -160,3 +160,40 @@ test('ownerTurns: the reply is the last assistant text of the turn, a user messa
   const turns = ownerTurns(chat);
   assert.deepEqual(turns.map(t => [t.user, t.reply]), [['hello', 'second'], ['bye', '']]);
 });
+
+test('I2: ids restart at call0 in every tool round (the Ollama provider numbers per chat call): each tool message gets the args of ITS round, and the playback replays both', () => {
+  const { createPlayback } = require('../eval/intel/replay/playback');
+  const chat = { id: ID(3), updated: 1, messages: [
+    u('look both up'),
+    a('', { toolCalls: [{ id: 'call0', name: 'lookup', args: { q: 'first' } }] }),
+    { role: 'tool', content: 'ANSWER-ONE', toolCallId: 'call0', name: 'lookup' },
+    a('', { toolCalls: [{ id: 'call0', name: 'lookup', args: { q: 'second' } }, { id: 'call1', name: 'other', args: { z: 1 } }] }),
+    { role: 'tool', content: 'ANSWER-TWO', toolCallId: 'call0', name: 'lookup' },
+    { role: 'tool', content: 'ANSWER-THREE', toolCallId: 'call1', name: 'other' },
+    a('Done.'),
+  ] };
+  const [turn] = ownerTurns(chat);
+  assert.deepEqual(turn.tools.map(t => [t.name, t.args, t.text]), [
+    ['lookup', { q: 'first' }, 'ANSWER-ONE'],
+    ['lookup', { q: 'second' }, 'ANSWER-TWO'],
+    ['other', { z: 1 }, 'ANSWER-THREE'],
+  ]);
+  const play = createPlayback(turn.tools);
+  assert.deepEqual(play('lookup', { q: 'first' }), { ok: true, text: 'ANSWER-ONE' });
+  assert.deepEqual(play('lookup', { q: 'second' }), { ok: true, text: 'ANSWER-TWO' });
+  assert.equal(play('lookup', { q: 'third' }), null, 'no round made that call');
+});
+
+test('I2: a tool message with no call in the nearest assistant message before it is not credited to an earlier round, and a proactive message with calls starts no round', () => {
+  const chat = { id: ID(4), updated: 1, messages: [
+    u('go'),
+    a('', { toolCalls: [{ id: 'call0', name: 'lookup', args: { q: 'first' } }] }),
+    { role: 'tool', content: 'ONE', toolCallId: 'call0', name: 'lookup' },
+    a('', { toolCalls: [{ id: 'call7', name: 'lookup', args: { q: 'second' } }] }),
+    { role: 'tool', content: 'STRAY', toolCallId: 'call0', name: 'lookup' },   // answers nothing in its round
+    a('', { proactive: true, toolCalls: [{ id: 'call0', name: 'lookup', args: { q: 'proactive' } }] }),
+    { role: 'tool', content: 'ALSO-STRAY', toolCallId: 'call0', name: 'lookup' },
+    a('Done.'),
+  ] };
+  assert.deepEqual(ownerTurns(chat)[0].tools.map(t => t.text), ['ONE']);
+});

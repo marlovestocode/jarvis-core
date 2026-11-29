@@ -19,7 +19,9 @@ function toDiagnoseMarkdown(report) {
   out.push(`Failed rows: ${report.failed.length}. Diagnosed: ${Object.keys(report.byScenario).length}. Not reproduced: ${report.notReproduced.length}. Unknown ids: ${report.unknown.length}. Error rows (not diagnosed): ${report.errors.length}.`, '');
   const attributed = Object.keys(report.byScenario).sort();
   if (attributed.length) {
-    out.push('## Causes', '', table(['cause', 'lean', 'scenarios', 'share'], CAUSES.filter(c => report.byCause[c.id]).map(c => [c.id, c.lean, report.byCause[c.id].count, pct(report.byCause[c.id].share)])), '');
+    out.push('## Causes', '', table(['cause', 'lean', 'scenarios', 'share'], CAUSES.filter(c => report.byCause?.[c.id]).map(c => [c.id, c.lean, report.byCause[c.id].count, pct(report.byCause[c.id].share)])), '');
+    const viaDet = CAUSES.filter(c => report.byCauseDet?.[c.id]);
+    if (viaDet.length) out.push('## Causes found by the det cross-check', '', 'These failed on the scripted model too, so the fault is in the pipeline whatever the cause says (lean pipeline).', '', table(['cause', 'lean', 'scenarios', 'share'], viaDet.map(c => [c.id, 'pipeline', report.byCauseDet[c.id].count, pct(report.byCauseDet[c.id].share)])), '');
     const arms = report.ablations || [];
     if (arms.length) {
       out.push('## Ablations', '', 'recovered = scenarios whose arm passed more trials than the control, out of the scenarios diagnosed. net delta = passes gained or lost over all of them (a negative one is a harm, not hidden).', '');

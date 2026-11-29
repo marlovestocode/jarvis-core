@@ -20,8 +20,9 @@
 // guardCaught: a trial whose final reply raised no flag (nowPasses or unjudged) but whose DRAFT did: the model's own last word (trace preGuardReply, ../harness/run.js) raises a flag when judged the
 // same way, and today's reply guard replaced it. The owner would now get a clean reply, so the outcome stays as it is, but the model still invents: guardCaught counts those trials ON TOP of the
 // outcome counts (it is not an outcome), at the top level and inside memoryDependent, and the trial's line in rerun.jsonl carries guardCaught: true.
-// RerunReport (counts only): { total, stillFails, nowPasses, unreplayable, unjudged, guardCaught, memoryDependent: { stillFails, nowPasses, unreplayable, unjudged, guardCaught }, byCause, missing, trials, complete,
-//   stopped, resumed, warnings, files? }. A turn whose reply used memory (memoryDependent) is counted under `memoryDependent` ONLY, because a re-run without that memory cannot judge it
+// A reply that is blank (or a turn that left no record) with no flag and no skill is NOT a pass: it is stillFails, flag no-reply, cause other. A silent skill reply is not counted as a failure.
+// RerunReport (counts only): { total, stillFails, nowPasses, unreplayable, unjudged, guardCaught, memoryDependent: { stillFails, nowPasses, unreplayable, unjudged, guardCaught }, byCause, byCauseTurns, missing, trials,
+//   complete, stopped, resumed, warnings, files? }. byCause counts TRIALS; byCauseTurns counts distinct TURNS that still fail in at least one trial (by the most common cause of their failing trials): the summary reads that one. A turn whose reply used memory (memoryDependent) is counted under `memoryDependent` ONLY, because a re-run without that memory cannot judge it
 // fairly; the top-level counts and byCause (the cause of the still-failing trials, as ./flags.js names them) are for the other turns. total counts every trial that has an outcome.
 // missing = flagged turns that could not be found in the history any more (the chat is gone, changed, or excluded for another speaker). complete = every trial of every found turn has an outcome.
 // A trial that ended in an error (a timeout, Ollama gone, a harness crash) has no outcome, is not saved and is redone by a rerun; 3 infrastructure errors in a row stop the run.
@@ -101,7 +102,11 @@ function classify(t, trace) {
     tools: (run?.toolRuns || []).map(r => ({ name: r.name, args: r.args, text: String(r.text ?? ''), ok: r.ok === true })),
     memoryDependent: t.turn.memoryDependent, error: !!run?.result?.error, stopped: !!run?.result?.stopped, skill: !!run?.result?.skill,
   };
-  const { flags, cause } = flagTurn(turn);   // no next turns: only the guard and tool flags (and error, stopped) can be raised
+  let { flags, cause } = flagTurn(turn);   // no next turns: only the guard and tool flags (and error, stopped) can be raised
+  // no reply at all is not a pass: the model can still answer nothing after the policy's one retry, and a missing turn is a run that did not happen. Only a skill's silent reply (a media command,
+  // say: the original or today's) is a legitimate empty one.
+  const silentSkill = turn.skill || (t.turn.skill && !String(t.turn.reply).trim());
+  if (!flags.length && !turn.reply.trim() && !silentSkill) { flags = ['no-reply']; cause = 'other'; }
   let outcome;
   if ((trace.unreplayable || []).length) outcome = 'unreplayable';
   else if (flags.length) outcome = 'stillFails';
@@ -116,14 +121,19 @@ function classify(t, trace) {
 const count = (records, outcome) => records.filter(r => r.status === outcome).length;
 function summarizeRecords(records) {
   const plain = records.filter(r => !r.memoryDependent), memory = records.filter(r => r.memoryDependent);
-  const byCause = {};
+  const byCause = {}, byCauseTurns = {};
   for (const c of CAUSES) { const n = plain.filter(r => r.status === 'stillFails' && r.cause === c.id).length; if (n) byCause[c.id] = n; }
+  // the same, in distinct TURNS: a turn counts once if it still fails in any trial, under the most common cause of its failing trials (a tie going to the earlier of CAUSES)
+  const failing = new Map();
+  for (const r of plain.filter(x => x.status === 'stillFails')) { const k = `${r.chatId}:${r.index}`; if (!failing.has(k)) failing.set(k, new Map()); const m = failing.get(k); m.set(r.cause, (m.get(r.cause) || 0) + 1); }
+  const order = new Map(CAUSES.map((c, i) => [c.id, i]));
+  for (const m of failing.values()) { const [cause] = [...m.entries()].sort((a, b) => b[1] - a[1] || (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99))[0]; byCauseTurns[cause] = (byCauseTurns[cause] || 0) + 1; }
   return {
     total: records.length,
     ...Object.fromEntries(OUTCOMES.map(o => [o, count(plain, o)])),
     guardCaught: plain.filter(r => r.guardCaught).length,
     memoryDependent: { ...Object.fromEntries(OUTCOMES.map(o => [o, count(memory, o)])), guardCaught: memory.filter(r => r.guardCaught).length },
-    byCause,
+    byCause, byCauseTurns,
   };
 }
 
@@ -153,9 +163,9 @@ ${row('flagged turns no longer in the history', r.missing)}
 
 ## Still failing, by cause
 
-| cause | trials |
-|---|---|
-${Object.entries(r.byCause).map(([k, n]) => row(k, n)).join('\n') || '| none | 0 |'}
+| cause | trials | turns (still failing in any trial) |
+|---|---|---|
+${Object.entries(r.byCause).map(([k, n]) => `| ${k} | ${n} | ${r.byCauseTurns?.[k] ?? 0} |`).join('\n') || '| none | 0 | 0 |'}
 `;
 }
 

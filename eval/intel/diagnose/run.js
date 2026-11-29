@@ -12,13 +12,15 @@
 // under `unknown` and skipped. With nothing to run the call returns at once, with no preflight (so no network): the CLI says "nothing to diagnose".
 // Per scenario, in this order: the control arm (a scenario whose control passes every trial is `notReproduced` and is neither attributed nor ablated); the det cross-check (the same id and
 // seed on the scripted model: if det fails too, the cause is the one of the det result, which overrides the live one, because a pipeline fault shows in the det run without a model);
-// then each ablation arm. The cause of a scenario is the MAJORITY cause over its failed control trials, a tie going to the earlier of CAUSES. An arm or a control counts only when every
+// then each ablation arm. A det-sourced cause keeps the det cause's id but its lean is always `pipeline` (the scripted model measures the pipeline, so a fault that shows there is never the model's). The cause of a scenario is the MAJORITY cause over its failed control trials, a tie going to the earlier of CAUSES. An arm or a control counts only when every
 // one of its trials has a result (a trial that ended in an error is not saved and is redone on the rerun), so a partial report never compares unequal samples.
 // Resume: every finished trial is appended to the resume file with the arm in its key (`<id>@<arm>`); a control trial carries its attribution in `result.attribution`, so a resumed trial
 // keeps its cause without a full trace.
 // DiagnoseReport (see the plan, Task 3): { schemaVersion, env, startedAt, finishedAt, seed, trials, ablations, failed, unknown, errors, notReproduced, complete, stopped, resumed, warnings,
-//   unavailable, det, byScenario, byCause, byAblation, files? }.
-//   byScenario[id] = { control: { passes, n }, cause, causeFrom: 'live'|'det', lean, evidence, arms: { [ablation]: { passes, n, delta } } }   (delta = the arm's passes minus the control's)
+//   unavailable, det, byScenario, byCause, byCauseDet, byAblation, files? }.
+//   byScenario[id] = { control: { passes, n }, cause, causeFrom: 'live'|'det', lean, evidence, arms: { [ablation]: { passes, n, delta } } }   (delta = the arm's passes minus the control's; lean is `pipeline` whenever causeFrom is `det`)
+//   byCause[cause] = { count, share, lean } counts the scenarios whose cause came from the LIVE model; byCauseDet[cause] = { count, share, lean: 'pipeline' } counts the det-sourced ones, kept
+//   apart so one cause bucket never mixes a model lean with a pipeline one. share is out of ALL diagnosed scenarios (both keys), so the two keys together add up to 1.
 //   byAblation[name] = { recovered, of, rate, ci, netDelta }   recovered: scenarios whose arm passes more trials than the control; ci: wilson(recovered, of); netDelta: sum of the deltas
 const { createHarness, envInfo } = require('../harness');
 const { scoreScenario } = require('../scoring');
@@ -50,8 +52,11 @@ const scenariosOf = (entry, tier, seed) => {
   return list({ tier, seed }).filter(s => s.tiers.includes(tier));
 };
 
-// The rows of the source: { rows: ScenarioResult[], model, seed } (model and seed are what the source recorded, or undefined)
-function readSource(from) {
+// The rows of the source: { rows: ScenarioResult[], model, seed } (model and seed are what the source recorded, or undefined). `note(text)` gets a warning about the source (never file text).
+// A live-resume.jsonl keeps foreign lines (other model, digest or commit) and repeated trials, so: model and seed are those of the NEWEST line that has one, only the lines of that model and seed
+// stay (a line that records none is kept), and of repeated `id#trial` lines the LAST one stays. The count of lines dropped for another model or seed is reported through `note`.
+// Errors say where, never what: a JSON.parse message can quote the file, so it is never repeated.
+function readSource(from, note = () => {}) {
   if (from && typeof from === 'object') {
     if (from.tier && from.tier !== 'live') throw new Error(`--from must be a live report, not a ${from.tier} report`);
     if (!Array.isArray(from.results)) throw new Error('--from is not a live report: it has no results');
@@ -60,12 +65,24 @@ function readSource(from) {
   let text;
   try { text = fs.readFileSync(String(from), 'utf8'); } catch (err) { throw new Error(`cannot read ${from}: ${err.message}`); }
   if (String(from).endsWith('.jsonl')) {
-    const lines = text.split('\n').filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e && e.result && typeof e.result.status === 'string');
-    return { rows: lines.map(e => e.result), model: lines.find(e => e.model)?.model, seed: lines.find(e => Number.isInteger(e.seed))?.seed };
+    const lines = [];
+    text.split('\n').forEach((raw, i) => {
+      if (!raw.trim()) return;
+      let e = null;
+      try { e = JSON.parse(raw); } catch { note(`${from}: line ${i + 1} is not valid JSON: it is skipped`); return; }
+      if (e && e.result && typeof e.result.status === 'string') lines.push(e);
+    });
+    const model = [...lines].reverse().find(e => e.model)?.model;
+    const seed = [...lines].reverse().find(e => Number.isInteger(e.seed))?.seed;
+    const kept = lines.filter(e => (!e.model || e.model === model) && (!Number.isInteger(e.seed) || e.seed === seed));
+    if (kept.length < lines.length) note(`${from}: ${lines.length - kept.length} line${lines.length - kept.length > 1 ? 's' : ''} of another model or seed dropped (the newest line is model ${model ?? 'unknown'}, seed ${seed ?? 'unknown'}): the file mixes runs`);
+    const last = new Map();   // the last line of each id#trial
+    for (const e of kept) last.set(keyOf(e.id, e.trial), e);
+    return { rows: [...last.values()].map(e => e.result), model, seed };
   }
   let report;
-  try { report = JSON.parse(text); } catch (err) { throw new Error(`cannot read ${from}: not JSON (${err.message})`); }
-  return readSource(report);
+  try { report = JSON.parse(text); } catch { throw new Error(`cannot read ${from}: the file is not valid JSON`); }
+  return readSource(report, note);
 }
 
 // the control cause of a scenario: the most common cause of its failed control trials, a tie going to the earlier of CAUSES
@@ -80,7 +97,7 @@ function majorityCause(controlResults) {
 
 const emptyReport = (over = {}) => ({
   schemaVersion: SCHEMA_VERSION, env: null, startedAt: null, finishedAt: null, seed: null, trials: 0, ablations: [], failed: [], unknown: [], errors: [], notReproduced: [], complete: true,
-  stopped: null, resumed: 0, warnings: [], unavailable: [], det: {}, byScenario: {}, byCause: {}, byAblation: {}, ...over,
+  stopped: null, resumed: 0, warnings: [], unavailable: [], det: {}, byScenario: {}, byCause: {}, byCauseDet: {}, byAblation: {}, ...over,
 });
 
 async function runDiagnose({
@@ -93,7 +110,8 @@ async function runDiagnose({
   const arms = wanted.filter(n => ABLATIONS[n].available);
   const unavailable = Object.entries(ABLATIONS).filter(([, a]) => !a.available).map(([name, a]) => ({ name, reason: a.reason }));
 
-  const source = readSource(from);
+  const sourceNotes = [];
+  const source = readSource(from, text => { sourceNotes.push(text); try { onWarning?.(text); } catch { /* a progress sink must not stop the run */ } });
   const seed = seedArg ?? source.seed ?? 1;
   const failed = [...new Set(source.rows.filter(isFailure).map(r => r.id))].sort(byId);
   const errors = [...new Set(source.rows.filter(r => r.status === 'error').map(r => r.id))].filter(id => !failed.includes(id)).sort(byId);
@@ -103,13 +121,13 @@ async function runDiagnose({
   const model = modelArg || source.model || DEFAULTS.ollama.model;
   const startedAt = new Date().toISOString();
   const head = { seed, trials, ablations: arms, failed, unknown, errors, unavailable };
-  if (!todo.length) return emptyReport({ ...head, env: envInfo({ model }), startedAt, finishedAt: new Date().toISOString() });
+  if (!todo.length) return emptyReport({ ...head, warnings: sourceNotes, env: envInfo({ model }), startedAt, finishedAt: new Date().toISOString() });
 
   // ---- the run: preflight, resume, then arms ----
   const realFetch = fetchImpl || globalThis.fetch.bind(globalThis);   // captured now: the harness swaps globalThis.fetch for every run
   const pre = await preflight({ host, model, fetch: realFetch });
   if (!pre.ok) throw new Error(pre.error);
-  const warnings = [...pre.warnings];
+  const warnings = [...sourceNotes, ...pre.warnings];
   const warn = text => { warnings.push(text); try { onWarning?.(text); } catch { /* a progress sink must not stop the run */ } };
   pre.warnings.forEach(w => { try { onWarning?.(w); } catch { /* same */ } });
 
@@ -189,7 +207,7 @@ async function runDiagnose({
     const live = majorityCause(control);
     const viaDet = detRun.state === 'fail' && detRun.attribution?.cause;
     const cause = viaDet || live.cause;
-    const entry = { control: countOf(control), cause, causeFrom: viaDet ? 'det' : 'live', lean: LEAN[cause] ?? 'mixed', evidence: viaDet ? detRun.attribution.evidence : live.evidence, arms: {} };
+    const entry = { control: countOf(control), cause, causeFrom: viaDet ? 'det' : 'live', lean: viaDet ? 'pipeline' : (LEAN[cause] ?? 'mixed'), evidence: viaDet ? detRun.attribution.evidence : live.evidence, arms: {} };
     for (const arm of arms) {
       const results = await runArm(scenario, arm);
       if (!whole(results)) { incomplete = true; continue; }
@@ -201,10 +219,12 @@ async function runDiagnose({
   if (halted) incomplete = true;
 
   const attributed = Object.keys(byScenario);
-  const byCause = {};
+  const byCause = {}, byCauseDet = {};
   for (const c of CAUSES) {
-    const count = attributed.filter(id => byScenario[id].cause === c.id).length;
-    if (count) byCause[c.id] = { count, share: count / attributed.length, lean: c.lean };
+    const live = attributed.filter(id => byScenario[id].cause === c.id && byScenario[id].causeFrom !== 'det').length;
+    const viaDet = attributed.filter(id => byScenario[id].cause === c.id && byScenario[id].causeFrom === 'det').length;
+    if (live) byCause[c.id] = { count: live, share: live / attributed.length, lean: c.lean };
+    if (viaDet) byCauseDet[c.id] = { count: viaDet, share: viaDet / attributed.length, lean: 'pipeline' };
   }
   const byAblation = {};
   for (const arm of arms) {
@@ -215,7 +235,7 @@ async function runDiagnose({
 
   const report = emptyReport({
     ...head, env: envInfo({ model: pre.model, modelDigest: pre.digest, config: pinConfig({ host, model: pre.model }) }), startedAt, finishedAt: new Date().toISOString(),
-    notReproduced, complete: !incomplete, stopped: stopReason, resumed, warnings, det, byScenario, byCause, byAblation,
+    notReproduced, complete: !incomplete, stopped: stopReason, resumed, warnings, det, byScenario, byCause, byCauseDet, byAblation,
   });
   if (outDir) report.files = writeDiagnose(report, outDir);   // set after the write: the paths are not in the file itself
   return report;
