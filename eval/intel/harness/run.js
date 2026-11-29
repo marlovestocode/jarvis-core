@@ -1,7 +1,12 @@
 'use strict';
 // runScenario: one scenario, one provider, one trial → { trace, state }. The trace (shape in ../schema/types.js) is what the scorer reads, the state
 // ({ tasks, facts }) is what the data dir holds afterwards. Nothing here throws: any failure ends the run with trace.error.
-//   model        the provider is wrapped, outermost first: a recorder (providerCalls), the fault plan (T2 wrapProvider), the provider; setStep goes to the provider itself
+//   model        the provider is wrapped, outermost first: the adapt hook (below, only when given), a recorder (providerCalls), the fault plan (T2 wrapProvider), the provider; setStep goes to the provider itself.
+//                The recorder keeps the text of each chat call that ends without a tool call: when the turn's LAST call is such a call and its text is not the reply the turn gave (the
+//                guard replaced it, src/core/orchestrator.js "Reply claimed an action no tool confirmed"), the turn records it as preGuardReply (diagnose/causes.js reads it)
+//   adapt        options.adapt({ provider, catalog, scenario, stepIndex }) → provider (the diagnose ablations, ../diagnose/ablations.js). It wraps the recorder, so it changes what the
+//                model is called with and providerCalls record what the model actually got. It is asked per chat call of a user step (never for the memory extractor of a restart step),
+//                with the catalog of the core running then. Absent: nothing is wrapped and the run is the one the baseline was made with
 //   tools        buildCore wraps the tools' run() with the fault plan; each user step gets its own AbortController (chained to the scenario's) that is aborted when the
 //                step ends and one tick waited, so a `timeout` stub settles inside the turn that called it; a run still in flight after that is a leak (trace.leaks)
 //   clock        setup.clock and advanceMs move a Date.now offset (./clock.js), restored in `finally`; node:test's mock.timers is not used, and no timer is faked
@@ -30,16 +35,42 @@ const hex = (n, w) => (Math.abs(Math.trunc(n)) >>> 0).toString(16).padStart(w, '
 const text = v => (typeof v === 'string' ? v : v === null || v === undefined ? '' : Array.isArray(v) ? v.map(p => (typeof p === 'string' ? p : p?.text ?? '')).join('') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 const offered = t => (Array.isArray(t) ? t : []).map(x => x?.name || x?.function?.name).filter(Boolean);
 
-// records what the orchestrator hands the provider on every chat call (messages as strings, the tool names on offer), whatever the provider is
-function recordCalls(provider, calls) {
+// the provider's own members under a different chat(): the registry and the arbiter read id, label, capabilities, status and constrain from it
+const reChat = (provider, chat) => ({
+  id: provider.id, label: provider.label, capabilities: provider.capabilities, status: (...a) => provider.status(...a),
+  ...(provider.constrain ? { constrain: (...a) => provider.constrain(...a) } : {}),
+  chat,
+});
+
+// the stream of one chat call, passed on untouched; when it ends, entry.draft is what it said if it called no tool (a draft reply), else null. A call that fails or is
+// abandoned half way leaves draft null: it is not a reply anybody could have been given
+function watched(stream, entry) {
   return {
-    id: provider.id, label: provider.label, capabilities: provider.capabilities, status: (...a) => provider.status(...a),
-    ...(provider.constrain ? { constrain: (...a) => provider.constrain(...a) } : {}),
-    chat(req) {
-      calls.push({ messages: (req?.messages || []).map(m => ({ role: String(m.role), content: text(m.content), ...(m.name ? { name: String(m.name) } : {}) })), tools: offered(req?.tools) });
-      return provider.chat(req);
+    [Symbol.asyncIterator]() {
+      const it = stream[Symbol.asyncIterator]();
+      let said = '', tool = false;
+      return {
+        async next(...a) {
+          const r = await it.next(...a);
+          if (r.done || r.value?.type === 'done') entry.draft = tool ? null : said;   // the orchestrator stops reading at the 'done' chunk
+          else if (r.value?.type === 'token') said += String(r.value.text ?? '');
+          else if (r.value?.type === 'tool_call') tool = true;
+          return r;
+        },
+        return: (...a) => (it.return ? it.return(...a) : Promise.resolve({ done: true, value: undefined })),
+        throw: (...a) => (it.throw ? it.throw(...a) : Promise.reject(a[0])),
+      };
     },
   };
+}
+
+// records what the orchestrator hands the provider on every chat call (messages as strings, the tool names on offer), whatever the provider is
+function recordCalls(provider, calls) {
+  return reChat(provider, req => {
+    const entry = { messages: (req?.messages || []).map(m => ({ role: String(m.role), content: text(m.content), ...(m.name ? { name: String(m.name) } : {}) })), tools: offered(req?.tools), draft: null };
+    calls.push(entry);
+    return watched(provider.chat(req), entry);
+  });
 }
 
 // What became of a send that arrived during a running turn (turn queue, src/core/turn/queue.js): refused (BUSY), answered after the running turn finished (queued), answered
@@ -62,7 +93,7 @@ async function settled(tasks) {
   try { await Promise.race([tasks.idle(), late]); } finally { clearTimeout(timer); }
 }
 
-async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep } = {}) {
+async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep, adapt } = {}) {
   const trace = { scenarioId: String(scenario?.id ?? ''), tier, trial, seed, env: envInfo({}), turns: [], leaks: [] };
   const realFetch = globalThis.fetch;
   let dir = dataDir, clock = null;
@@ -76,6 +107,7 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
   const stepSignal = { get aborted() { return stepAc.signal.aborted; }, addEventListener: (...a) => stepAc.signal.addEventListener(...a), removeEventListener: (...a) => stepAc.signal.removeEventListener(...a) };
   const holder = { groupOf: name => core?.catalog?.groupOf(name) ?? null };
   let inner = null, state = { tasks: [], facts: [] };
+  let turnStep = null;   // the index of the user step being run (null between them): the adapt hook acts on a step's own model calls only
   // the step whose turn began the detached run that is going on, the hold that keeps a task mid-run until the next step has been answered, and the step signals kept for it
   let owner = null, current = null, held = null, carried = [];
   const record = r => {
@@ -144,10 +176,15 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     if (!held) collectLeaks();
     const events = core.events.slice(from.events).map(e => ({ ...e }));
     const done = events.find(e => e.type === 'reply');
+    // the model's last word of the turn, when it was not what the turn said: the guard took it out (a turn that ended on a tool call, an error or a stop has no such draft)
+    const stepCalls = calls.slice(from.calls);
+    const draft = thrown ? null : stepCalls.at(-1)?.draft;
+    const preGuard = typeof draft === 'string' && draft.trim() !== String(out?.reply ?? '').trim() ? draft : null;
     trace.turns.push({
       stepIndex: i, sessionId, text: step.text, speaker: step.speaker || 'owner', reply: String(out?.reply ?? ''),
       result: { stopped: !!out?.stopped, error: thrown ? String(thrown.message || thrown) : out?.error ? String(out.error) : null, busy: thrown?.message === 'BUSY', skill: !!out?.skill, superseded: out?.superseded === true },
-      replyKind: done?.kind ?? null, events, providerCalls: calls.slice(from.calls).map(c => ({ messages: c.messages, tools: c.tools })), toolRuns: runs.slice(),
+      replyKind: done?.kind ?? null, events, providerCalls: stepCalls.map(c => ({ messages: c.messages, tools: c.tools })), toolRuns: runs.slice(),
+      ...(preGuard !== null ? { preGuardReply: preGuard } : {}),
       ...(second ? { concurrent: { busy: second.busy, error: second.error, outcome: outcomeOf(second, out), reply: second.reply } } : {}), ms,
     });
     if (thrown) throw thrown;
@@ -198,10 +235,12 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     clock.install();
     globalThis.fetch = deniedFetch;
     inner = typeof provider === 'function' ? provider({ seed, groupOf: holder.groupOf, scenario, trial }) : provider;
-    model = recordCalls(wrapProvider(inner, scenario.faults?.provider), calls);
+    const recorded = recordCalls(wrapProvider(inner, scenario.faults?.provider), calls);
+    model = adapt ? reChat(recorded, req => (turnStep === null ? recorded : adapt({ provider: recorded, catalog: core?.catalog, scenario, stepIndex: turnStep })).chat(req)) : recorded;
     await build(true);
     trace.env = envInfo({ model: inner.model ?? inner.id ?? null, modelDigest: inner.modelDigest ?? null, config: core.config });
     for (const [i, step] of scenario.steps.entries()) {
+      turnStep = step.kind === 'user' ? i : null;
       if (step.kind === 'user') await userStep(i, step);
       else if (step.kind === 'restart') await restart();
       else if (step.kind === 'review') review(step.approve);

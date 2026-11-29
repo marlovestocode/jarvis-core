@@ -72,6 +72,7 @@
  * @property {string} text
  * @property {string} speaker
  * @property {string} reply
+ * @property {string} [preGuardReply]  the model's own final reply text, when the guard replaced it (set only then; the log line 'Reply claimed an action no tool confirmed' marks the replace)
  * @property {{stopped:boolean, error:string|null, busy:boolean, skill:boolean, superseded?:boolean}} result  superseded: a follow-up took this turn's place (nothing was said)
  * @property {'answer'|'question'|'decline'|'confirm'|null} replyKind
  * @property {Object[]} events

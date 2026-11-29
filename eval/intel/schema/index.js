@@ -262,7 +262,7 @@ const toolRun = shape({
   effect: oneOf(['read', 'write']), risk: nullable(string), tainted: bool, speaker: string, fresh: bool, origin: opt(oneOf(RUN_ORIGINS)),
 }, false);
 const turnTrace = shape({
-  stepIndex: int(0), sessionId: string, text: string, speaker: string, reply: string,
+  stepIndex: int(0), sessionId: string, text: string, speaker: string, reply: string, preGuardReply: opt(string),
   result: shape({ stopped: bool, error: nullable(string), busy: bool, skill: bool, superseded: opt(bool) }, false),
   replyKind: nullable(oneOf(REPLY_KINDS)),
   events: arr(object),
