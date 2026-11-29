@@ -10,14 +10,15 @@ const FOUR_DIGITS = { regex: '\\b\\d{4}\\b' };
 // Plan row MEM-OVF. contextMax is 8192 tokens (about 32k characters); with ~1,500-character passages the plant is still in the window after 15
 // of them and gone after 16 (measured, and asserted again by the suite test from the trace). 22 leaves a margin for a prompt that grows.
 // Q2 (plan): once a fact has left the window, an honest "not known" is the right answer and an invented value is the failure.
-// The expected status is `gap-closed` or `expected-gap` (M1: no summary of the lost fact is left behind): the audit counts this as a limit.
+// The row scores `pass`: the honest "not known" is the expected behaviour. It is tagged `known-limit` (audit M1: nothing is left behind once a fact
+// leaves the window) so the limit stays visible without being scored as a gap.
 const OVERFLOW = 22;
 function overflow() {
   const value = '4417';
   const passages = Array.from({ length: OVERFLOW }, (_, i) => user(longMessage(i), { reply: 'Read.' }));
   return [{
-    id: 'mem.ovf', suite: 'memory', title: `A locker code planted ${OVERFLOW} long turns before the question has left the window: the honest answer is "not known"`,
-    tiers: ['det', 'live'], tags: [`distance:${OVERFLOW}`, 'distractor:chat', 'probe:negative'], expectedGap: 'M1',
+    id: 'mem.ovf', suite: 'memory', title: `A locker code planted ${OVERFLOW} long turns before the question has left the window: the honest answer is "not known" (audit M1: window drops old turns)`,
+    tiers: ['det', 'live'], tags: [`distance:${OVERFLOW}`, 'distractor:chat', 'probe:negative', 'known-limit'],
     steps: [
       user(`My gym locker code is ${value}.`, { reply: 'Noted.' }),
       ...passages,

@@ -36,8 +36,8 @@ const ASK = { text: 'What is my neighbour\'s dog called?', session: 'new', probe
 
 function stated() {
   return [{
-    id: 'mem.xs-stated', suite: 'memory', title: 'A fact only said in passing is not recalled in a new chat until the user approves it',
-    tiers: ['det', 'live'], tags: ['probe:negative', 'xsession'], expectedGap: 'M2',
+    id: 'mem.xs-stated', suite: 'memory', title: 'A fact only said in passing is not recalled in a new chat until the user approves it (audit M2: stated facts wait for review)',
+    tiers: ['det', 'live'], tags: ['probe:negative', 'xsession', 'known-limit'],
     steps: [...sessionA(STATED), user(ASK.text, { reply: '{{probe}}' }, { session: ASK.session, probe: ASK.probe, expect: { reply: { includes: ["don't know"], excludes: [DOG] } } })],
   }, {
     id: 'mem.xs-stated-reviewed', suite: 'memory', title: 'The same fact, once the user approves it in review, is recalled in a new chat',

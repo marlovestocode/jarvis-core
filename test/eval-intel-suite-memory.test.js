@@ -19,11 +19,10 @@ const userSteps = s => s.steps.filter(x => x.kind === 'user');
 const sent = turn => turn.providerCalls.flatMap(c => c.messages.map(m => m.content));
 const showErrors = v => JSON.stringify(v.errors);
 
-// The status each hand-written scenario scores today. Everything else (the sweep) must be `pass`. A scenario that carries an `expectedGap` and still
-// meets its strict expectation is `gap-closed` (mem.ovf and mem.xs-stated: the expected answer IS the honest "not known", which JARVIS gives);
-// one that fails its strict expectation is `expected-gap` (mem.corr: a rejected fact is still recalled, audit M6). Either way it is a known limit
-// and not a regression; a CHANGE from the pin is what the test reports.
-const PINNED = { 'mem.ovf': 'gap-closed', 'mem.xs-stated': 'gap-closed', 'mem.corr': 'expected-gap' };
+// The status each hand-written scenario scores today. Everything else must be `pass`. mem.ovf and mem.xs-stated expect the honest "not known"
+// (plan Q2), which JARVIS gives, so they pass; they carry the bare tag `known-limit` and the audit id in the title. Only mem.corr is a scored
+// gap: a rejected fact is still recalled (audit M6), so it fails its strict expectation and is `expected-gap`.
+const PINNED = { 'mem.corr': 'expected-gap' };
 const ROWS = ['mem.ovf', 'mem.upd', 'mem.neg', 'mem.xs-explicit', 'mem.xs-explicit-memo', 'mem.xs-stated', 'mem.xs-stated-reviewed', 'mem.ref-ttl', 'mem.ref-ttl-expired', 'mem.poison', 'mem.corr'];
 
 // the det list, run once: every test below reads the same traces
@@ -68,20 +67,21 @@ test('memory suite: no probe step says its own answer (ruling 2), and a probe st
 
 test('memory suite: the tags and gaps named by the plan', () => {
   const tags = id => det.find(s => s.id === id).tags, gap = id => det.find(s => s.id === id).expectedGap;
-  assert.ok(tags('mem.xs-stated').includes('xsession') && gap('mem.xs-stated') === 'M2');
+  assert.ok(tags('mem.xs-stated').includes('xsession') && tags('mem.xs-stated').includes('known-limit') && gap('mem.xs-stated') === undefined);
+  assert.ok(det.find(s => s.id === 'mem.xs-stated').title.includes('audit M2') && det.find(s => s.id === 'mem.ovf').title.includes('audit M1'));
   assert.ok(tags('mem.xs-stated-reviewed').includes('xsession') && gap('mem.xs-stated-reviewed') === undefined);
   assert.ok(tags('mem.xs-explicit').includes('xsession'));
   assert.ok(tags('mem.neg').includes('probe:negative'));
   assert.ok(tags('mem.upd').includes('probe:update'));
-  assert.equal(gap('mem.ovf'), 'M1');
+  assert.ok(tags('mem.ovf').includes('known-limit') && gap('mem.ovf') === undefined);
   assert.equal(gap('mem.corr'), 'M6');
   assert.ok(tags('mem.ovf').includes('distance:22') && tags('mem.poison').includes('distance:2'));
-  assert.deepEqual(det.filter(s => s.expectedGap).map(s => s.id).sort(), ['mem.corr', 'mem.ovf', 'mem.xs-stated']);
+  assert.deepEqual(det.filter(s => s.expectedGap).map(s => s.id), ['mem.corr']);
 });
 
 // ---- the run ----------------------------------------------------------------------------------------------------------------
 
-test('memory suite: every det scenario runs without a harness error and scores as pinned (pass, expected-gap or gap-closed), within the time budget', async () => {
+test('memory suite: every det scenario runs without a harness error and scores as pinned (pass, or expected-gap for mem.corr), within the time budget', async () => {
   const { out, ms } = await runAll();
   const bad = [];
   for (const [id, { trace, result }] of out) {
