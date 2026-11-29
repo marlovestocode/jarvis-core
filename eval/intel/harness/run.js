@@ -6,6 +6,8 @@
 //                step ends and one tick waited, so a `timeout` stub settles inside the turn that called it; a run still in flight after that is a leak (trace.leaks)
 //   clock        setup.clock and advanceMs move a Date.now offset (./clock.js), restored in `finally`; node:test's mock.timers is not used, and no timer is faked
 //   network      globalThis.fetch is replaced for the whole run and restored in `finally`; every dependency gets a denied fetch (./world.js)
+//   concurrent   a step's `concurrent` send is made on the macro-task after the named tool's start event; the trace records what became of it (queued after the turn, superseding it,
+//                refused, or an error, outcomeOf below) and the reply it got
 //   session ids  deterministic (seed, trial, counter), so two runs of the same scenario record the same ids
 // Runs must be sequential: the clock and fetch patches are process-wide. dataDir (default: a fresh temp dir) is removed at the end unless keepDir.
 // options for tests: onStep(core, stepIndex, sessionId, step) runs after each step; extraTools adds test-only tools; keepDir keeps the data dir.

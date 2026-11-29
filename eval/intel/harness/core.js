@@ -16,16 +16,26 @@
 //   memory idle timer      memorySystem.start() (5 s tick)                 -> not started; captureNow(sessionId) runs the extractor on demand (restart step)
 //   embedder               Ollama nomic-embed-text                         -> createFakeEmbedder() unless buildCore gets one
 //   stockman group         the financial engine                            -> excluded
-//   providers              Null + Ollama                                   -> Null + the provider under test
+//   providers              Null + Ollama, behind the model arbiter         -> Null + the provider under test, behind the same arbiter (turn/arbiter.js)
+//   task runner proactive  the proactive engine: a task runs DETACHED and    -> none unless buildCore gets `proactive`: a task runs inline, inside the turn that starts it
+//                          its end is announced through it                       (the long-run rows measure that mode; see the note below)
+//   presence, plugins      the legacy state events; the lists and StockMan   -> not built (no UI, no idle timer); the lists store is built by ./world.js, StockMan is excluded
+//                          manifests (core/plugins)
 //   timeoutMs              120000 (a cold model load)                      -> the same unless modelTimeoutMs is given
 //
-// buildCore({ dataDir, provider, scenario, record, signal, embed, modelTimeoutMs, extraTools, seedSetup }) is ASYNC (the cortex is reopened with the embedder first).
+// Detached tasks: main.js hands the task runner a proactive engine, and that is what turns detaching on (tasks/runner.js begin): task_run answers "Started task ..." at once, the
+// task goes on under its own signal and its end is announced. The scenarios of the long-run suite were written for the inline mode (the turn ends when the task does, and a stop
+// pauses it), so they run without `proactive`; a test passes a recording double to see the detached path (eval-intel-harness.test.js).
+//
+// buildCore({ dataDir, provider, scenario, record, signal, embed, modelTimeoutMs, extraTools, seedSetup, proactive }) is ASYNC (the cortex is reopened with the embedder first).
 //   provider      registered under its own id, which becomes config.provider; the caller wraps it (faults, recording) as runScenario does
 //   record, signal  go to the tool fault wrapper (T2 wrapTools): record(run) per settled run, signal settles `timeout` hangs. Call counts of the tool fault plan start at 1
 //                 in every buildCore, so after a restart step they start again; the provider plan lives in the wrapped provider and keeps counting
 //   embed         an embedder ({ id, dim, embed, status }); default createFakeEmbedder()
 //   extraTools    test-only tools, in a group of their own (id evaltest); seedSetup false = do not seed setup.facts again (a rebuild over the same dir)
-// It also returns captureNow(sessionId), inFlight() / inFlightNames() (tool runs not settled yet, for the leak report) and orchestratorKeys (the option keys it passed).
+//   proactive     an engine-like { push(item) }: given, the task runner detaches its runs and announces their end to it
+// It also returns captureNow(sessionId), inFlight() / inFlightNames() (tool runs not settled yet, for the leak report), orchestratorKeys and taskRunnerKeys (the option keys it
+// passed, compared with main.js by eval-intel-parity.test.js).
 const fs = require('node:fs');
 const path = require('node:path');
 const { createBus } = require('../../../src/core/bus');
@@ -45,6 +55,7 @@ const { createMemorySkill } = require('../../../src/core/memory/skill');
 const { isUntrustedTool } = require('../../../src/core/brain/guard');
 const { createTaskStore } = require('../../../src/core/tasks/store');
 const { createTaskRunner } = require('../../../src/core/tasks/runner');
+const { createArbiter } = require('../../../src/core/turn/arbiter');
 const { createTasksSkill } = require('../../../src/core/tasks/skill');
 const { createTaskTools } = require('../../../src/core/tools/tasks');
 const { createOrchestrator } = require('../../../src/core/orchestrator');
@@ -77,7 +88,7 @@ async function buildCore(options = {}) {
   }
 }
 
-async function assemble({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true } = {}, opened) {
+async function assemble({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true, proactive = null } = {}, opened) {
   if (!dataDir || !provider) throw new TypeError('buildCore needs a dataDir and a provider');
   fs.mkdirSync(dataDir, { recursive: true });
   const setup = scenario.setup || {};
@@ -96,6 +107,8 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.bus = bus;
   ctx.sessions = createSessionStore(dataDir, { onRemove: id => ctx.memorySystem?.onChatRemoved(id) });
   ctx.providers = createRegistry();
+  ctx.arbiter = createArbiter();
+  ctx.providers = ctx.arbiter.wrapRegistry(ctx.providers);   // every model call takes the one slot by lane, as in main.js
   ctx.providers.add(NullProvider);
   ctx.providers.add(provider);
 
@@ -130,7 +143,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   Object.assign(ctx, { ...world, tools: null });
   ctx.taskStore = createTaskStore({ dir: path.join(dataDir, 'tasks'), log });
   ctx.taskStore.sweep();   // a task left running by a crash or quit is marked interrupted
-  ctx.tasks = createTaskRunner({
+  const runnerOptions = {
     store: ctx.taskStore, bus, log,
     tools: { run: (...a) => ctx.tools.run(...a), resolves: n => ctx.tools.resolves(n) },
     riskOf: n => ctx.toolList?.find(t => t.name === n || t.aliases?.includes(n))?.risk,
@@ -138,7 +151,9 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
     confirmPending: () => ctx.confirm.pending(),
     onCancel: () => ctx.confirm.clear(),
     ledger: () => ctx.ledger,   // the one shared ledger: a task step's key goes through the same journal as a turn's call
-  });
+    proactive: () => proactive,   // main.js: () => ctx.proactive, which turns detaching on; here only when a test passes one
+  };
+  ctx.tasks = createTaskRunner(runnerOptions);
   hooks.tasks = ctx.tasks;
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
@@ -199,7 +214,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   return {
     orc, bus, sessions: ctx.sessions, tasks: ctx.tasks, taskStore: ctx.taskStore, memorySystem: ctx.memorySystem, workmem: ctx.workmem, ledger: ctx.ledger,
     catalog: ctx.catalog, tools: ctx.tools, events, dispose, captureNow, config: ctx.config, media: ctx.media, confirm: ctx.confirm, live: ctx.live,
-    orchestratorKeys: Object.keys(orchestratorOptions), missingGroups: groups.missing, inFlight: () => [...flying].map(([id, name]) => ({ id, name })), inFlightNames: () => [...flying.values()],
+    orchestratorKeys: Object.keys(orchestratorOptions), taskRunnerKeys: Object.keys(runnerOptions), missingGroups: groups.missing, inFlight: () => [...flying].map(([id, name]) => ({ id, name })), inFlightNames: () => [...flying.values()],
   };
 }
 

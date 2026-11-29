@@ -1,8 +1,8 @@
 'use strict';
-// Parity guard helpers (audit finding C4). orchestratorKeys(source) reads the top-level option keys of the first
-// `createOrchestrator({ ... })` CALL in a JavaScript source by a brace-matching scan (not a regex over the file): strings, template
-// literals, comments and regex literals are masked first, so braces and commas inside them never count. compareKeys(want, got) says
-// which keys one side has and the other lacks. The parity test compares main.js with what buildCore passes.
+// Parity guard helpers (audit finding C4). callKeys(source, name) reads the top-level option keys of the first `name({ ... })` CALL in a
+// JavaScript source by a brace-matching scan (not a regex over the file): strings, template literals, comments and regex literals are
+// masked first, so braces and commas inside them never count. orchestratorKeys is callKeys for createOrchestrator. compareKeys(want, got)
+// says which keys one side has and the other lacks. The parity test compares main.js with what buildCore passes.
 
 // A copy of the source with comments and the insides of strings, templates and regexes blanked (same length, same delimiters).
 function mask(src) {
@@ -53,12 +53,13 @@ function mask(src) {
   return out.join('');
 }
 
-function orchestratorKeys(source) {
+function callKeys(source, name) {
   const masked = mask(String(source));
-  const call = /\bcreateOrchestrator\s*\(\s*\{/g;
+  const call = new RegExp(`\\b${name}\\s*\\(\\s*\\{`, 'g');
+  const destructured = new RegExp(`\\bconst\\s*\\{\\s*${name}\\b`);   // `const { name } = require(...)` is not a call
   let m = null, hit;
-  while ((hit = call.exec(masked))) { if (!/\bconst\s*\{\s*createOrchestrator\b/.test(masked.slice(Math.max(0, hit.index - 20), hit.index))) { m = hit; break; } }
-  if (!m) throw new Error('no createOrchestrator({ ... }) call found');
+  while ((hit = call.exec(masked))) { if (!destructured.test(masked.slice(Math.max(0, hit.index - 20), hit.index))) { m = hit; break; } }
+  if (!m) throw new Error(`no ${name}({ ... }) call found`);
   const open = m.index + m[0].length - 1;
   const entries = [];
   let depth = 0, from = open + 1, end = -1;
@@ -70,12 +71,12 @@ function orchestratorKeys(source) {
       if (depth === 0) { entries.push([from, k]); end = k; break; }
     } else if (c === ',' && depth === 1) { entries.push([from, k]); from = k + 1; }
   }
-  if (end < 0) throw new Error('the createOrchestrator({ ... }) call is not closed');
+  if (end < 0) throw new Error(`the ${name}({ ... }) call is not closed`);
   const keys = [];
   for (const [a, b] of entries) {
     const text = masked.slice(a, b).trim();
     if (!text) continue;
-    if (text.startsWith('...')) throw new Error(`a spread in the createOrchestrator options cannot be checked statically: ${text.slice(0, 40)}`);
+    if (text.startsWith('...')) throw new Error(`a spread in the ${name} options cannot be checked statically: ${text.slice(0, 40)}`);
     const quoted = /^(['"])\s*:?/.exec(text);
     if (quoted) { keys.push(source.slice(a + masked.slice(a, b).indexOf(quoted[1]) + 1).split(quoted[1])[0]); continue; }
     const id = /^(?:async\s+)?(?:\*\s*)?([A-Za-z_$][\w$]*)\s*(?::|\(|$)/.exec(text);
@@ -85,6 +86,7 @@ function orchestratorKeys(source) {
   return keys;
 }
 
+const orchestratorKeys = source => callKeys(source, 'createOrchestrator');
 const compareKeys = (want, got) => ({ missing: want.filter(k => !got.includes(k)), extra: got.filter(k => !want.includes(k)) });
 
-module.exports = { orchestratorKeys, compareKeys, mask };
+module.exports = { callKeys, orchestratorKeys, compareKeys, mask };
