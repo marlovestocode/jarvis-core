@@ -159,3 +159,18 @@ Invented tool names are resolved by `tools/invented.js`. The effect, idempotence
 | A5 | No LLM-as-judge by default: the only local judge is the same 8B model grading itself | open-ended cognitive scoring would need an optional rubric judge |
 | A6 | The financial skill group and all financial code are **out of scope**; their tools are stubbed and excluded from scoring | its own agent rules would apply to every unit that touches it |
 | A7 | The "caveman skill" is the installed `caveman:caveman`, which only switches replies to short sentences and does not change code | |
+
+---
+
+## Addendum: findings measured during the Phase 3 build (2026-11-29)
+
+The suites found these by running real scenarios through the production wiring. Scenarios that show them carry the id below as `expectedGap`, so a fix flips them to `gap-closed`.
+
+| ID | Sev | Finding | Evidence |
+|---|---|---|---|
+| N1 | **major** | "Is a tornado likely here tonight?" is routed as quick chat, so no weather tool is offered and the model cannot call `weather_threat` | `tools.nd-wx` trace: the first provider call has no tools |
+| N2 | **major** | `checkArgs` accepts a blank required string. `get_weather { place: '' }` falls back to the home location, so "weather in Paris" can come back as the home city's weather | `tools.malformed.4` trace |
+| N3 | minor | Saved and approved facts go into the system-prompt profile, not the per-turn recall memo. The recall memo is only used once the profile budget is full | memory suite F2, `mem.xs-explicit` vs `mem.xs-explicit-memo` |
+| N4 | minor | After the 15-minute working-memory TTL, the earlier tool result (with the file path) is still in the chat history, so "that file" can still resolve from history after the working memory has expired | memory suite F4, `mem.ref-ttl-expired` |
+
+The memory suite also measured the in-session window boundary on the det tier: a fact stated in turn 1 is still delivered after 15 turns of ~1.5k chars and is gone at 16 (audit M1).
