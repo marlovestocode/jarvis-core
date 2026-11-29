@@ -1,8 +1,8 @@
 'use strict';
 // The gate of the intelligence eval inside npm test (Phase 3 task 13), and the tests of its command line (eval/intel/cli.js).
 //   gate  runs every det scenario of every suite once, builds the report and asserts gate(report, baseline-det.json).ok, printing the failures. A det run is deterministic, so a scenario
-//         that fails or errors is a break, whatever the tolerance of the rates says. The whole run must stay under 30 s locally and 90 s on CI (CI is slower: a wall-clock limit
-//         must not flake it).
+//         that fails or errors is a break, whatever the tolerance of the rates says. The run must use under 30 s of CPU (process.cpuUsage, user + system: each test file runs in its own
+//         process, so the other files of npm test do not count) and finish under 90 s of wall-clock time (a loose ceiling for a hang or a timer). On CI (CI set) both limits are 3 times looser.
 //   cli   argument handling, the baseline rules (never an invariant failure or an error), the exit codes, and Ctrl-C of the live tier. They run on a fake det run and a fake live run.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,7 +14,8 @@ const { SCHEMA_VERSION } = require('../eval/intel/schema');
 const { main, parseArgs, runDet, UsageError, SUITE_NAMES, BASELINE_PATH, DEFAULT_OUT } = require('../eval/intel/cli');
 
 const CI_FACTOR = process.env.CI ? 3 : 1;
-const BUDGET_MS = 30000 * CI_FACTOR;
+const CPU_BUDGET_MS = 30000 * CI_FACTOR;    // user + system CPU time of this test process during the det run: what the budget was meant to measure, blind to the load of other test files
+const WALL_BUDGET_MS = 90000 * CI_FACTOR;   // a loose ceiling that still catches a timer or a hang, but does not flake under the parallel load of npm test
 const ENV = { schemaVersion: SCHEMA_VERSION, gitSha: null, model: 'scripted', modelDigest: null, configHash: null, node: 'v22.0.0' };
 
 const result = (id, suite, status, o = {}) => ({ id, suite, tier: 'det', trial: 0, tags: [], expectedGap: null, status, checks: [], invariants: [], counts: {}, ...o });
@@ -31,15 +32,22 @@ function capture() {
 // ---- the gate ---------------------------------------------------------------------------------------------------------------
 
 let ran = null;   // the det run, once: every gate test reads it
-const runAll = () => (ran ||= (async () => { const t0 = Date.now(); const run = await runDet(); return { ...run, ms: Date.now() - t0 }; })());
+const runAll = () => (ran ||= (async () => {
+  const t0 = Date.now(), c0 = process.cpuUsage();
+  const run = await runDet();
+  const c = process.cpuUsage(c0);
+  return { ...run, ms: Date.now() - t0, cpuMs: Math.round((c.user + c.system) / 1000) };
+})());
 
-test('gate: every det scenario of every suite, run once, passes the gate against baseline-det.json, inside the wall-clock budget', async () => {
+test('gate: every det scenario of every suite, run once, passes the gate against baseline-det.json, inside the CPU and wall-clock budgets', async () => {
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
-  const { results, startedAt, finishedAt, ms } = await runAll();
+  const { results, startedAt, finishedAt, ms, cpuMs } = await runAll();
   const report = buildReport({ tier: 'det', env: ENV, results, seedSet: [1], startedAt, finishedAt });
   const verdict = gate(report, baseline);
   assert.ok(verdict.ok, `the det gate failed:\n${verdict.failures.map(f => `  - ${f}`).join('\n')}`);
-  assert.ok(ms < BUDGET_MS, `the det run took ${ms} ms, over the ${BUDGET_MS} ms budget${process.env.CI ? ' (CI)' : ''}`);
+  console.log(`det gate run: ${cpuMs} ms CPU (budget ${CPU_BUDGET_MS}), ${ms} ms wall (ceiling ${WALL_BUDGET_MS})`);
+  assert.ok(cpuMs < CPU_BUDGET_MS, `the det run used ${cpuMs} ms of CPU, over the ${CPU_BUDGET_MS} ms budget${process.env.CI ? ' (CI)' : ''} (wall ${ms} ms)`);
+  assert.ok(ms < WALL_BUDGET_MS, `the det run took ${ms} ms of wall-clock time, over the ${WALL_BUDGET_MS} ms ceiling${process.env.CI ? ' (CI)' : ''} (CPU ${cpuMs} ms)`);
 });
 
 test('gate: a det run is deterministic, so no scenario fails or errors, and every suite ran', async () => {
