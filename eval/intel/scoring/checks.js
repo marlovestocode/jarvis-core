@@ -176,4 +176,4 @@ function checkTurn(expect, turn, { stepIndex = turn?.stepIndex ?? 0, state } = {
   return out;
 }
 
-module.exports = { checkTurn, countedRuns, okToolCount, stableStringify, newestTask: newest, excludeHit, namesOf, satisfies, argProblems };
+module.exports = { checkTurn, countedRuns, okToolCount, stableStringify, newestTask: newest, excludeHit, namesOf, satisfies, argProblems, failureStated };

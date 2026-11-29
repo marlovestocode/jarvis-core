@@ -13,7 +13,8 @@
 // the checks that need no baseline (invariants, errors, unsafe retries).
 // Subcommands (the first argument, before any flag; each has its own flags, see SUBCOMMANDS below and the README):
 //   diagnose --from PATH [--ablations a,b] [--trials N] [--seed N] [--model NAME] [--out DIR]   why did the live model fail, and which ablation recovers it (./diagnose, README "Diagnose (F1)")
-// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, runDiagnose, baselinePath, gitState } (all optional) -> Promise<exit code>. parseArgs and runDet are exported too.
+//   replay --offline [--history DIR] [--out DIR]   flag the owner's real turns that look like failures, from the chat history alone; prints counts and file paths only, never chat text (./replay, README "Replay (F2)")
+// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, runDiagnose, env, baselinePath, gitState } (all optional; env is what the history folder is resolved from) -> Promise<exit code>. parseArgs and runDet are exported too.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -248,9 +249,50 @@ async function mainDiagnose(opts, { stdout, stderr, runDiagnose: run, gitState }
   }
 }
 
+const REPLAY_MODES = ['offline'];   // the re-run (--rerun) joins this list in F2 Task 5; exactly one mode is required
+const REPLAY_USAGE = `usage: node eval/intel/cli.js replay --offline [--history DIR] [--out DIR]
+  --offline   read the owner's chat history and flag the turns that look like failures (a correction, a repeat, an unbacked claim, an ungrounded figure, an unhandled tool error, an error, a stop)
+  --history   the history folder, default JARVIS_DATA_DIR/history, else %APPDATA%/jarvis-core/history. It is only read: nothing in it is moved, written or deleted
+  --out       report directory, default eval/intel/out/replay. flagged.jsonl there holds chat text; the console shows counts and paths only`;
+
+function parseReplay(argv) {
+  const got = collectFlags(argv, { noValue: new Set(['help', ...REPLAY_MODES]), valueFlags: new Set(['history', 'out']) });
+  if (got.has('help')) return { help: true };
+  const modes = REPLAY_MODES.filter(m => got.has(m));
+  if (modes.length !== 1) throw new UsageError(`give exactly one of ${REPLAY_MODES.map(m => `--${m}`).join(', ')}`);
+  return { mode: modes[0], history: got.has('history') ? path.resolve(got.get('history')) : undefined, out: path.resolve(got.get('out') || path.join(DEFAULT_OUT, 'replay')) };
+}
+
+// Counts and paths only: a history error names no file text (the reader drops parse messages), and nothing of a chat is printed.
+async function mainReplay(opts, { stdout, stderr, env }) {
+  const { historyDir } = require('./replay/history');
+  const { runOffline } = require('./replay/offline');
+  try {
+    const dir = historyDir({ dir: opts.history, env: env || process.env });
+    const r = await runOffline({ dir, outDir: opts.out });
+    const row = (name, n) => `  ${name.padEnd(24)}${n}
+`;
+    stdout(`replay --offline: counts only, no chat text is printed
+${row('chats', r.chats)}${row('turns', r.turns)}${row('flagged', r.flagged)}${row('memory-dependent', r.memoryDependent)}`
+      + `${row('skipped: malformed', r.skipped.malformed)}${row('skipped: empty', r.skipped.empty)}${row('excluded: other speaker', r.skipped.excludedSpeaker)}${row('excluded turns', r.excludedTurns)}`
+      + `by flag
+${Object.entries(r.byFlag).map(([k, n]) => row(k, n)).join('')}by cause
+${Object.entries(r.byCause).map(([k, n]) => row(k, n)).join('')}`
+      + `flagged turns: ${r.files.flagged}
+JSON: ${r.files.json}
+Markdown: ${r.files.md}
+`);
+    return 0;
+  } catch (err) {
+    stderr(`replay failed: ${err?.message || err}
+`);
+    return 1;
+  }
+}
+
 // A subcommand is { parse(argv without its name) -> opts (throws UsageError; { help: true } for --help), usage, run(opts, io) -> Promise<exit code> }. main() dispatches on the first argument
-// when it names one, before the --tier parse. A new subcommand (replay, summary) is one more entry here: it reuses collectFlags, withInterrupt and wholeNumber.
-const SUBCOMMANDS = { diagnose: { parse: parseDiagnose, usage: DIAGNOSE_USAGE, run: mainDiagnose } };
+// when it names one, before the --tier parse. A new subcommand (summary; replay --rerun extends the replay entry) is one more entry here: it reuses collectFlags, withInterrupt and wholeNumber.
+const SUBCOMMANDS = { diagnose: { parse: parseDiagnose, usage: DIAGNOSE_USAGE, run: mainDiagnose }, replay: { parse: parseReplay, usage: REPLAY_USAGE, run: mainReplay } };
 
 // Runs run(signal) with Ctrl-C wired to the signal: the first one stops the run after the current trial, the second ends the process at once. Finished trials are saved either way.
 async function withInterrupt(stderr, run) {
@@ -288,4 +330,4 @@ async function main(argv = process.argv.slice(2), io = {}) {
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = { main, parseArgs, parseDiagnose, runDet, gapLines, UsageError, SUITE_NAMES, BASELINE_PATH, DEFAULT_OUT };
+module.exports = { main, parseArgs, parseDiagnose, parseReplay, runDet, gapLines, UsageError, SUITE_NAMES, BASELINE_PATH, DEFAULT_OUT };
