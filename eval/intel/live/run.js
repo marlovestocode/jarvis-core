@@ -118,4 +118,4 @@ async function runLive({
   return report;
 }
 
-module.exports = { runLive, errorResult, stopMessage, TURN_TIMEOUT_MS, INFRA };
+module.exports = { runLive, errorResult, stopMessage, isInfra, infraError, TURN_TIMEOUT_MS, MAX_INFRA_STREAK, INFRA };

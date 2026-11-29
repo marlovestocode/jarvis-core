@@ -11,9 +11,13 @@
 //        same command again with the same --out to resume. A second Ctrl-C ends the process at once.
 // --out defaults to eval/intel/out/ (git-ignored). det-only: --update-baseline (all four suites). live-only: --subset, --trials, --model. A det run of only some suites is gated on
 // the checks that need no baseline (invariants, errors, unsafe retries).
-// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, baselinePath, gitState } (all optional) -> Promise<exit code>. parseArgs and runDet are exported too.
+// Subcommands (the first argument, before any flag; each has its own flags, see SUBCOMMANDS below and the README):
+//   diagnose --from PATH [--ablations a,b] [--trials N] [--seed N] [--model NAME] [--out DIR]   why did the live model fail, and which ablation recovers it (./diagnose, README "Diagnose (F1)")
+// main(argv, io) is the testable entry: io = { stdout, stderr, runDet, runLive, runDiagnose, baselinePath, gitState } (all optional) -> Promise<exit code>. parseArgs and runDet are exported too.
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { ABLATIONS } = require('./diagnose/ablations');
 
 const SUITE_NAMES = ['memory', 'tools', 'longrun', 'cognitive'];
 const DEFAULT_OUT = path.join(__dirname, 'out');
@@ -38,17 +42,17 @@ const wholeNumber = (name, text, min) => {
   return Number(text);
 };
 
-// argv (without node and the script) -> { tier, suites, subset, trials, seed, out, updateBaseline, model, help }. Throws UsageError. Accepts --flag value and --flag=value.
-function parseArgs(argv) {
+// argv -> Map(flag name -> value, or true for a flag that takes none). Accepts --flag value and --flag=value. Throws UsageError. Shared by the tiers and every subcommand.
+function collectFlags(argv, { noValue = NO_VALUE, valueFlags = VALUE_FLAGS } = {}) {
   const got = new Map();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith('--')) throw new UsageError(`unexpected argument "${arg}"`);
     const eq = arg.indexOf('=');
     const name = arg.slice(2, eq < 0 ? undefined : eq);
-    if (!NO_VALUE.has(name) && !VALUE_FLAGS.has(name)) throw new UsageError(`unknown flag --${name}`);
+    if (!noValue.has(name) && !valueFlags.has(name)) throw new UsageError(`unknown flag --${name}`);
     if (got.has(name)) throw new UsageError(`--${name} given twice`);
-    if (NO_VALUE.has(name)) {
+    if (noValue.has(name)) {
       if (eq >= 0) throw new UsageError(`--${name} takes no value`);
       got.set(name, true);
       continue;
@@ -57,6 +61,12 @@ function parseArgs(argv) {
     if (value === undefined || value === '' || (eq < 0 && value.startsWith('--'))) throw new UsageError(`--${name} needs a value`);
     got.set(name, value);
   }
+  return got;
+}
+
+// argv (without node and the script) -> { tier, suites, subset, trials, seed, out, updateBaseline, model, help }. Throws UsageError. Accepts --flag value and --flag=value.
+function parseArgs(argv) {
+  const got = collectFlags(argv);
   if (got.has('help')) return { help: true };
   const tier = got.get('tier');
   if (!tier) throw new UsageError('--tier is required: det or live');
@@ -173,6 +183,77 @@ async function mainLive(opts, { stdout, stderr, runLive: run, gitState }) {
   const resumeFile = path.join(opts.out, 'live-resume.jsonl');
   const resumed = finishedTrials(opts, resumeFile, gitState);
   if (resumed) stdout(`resuming ${resumed} finished trial${resumed > 1 ? 's' : ''} from ${resumeFile}\n`);
+  try {
+    const report = await withInterrupt(stderr, signal => live({
+      suites: opts.suites, subset: opts.subset, trials: opts.trials, seed: opts.seed, model: opts.model, outDir: opts.out, signal,
+      onProgress: p => stdout(`[${p.done}/${p.total}] ${p.id} trial ${p.trial}: ${p.status}\n`),
+      onWarning: w => stderr(`warning: ${w}\n`),
+    }));
+    stdout(`${toMarkdown(report)}\n${report.live.notes.map(n => `Note: ${n}`).join('\n')}${report.live.notes.length ? '\n' : ''}\nJSON: ${report.live.files?.json}\nMarkdown: ${report.live.files?.md}\n`);
+    if (!report.live.complete) stderr(`the run is not complete${report.live.stopped ? `: ${report.live.stopped}` : ''}; run the same command again with the same --out to resume\n`);
+    return report.live.complete ? 0 : 1;
+  } catch (err) {
+    stderr(`live run not started or failed: ${err?.message || err}\n`);
+    return 1;
+  }
+}
+
+// ---- subcommands ----------------------------------------------------------------------------------------------------------------
+
+const DIAGNOSE_USAGE = `usage: node eval/intel/cli.js diagnose --from PATH [--ablations a,b] [--trials N] [--seed N] [--model NAME] [--out DIR]
+  --from       a live report JSON or a live-resume.jsonl: its failed rows (fail, expected-gap) are diagnosed
+  --ablations  comma list of: ${Object.keys(ABLATIONS).join(', ')} (default: every available one)
+  --trials     trials per arm, default 3
+  --seed       default: the one of the report, else 1
+  --model      the Ollama model, default: the one of the report (pass the production model, e.g. jarvis-worker8)
+  --out        report directory, default eval/intel/out/diagnose (it also holds diagnose-resume.jsonl: run the same command again to resume)`;
+
+function parseDiagnose(argv) {
+  const got = collectFlags(argv, { noValue: new Set(['help']), valueFlags: new Set(['from', 'ablations', 'trials', 'seed', 'model', 'out']) });
+  if (got.has('help')) return { help: true };
+  if (!got.has('from')) throw new UsageError('--from is required: the path of a live report JSON or live-resume.jsonl');
+  const ablations = got.has('ablations') ? [...new Set(got.get('ablations').split(',').map(s => s.trim()).filter(Boolean))] : undefined;
+  if (ablations && !ablations.length) throw new UsageError('--ablations needs at least one name');
+  const unknown = ablations?.find(a => !Object.hasOwn(ABLATIONS, a));
+  if (unknown !== undefined) throw new UsageError(`unknown ablation "${unknown}": choose from ${Object.keys(ABLATIONS).join(', ')}`);
+  return {
+    from: path.resolve(got.get('from')), ablations,
+    trials: got.has('trials') ? wholeNumber('trials', got.get('trials'), 1) : 3,
+    seed: got.has('seed') ? wholeNumber('seed', got.get('seed'), 0) : undefined,
+    model: got.get('model') || undefined,
+    out: path.resolve(got.get('out') || path.join(DEFAULT_OUT, 'diagnose')),
+  };
+}
+
+async function mainDiagnose(opts, { stdout, stderr, runDiagnose: run, gitState }) {
+  const { runDiagnose, toDiagnoseMarkdown } = require('./diagnose');
+  const diagnose = run || runDiagnose;
+  try {
+    const report = await withInterrupt(stderr, signal => diagnose({
+      from: opts.from, ablations: opts.ablations, trials: opts.trials, seed: opts.seed, model: opts.model, outDir: opts.out, signal, ...(gitState ? { gitState } : {}),
+      onProgress: p => stdout(`[${p.done}] ${p.id}@${p.arm} trial ${p.trial}: ${p.status}\n`),
+      onWarning: w => stderr(`warning: ${w}\n`),
+    }));
+    if (!report.failed.length) {
+      stdout(`nothing to diagnose\n${report.errors.length ? `${report.errors.length} error row${report.errors.length > 1 ? 's are' : ' is'} out of scope\n` : ''}`);
+      return 0;
+    }
+    stdout(`${toDiagnoseMarkdown(report)}${report.files ? `\nJSON: ${report.files.json}\nMarkdown: ${report.files.md}\n` : ''}`);
+    if (report.resumed) stdout(`resumed ${report.resumed} finished trial${report.resumed > 1 ? 's' : ''} from ${path.join(opts.out, 'diagnose-resume.jsonl')}\n`);
+    if (!report.complete) stderr(`the run is not complete${report.stopped ? `: ${report.stopped}` : ''}; run the same command again with the same --out to resume\n`);
+    return report.complete ? 0 : 1;
+  } catch (err) {
+    stderr(`diagnose not started or failed: ${err?.message || err}\n`);
+    return 1;
+  }
+}
+
+// A subcommand is { parse(argv without its name) -> opts (throws UsageError; { help: true } for --help), usage, run(opts, io) -> Promise<exit code> }. main() dispatches on the first argument
+// when it names one, before the --tier parse. A new subcommand (replay, summary) is one more entry here: it reuses collectFlags, withInterrupt and wholeNumber.
+const SUBCOMMANDS = { diagnose: { parse: parseDiagnose, usage: DIAGNOSE_USAGE, run: mainDiagnose } };
+
+// Runs run(signal) with Ctrl-C wired to the signal: the first one stops the run after the current trial, the second ends the process at once. Finished trials are saved either way.
+async function withInterrupt(stderr, run) {
   const controller = new AbortController();
   let interrupts = 0;
   const onSigint = () => {
@@ -181,35 +262,23 @@ async function mainLive(opts, { stdout, stderr, runLive: run, gitState }) {
     stderr('stopping after the current trial (up to 120 s); press Ctrl-C again to end at once, finished trials are saved and a rerun resumes\n');
   };
   process.on('SIGINT', onSigint);
-  try {
-    const report = await live({
-      suites: opts.suites, subset: opts.subset, trials: opts.trials, seed: opts.seed, model: opts.model, outDir: opts.out, signal: controller.signal,
-      onProgress: p => stdout(`[${p.done}/${p.total}] ${p.id} trial ${p.trial}: ${p.status}\n`),
-      onWarning: w => stderr(`warning: ${w}\n`),
-    });
-    stdout(`${toMarkdown(report)}\n${report.live.notes.map(n => `Note: ${n}`).join('\n')}${report.live.notes.length ? '\n' : ''}\nJSON: ${report.live.files?.json}\nMarkdown: ${report.live.files?.md}\n`);
-    if (!report.live.complete) stderr(`the run is not complete${report.live.stopped ? `: ${report.live.stopped}` : ''}; run the same command again with the same --out to resume\n`);
-    return report.live.complete ? 0 : 1;
-  } catch (err) {
-    stderr(`live run not started or failed: ${err?.message || err}\n`);
-    return 1;
-  } finally {
-    process.removeListener('SIGINT', onSigint);
-  }
+  try { return await run(controller.signal); } finally { process.removeListener('SIGINT', onSigint); }
 }
 
 async function main(argv = process.argv.slice(2), io = {}) {
   const stdout = io.stdout || (text => process.stdout.write(text));
   const stderr = io.stderr || (text => process.stderr.write(text));
+  const sub = Object.hasOwn(SUBCOMMANDS, argv[0]) ? SUBCOMMANDS[argv[0]] : null;
   let opts;
-  try { opts = parseArgs(argv); } catch (err) {
+  try { opts = sub ? sub.parse(argv.slice(1)) : parseArgs(argv); } catch (err) {
     if (!(err instanceof UsageError)) throw err;
-    stderr(`${err.message}\n\n${USAGE}\n`);
+    stderr(`${err.message}\n\n${sub ? sub.usage : USAGE}\n`);
     return 2;
   }
-  if (opts.help) { stdout(`${USAGE}\n`); return 0; }
+  if (opts.help) { stdout(`${sub ? sub.usage : USAGE}\n`); return 0; }
   const env = { ...io, stdout, stderr };
   try {
+    if (sub) return await sub.run(opts, env);
     return opts.tier === 'det' ? await mainDet(opts, env) : await mainLive(opts, env);
   } catch (err) {
     stderr(`eval failed: ${err?.stack || err}\n`);
@@ -219,4 +288,4 @@ async function main(argv = process.argv.slice(2), io = {}) {
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = { main, parseArgs, runDet, gapLines, UsageError, SUITE_NAMES, BASELINE_PATH, DEFAULT_OUT };
+module.exports = { main, parseArgs, parseDiagnose, runDet, gapLines, UsageError, SUITE_NAMES, BASELINE_PATH, DEFAULT_OUT };
