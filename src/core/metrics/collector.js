@@ -45,7 +45,7 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
     offs.push(bus.on('route', e => add({ k: 'route', tier: e.tier || null, reason: e.reason || null })));
     offs.push(bus.on('clarify', e => add({ k: 'clarify', kind: e.kind, reason: e.reason })));
     offs.push(bus.on('ytprompt', e => add({ k: 'ytprompt', kind: e.kind, confirmed: !!e.confirmed })));
-    offs.push(bus.on('state', e => { if (e.state === 'error') add({ k: 'err', where: 'turn', detail: String(e.detail || '').slice(0, 80) }); }));
+    offs.push(bus.on('turn.phase', e => { if (e.phase === 'error') add({ k: 'err', where: 'turn', detail: String(e.detail || '').slice(0, 80) }); }));
     offs.push(bus.on('log', e => { if (e.level === 'warn' || e.level === 'error') add({ k: 'warn', text: String(e.text || '').slice(0, 80) }); }));
   }
 

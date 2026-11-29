@@ -69,7 +69,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
 
   function setState(state, detail) {
     if (state === 'idle') { endTrace(); convo = null; epoch++; hotkeyTurn = false; }   // back to idle ends the conversation
-    bus.emit('state', detail ? { state, detail } : { state });
+    bus.emit('voice.mode', detail ? { mode: state, detail } : { mode: state });   // presence.js turns this into the legacy 'state' event
   }
   function endTrace() {
     if (trace.empty) return;
@@ -266,7 +266,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     chunks = parts; chunkMs = partsMs;
     mode = 'listening';
     vad.reset(); vad.setGain(1);
-    bus.emit('state', { state: 'listening' });
+    setState('listening');
     const my = turn;
     clearTimeout(contTimer);
     contTimer = setTimeout(() => {
@@ -468,7 +468,8 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     if (res.error || res.stopped || !res.reply || !res.reply.trim()) {
       if (stream) abortOp();
       mode = 'idle';
-      if (!res.error && !res.stopped) setState('idle'); // the orchestrator already ended error/stop turns
+      // the orchestrator ended the turn's phase; presence leaves a voice turn's end to this controller: an error or stop only returns the orb to idle
+      if (!res.error && !res.stopped) setState('idle'); else bus.emit('voice.mode', { mode: 'idle' });
       if (res.error && !res.stopped) await sayLine(MODEL_DOWN.test(String(res.error)) ? 'noModel' : 'failed', my);
       return;
     }

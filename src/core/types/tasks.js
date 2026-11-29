@@ -1,0 +1,118 @@
+'use strict';
+// Task contracts, checked by `npm run typecheck`. Types only: nothing here runs.
+// Written from src/core/tasks/plan.js, runner.js and store.js. One JSON file per task: <dir>/<id>.json (store.js).
+
+/** @typedef {'planned' | 'running' | 'paused' | 'awaiting_confirm' | 'interrupted' | 'done' | 'cancelled' | 'failed'} TaskStatus  interrupted: swept after a restart; failed can still be replanned or cancelled */
+/** @typedef {'pending' | 'running' | 'done' | 'failed' | 'skipped'} StepStatus */
+
+/**
+ * A model-written check on a step's result. Exactly one key is set (plan.js validatePlan enforces it); the keys are optional here so
+ * code can read any of them. matches only loads from old files and only runs behind the safe-match gate.
+ * @typedef {{ nonEmpty?: boolean, contains?: string, startsWith?: string, matches?: string }} Expect
+ */
+
+/**
+ * A whole-value reference to an earlier step's result inside a step's args. pick and after exclude each other.
+ * pick: a JSON path ("a.b[0]") or a "/regex/flags" (first group, else the match). after: the text after a literal marker on that line.
+ * @typedef {object} Ref
+ * @property {string} $ref      "s1", "s2": a step before this one
+ * @property {string} [pick]
+ * @property {string} [after]   non-empty, at most 200 characters
+ */
+
+/** @typedef {{ ok: boolean, text: string, t: number }} StepResult  text is capped at 4096 characters in the store */
+
+/**
+ * A step as the model writes it, before validation.
+ * @typedef {object} StepInput
+ * @property {string} tool
+ * @property {Record<string, any>} [args]  may hold Ref values at any depth
+ * @property {Expect} [expect]
+ */
+
+/**
+ * A validated, stored step.
+ * @typedef {object} Step
+ * @property {string} id                    "s1".."s12"
+ * @property {string} tool
+ * @property {Record<string, any>} args
+ * @property {Expect} [expect]
+ * @property {StepStatus} status
+ * @property {number} attempts              tool calls made for this step (at most 2)
+ * @property {StepResult | null} result
+ * @property {boolean} [asked]              the step is waiting on a confirm question
+ * @property {string | null} [askedFor]     summary of that question (display and old files)
+ * @property {string} [askedFp]             fingerprint of that question (pc/confirm.js)
+ * @property {boolean | 'asked'} [maybeRan] cut off mid-call: it may have acted; 'asked' after the user was asked
+ */
+
+/**
+ * A stored task (store.js file shape).
+ * @typedef {object} Task
+ * @property {string} id                    /^[a-z0-9]{4,24}$/
+ * @property {1} v
+ * @property {string} title
+ * @property {TaskStatus} status
+ * @property {{ source: string | null, sessionId?: string }} origin
+ * @property {number} created
+ * @property {number} updated
+ * @property {number} replans               at most 2
+ * @property {Step[]} steps
+ * @property {boolean} [tainted]            read outside text: keeps the taint in every later turn that runs it
+ */
+
+/** @typedef {{ id: string, title: string, status: TaskStatus, updated: number }} TaskSummary  store.list() */
+/** @typedef {{ ok: boolean, text: string, task?: Task }} TaskRunResult  what start, resume and replan return */
+/** @typedef {{ ok: boolean, steps?: Step[], text?: string }} PlanCheck  validatePlan(): steps when ok, text (the refusal) when not. Flat, not a union: narrowing on ok needs strictNullChecks */
+/** @typedef {{ ok: boolean, why?: string }} ExpectCheck  check(expect, result): why when not ok */
+
+/**
+ * The injected tool runner as the task runner uses it (tools/registry.js createToolRunner).
+ * @typedef {object} TaskTools
+ * @property {(name: string, args: any, ctx?: { signal?: AbortSignal, turn?: import('./tools').ToolTurn }) => Promise<import('./tools').ToolResult>} run
+ * @property {(name: string) => boolean} resolves
+ */
+
+/**
+ * Persistent store (store.js createTaskStore): one JSON file per task, atomic write.
+ * @typedef {object} TaskStore
+ * @property {(o: { title: string, steps: Step[], origin: Task['origin'] }) => Task} create   throws when too many tasks are open
+ * @property {(id: string) => Task | null} get      a corrupt file is moved to broken/ and read as absent
+ * @property {(task: Task) => void} save            caps result text, stamps updated; throws on a write error
+ * @property {() => TaskSummary[]} list             newest first
+ * @property {(id: string) => void} remove
+ * @property {() => number} sweep                   running to interrupted after a restart; returns how many
+ */
+
+/**
+ * @typedef {object} TaskRunnerOptions
+ * @property {TaskStore} store
+ * @property {TaskTools} tools
+ * @property {import('./bus').Bus | null} [bus]                  emits 'task' and 'tool'
+ * @property {(tool: string) => string | undefined} [riskOf]
+ * @property {() => import('./confirm').PendingInfo & { args?: unknown } | null} [confirmPending]  the proposal confirm holds now
+ * @property {((task: Task) => void) | null} [onCancel]          a cancelled task's open question must be dropped
+ * @property {() => number} [now]
+ * @property {(msg: string) => void} [log]
+ * @property {number} [retryDelayMs]
+ * @property {((tool: string) => boolean) | null} [canRetry]
+ */
+
+/**
+ * @typedef {object} TaskRunner
+ * @property {(o: { title?: string, steps: StepInput[], turn?: import('./tools').ToolTurn, sessionId?: string, signal?: AbortSignal }) => Promise<TaskRunResult>} start
+ * @property {(id: string, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} resume
+ * @property {(id: string, steps: StepInput[], o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} replan
+ * @property {(id?: string, o?: { turn?: import('./tools').ToolTurn }) => { ok: boolean, text: string }} status
+ * @property {(r: import('./confirm').ResolvedEvent) => string | undefined} onConfirmResolved
+ * @property {(r: import('./confirm').ReaskedEvent) => void} onConfirmReasked
+ * @property {() => { id: string, title: string, status: TaskStatus, done: number, total: number } | null} active
+ * @property {() => { id: string, status: TaskStatus } | null} current   the newest task still open for control
+ * @property {(withinMs: number) => { id: string, status: TaskStatus } | null} lastFinished
+ * @property {(task: Task) => string} describe
+ * @property {(task: Task, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} execute
+ * @property {(id: string) => { ok: boolean, text: string }} pause
+ * @property {(id: string) => { ok: boolean, text: string }} cancel
+ */
+
+module.exports = {};

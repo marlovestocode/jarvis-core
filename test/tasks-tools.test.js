@@ -24,7 +24,9 @@ test('task_run forwards title, steps, turn, signal and returns the runner text',
   assert.equal(run.risk, 'safe');
   assert.equal(run.timeoutMs, 600000);
   assert.deepEqual(run.params.required, ['title', 'steps']);
-  for (const w of ['s1', '$ref', 'pick', '12', 'expect']) assert.ok(run.description.includes(w), w);
+  for (const w of ['s1', '$ref', 'pick', 'after', 'startsWith', 'contains', '12', 'expect']) assert.ok(run.description.includes(w), w);
+  assert.ok(!/matches/.test(run.description), 'steer the model away from regexes');
+  assert.ok(run.params.properties.steps.items.properties.expect.description.includes('startsWith'));
   const turn = { source: 'voice' }, signal = new AbortController().signal;
   const steps = [{ tool: 'get_time', args: {} }];
   assert.equal(await run.run({ title: 'T', steps }, { turn, signal, sessionId: 'S' }), 'Done: 1/1 steps');

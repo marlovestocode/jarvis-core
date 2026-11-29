@@ -7,18 +7,28 @@ const STATES = ['IDLE', 'PERCEIVING', 'RECALLING', 'FILTERING', 'LINKING', 'PLAN
 const TERMINAL = new Set(['DONE', 'STOPPED', 'FAILED', 'SUPERSEDED']);
 const ORDER = new Map(STATES.map((s, i) => [s, i]));
 
+/** @typedef {import('../types/turn').TurnMachine} TurnMachine */
+
 class TurnStateError extends Error {
+  /** @param {string} message */
   constructor(message) { super(message); this.name = 'TurnStateError'; }
 }
 class GateClosedError extends TurnStateError {
+  /** @param {string} state */
   constructor(state) { super(`reply gate is closed: emission needs COMPOSED, turn is ${state}`); this.name = 'GateClosedError'; }
 }
 
+/**
+ * @param {{ turnId?: string, now?: () => number }} [opts]
+ * @returns {TurnMachine}
+ */
 function createTurnMachine({ turnId = '', now = Date.now } = {}) {
   let state = 'IDLE';
   let since = now();
-  const steps = [];   // { state, ms }: how long the turn spent in each state, in order
+  /** @type {Array<{ state: string, ms: number }>} how long the turn spent in each state, in order */
+  const steps = [];
 
+  /** @param {string} next */
   function to(next) {
     if (TERMINAL.has(state)) throw new TurnStateError(`turn ${turnId} already ended (${state}); cannot move to ${next}`);
     const ok = (next === 'STOPPED' || next === 'FAILED' || next === 'SUPERSEDED')
@@ -32,11 +42,13 @@ function createTurnMachine({ turnId = '', now = Date.now } = {}) {
     return state;
   }
   // move forward only if that is a move forward (stages are coarse in the orchestrator today: "at least this far")
+  /** @param {string} next */
   function reach(next) {
     if (state === next || TERMINAL.has(state)) return state;
     if (ORDER.has(next) && ORDER.get(next) < ORDER.get(state) && !(state === 'COMPOSING' && next === 'EXECUTING')) return state;
     return to(next);
   }
+  /** @param {string} expected */
   function assert(expected) {
     if (state !== expected) throw expected === 'COMPOSED' ? new GateClosedError(state) : new TurnStateError(`turn ${turnId}: expected ${expected}, is ${state}`);
   }

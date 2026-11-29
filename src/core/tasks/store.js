@@ -10,12 +10,21 @@ const TTL_MS = 14 * 24 * 3600 * 1000;
 const RESULT_CAP = 4096;
 const ID_RE = /^[a-z0-9]{4,24}$/;
 const FINISHED = ['done', 'cancelled', 'failed'];
+/** @param {{ status: string }} t */
 const isFinished = t => FINISHED.includes(t.status);
 
+/** @typedef {import('../types/tasks').Task} Task */
+
+/**
+ * @param {{ dir: string, now?: () => number, log?: (msg: string) => void }} opts
+ * @returns {import('../types/tasks').TaskStore}
+ */
 function createTaskStore({ dir, now = Date.now, log = () => {} }) {
   let seq = 0;
+  /** @param {string} id */
   const fileOf = id => path.join(dir, id + '.json');
 
+  /** @param {string} id @param {string} why */
   function quarantine(id, why) {
     log(`task ${id} unreadable (${why}), moved to broken/`);
     try {
@@ -25,6 +34,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     } catch { /* best effort */ }
   }
 
+  /** @param {unknown} id @returns {Task | null} */
   function get(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return null;
     let text;
@@ -47,6 +57,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
 
   const all = () => ids().map(get).filter(Boolean);
 
+  /** @param {Task} task */
   function write(task) {
     fs.mkdirSync(dir, { recursive: true });
     const file = fileOf(task.id);
@@ -55,6 +66,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     fs.renameSync(tmp, file);
   }
 
+  /** @param {Task} task */
   function save(task) {
     for (const s of task.steps || []) {
       if (s && s.result && typeof s.result.text === 'string' && s.result.text.length > RESULT_CAP) s.result.text = s.result.text.slice(0, RESULT_CAP);
@@ -63,6 +75,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     write(task);
   }
 
+  /** @param {unknown} id */
   function remove(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return;
     try { fs.unlinkSync(fileOf(id)); } catch { /* already gone */ }
@@ -89,11 +102,13 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     if (excess > 0) throw new Error(`Too many open tasks (${MAX_TASKS}). Finish or cancel one first.`);
   }
 
+  /** @param {{ title: string, steps: Task['steps'], origin: Task['origin'] }} o @returns {Task} */
   function create({ title, steps, origin }) {
     prune();
     let id;
     do { id = 'k' + now().toString(36) + (seq++).toString(36); } while (fs.existsSync(fileOf(id)));
     const t0 = now();
+    /** @type {Task} */
     const task = { id, v: 1, title, status: 'planned', origin, created: t0, updated: t0, replans: 0, steps };
     save(task);
     return task;

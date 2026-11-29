@@ -125,7 +125,7 @@ test('collector: bus events become metrics (tool timing, no text), and the sampl
   bus.emit('turn', { source: 'voice', tier: 'deep', ms: 1200, promptTokens: 9, completionTokens: 3, toolRounds: 1 });
   bus.emit('clarify', { kind: 'ask', reason: 'bare pronoun' });
   bus.emit('ytprompt', { kind: 'still-listening', confirmed: true });
-  bus.emit('state', { state: 'error', detail: 'Model timed out' });
+  bus.emit('turn.phase', { turnId: 's:1', source: 'text', phase: 'error', detail: 'Model timed out' });
   bus.emit('log', { level: 'warn', text: 'Memory recall failed: x' });
   bus.emit('provider', { id: 'ollama', ready: true }); bus.emit('provider', { id: 'ollama', ready: true }); bus.emit('provider', { id: 'ollama', ready: false });
   m.sampleNow();

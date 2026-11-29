@@ -11,6 +11,7 @@ const { createToolRunner } = require('../src/core/tools/registry');
 const { DEFAULTS } = require('../src/core/config');
 const { createOrchestrator } = require('../src/core/orchestrator');
 const { createFakeProvider } = require('./helpers/fake-provider');
+const { createPresence } = require('../src/core/presence');
 
 function setup(provider, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-orc-'));
@@ -34,9 +35,10 @@ function setup(provider, opts = {}) {
   return { bus, events, sessions, orc, s, ran };
 }
 const of = (events, type) => events.filter(e => e.type === type);
-const states = events => of(events, 'state').map(e => e.state);
+// the turn's phase channel (presence.js derives the legacy 'state' event from it; the orchestrator no longer writes that)
+const states = events => of(events, 'turn.phase').map(e => e.phase);
 
-test('text turn: user + assistant saved, the committed reply emitted once (reply gate), ends state idle', async () => {
+test('text turn: user + assistant saved, the committed reply emitted once (reply gate), ends phase idle', async () => {
   const fp = createFakeProvider([{ type: 'token', text: 'Hel' }, { type: 'token', text: 'lo' }, { type: 'done' }]);
   const { events, sessions, orc, s } = setup(fp);
   const res = await orc.send(s.id, 'hi', { source: 'text' });
@@ -52,11 +54,13 @@ test('text turn: user + assistant saved, the committed reply emitted once (reply
   assert.equal(orc.busy, false);
 });
 
-test('voice turn returns before speaking and leaves state to the caller', async () => {
+test('voice turn: the phase channel ends idle too; presence leaves the orb to the voice controller', async () => {
   const fp = createFakeProvider([{ type: 'token', text: 'ok' }, { type: 'done' }]);
   const { events, orc, s } = setup(fp);
   await orc.send(s.id, 'hi', { source: 'voice' });
-  assert.deepEqual(states(events), ['thinking']);
+  assert.deepEqual(states(events), ['thinking', 'idle']);
+  assert.ok(of(events, 'turn.phase').every(e => e.source === 'voice'));
+  assert.equal(of(events, 'state').length, 0, 'the orchestrator never writes the legacy state event');
 });
 
 test('tool turn: tool_call → tool start/end events, tool message saved, provider called again, final reply', async () => {
@@ -173,7 +177,7 @@ test('provider throws: error saved on message, state error', async () => {
   assert.equal(res.error, 'GPU on fire');
   assert.equal(sessions.load(s.id).messages.at(-1).error, 'GPU on fire');
   assert.ok(states(events).includes('error'));
-  assert.equal(of(events, 'state').find(e => e.state === 'error').detail, 'GPU on fire');
+  assert.equal(of(events, 'turn.phase').find(e => e.phase === 'error').detail, 'GPU on fire');
 });
 
 test('send while busy rejects with Error(BUSY)', async () => {
@@ -516,4 +520,107 @@ test('append during a turn is kept: written into the in-flight session, not save
   const i = msgs.findIndex(m => m.proactive);
   assert.equal(msgs[i - 1].content, 'It is noon', 'lands after the turn, not between tool call and result');
   assert.equal(orc.append(s.id, { role: 'assistant', content: 'x' }), false, 'no turn running: caller saves itself');
+});
+
+// ---- turnId on events (corr) and the trace on the turn event (blueprint S1, S7) ----
+test('every event of a turn carries its turnId as corr, including events a tool emits after an await; the turn event has the trace', async () => {
+  let ctx;
+  const tools = createToolRunner([{ name: 'get_weather', params: {}, run: async () => {
+    await new Promise(r => setTimeout(r, 5));
+    ctx.bus.emit('net', { source: 'weather', host: 'api.open-meteo.com', ok: true, cached: false, ageMs: 0 });
+    await new Promise(r => setImmediate(r));
+    ctx.bus.emit('log', { level: 'info', text: 'deep in a tool' });
+    return 'weather';
+  } }]);
+  const fp = createFakeProvider([
+    [{ type: 'tool_call', id: 'w', name: 'get_weather' }, { type: 'done' }],
+    [{ type: 'token', text: 'Fine weather' }, { type: 'done' }],
+  ]);
+  ctx = setup(fp, { tools });
+  await ctx.orc.send(ctx.s.id, 'weather');
+  const turn = of(ctx.events, 'turn')[0];
+  assert.equal(turn.turnId, `${ctx.s.id}:0`);
+  for (const type of ['turn.phase', 'tool', 'net', 'token', 'reply', 'turn']) {
+    const evs = of(ctx.events, type);
+    assert.ok(evs.length, type);
+    assert.ok(evs.every(e => e.corr === turn.turnId), `${type} carries corr`);
+  }
+  assert.ok(ctx.events.filter(e => e.type === 'log' && e.text === 'deep in a tool').every(e => e.corr === turn.turnId));
+  assert.equal(of(ctx.events, 'reply')[0].turnId, turn.turnId, 'the reply event already named its turn');
+  // the machine's trace rides on the turn event: [{ state, ms }] in the order the turn went through, ending DONE
+  assert.ok(Array.isArray(turn.trace) && turn.trace.length >= 3);
+  assert.deepEqual(turn.trace.slice(0, 2).map(x => x.state), ['IDLE', 'PERCEIVING']);
+  assert.equal(turn.trace.at(-1).state, 'DONE');
+  assert.ok(turn.trace.every(x => typeof x.state === 'string' && Number.isFinite(x.ms) && x.ms >= 0));
+  assert.ok(turn.trace.some(x => x.state === 'EXECUTING') && turn.trace.some(x => x.state === 'COMPOSED'));
+});
+
+test('the next turn gets its own turnId; events outside a turn carry no corr', async () => {
+  const fp = createFakeProvider([
+    [{ type: 'token', text: 'one' }, { type: 'done' }],
+    [{ type: 'token', text: 'two' }, { type: 'done' }],
+  ]);
+  const { bus, events, orc, s } = setup(fp);
+  await orc.send(s.id, 'a', { source: 'text' });
+  await orc.send(s.id, 'b', { source: 'text' });
+  bus.emit('log', { level: 'info', text: 'after' });
+  const turns = of(events, 'turn').map(e => e.turnId);
+  assert.deepEqual(turns, [`${s.id}:0`, `${s.id}:2`]);
+  assert.equal(events.at(-1).corr, undefined);
+  assert.ok(of(events, 'token').every((e, i) => e.corr === turns[i]));
+});
+
+// ---- the state split (blueprint S5): the orchestrator writes turn.phase only; presence derives the legacy state ----
+test('turn.phase carries turnId and source; presence turns a text turn into thinking then idle', async () => {
+  const fp = createFakeProvider([{ type: 'token', text: 'Hello' }, { type: 'done' }]);
+  const { bus, events, orc, s } = setup(fp);
+  const presence = createPresence({ bus });
+  await orc.send(s.id, 'hi', { source: 'text' });
+  const phases = of(events, 'turn.phase');
+  assert.deepEqual(phases.map(e => [e.phase, e.source, e.turnId]), [['thinking', 'text', `${s.id}:0`], ['idle', 'text', `${s.id}:0`]]);
+  assert.deepEqual(of(events, 'state').map(e => e.state), ['thinking', 'idle']);
+  assert.equal(presence.presence().busy, false);
+});
+
+test('a remote turn (Discord) changes neither the legacy orb state nor voice.mode, but is busy for the model', async () => {
+  const fp = createFakeProvider([{ type: 'token', text: 'All quiet.' }, { type: 'done' }]);
+  const { bus, events, orc, s } = setup(fp);
+  const presence = createPresence({ bus });
+  const during = [];
+  presence.onChange(p => during.push([p.busy, p.localBusy]));
+  const res = await orc.send(s.id, 'status?', { source: 'text', speaker: 'remote' });
+  assert.equal(res.reply, 'All quiet.');
+  assert.deepEqual(of(events, 'turn.phase').map(e => [e.phase, e.source]), [['thinking', 'remote'], ['idle', 'remote']]);
+  assert.equal(of(events, 'state').length, 0);
+  assert.equal(of(events, 'voice.mode').length, 0);
+  assert.deepEqual(during, [[true, false], [false, false]]);
+  assert.equal(of(events, 'token')[0].text, 'All quiet.', 'the reply itself still reaches its consumers');
+});
+
+test('a failing remote turn reports turn.phase error (for the log and metrics) without an orb error', async () => {
+  const fp = createFakeProvider([[{ type: 'throw', message: 'GPU on fire' }]]);
+  const { bus, events, orc, s } = setup(fp);
+  createPresence({ bus });
+  await orc.send(s.id, 'status?', { source: 'text', speaker: 'remote' });
+  assert.equal(of(events, 'turn.phase').find(e => e.phase === 'error').detail, 'GPU on fire');
+  assert.equal(of(events, 'state').length, 0);
+});
+
+test('a voice turn that fails ends error then idle on turn.phase; presence shows the error and leaves the idle to the voice controller', async () => {
+  const fp = createFakeProvider([[{ type: 'throw', message: 'GPU on fire' }]]);
+  const { bus, events, orc, s } = setup(fp);
+  createPresence({ bus });
+  bus.emit('voice.mode', { mode: 'listening' });
+  await orc.send(s.id, 'hi', { source: 'voice' });
+  assert.deepEqual(of(events, 'state').map(e => e.state), ['listening', 'thinking', 'error']);
+  bus.emit('voice.mode', { mode: 'idle' });
+  assert.equal(of(events, 'state').at(-1).state, 'idle');
+});
+
+test('an exception inside a turn still ends its phase (the orb must not stay on thinking)', async () => {
+  const fp = createFakeProvider([{ type: 'token', text: 'x' }, { type: 'done' }]);
+  const { events, orc, s } = setup(fp, { orc: { stamp: () => { throw new Error('stamp broke'); } } });
+  await assert.rejects(orc.send(s.id, 'hi', { source: 'text' }), /stamp broke/);
+  assert.deepEqual(of(events, 'turn.phase').map(e => e.phase), ['thinking', 'idle']);
+  assert.equal(orc.busy, false);
 });

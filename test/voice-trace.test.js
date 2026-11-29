@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createTrace } = require('../src/core/voice/trace');
-const { createBus } = require('../src/core/bus');
+const { createBus: createRawBus } = require('../src/core/bus');
+const { createPresence } = require('../src/core/presence');
 const { createVoiceController } = require('../src/core/voice/controller');
 const { DEFAULTS } = require('../src/core/config');
 const { SR, noise, tone } = require('./helpers/pcm');
@@ -39,7 +40,8 @@ test('trace: missing marks give null deltas; reset clears', () => {
 });
 
 function rig(extra = {}) {
-  const bus = createBus();
+  const bus = createRawBus();
+  createPresence({ bus });   // the one writer of the legacy 'state' event read below
   const events = [];
   bus.on('*', e => events.push(e));
   const orchestrator = { busy: false, stop() {}, async send() { bus.emit('token', { text: 'It is noon. ' }); return { reply: 'It is noon.', sessionId: 's' }; } };

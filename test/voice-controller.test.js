@@ -1,10 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createBus } = require('../src/core/bus');
+const { createBus: createRawBus } = require('../src/core/bus');
+const { createPresence } = require('../src/core/presence');
 const { createVoiceController } = require('../src/core/voice/controller');
 const { createEngineRegistries } = require('../src/core/voice/engines');
 const { DEFAULTS } = require('../src/core/config');
 const { SR, noise, tone } = require('./helpers/pcm');
+
+// the same bus main.js builds: presence is the one writer of the legacy 'state' event these tests read
+function createBus() { const bus = createRawBus(); createPresence({ bus }); return bus; }
 
 const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
 
@@ -16,7 +20,8 @@ function fakeOrchestrator(reply = 'It is noon.', bus) {
     stopped: 0,
     async send(id, text, opts) {
       sends.push({ id, text, opts });
-      bus?.emit('state', { state: 'thinking' });
+      bus?.emit('turn.phase', { turnId: 's:0', source: 'voice', phase: 'thinking' });
+      bus?.emit('turn.phase', { turnId: 's:0', source: 'voice', phase: 'idle' });   // the orchestrator ends its phase for a voice turn too; presence leaves the orb to the controller
       return { reply, stopped: false, sessionId: id || 'new-id' };
     },
     stop() { this.stopped++; },
@@ -201,8 +206,9 @@ test('wake engine: applyWake starts it when enabled; wake → event + listening'
   vc.applyWake();
   assert.equal(typeof onWake, 'function');
   onWake();
-  assert.deepEqual(events.map(e => e.type), ['wake', 'state']);
+  assert.deepEqual(events.map(e => e.type), ['wake', 'state', 'voice.mode']);   // the derived state reaches '*' before the event it came from
   assert.equal(events[1].state, 'listening');
+  assert.equal(events[2].mode, 'listening');
   cfg = { ...cfg, wakeEnabled: false };
   vc.applyWake();
   assert.equal(stops, 1);
@@ -226,7 +232,7 @@ function streamingOrchestrator(bus, parts, gapMs = 15) {
   o.stop = () => { o.stops++; o.stopped = true; };
   o.send = async (id, text, opts) => {
     o.sends.push(text); o.busy = true; o.stopped = false;
-    bus.emit('state', { state: 'thinking' });
+    bus.emit('turn.phase', { turnId: 's:0', source: 'voice', phase: 'thinking' });
     let reply = '';
     for (const p of parts) {
       if (o.stopped) break;
@@ -234,6 +240,7 @@ function streamingOrchestrator(bus, parts, gapMs = 15) {
       reply += p; bus.emit('token', { text: p });
     }
     o.busy = false; o.doneAt = Date.now();
+    bus.emit('turn.phase', { turnId: 's:0', source: 'voice', phase: 'idle' });
     return { reply, stopped: !!o.stopped, sessionId: 's' };
   };
   return o;
@@ -968,4 +975,31 @@ test('verdict: a strict yes check that failed on a model error counts as no verd
   await tick(30);
   assert.equal(s.sends.length, 0);
   assert.equal(s.events.filter(e => e.type === 'speaker').length, 0);
+});
+
+test('controller writes only voice.mode (never the legacy state event); presence is what turns it into state', async () => {
+  const bus = createRawBus();
+  const events = []; bus.on('*', e => events.push(e));
+  const tts = fakeTts();
+  const vc = createVoiceController({ bus, orchestrator: fakeOrchestrator('It is noon.', bus), engines: { stt: fakeStt(), tts, wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 'sess-1' });
+  vc.listen();
+  feedAll(vc, [...noise(300), ...tone(1000), ...noise(900)]);
+  await tick(20);
+  tts.finish();
+  await tick(5);
+  assert.deepEqual(events.filter(e => e.type === 'voice.mode').map(e => e.mode), ['listening', 'speaking', 'idle']);
+  assert.equal(events.filter(e => e.type === 'state').length, 0);
+});
+
+test('controller: a stopped or failed turn returns voice.mode to idle (the orchestrator no longer writes the orb state)', async () => {
+  for (const res of [{ reply: '', stopped: true, sessionId: 's' }, { reply: '', error: 'Model timed out', sessionId: 's' }]) {
+    const bus = createBus(); const events = []; bus.on('*', e => events.push(e));
+    const orchestrator = { busy: false, stop() {}, async send() { return res; } };
+    const vc = createVoiceController({ bus, orchestrator, engines: { stt: fakeStt(), tts: fakeTts(), wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's' });
+    vc.listen();
+    feedAll(vc, [...noise(300), ...tone(1000), ...noise(900)]);
+    await tick(30);
+    assert.ok(events.filter(e => e.type === 'voice.mode').some(e => e.mode === 'idle'), 'idle after the turn (a failure may then speak its line)');
+    assert.ok(states(events).includes('idle'));
+  }
 });

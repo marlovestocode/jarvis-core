@@ -203,12 +203,25 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     return { toolCalls, usage };
   }
 
-  async function send(sessionId, text, { source = 'text', speaker: speakerIn } = {}) {
+  // send(): the session is resolved first so the turn has its id (session:index of the user message) before anything is emitted;
+  // the whole turn then runs inside bus.withCorr, so every event it causes (tool, net, log, ...) carries that id as corr
+  async function send(sessionId, text, opts = {}) {
     if (current) throw busyError();
-    const speaker = speakerOf(speakerIn);
-    const owner = speaker === 'owner';
     const ac = new AbortController();
     current = ac;
+    let s;
+    try { s = (sessionId ? sessions.load(sessionId) : null) || sessions.create(); } catch (err) { if (current === ac) current = null; throw err; }
+    const turnId = `${s.id}:${s.messages.length}`;
+    return bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, opts));
+  }
+
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn } = {}) {
+    const speaker = speakerOf(speakerIn);
+    const owner = speaker === 'owner';
+    // turn.phase is the orchestrator's one channel for "what the turn is doing" (presence.js derives the legacy 'state' from it)
+    const origin = speaker === 'remote' ? 'remote' : source;
+    let phased = null;
+    const phase = (p, detail) => { phased = p; bus.emit('turn.phase', detail ? { turnId, source: origin, phase: p, detail } : { turnId, source: origin, phase: p }); };
     let machine = null;   // the turn's state machine; the gate releases the reply only when it is COMPOSED
     let gate = null;
     // the one way reply text leaves a turn: mark it composed, then release it (kind: answer | question | decline | confirm)
@@ -219,13 +232,11 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       if (inTool && (ev.ok || ev.cached)) lookups.set(`${ev.source}:${ev.host}`, { source: ev.source, host: ev.host, at: ev.t, ageMs: ev.ageMs || 0, stale: !!ev.stale, offline: !!ev.offline });
     });
     try {
-      let s = sessionId ? sessions.load(sessionId) : null;
-      if (!s) s = sessions.create();
       flight = { s, queue: [] };
       // a non-owner message is marked, so later owner turns never read it as their own (recall, follow-ups) and a guest window can leave out the rest
       s.messages.push(owner ? { role: 'user', content: String(text), at: Date.now() } : { role: 'user', content: String(text), at: Date.now(), speaker });
       const turnStart = s.messages.length - 1;   // tool results before this message are old
-      machine = createTurnMachine({ turnId: `${s.id}:${turnStart}` });
+      machine = createTurnMachine({ turnId });
       gate = createGate({ bus, machine });
       machine.to('PERCEIVING');
       sessions.save(s);
@@ -234,7 +245,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         try { memoryBlock.onUserMessage({ text: String(text), lastIds: lastRecall?.sessionId === s.id ? lastRecall.ids : [] }); } catch { /* memory must not break a turn */ }
         lastRecall = null;
       }
-      bus.emit('state', { state: 'thinking' });
+      phase('thinking');
 
       // a short answer to JARVIS's own question ("10 minutes") is routed and matched together with the request it answers
       // only the owner's turns read, clear or set it: a guest's request never merges into the owner's next answer, and the reverse
@@ -285,7 +296,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           if (fp.ask && owner) pendingAsk.set(s.id, routeText);
           s.messages.push(msg);
           sessions.save(s);
-          if (source !== 'voice') bus.emit('state', { state: 'idle' });
+          phase('idle');
           return { reply, stopped: false, sessionId: s.id, skill: fp.tool || true };
         }
       }
@@ -360,7 +371,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           s.messages.push({ role: 'assistant', content: say });
           if (d.action === 'ask' && owner) pendingAsk.set(s.id, routeText);
           sessions.save(s);
-          if (source !== 'voice') bus.emit('state', { state: 'idle' });
+          phase('idle');
           return { reply: say, stopped: false, sessionId: s.id, skill: true };
         }
         intentRec = d?.intent || null;
@@ -407,7 +418,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
             commit(say, 'decline');
             s.messages.push({ role: 'assistant', content: say });
             sessions.save(s);
-            if (source !== 'voice') bus.emit('state', { state: 'idle' });
+            phase('idle');
             return { reply: say, stopped: false, sessionId: s.id, skill: true };
           }
         } catch (err) { bus.emit('log', { level: 'warn', text: `Tool discovery failed, offering the whole group: ${err?.message || err}` }); }
@@ -673,7 +684,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           jobs.push({ call, label, preset });
         }
         // every call, parallel or not, goes through this one exec path; extraCtx lets a caller add to it (e.g. { fresh: true })
-        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId: s.id + ':' + turnStart, force: forceRepeat, ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
+        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId, force: forceRepeat, ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
         // only a tool that is offered this turn, reads, and needs no confirmation or clean turn may share a batch (an unknown name runs alone)
         const parallelSafeOf = n => { const t = tools.get?.(n); return !!t && !!useTools?.some(x => x.name === n) && parallelSafe(t); };
         inTool = true;
@@ -776,8 +787,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       else if (stopped) machine.to('STOPPED');
       else commit(reply, question ? 'confirm' : 'answer');
       if (error) {
-        bus.emit('state', { state: 'error', detail: error });
-        bus.emit('state', { state: 'idle' });
+        phase('error', error);
+        phase('idle');
       } else {
         const used = usage && Number.isFinite(usage.promptTokens)
           ? usage.promptTokens + (usage.completionTokens || 0)
@@ -788,9 +799,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const evalMs = usage?.evalMs || (firstTokenAt ? Date.now() - firstTokenAt : 0);
           const lastTokens = usage?.completionTokens || 0;
           const tps = evalMs > 0 && lastTokens ? Math.round(lastTokens / (evalMs / 1000) * 10) / 10 : null;
-          bus.emit('turn', { provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
+          bus.emit('turn', { turnId, trace: machine.trace(), provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
         }
-        if (stopped || source !== 'voice') bus.emit('state', { state: 'idle' });
+        phase('idle');
       }
       const out = { reply, stopped, sessionId: s.id };
       if (error) out.error = error;
@@ -799,6 +810,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       // a turn that ended by an exception or an early return without release is closed, so nothing can be emitted for it later
       if (machine && !machine.terminal) { try { machine.to(ac.signal.aborted ? 'STOPPED' : 'FAILED'); } catch { /* mid-emission: it finishes */ } }
       offNet();
+      if (phased === 'thinking') phase('idle');   // an exception left the turn open: the orb must not stay on thinking
       // messages appended during the turn go after it (never between a tool call and its result), then the session is saved once more
       if (flight?.queue.length) {
         try { flight.s.messages.push(...flight.queue); sessions.save(flight.s); } catch (err) { bus.emit('log', { level: 'warn', text: `appended message lost: ${err.message}` }); }

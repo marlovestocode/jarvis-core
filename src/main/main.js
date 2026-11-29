@@ -158,6 +158,9 @@ const ctx = {
 };
 
 ctx.bus = createBus({ onError: err => ctx.log('listener error:', err?.message) });
+// the one writer of the legacy 'state' event; turns, voice and the mic write their own channels (core/presence.js)
+const { createPresence } = require('../core/presence');
+ctx.presence = createPresence({ bus: ctx.bus });
 // JARVIS's own numbers (turns, skill calls, errors, memory, connections), kept as small facts in <data>/metrics. Local only; read by the
 // analytics dashboard (core/bridge.js serves it) and by the analytics_summary tool. No conversation text is stored.
 const seenUp = {};   // a connection that never came up (no extension, no wallpaper) is "not in use", not "down": it is sampled only after its first time up
@@ -283,8 +286,8 @@ if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
 // no turn in flight, voice not listening or speaking, 30 s since the last turn.
-let voiceState = 'idle', lastActivity = Date.now();
-const memoryIdle = () => !ctx.orchestrator?.busy && voiceState !== 'listening' && voiceState !== 'speaking' && Date.now() - lastActivity >= 30000;
+let lastActivity = Date.now();
+const memoryIdle = () => !ctx.orchestrator?.busy && !ctx.presence.presence().busy && Date.now() - lastActivity >= 30000;
 // the chat model answers the extractor (quick tier, no thinking); runs only when idle, so it never competes with a turn
 async function completeQuick(messages, { signal } = {}) {
   const p = ctx.providers.get(ctx.config.provider);
@@ -554,7 +557,7 @@ ctx.startVoice = () => {
 };
 // JARVIS speaks unasked (timers): waits while you talk, quiet hours / DND give a toast only
 ctx.proactive = createProactiveEngine({
-  bus: ctx.bus, getConfig: ctx.getConfig, log: ctx.log,
+  bus: ctx.bus, presence: ctx.presence, getConfig: ctx.getConfig, log: ctx.log,
   isBusy: () => { const s = ctx.live.snapshot(); return !!s.confirm || ['listening', 'thinking', 'speaking'].includes(s.voice); },
   speak: text => ctx.voice.announce(text),
   chime: () => { ctx.mic?.play(chime(), 22050).catch(() => {}); },
@@ -628,12 +631,13 @@ ctx.bus.on('tool', ev => {
   const why = ctx.tools.stats().get(ev.name)?.lastError;
   ctx.log(`tool failed: ${ev.name}${why ? ` (${why})` : ''}`);
 });
-ctx.bus.on('state', ev => { if (ev.state === 'error') ctx.log(`turn error: ${ev.detail}`); });
-// memory jobs wait for quiet: any turn or voice activity resets the idle clock, and a turn starting stops a capture job
-ctx.bus.on('state', ev => {
-  voiceState = ev.state;
+ctx.bus.on('turn.phase', ev => { if (ev.phase === 'error') ctx.log(`turn error: ${ev.detail}`); });
+// memory jobs wait for quiet: any turn (remote too: the model is shared) or voice activity resets the idle clock, and becoming busy stops a capture job
+let wasBusy = false;
+ctx.presence.onChange(p => {
   lastActivity = Date.now();
-  if (ev.state === 'thinking' || ev.state === 'listening') ctx.memorySystem.scheduler.abort();
+  if (p.busy && !wasBusy) ctx.memorySystem.scheduler.abort();
+  wasBusy = p.busy;
 });
 // logging is synchronous (appendFileSync), so flush = best-effort cleanup of the quit hooks; then exit non-zero
 installCrashHandlers({
@@ -645,7 +649,7 @@ installCrashHandlers({
 ctx.bus.on('wake', () => { ctx.log('wake word heard'); ctx.mic?.play(chime(), 22050).catch(() => {}); });
 ctx.updateMic = () => { if (!ctx.mic) return; if (ctx.voice.active || ctx.config.wakeEnabled) ctx.mic.start(); else ctx.mic.stop(); };
 // mic open only while voice is active
-ctx.bus.on('state', () => {
+ctx.bus.on('voice.mode', () => {
   if (!ctx.mic) return;
   // with the wake word on, the mic stays open (local only) so "Jarvis, <command>" keeps its first words
   if (ctx.voice.active || ctx.config.wakeEnabled) ctx.mic.start(); else ctx.mic.stop();
@@ -660,7 +664,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());
@@ -699,10 +703,11 @@ app.whenReady().then(async () => {
     onFrame: (pcm, rate) => { if (ctx.enrollBuf) ctx.enrollBuf.push({ pcm: Int16Array.from(pcm), rate }); else ctx.voice.feed(pcm, rate); },
     onStatus: s => {
       ctx.bus.emit('mic', { ok: s.ok, reason: s.reason });
+      ctx.bus.emit('mic.status', { ok: s.ok, reason: s.reason });   // presence keeps it and, when not ok, shows "Mic unavailable: <reason>" on the legacy state
       if (s.ok) { ctx.micOk = true; return; }
       ctx.micOk = false;
       ctx.voice.cancel();
-      ctx.bus.emit('state', { state: 'idle', detail: `Mic unavailable: ${s.reason}` });
+      // the legacy "Mic unavailable" state is emitted by presence from mic.status, so chat.js still disables the mic button
     },
     log: ctx.log,
   });

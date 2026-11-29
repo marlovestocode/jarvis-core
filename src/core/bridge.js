@@ -95,6 +95,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
   };
+  const INTERNAL = new Set(['turn.phase', 'voice.mode', 'mic.status']);
   function publicEvent(ev) {
     // a 'draft' token (JARVIS still composing; the reply gate holds the text) reaches the wallpaper as the same blank 'token' spark as before
     const type = ev.type === 'draft' ? 'token' : ev.type;
@@ -115,6 +116,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
   }
 
   const offBus = bus.on('*', ev => {
+    if (INTERNAL.has(ev.type)) return;   // per-producer channels: presence turns them into the 'state' event this stream carries
     if (ev.type === 'state') lastState = ev;
     if (ev.type === 'provider') lastProvider = ev;
     if (ev.type === 'weather') lastWeather = ev;

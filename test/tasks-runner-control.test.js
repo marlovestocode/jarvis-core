@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createTaskStore } = require('../src/core/tasks/store');
 const { createTaskRunner } = require('../src/core/tasks/runner');
 const { NEEDS_OK } = require('../src/core/brain/guard');
+const { fingerprint } = require('../src/core/pc/confirm');
 
 const SUMMARY = 'Delete x';
 const ASK = NEEDS_OK + SUMMARY + '. Say yes to confirm.';
@@ -24,7 +25,7 @@ function setup(script, opts = {}) {
       calls.push({ name, args, ctx });
       const res = await script(name, args, calls.length);
       // like confirm.propose: a NEEDS_OK answer leaves its action pending
-      if (String(res?.text ?? '').startsWith(NEEDS_OK)) pending.action = { tool: name, summary: SUMMARY };
+      if (String(res?.text ?? '').startsWith(NEEDS_OK)) pending.action = { tool: name, summary: SUMMARY, args: { path: 'x' } };
       return res;
     },
   };
@@ -428,8 +429,8 @@ test('identity: another proposal of the same tool never resolves or keeps alive 
   const { runner, store, pending } = setup(name => (name === 'del' ? { ok: true, text: ASK } : ok(name)), { onCancel: t => seen.push(t.id) });
   const r = await runner.start({ title: 'T', steps: [{ tool: 'del' }, { tool: 'c' }], turn: 1 });
   assert.equal(store.get(r.task.id).steps[0].askedFor, SUMMARY);
-  pending.action = { tool: 'del', summary: 'Delete y' };   // the task's question was dropped; an unrelated one is pending
-  assert.equal(runner.onConfirmResolved({ tool: 'del', summary: 'Delete y', ok: true, text: 'Deleted y.' }), undefined);
+  pending.action = { tool: 'del', summary: 'Delete y', args: { path: 'y' } };   // the task's question was dropped; an unrelated one is pending
+  assert.equal(runner.onConfirmResolved({ tool: 'del', summary: 'Delete y', fingerprint: fingerprint('del', { path: 'y' }), ok: true, text: 'Deleted y.' }), undefined);
   assert.notEqual(store.get(r.task.id).steps[0].status, 'done');
   assert.match(runner.status(r.task.id).text, /paused/, 'a different pending proposal does not keep the task waiting');
   assert.equal(runner.cancel(r.task.id).ok, true);
@@ -582,4 +583,66 @@ test('a no to the last step leaves the task paused', async () => {
   const t = store.get(r.task.id);
   assert.equal(t.steps[1].status, 'skipped');
   assert.equal(t.status, 'paused');
+});
+
+// ---- A-007 G8: steps link to a confirm by fingerprint (tool + args), not by summary ----
+const FP = fingerprint('del', { path: 'x' });
+
+test('fingerprint link: the waiting step records the fingerprint, and only that proposal resolves it', async () => {
+  const { runner, store } = setup(name => (name === 'del' ? { ok: true, text: ASK } : ok(name)));
+  const r = await runner.start({ title: 'T', steps: [{ tool: 'del' }, { tool: 'c' }], turn: 1 });
+  assert.equal(store.get(r.task.id).steps[0].askedFp, FP);
+  // same summary text, other args: a different action, so it must not resolve the step
+  assert.equal(runner.onConfirmResolved({ tool: 'del', summary: SUMMARY, fingerprint: fingerprint('del', { path: 'z' }), ok: true, text: 'Deleted z.' }), undefined);
+  assert.equal(store.get(r.task.id).steps[0].status, 'pending');
+  // other summary text, same fingerprint: the same action, so it does
+  runner.onConfirmResolved({ tool: 'del', summary: 'Reworded', fingerprint: FP, ok: true, text: 'Deleted x.' });
+  assert.equal(store.get(r.task.id).steps[0].status, 'done');
+});
+
+test('fingerprint link: a pending action with another fingerprint pauses the task even with the same summary', async () => {
+  const { runner, store, pending } = setup(name => (name === 'del' ? { ok: true, text: ASK } : ok(name)));
+  const r = await runner.start({ title: 'T', steps: [{ tool: 'del' }], turn: 1 });
+  pending.action = { tool: 'del', summary: SUMMARY, args: { path: 'other' } };
+  assert.match(runner.status(r.task.id).text, /paused/);
+  assert.equal(store.get(r.task.id).status, 'paused');
+});
+
+test('fingerprint link: a step saved before fingerprints (summary only) still links and resolves', async () => {
+  const { runner, store, pending } = setup(ok);
+  const id = seed(store, [step('s1', 'del', 'pending', { asked: true, askedFor: SUMMARY })], 'awaiting_confirm');
+  pending.action = { tool: 'del', summary: SUMMARY, args: { path: 'x' } };
+  assert.equal(runner.status(id).ok, true);
+  assert.equal(store.get(id).status, 'awaiting_confirm', 'old file still waits on the matching summary');
+  runner.onConfirmResolved({ tool: 'del', summary: SUMMARY, fingerprint: FP, ok: true, text: 'Deleted x.' });
+  assert.equal(store.get(id).steps[0].status, 'done');
+  // and a different summary does not link an old step
+  const id2 = seed(store, [step('s1', 'del', 'pending', { asked: true, askedFor: 'Delete q' })], 'awaiting_confirm');
+  pending.action = { tool: 'del', summary: SUMMARY, args: { path: 'x' } };
+  runner.status(id2);
+  assert.equal(store.get(id2).status, 'paused');
+});
+
+test('fingerprint link: a two-stage re-ask moves the step to the new fingerprint', async () => {
+  const { runner, store } = setup(name => (name === 'del' ? { ok: true, text: ASK } : ok(name)));
+  const r = await runner.start({ title: 'T', steps: [{ tool: 'del' }, { tool: 'c' }], turn: 1 });
+  const FORCE = fingerprint('del', { path: 'x', force: true });
+  runner.onConfirmReasked({ tool: 'del', from: SUMMARY, fromFingerprint: fingerprint('del', { path: 'other' }), summary: 'Force', fingerprint: FORCE });
+  assert.equal(store.get(r.task.id).steps[0].askedFp, FP, 'a re-ask of another fingerprint is ignored');
+  runner.onConfirmReasked({ tool: 'del', from: SUMMARY, fromFingerprint: FP, summary: 'Force', fingerprint: FORCE });
+  assert.equal(store.get(r.task.id).steps[0].askedFp, FORCE);
+  assert.equal(runner.onConfirmResolved({ tool: 'del', summary: SUMMARY, fingerprint: FP, ok: true, text: 'x' }), undefined, 'the old fingerprint no longer matches');
+  runner.onConfirmResolved({ tool: 'del', summary: 'Force', fingerprint: FORCE, ok: true, text: 'Forced.' });
+  assert.equal(store.get(r.task.id).steps[0].status, 'done');
+});
+
+test('dropped: a newer question replaced the waiting one; the step goes back to pending and the task pauses', async () => {
+  const { runner, store } = setup(name => (name === 'del' ? { ok: true, text: ASK } : ok(name)));
+  const r = await runner.start({ title: 'T', steps: [{ tool: 'del' }, { tool: 'c' }], turn: 1 });
+  assert.equal(runner.onConfirmResolved({ tool: 'del', summary: SUMMARY, fingerprint: FP, ok: false, text: 'Dropped.', declined: false, dropped: true }), undefined);
+  const t = store.get(r.task.id);
+  assert.equal(t.status, 'paused');
+  assert.equal(t.steps[0].status, 'pending');
+  assert.equal(t.steps[0].asked, undefined);
+  assert.equal(t.steps[0].askedFp, undefined);
 });

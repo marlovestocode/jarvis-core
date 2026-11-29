@@ -2,8 +2,15 @@
 // Persistent task runner: plans become stored tasks and run step by step through the injected tools.run.
 // Every step is saved as `running` before its tool is called and as `done`/`failed` after (write-ahead),
 // so a crash leaves an accurate record. Report text is built only from stored step records.
+/** @typedef {import('../types/tasks').Task} Task */
+/** @typedef {import('../types/tasks').Step} Step */
+/** @typedef {import('../types/tasks').StepInput} StepInput */
+/** @typedef {import('../types/tasks').TaskRunResult} TaskRunResult */
+/** @typedef {import('../types/tools').ToolTurn} ToolTurn */
+/** @typedef {{ turn?: ToolTurn, signal?: AbortSignal }} RunOpts */
 const { validatePlan, resolveRefs, check } = require('./plan');
 const { NEEDS_OK } = require('../brain/guard');
+const { fingerprint } = require('../pc/confirm');
 const { isReadOnly } = require('./effects');
 const { speakerReason } = require('../tools/speaker');
 
@@ -11,40 +18,50 @@ const { NO_RETRY } = require('../tools/recover');
 const LINE_CAP = 160;
 const MAX_REPLANS = 2;
 const FINISHED = ['done', 'cancelled', 'failed'];
+/** @param {Task} t */
 const isFinished = t => FINISHED.includes(t.status);
 // A failed task can still be replanned or cancelled; only done and cancelled are closed.
+/** @param {Task} t */
 const isClosed = t => t.status === 'done' || t.status === 'cancelled';
+/** @param {Step} s */
 const settled = s => s.status === 'done' || s.status === 'skipped';
 
+/** @param {unknown} s @param {number} [n] */
 const clip = (s, n = LINE_CAP) => {
   const one = String(s ?? '').replace(/\s+/g, ' ').trim();
   return one.length > n ? one.slice(0, n - 3) + '...' : one;
 };
+/** @param {number} ms */
 const sleep = ms => (ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve());
 
 // Results of finished steps keyed by step id, the only source refs may read from.
+/** @param {Task} task @returns {Map<string, string>} */
 function doneResults(task) {
   const m = new Map();
   for (const s of task.steps) if (s.status === 'done' && s.result) m.set(s.id, s.result.text);
   return m;
 }
 
+/** @param {Step} s */
 function stepLine(s) {
   const mark = s.status === 'done' ? clip(s.result?.text) : s.status;
   return `${s.id} ${s.tool}: ${mark}`;
 }
 
+/** @param {Task} task */
 function describe(task) {
   const done = task.steps.filter(s => s.status === 'done').length;
   return `Task ${task.id} "${task.title}" is ${task.status} (${done}/${task.steps.length} steps done).\n${task.steps.map(stepLine).join('\n')}`;
 }
 
+/** @param {Task} task */
 function reportDone(task) {
   const n = task.steps.length;
   const done = task.steps.filter(s => s.status === 'done').length;
   return `Done: ${done}/${n} steps\n${task.steps.map(stepLine).join('\n')}`;
 }
 
+/** @param {Task} task @param {Step} step @param {string} why */
 function reportFailed(task, step, why) {
   const completed = task.steps.filter(s => s.status === 'done');
   const head = `Task ${task.id} "${task.title}" stopped at ${step.id} (${step.tool}): ${why}`;
@@ -52,10 +69,17 @@ function reportFailed(task, step, why) {
   return `${head}\n${lines}\nUse task_control with action replan to fix the remaining steps, or cancel to drop the task.`;
 }
 
+/**
+ * @param {import('../types/tasks').TaskRunnerOptions} opts
+ * @returns {import('../types/tasks').TaskRunner}
+ */
 function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirmPending = () => null, onCancel = null, now = Date.now, log = () => {}, retryDelayMs = 0, canRetry = null }) {
+  /** @param {'task' | 'tool'} type @param {any} payload */
   const emit = (type, payload) => { try { bus?.emit(type, payload); } catch { /* observers must not break a run */ } };
+  /** @param {Task} task @param {Step} step */
   const toolId = (task, step) => `${task.id}:${step.id}`;
 
+  /** @param {Task} task @returns {string | null} the refusal text when the save failed */
   function persist(task) {
     try { store.save(task); return null; } catch (err) {
       log(`task ${task.id} save failed: ${err.message}`);
@@ -64,6 +88,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // One tool call with at most one retry for transient errors.
+  /** @param {Step} step @param {any} args @param {{ signal?: AbortSignal, turn?: ToolTurn }} ctx @param {AbortSignal} [signal] @returns {Promise<import('../types/tools').ToolResult>} */
   async function callWithRetry(step, args, ctx, signal) {
     let result;
     step.attempts = 0;
@@ -78,6 +103,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // Marks the step and the task failed; returns the run outcome.
+  /** @param {Task} task @param {Step} step @param {string} why @returns {TaskRunResult} */
   function fail(task, step, why) {
     step.status = 'failed';
     task.status = 'failed';
@@ -86,15 +112,19 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return { ok: false, text: err || reportFailed(task, step, why), task };
   }
 
+  /** @type {Set<string>} */
   const inFlight = new Set();
+  /** @type {Map<string, 'paused' | 'cancelled'>} */
   const stops = new Map();   // id → 'paused' | 'cancelled', requested while the task is running
 
   // Runs pending steps in order. Shared by start, resume and replan.
+  /** @param {Task} task @param {RunOpts} [opts] @returns {Promise<TaskRunResult>} */
   async function execute(task, opts = {}) {
     inFlight.add(task.id);
     try { return await runSteps(task, opts); } finally { inFlight.delete(task.id); stops.delete(task.id); }
   }
 
+  /** @param {Task} task @param {RunOpts} [opts] @returns {Promise<TaskRunResult>} */
   async function runSteps(task, { turn, signal } = {}) {
     task.status = 'running';
     for (const step of task.steps) {
@@ -130,13 +160,16 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
 
       delete step.asked;
       delete step.askedFor;
+      delete step.askedFp;
       delete step.maybeRan;
       if (awaiting || (!verdict.ok && signal?.aborted)) {
         // A confirm tool only proposed its action: nothing ran, the question goes to the user as is.
         step.status = 'pending';
         if (awaiting) {
           step.asked = true;
-          step.askedFor = pendingAction()?.summary ?? null;   // which proposal this step waits on
+          const p = pendingAction();
+          step.askedFor = p?.summary ?? null;   // which proposal this step waits on: by fingerprint, the summary is for old files and display
+          if (p) step.askedFp = fpOf(p); else delete step.askedFp;
         } else if (mayAct(step)) step.maybeRan = true;   // cut off mid-call: it may have acted
         task.status = awaiting ? 'awaiting_confirm' : 'paused';
         const err = persist(task);
@@ -158,24 +191,37 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
 
   const pendingAction = () => { try { return confirmPending() || null; } catch { return null; } };
   // A step that may change something: not read-only, and not a confirm tool (which only proposes).
+  /** @param {Step} step */
   const mayAct = step => !isReadOnly(step.tool) && riskOf(step.tool) !== 'confirm';
-  const sameProposal = (step, tool, summary) => !!step.asked && step.tool === tool && (step.askedFor ?? null) === (summary ?? null);
+  /** @param {{ tool: string, args?: unknown }} a */
+  const fpOf = a => fingerprint(a.tool, a.args);
+  // Same proposal: by fingerprint (tool + args). A step saved before fingerprints, or a caller without one, falls back to the summary.
+  /** @param {Step} step @param {string} tool @param {string} [summary] @param {string} [fp] */
+  function sameProposal(step, tool, summary, fp) {
+    if (!step.asked || step.tool !== tool) return false;
+    if (step.askedFp && fp) return step.askedFp === fp;
+    return (step.askedFor ?? null) === (summary ?? null);
+  }
   // A task that read untrusted content keeps that taint in every later turn that runs it.
+  /** @param {ToolTurn | undefined} turn @param {Task} task @returns {ToolTurn} */
   function runTurn(turn, task) {
+    /** @type {ToolTurn} */
     const t = turn && typeof turn === 'object' ? turn : {};
     if (task.tainted) t.tainted = true;
     return t;
   }
 
+  /** @param {unknown} steps @param {ToolTurn} [turn] */
   const validate = (steps, turn) => validatePlan(steps, { resolves: n => tools.resolves(n), riskOf, tainted: !!turn?.tainted, speaker: turn?.speaker });
 
   // An awaiting_confirm task stays so only while confirm still holds its step's action; otherwise
   // the question was answered elsewhere, timed out or dropped, and the task is paused.
+  /** @param {Task | null} task */
   function reconcile(task) {
     if (task?.status !== 'awaiting_confirm') return task;
     const p = pendingAction();
     const asked = task.steps.find(s => s.asked);
-    if (asked && p && sameProposal(asked, p.tool, p.summary)) return task;
+    if (asked && p && sameProposal(asked, p.tool, p.summary, fpOf(p))) return task;
     task.status = 'paused';
     persist(task);
     return task;
@@ -189,11 +235,13 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // Only one task may wait on the user's answer at a time.
+  /** @param {string} [exceptId] */
   function blocker(exceptId) {
     const t = tasksNewestFirst().find(x => x.id !== exceptId && reconcile(x).status === 'awaiting_confirm');
     return t ? `Task ${t.id} "${t.title}" is waiting for your answer. Answer it or cancel that task first.` : null;
   }
 
+  /** @param {{ title?: string, steps?: unknown, turn?: ToolTurn, sessionId?: string, signal?: AbortSignal }} [o] @returns {Promise<TaskRunResult>} */
   async function start({ title, steps, turn, sessionId, signal } = {}) {
     const plan = validate(steps, turn);
     if (!plan.ok) return { ok: false, text: plan.text };
@@ -215,6 +263,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // Loads a task for resume/replan; returns { task } or { refusal }.
+  /** @param {string} id @returns {{ task?: Task, refusal?: string }} */
   function loadUnfinished(id) {
     const task = reconcile(store.get(id));
     if (!task) return { refusal: `No task ${id}.` };
@@ -225,6 +274,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return busy ? { refusal: busy, task } : { task };
   }
 
+  /** @param {string} id @param {RunOpts} [o] @returns {Promise<TaskRunResult>} */
   async function resume(id, { turn, signal } = {}) {
     const { task, refusal } = loadUnfinished(id);
     if (refusal) return { ok: false, text: refusal };
@@ -251,6 +301,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return execute(task, { turn, signal });
   }
 
+  /** @param {string} id @param {StepInput[]} steps @param {RunOpts} [o] @returns {Promise<TaskRunResult>} */
   async function replan(id, steps, { turn, signal } = {}) {
     const { task, refusal } = loadUnfinished(id);
     if (refusal) return { ok: false, text: refusal };
@@ -272,6 +323,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // Pause or cancel an unfinished task; one running in this process stops at its next step boundary.
+  /** @param {string} id @param {'paused' | 'cancelled'} to */
   function control(id, to) {
     const task = reconcile(store.get(id));   // a stale question is not this task's: cancelling must not clear another
     if (!task) return { ok: false, text: `No task ${id}.` };
@@ -291,6 +343,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   // The report quotes step results: a tainted task's text taints the turn that reads it.
+  /** @param {string} [id] @param {{ turn?: ToolTurn }} [o] */
   function status(id, { turn } = {}) {
     let task;
     if (id) task = store.get(id);
@@ -303,14 +356,18 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return { ok: true, text: describe(reconcile(task)) };
   }
 
-  // Told by confirm once a proposal was answered. Matches the waiting step by tool and the proposal's
-  // summary, so another proposal never resolves a stale step. Returns a line for the user, or nothing.
-  function onConfirmResolved({ tool, summary, ok, text, declined } = {}) {
-    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(s => sameProposal(s, tool, summary)));
+  // Told by confirm once a proposal was answered or dropped. Matches the waiting step by tool and the
+  // proposal's fingerprint, so another proposal never resolves a stale step. Returns a line for the user, or nothing.
+  /** @param {Partial<import('../types/confirm').ResolvedEvent>} [r] @returns {string | undefined} */
+  function onConfirmResolved({ tool, summary, fingerprint: fp, ok, text, declined, dropped } = {}) {
+    const same = s => sameProposal(s, tool, summary, fp);
+    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(same));
     if (!task) return undefined;
-    const step = task.steps.find(s => sameProposal(s, tool, summary));
+    const step = task.steps.find(same);
     delete step.asked;
     delete step.askedFor;
+    delete step.askedFp;
+    if (dropped) return dropStep(task, step);
     step.status = declined ? 'skipped' : ok ? 'done' : 'failed';
     if (!declined) step.result = { ok: !!ok, text: String(text ?? ''), t: now() };
     const next = task.steps.find(s => !settled(s));
@@ -321,12 +378,26 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return step.status === 'done' && next ? `Task ${task.id} paused at ${next.id}; say "resume the task" to finish it.` : undefined;
   }
 
+  // A newer question replaced the one this step waited on: nothing ran, so the step goes back to pending
+  // and the task pauses; resuming asks again.
+  /** @param {Task} task @param {Step} step */
+  function dropStep(task, step) {
+    step.status = 'pending';
+    task.status = 'paused';
+    if (!persist(task)) emit('task', { id: task.id, step: step.id, status: 'paused' });
+    return undefined;
+  }
+
   // A two-stage confirm (e.g. close, then "still open, force close it?"): the yes ran the first proposal
   // and a new one is pending. The waiting step follows it, so the second answer resolves the step.
-  function onConfirmReasked({ tool, from, summary } = {}) {
-    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(s => sameProposal(s, tool, from)));
+  /** @param {Partial<import('../types/confirm').ReaskedEvent>} [r] */
+  function onConfirmReasked({ tool, from, summary, fingerprint: fp, fromFingerprint } = {}) {
+    const same = s => sameProposal(s, tool, from, fromFingerprint);
+    const task = tasksNewestFirst().find(t => t.status === 'awaiting_confirm' && t.steps.some(same));
     if (!task) return;
-    task.steps.find(s => sameProposal(s, tool, from)).askedFor = summary ?? null;
+    const step = task.steps.find(same);
+    step.askedFor = summary ?? null;
+    if (fp) step.askedFp = fp; else delete step.askedFp;
     persist(task);
   }
 
@@ -342,6 +413,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return t ? { id: t.id, status: reconcile(t).status } : null;
   }
 
+  /** @param {number} withinMs */
   function lastFinished(withinMs) {
     const t = tasksNewestFirst().find(x => x.status === 'done' || x.status === 'failed');
     return t && now() - (t.updated || 0) <= withinMs ? { id: t.id, status: t.status } : null;

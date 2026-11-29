@@ -9,7 +9,7 @@ const STEPS = {
     properties: {
       tool: { type: 'string' },
       args: { type: 'object' },
-      expect: { type: 'object', description: 'optional check on the result: one of nonEmpty, contains, matches' },
+      expect: { type: 'object', description: 'optional check on the result, exactly one of: nonEmpty:true, contains:"text" (anywhere), startsWith:"text" (result begins with it). Prefer these. matches (regex) is refused if long or risky.' },
     },
     required: ['tool'],
   },
@@ -19,7 +19,7 @@ function createTaskTools({ runner }) {
   const taskRun = {
     name: 'task_run',
     hint: 'task_run: a job of several dependent tool calls that must survive a restart; give title and steps. Step ids are s1, s2 in order. task_control: status, pause, resume, cancel or replan it.',
-    description: 'Run a multi-step job as a saved task (max 12 steps). steps: [{tool,args,expect?}]; ids are s1, s2... in order. A later step may use an earlier result in args: {"$ref":"s1"} or {"$ref":"s1","pick":"a.b[0]"}. expect is optional: nonEmpty, contains or matches.',
+    description: 'Run a multi-step job as a saved task (max 12 steps). steps: [{tool,args,expect?}]; ids are s1, s2... in order. A later step may use an earlier result in args: {"$ref":"s1"} or {"$ref":"s1","pick":"a.b[0]"} (JSON path), or {"$ref":"s1","after":"Total:"} (text after that marker to the end of its line). Do not write regexes. expect is optional, one of: nonEmpty, contains, startsWith.',
     params: { type: 'object', properties: { title: { type: 'string' }, steps: STEPS }, required: ['title', 'steps'], additionalProperties: false },
     risk: 'safe',   // the steps themselves are checked by the tool runner
     timeoutMs: 600000,
