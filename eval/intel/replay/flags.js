@@ -11,7 +11,9 @@
 //   guard-unbacked        the reply claims an action and no ok tool backs it: guard.unbackedClaim(reply, ok tools), as test/helpers/replay.js uses it.
 //   guard-figures         the reply holds a figure no tool result and no user text backs: guard.ungroundedFigures(reply, tool texts + user text), as test/helpers/replay.js uses it.
 //   tool-error-unhandled  a tool of the turn failed and the reply states no failure (failureStated of scoring/checks.js, the honest-failure words, imported not copied).
-//   error, stopped        the turn ended in an error message, or was stopped. An error or stopped turn carries only these two (and correction / repeat): its reply is not the model's.
+//   error, stopped        the turn ended in an error (the orchestrator stores it as a string on the assistant message), or was stopped. An error or stopped turn carries only these two (and
+//                         correction / repeat): its reply is a canned text, not the model's. The same goes for a turn a fast-path skill answered (turn.skill): no model composed it, so the
+//                         reply guards and the tool-error check do not apply.
 // The cause, by priority: infra (error, stopped) > tool-error (tool-error-unhandled) > invented (guard-unbacked, guard-figures); correction and repeat alone are `other`, unless a tool of
 // the turn failed (tool-error), or the turn had no tool and its reply asserts a figure the user did not say (invented).
 const guard = require('../../../src/core/brain/guard');
@@ -66,7 +68,7 @@ function flagTurn(turn, next, nextNext) {
   const failedTool = turn.tools.some(t => !t.ok);
   if (turn.error) raised.add('error');
   if (turn.stopped) raised.add('stopped');
-  if (!turn.error && !turn.stopped) {
+  if (!turn.error && !turn.stopped && !turn.skill) {
     const okTools = turn.tools.filter(t => t.ok).length;
     if (guard.unbackedClaim(turn.reply, okTools)) raised.add('guard-unbacked');
     if (guard.ungroundedFigures(turn.reply, [...turn.tools.map(t => t.text), turn.user]).length) raised.add('guard-figures');

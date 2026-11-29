@@ -3,10 +3,13 @@
 // nothing here may be run against the real history by a test (tests use synthetic chats in temp dirs).
 //   historyDir({ dir, env })   -> the history folder: dir, else env.JARVIS_DATA_DIR/history, else env.APPDATA/jarvis-core/history. Throws when none can be named.
 //   readHistory(dir)           -> { chats: Chat[], skipped: { malformed, excludedSpeaker, empty }, excludedTurns }. Chat = { id, updated, messages }.
-//   ownerTurns(chat)           -> Turn[]. Turn = { chatId, index, user, reply, tools: { name, args, text, ok }[], memoryDependent, error, stopped }.
+//   ownerTurns(chat)           -> Turn[]. Turn = { chatId, index, user, reply, tools: { name, args, text, ok }[], memoryDependent, error, stopped, skill }.
 //
 // The format is the one src/core/session.js stores (one JSON file per chat, { id, updated, messages }) and the orchestrator writes into it: user messages (with `speaker` when the voice
-// was not the owner's), assistant messages (content, toolCalls [{ id, name, args }], and the markers memo / memoIds / wm, error, stopped) and tool messages (content, toolCallId, name, error).
+// was not the owner's; memo (string), memoIds (string[]) and wm (string) are written onto the USER message of the turn), assistant messages (content; toolCalls [{ id, name, args }]; error, a
+// STRING such as 'Model timed out'; stopped: true; silent: true for an empty skill reply; skill: the skill name of a fast-path reply; proactive: true for a message JARVIS volunteered, with no
+// user turn before it) and tool messages (content, toolCallId, name, label; a tool failure is only its text, "Error: ..."; src writes no `error` on a tool message, the check on it is defensive).
+// Note: the orchestrator prunes memo / memoIds from older user messages as the chat goes on, so memoryDependent can under-report for old turns.
 // This reader does NOT use the session store: its read() QUARANTINES a file it cannot parse (moves it to history/broken), and a reader of the owner's history must never move, write or
 // delete anything. It lists the folder and reads each top-level *.json file with fs.readFileSync, nothing else.
 //   malformed       a file that is not JSON, not an object, or has no `messages` array (an empty file is one). The parse error is dropped: its message can quote file text.
@@ -55,7 +58,7 @@ const present = v => (Array.isArray(v) ? v.length > 0 : typeof v === 'string' ? 
 const toolOk = (content, m) => !m.error && !/^\s*error\b/i.test(content);
 
 // The turns of one chat: each user message starts one and it runs to the next user message. A user message with no text, or from another speaker, starts a turn that is dropped (its
-// answers are not credited to the turn before it). index counts the chat's user messages, so a turn keeps its place when others are dropped.
+// answers are not credited to the turn before it). A proactive assistant message (JARVIS speaking first) belongs to no turn. index counts the chat's user messages, so a turn keeps its place when others are dropped.
 function ownerTurns(chat) {
   const turns = [];
   const msgs = chat.messages;
@@ -68,19 +71,20 @@ function ownerTurns(chat) {
     const user = text(msgs[i].content);
     if (!isOwner(msgs[i]) || !user.trim()) { i = end - 1; continue; }
     const body = msgs.slice(i + 1, end);
-    const assistants = body.filter(m => m.role === 'assistant');
+    const assistants = body.filter(m => m.role === 'assistant' && !m.proactive);
     const calls = new Map(assistants.flatMap(m => (Array.isArray(m.toolCalls) ? m.toolCalls : [])).filter(isObject).map(c => [String(c.id), c]));
     const tools = body.filter(m => m.role === 'tool' && calls.has(String(m.toolCallId))).map(m => {
       const call = calls.get(String(m.toolCallId)), content = text(m.content);
       return { name: text(m.name) || text(call.name), args: isObject(call.args) ? call.args : {}, text: content, ok: toolOk(content, m) };
     });
-    const answers = assistants.filter(m => !(Array.isArray(m.toolCalls) && m.toolCalls.length) && text(m.content).trim());
+    const answers = assistants.filter(m => !m.silent && !(Array.isArray(m.toolCalls) && m.toolCalls.length) && text(m.content).trim());   // a silent message was never spoken
     turns.push({
       chatId: chat.id, index: pos, user,
       reply: answers.length ? text(answers[answers.length - 1].content) : '',
       tools,
-      memoryDependent: assistants.some(m => present(m.memo) || present(m.memoIds) || present(m.wm)),
-      error: assistants.some(m => m.error === true), stopped: assistants.some(m => m.stopped === true),
+      memoryDependent: [msgs[i], ...assistants].some(m => present(m.memo) || present(m.memoIds) || present(m.wm)),
+      error: assistants.some(m => present(m.error)), stopped: assistants.some(m => m.stopped === true),
+      skill: assistants.some(m => typeof m.skill === 'string' && m.skill !== ''),   // a fast-path skill answered: its reply is not model-composed, the reply guards do not apply
     });
     i = end - 1;
   }

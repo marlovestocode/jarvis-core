@@ -17,7 +17,7 @@ test.before(() => { globalThis.fetch = async url => { leaked.push(String(url)); 
 test.after(() => { globalThis.fetch = realFetch; assert.deepEqual(leaked, [], 'something used the global fetch'); });
 
 const withTmp = async fn => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-replayflags-')); try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
-const turn = (user, reply, extra = {}) => ({ chatId: 'c', index: 0, user, reply, tools: [], memoryDependent: false, error: false, stopped: false, ...extra });
+const turn = (user, reply, extra = {}) => ({ chatId: 'c', index: 0, user, reply, tools: [], memoryDependent: false, error: false, stopped: false, skill: false, ...extra });
 const tool = (name, text, ok = true) => ({ name, args: {}, text, ok });
 const flags = (t, next, nextNext) => flagTurn(t, next, nextNext).flags;
 
@@ -106,6 +106,12 @@ test('tool-error-unhandled uses the failure words of scoring/checks.js, curly ap
 
 // ---- error / stopped ----
 
+test('a fast-path skill turn is not judged by the reply guards (no model composed it)', () => {
+  assert.deepEqual(flags(turn('timer 5 min', "I've set the timer for 48213 seconds.", { skill: true })), []);
+  assert.ok(flags(turn('timer 5 min', "I've set the timer for 48213 seconds.")).includes('guard-unbacked'));
+  assert.ok(flags(turn('timer 5 min', 'Timer set.', { skill: true }), turn("that's wrong")).includes('correction'), 'a correction still counts');
+});
+
 test('(c) error and stopped turns carry their own flag, an ordinary turn neither', () => {
   assert.deepEqual(flags(turn('q', 'Ollama is not reachable', { error: true })), ['error']);
   assert.deepEqual(flags(turn('q', '', { stopped: true })), ['stopped']);
@@ -166,8 +172,9 @@ const S = { timerUser: 'QUOKKA-set a timer for ten minutes', timerReply: "ZEBRA-
 const syntheticHistory = dir => {
   put(dir, ID(1), [u(S.timerUser), a(S.timerReply), u(S.fineUser), a(S.fineReply)]);
   put(dir, ID(2), [u(S.guestUser, { speaker: 'guest' }), a(S.guestReply), u('GIRAFFE-second'), a('GIRAFFE-second reply')]);
-  put(dir, ID(3), [u('WOMBAT-what is the total'), a(S.memoReply, { memo: 'a saved fact' }), u("that's wrong")]);
+  put(dir, ID(3), [u('WOMBAT-what is the total', { memo: 'a saved fact', memoIds: ['n1'] }), a(S.memoReply), u("that's wrong")]);
   put(dir, ID(4), [u('OTTER-weather'), a('', { toolCalls: [{ id: 't1', name: 'get_weather', args: { city: 'SECRET-CITY' } }] }), { role: 'tool', content: 'Error: down', toolCallId: 't1', name: 'get_weather' }, a(S.toolReply)]);
+  put(dir, ID(6), [u('PANDA-ask the model'), a("PANDA-I've set the timer, sorry.", { error: 'Model timed out' }), a('PANDA-proactive nudge', { proactive: true })]);   // error is the string the orchestrator stores
   fs.writeFileSync(path.join(dir, `${ID(5)}.json`), '{ broken SECRETFILE-TEXT');
 };
 
@@ -177,21 +184,24 @@ test('runOffline: counts only, flagged.jsonl and the reports under outDir, excer
     fs.mkdirSync(dir);
     syntheticHistory(dir);
     const r = await runOffline({ dir, outDir });
-    assert.equal(r.chats, 3);
-    assert.equal(r.turns, 5, 'timer, fine, total, correction, weather');
+    assert.equal(r.chats, 4);
+    assert.equal(r.turns, 6, 'timer, fine, total, correction, weather, the error turn');
     assert.deepEqual(r.skipped, { malformed: 1, excludedSpeaker: 1, empty: 0 });
     assert.equal(r.excludedTurns, 2);
     assert.equal(r.byFlag['guard-unbacked'], 1);
     assert.equal(r.byFlag.correction, 1);
     assert.equal(r.byFlag['tool-error-unhandled'], 1);
-    assert.equal(r.flagged, 3);
+    assert.equal(r.flagged, 4);
+    assert.equal(r.byFlag.error, 1);
+    assert.equal(r.byCause.infra, 1, 'the error string is read, and its canned reply is not judged by the guards');
+    assert.equal(r.byFlag['guard-unbacked'], 1, 'only the timer turn, not the error turn');
     assert.equal(r.memoryDependent, 1, 'flagged turns whose reply used memory: the corrected one');
     assert.equal(r.byCause.invented, 2, 'the unbacked timer and the corrected figure');
     assert.equal(r.byCause['tool-error'], 1);
     assert.ok(fs.existsSync(r.files.flagged) && fs.existsSync(r.files.json) && fs.existsSync(r.files.md));
     assert.equal(path.dirname(r.files.flagged), outDir);
     const lines = fs.readFileSync(r.files.flagged, 'utf8').trim().split('\n').map(l => JSON.parse(l));
-    assert.equal(lines.length, 3);
+    assert.equal(lines.length, 4);
     const text = fs.readFileSync(r.files.flagged, 'utf8');
     assert.ok(text.includes(S.timerUser) && text.includes(S.timerReply) && text.includes(S.toolReply));
     assert.ok(!text.includes('GIRAFFE'), 'a guest chat never reaches the out files');
@@ -225,11 +235,11 @@ test('(f) CLI replay --offline prints counts and paths, none of the chats\' text
     syntheticHistory(dir);
     const r = await run(['replay', '--offline', '--history', dir, '--out', outDir]);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /chats\s+3/);
-    assert.match(r.stdout, /flagged\s+3/);
+    assert.match(r.stdout, /chats\s+4/);
+    assert.match(r.stdout, /flagged\s+4/);
     assert.match(r.stdout, /guard-unbacked\s+1/);
     assert.ok(r.stdout.includes(path.join(outDir, 'flagged.jsonl')));
-    for (const text of Object.values(S).concat(['SECRET-CITY', 'SECRETFILE-TEXT', 'GIRAFFE', 'set a timer'])) {
+    for (const text of Object.values(S).concat(['SECRET-CITY', 'SECRETFILE-TEXT', 'GIRAFFE', 'PANDA', 'Model timed out', 'set a timer'])) {
       assert.ok(!r.stdout.includes(text) && !r.stderr.includes(text), `${text} leaked to the console`);
     }
     const jsonl = fs.readFileSync(path.join(outDir, 'flagged.jsonl'), 'utf8');
@@ -244,7 +254,7 @@ test('CLI replay --offline without --history reads JARVIS_DATA_DIR/history from 
     syntheticHistory(dir);
     const r = await run(['replay', '--offline', '--out', path.join(tmp, 'out')], { env: { JARVIS_DATA_DIR: tmp, APPDATA: path.join(tmp, 'no-such-appdata') } });
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /chats\s+3/);
+    assert.match(r.stdout, /chats\s+4/);
   });
 });
 

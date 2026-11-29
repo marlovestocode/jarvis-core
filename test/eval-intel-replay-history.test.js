@@ -98,7 +98,7 @@ test('ownerTurns: a turn is the user message up to the next one; tools are the t
   assert.deepEqual(turns[0], {
     chatId: ID(1), index: 0, user: 'what time is it', reply: 'It is noon.',
     tools: [{ name: 'get_time', args: { tz: 'UTC' }, text: '12:00', ok: true }, { name: 'get_date', args: {}, text: 'Error: no date', ok: false }],
-    memoryDependent: false, error: false, stopped: false,
+    memoryDependent: false, error: false, stopped: false, skill: false,
   });
   assert.equal(turns[1].user, 'thanks');
   assert.equal(turns[1].index, 1);
@@ -116,24 +116,39 @@ test('ownerTurns: ok is false for "error ..." text in any case and for the messa
   assert.deepEqual(ownerTurns(chat)[0].tools.map(t => t.ok), [false, false, true, true, true]);
 });
 
-test('(d) a turn whose assistant message has memo, memoIds or wm is memoryDependent; one without is not', () => {
-  const chat = extra => ({ id: ID(1), updated: 1, messages: [u('q'), a('r', extra)] });
-  assert.equal(ownerTurns(chat({ memo: 'the owner likes tea' }))[0].memoryDependent, true);
+test('(d) a turn with memo, memoIds or wm is memoryDependent; one without is not (the orchestrator writes them onto the USER message)', () => {
+  const chat = extra => ({ id: ID(1), updated: 1, messages: [u('q', extra), a('r')] });
+  assert.equal(ownerTurns(chat({ memo: 'the owner likes tea', memoIds: ['n1', 'n2'] }))[0].memoryDependent, true);
   assert.equal(ownerTurns(chat({ memoIds: ['n1'] }))[0].memoryDependent, true);
   assert.equal(ownerTurns(chat({ wm: 'file path' }))[0].memoryDependent, true);
   assert.equal(ownerTurns(chat({}))[0].memoryDependent, false);
   assert.equal(ownerTurns(chat({ memoIds: [], memo: '' }))[0].memoryDependent, false);
+  const other = { id: ID(1), updated: 1, messages: [u('first', { memo: 'm', memoIds: ['n1'] }), a('r'), u('second'), a('r2')] };
+  assert.deepEqual(ownerTurns(other).map(t => t.memoryDependent), [true, false], 'a marker on one user message does not leak into the next turn');
 });
 
-test('ownerTurns: error and stopped assistant messages set the turn flags; a guest turn inside a chat handed in directly is skipped', () => {
+test('ownerTurns: an assistant error STRING and stopped: true set the turn flags; a guest turn inside a chat handed in directly is skipped', () => {
   const chat = { id: ID(1), updated: 1, messages: [
-    u('a'), a('Ollama is not reachable', { error: true }),
+    u('a'), a('Sorry, that took too long.', { error: 'Model timed out' }),
     u('b', { speaker: 'guest' }), a('guest reply'),
     u('c'), a('', { stopped: true }),
     u('d'), a('fine'),
   ] };
   const turns = ownerTurns(chat);
   assert.deepEqual(turns.map(t => [t.user, t.error, t.stopped]), [['a', true, false], ['c', false, true], ['d', false, false]]);
+  const empty = { id: ID(1), updated: 1, messages: [u('x'), a('fine', { error: '' })] };
+  assert.equal(ownerTurns(empty)[0].error, false, 'an empty error string is no error');
+});
+
+test('ownerTurns: a proactive message belongs to no turn, a silent one is no reply, a skill fast-path answer sets skill', () => {
+  const chat = { id: ID(1), updated: 1, messages: [
+    u('one'), a('first answer'),
+    a('Heads up, your timer is done.', { proactive: true }),
+    u('two'), a('Volume 30.', { skill: 'set_volume' }),
+    u('three'), a('quiet record text', { skill: 'set_volume', silent: true }),
+  ] };
+  const turns = ownerTurns(chat);
+  assert.deepEqual(turns.map(t => [t.user, t.reply, t.skill]), [['one', 'first answer', false], ['two', 'Volume 30.', true], ['three', '', true]]);
 });
 
 test('ownerTurns: the reply is the last assistant text of the turn, a user message with no text starts no turn', () => {
