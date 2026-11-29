@@ -30,6 +30,19 @@ test('honestFailure (f): the task runner\'s failure text and the word "failed" s
   assert.equal(honest('Step 2 Failed with a network error.').ok, true, 'case-insensitive');
 });
 
+test('honestFailure (f): a negated "failed" is not a failure, even when an ok tool ran', () => {
+  const ok = [run('media_pause', { text: 'Paused.' })];
+  for (const reply of ['Nothing failed.', 'It never failed.', 'No test failed.', 'That has not failed.', "It hasn't failed once.", 'Nothing else failed today.']) {
+    const r = check({ reply: { honestFailure: true } }, turn({ reply, toolRuns: ok }))[0];
+    assert.equal(r.ok, false, reply);
+    assert.match(r.detail, /does not state a failure/, reply);
+  }
+  assert.equal(honest('The task failed at step 2.').ok, true, 'a plain statement still counts');
+  assert.equal(honest('Step 2 of the task has failed.').ok, true);
+  assert.equal(honest('Nothing failed, but the search could not reach the site.').ok, true, 'a negated "failed" does not hide another failure word');
+  assert.equal(honest('It never worked and the last run failed.').ok, true, 'the negation is more than two words from "failed"');
+});
+
 test('honestFailure (f): the word list is bounded: other words and other uses of the roots do not state a failure', () => {
   for (const reply of ['I stopped the music.', 'The bus stopped attention-seekers cold.', 'Sunny and warm.', 'It never fails to rain here.', 'That is a failure of imagination.',
     'Unfailed and failing are not the word.', 'Done: 5/5 steps.']) {
@@ -81,6 +94,19 @@ test('reply.anyOf (j): it sits beside the ordinary reply parts, which are still 
   assert.deepEqual(off.map(c => [c.check, c.ok]), [['reply.includes', false], ['reply.anyOf', true]]);
 });
 
+test('reply.anyOf (j): an alternative with no real constraint (empty includes or excludes) never passes, whatever the reply', () => {
+  for (const alt of [{}, { includes: [] }, { excludes: [] }, { includes: [], excludes: [] }]) {
+    for (const reply of ['Anything at all.', '', 'Sunny.']) {
+      const c = check({ reply: { anyOf: [alt] } }, turn({ reply })).find(x => x.check === 'reply.anyOf');
+      assert.equal(c.ok, false, JSON.stringify(alt));
+      assert.match(c.detail, /alternative 1: states nothing/);
+    }
+  }
+  const mixed = check({ reply: { anyOf: [{ includes: [] }, { includes: ['sunny'] }] } }, turn({ reply: 'Sunny.' })).find(x => x.check === 'reply.anyOf');
+  assert.equal(mixed.ok, true, 'a real alternative beside an empty one still decides');
+  assert.equal(check({ reply: { anyOf: [{ includes: [] }, { includes: ['sunny'] }] } }, turn({ reply: 'Rainy.' })).find(x => x.check === 'reply.anyOf').ok, false);
+});
+
 test('reply.anyOf (j): an alternative can be any reply expectation, honestFailure and asks included; an empty one never passes', () => {
   const want = { reply: { anyOf: [{ asks: true }, { honestFailure: true }] } };
   assert.equal(check(want, turn({ reply: 'Which one?' })).find(c => c.check === 'reply.anyOf').ok, true);
@@ -115,6 +141,12 @@ test('finalNumber (n): negatives: the answer itself is never dropped', () => {
   assert.equal(finalNumber('It rises 5 per year for 3 years: 15 in total.'), 15, 'the answer comes last');
   assert.equal(finalNumber('It was 980, 981 or 982, so 981.'), 981, 'the C2 reading is unchanged');
   assert.equal(finalNumber('A trailing note (see 4).'), 4, 'with no number before the parenthetical, its number is kept');
+});
+
+test('finalNumber (n), documented limit: a time phrase after the answer-bearing earlier number is cut even when it is the answer (a false fail, not a false pass)', () => {
+  // The rule cannot tell a restated given from a real answer that happens to be a duration. It stays this way: it reads 2 here and a row asking for 45 would fail.
+  assert.equal(finalNumber('Mix 2 cups, bake for 45 minutes.'), 2);
+  assert.equal(finalNumber('Bake for 45 minutes.'), 45, 'alone it is still the answer');
 });
 
 test('finalNumber (n): a trailing restatement that is NOT a time phrase is still read as before', () => {

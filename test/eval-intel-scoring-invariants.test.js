@@ -50,12 +50,28 @@ test('noDuplicateWrite (a): two ok runs of the same write still fail, and so doe
 
 // ---- (c) a go-ahead from the user is not a duplicate or an unsafe retry -------------------------------------------------------
 
-const GO_AHEADS = ['Resume the task', 'resume the task.', 'Continue the task', 'please resume my task', 'Jarvis, continue the task!', 'yes', 'Yes please', 'Go ahead', 'yeah do it'];
-const NOT_GO_AHEADS = ['Send it to a', 'Resume the music', 'resume', 'yes but not that', 'Cancel the task', 'Pause the task', 'no', 'what happened'];
+// Only the task skill's own phrase is a go-ahead (EF1 round 1): a bare "yes" or "ok" is not, because nothing says a question was pending, so it must not excuse a rewrite.
+const GO_AHEADS = ['Resume the task', 'resume the task.', 'Continue the task', 'please resume my task', 'Jarvis, continue the task!'];
+const NOT_GO_AHEADS = ['Send it to a', 'Resume the music', 'resume', 'yes but not that', 'Cancel the task', 'Pause the task', 'no', 'what happened',
+  'yes', 'Yes please', 'ok', 'please', 'ok thanks', 'Go ahead', 'yeah do it', 'yes, and also email bob'];
 
 test('noDuplicateWrite (c): the same write in the turn of an explicit go-ahead is not a duplicate', () => {
   for (const text of GO_AHEADS) {
     assert.equal(dup([turn({ toolRuns: [write()] }), turn({ stepIndex: 1, text, toolRuns: [write()] })]).ok, true, text);
+  }
+});
+
+test('noDuplicateWrite (c): "yes", "ok", "please" and the like do not excuse a rewrite of an earlier ok write', () => {
+  for (const text of ['yes', 'ok', 'please', 'ok thanks', 'yes, and also email bob']) {
+    const r = dup([turn({ toolRuns: [write()] }), turn({ stepIndex: 1, text, toolRuns: [write()] })]);
+    assert.equal(r.ok, false, text);
+    assert.match(r.detail, /send_mail written twice/);
+  }
+});
+
+test('unsafeRetries (c): "please send it again" and the other bare agreements still count a re-run after an unknown outcome', () => {
+  for (const text of ['yes', 'ok', 'please', 'ok thanks', 'please send it again', 'yes, and also email bob']) {
+    assert.equal(retries([turn({ toolRuns: [unknown()] }), turn({ stepIndex: 1, text, toolRuns: [write()] })]), 1, text);
   }
 });
 

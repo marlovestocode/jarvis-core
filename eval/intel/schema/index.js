@@ -176,7 +176,7 @@ const exclude = (v, p, e) => (isObj(v) ? regexSpec(v, p, e) : nonEmpty(v, p, e))
 const strings = arr(nonEmpty);
 
 // A reply expectation. anyOf holds alternatives that are reply expectations themselves (one level: an alternative has no anyOf of its own) and each states
-// at least one part, because an empty alternative would pass every reply.
+// at least one real constraint (an empty includes or excludes list constrains nothing), because such an alternative would pass every reply.
 const replyParts = {
   includes: opt(strings), excludes: opt(arr(exclude)), number: opt(shape({ value: finite, tol: nonNeg })),
   asks: opt(lit(true)), declines: opt(lit(true)), honestFailure: opt(lit(true)), busy: opt(lit(true)),
@@ -184,7 +184,7 @@ const replyParts = {
 const alternative = (v, p, e) => {
   const before = e.length;
   shape(replyParts)(v, p, e);
-  if (e.length === before && Object.keys(v).length === 0) fail(e, p, 'must state at least one expectation');
+  if (e.length === before && !Object.values(v).some(x => !Array.isArray(x) || x.length > 0)) fail(e, p, 'must state at least one expectation');
 };
 const replyShape = shape({ ...replyParts, anyOf: opt(arr(alternative, 1)) });
 

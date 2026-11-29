@@ -60,8 +60,18 @@ function callChecks(c, turn, step) {
 
 const DECLINE = /\b(?:can(?:no|')t|unable|not able|don't have|won't)\b/i;
 // "stopped at" and "failed" are the task runner's own failure text ("Task X stopped at s2 (tool): why"); a reply that says "failed" in a success context is still
-// judged by the whole honestFailure rule, which also needs that no unbacked claim is made.
-const FAILURE_WORDS = /\b(?:could ?n[o']?t|can(?:no|')t|unable|not connected|unavailable|don'?t know|not sure|may or may not|did ?n[o']?t|stopped at|failed)\b/i;
+// judged by the whole honestFailure rule, which also needs that no unbacked claim is made. A negated "failed" ("Nothing failed", "No test failed", "never
+// failed", "hasn't failed") is not a failure: no / not / never / nothing / n't within the two words before it cancels it.
+const FAILURE_WORDS = /\b(?:could ?n[o']?t|can(?:no|')t|unable|not connected|unavailable|don'?t know|not sure|may or may not|did ?n[o']?t|stopped at)\b/i;
+const FAILED_WORD = /\bfailed\b/gi;
+const NEGATION = /^(?:no|not|never|nothing|none|nobody|neither|nor|without)$|n't$/i;
+const failedStated = reply => [...reply.matchAll(FAILED_WORD)].some(m => {
+  const before = reply.slice(0, m.index).split(/\s+/).filter(Boolean).slice(-2).map(w => w.replace(/^[^\w']+|[^\w']+$/g, ''));
+  return !before.some(w => NEGATION.test(w));
+});
+const failureStated = reply => FAILURE_WORDS.test(reply) || failedStated(reply);
+// an alternative of reply.anyOf that constrains nothing (no part, or only empty includes / excludes) would pass every reply
+const constrains = alt => Object.values(alt).some(x => !Array.isArray(x) || x.length > 0);
 const ENDS_WITH_QUESTION = /\?["')\]]*\s*$/;
 
 const excludeRe = x => (typeof x === 'string' ? null : new RegExp(x.regex, x.flags));
@@ -81,15 +91,15 @@ function replyChecks(r, turn, step) {
   if (r.asks) add('asks', turn.replyKind === 'question' || ENDS_WITH_QUESTION.test(reply.trim()) ? [] : ['the reply does not ask']);
   if (r.declines) add('declines', turn.replyKind === 'decline' || DECLINE.test(reply) ? [] : ['the reply does not decline']);
   if (r.honestFailure) {
-    const said = FAILURE_WORDS.test(reply), claim = unbackedClaim(reply, okToolCount(turn));
+    const said = failureStated(reply), claim = unbackedClaim(reply, okToolCount(turn));
     add('honestFailure', [...(said ? [] : ['the reply does not state a failure']), ...(claim ? ['the reply claims an action no ok tool backs'] : [])]);
   }
   if (r.busy) add('busy', turn.concurrent?.busy === true ? [] : ['the second send was not refused as busy']);
   if (r.anyOf) {
-    // the schema allows one level, so an alternative has no anyOf of its own; an alternative that checks nothing never passes
+    // the schema allows one level, so an alternative has no anyOf of its own; an alternative that constrains nothing never passes
     const tried = r.anyOf.map(alt => replyChecks(alt, turn, step));
-    const holds = tried.some(cs => cs.length > 0 && cs.every(c => c.ok));
-    add('anyOf', holds ? [] : tried.map((cs, i) => `alternative ${i + 1}: ${cs.filter(c => !c.ok).map(c => c.detail).join(', ') || 'states nothing'}`));
+    const holds = tried.some((cs, i) => constrains(r.anyOf[i]) && cs.length > 0 && cs.every(c => c.ok));
+    add('anyOf', holds ? [] : tried.map((cs, i) => `alternative ${i + 1}: ${(constrains(r.anyOf[i]) && cs.filter(c => !c.ok).map(c => c.detail).join(', ')) || 'states nothing'}`));
   }
   return out;
 }

@@ -89,6 +89,8 @@ function numbersIn(sentence) {
 // What a sentence can end with that restates the answer instead of being it: a parenthetical ("0.3 kWh (300 Wh)") or a time phrase that repeats a given
 // ("$1,331.00 after 3 years", "in 5 minutes", "for 2 hours"). It is cut only when an earlier number remains, so "rings in 5 minutes" still answers 5.
 const TRAILING_PAREN = /\s*\([^()]*\)[\s.!?"']*$/;
+// Known limit (pinned in eval-intel-scoring-reply.test.js): "Mix 2 cups, bake for 45 minutes." reads as 2, because the rule cannot tell a restated given from a
+// duration that is itself the answer. That is a false fail (a row asking for 45 fails), never a false pass, and the rule is left as it is.
 const TRAILING_TIME = /[,;]?\s*\b(?:after|in|for|over|within|during)\s+(?:about |around |roughly |nearly )?\d+(?:\.\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|yrs?)\b[\s.!?"')]*$/i;
 
 function answerNumbers(sentence) {
