@@ -162,7 +162,7 @@ function aggregate(results) {
   const withCounts = results.filter(r => r.status !== 'error');
   const tagged = prefix => results.filter(r => tagValues(r, prefix).length);
 
-  rate('passRate', withCounts, passed);
+  rate('passRate', results, passed);
 
   // tool calls: sums over the steps that carry expect.calls
   const calls = withCounts.filter(r => r.counts.calls);

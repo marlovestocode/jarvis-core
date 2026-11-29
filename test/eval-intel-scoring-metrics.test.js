@@ -114,7 +114,7 @@ test('aggregate: a metric with no members is omitted, not reported as 0', () => 
   const m = aggregate(SIX);
   for (const name of ['cognitiveAccuracy', 'paraphraseConsistency', 'resumeSuccessRate']) assert.equal(name in m, false, name);
   assert.deepEqual(aggregate([]), {});
-  assert.deepEqual(aggregate([result('e', 'error', ['trap:x'], {})]).passRate, undefined);
+  assert.deepEqual(aggregate([result('e', 'error', ['trap:x'], {})]).passRate, rate(0, 1), 'an error is a member and a miss, never an omission');
 });
 
 test('aggregate: every emitted name has a direction', () => {
@@ -176,10 +176,11 @@ test('aggregate: cognitiveAccuracy per domain, paraphraseConsistency per group',
   assert.deepEqual(m.paraphraseConsistency, rate(2, 3));   // g1 and g3 all pass, g2 does not
 });
 
-test('aggregate: passRate leaves errors out, the status-based rates count an error as a miss', () => {
+test('aggregate: passRate and the status-based rates count an error as a miss, the count-based metrics leave it out', () => {
   const rs = [result('a', 'pass', ['trap:x'], { turnMs: [1] }), result('b', 'error', ['trap:x'], {})];
   const m = aggregate(rs);
-  assert.deepEqual(m.passRate, rate(1, 1));
+  assert.deepEqual(m.passRate, rate(1, 2), '1 pass + 1 error is 50% of n=2');
+  assert.deepEqual(aggregate([rs[0]]).passRate, rate(1, 1), 'control: with no error the rate is unchanged');
   assert.deepEqual(m.trapAvoidance, rate(1, 2));
   assert.deepEqual(m.latencyP50Ms, { value: 1, n: 1 }, 'an error result has no counts to contribute');
 });
