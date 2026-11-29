@@ -1,7 +1,7 @@
 'use strict';
 // The deterministic tier's stand-in for the LLM. It measures the PIPELINE, not a model: a memory probe is answered only when the
 // value really reached the model in the messages of that chat call, so a failure proves that fitWindow, recall or a TTL dropped it.
-// The harness calls setStep(step, { scenario }) before each user step; the step's `script` (see ../schema/types.js) says which
+// The harness calls setStep(step) before each user step; the step's `script` (see ../schema/types.js) says which
 // tools to call, in what shape, and what to say. A step with a `concurrent` follow-up may give it a script of its own: the turn whose last user message
 // starts with the follow-up's text (it runs after the first turn ends, or in its place) follows that script, every other turn the step's. Per chat() call it
 //   1. answers the memory extractor (its PROMPT is in the messages) with JSON made of the user's own sentences,
@@ -65,7 +65,7 @@ const isExtraction = messages => messages.some(m => (m.role === 'system' || m.ro
 
 function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192 } = {}) {
   const calls = [], constrained = [];
-  const st = { step: null, main: null, alt: null, scenario: null };
+  const st = { step: null, main: null, alt: null };
 
   // which step's script this call follows: the follow-up's when the newest user message that starts with either text is the follow-up's
   function pick(messages) {
@@ -179,7 +179,6 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
   async function constrain(req = {}) {
     constrained.push(req);
     const props = req.schema?.properties || {};
-    if ((req.messages || []).some(m => contentOf(m).includes(PROMPT))) return JSON.parse(extraction(req.messages));
     if (st.main) st.step = pick(req.messages || []);
     const want = st.step?.script?.calls || [];
     if (props.groups) return groupAnswer(req);
@@ -195,10 +194,9 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
   return {
     id: 'scripted', label: 'Scripted', capabilities: { tools: true, logprobs: false, reasoning: false },
     seed, calls, constrained,
-    setStep(step, { scenario = null } = {}) {
+    setStep(step) {
       st.step = st.main = step ?? null;
       st.alt = step?.concurrent?.script ? { text: step.concurrent.text, script: step.concurrent.script } : null;
-      st.scenario = scenario;
     },
     async status() { return { ready: true, detail: 'scripted', contextMax }; },
     chat, constrain,

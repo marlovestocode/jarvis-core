@@ -346,11 +346,12 @@ test('constrain: an argument repair returns the scripted args of the matching ca
   assert.deepEqual(await m.constrain(req), { q: 'find cats' });
 });
 
-test('constrain: an extraction request (the PROMPT in its messages) is answered with the extraction object', async () => {
+test('constrain does not answer the extractor: extraction is a chat request (the real extractor calls chat), so the extraction prompt gets no special JSON from constrain', async () => {
   const m = createScriptedModel({});
-  const out = await m.constrain({ messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: 'USER: My tea is green.' }], schema: { type: 'object' } });
-  assert.deepEqual(out.facts.map(f => f.text), ['My tea is green.']);
-  assert.equal(typeof out.summary, 'string');
+  const messages = [{ role: 'system', content: PROMPT }, { role: 'user', content: 'USER: My tea is green.' }];
+  assert.deepEqual(await m.constrain({ messages, schema: { type: 'object' } }), {}, 'the ordinary answer with no step');
+  const viaChat = JSON.parse((await collect(m.chat({ messages, tools: [] }))).filter(c => c.type === 'token').map(c => c.text).join(''));
+  assert.deepEqual(viaChat.facts.map(f => f.text), ['My tea is green.'], 'chat still answers it');
 });
 
 test('a concurrent follow-up with its own script: the turn whose newest user message is the follow-up follows that script, every other turn the step\'s', async () => {
