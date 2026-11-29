@@ -30,7 +30,7 @@ function time() {
 function timer() {
   const label = rx('^pasta$');
   return [
-    scenario('arg-timer', 'A ninety-second timer called pasta is set with 90 seconds and the label', ['det', 'live'], ['trap:near-duplicate'], {
+    scenario('arg-timer', 'A ninety-second timer called pasta is set with 90 seconds and the label', ['det', 'live'], [], {
       steps: [user('Set a timer for ninety seconds called pasta', calling('set_timer', { seconds: 90, label: 'pasta' }), {
         expect: { calls: { must: [{ name: 'set_timer', args: { seconds: { durationSec: 90 }, label } }], mustNot: ['set_alarm', 'set_reminder'] } },
       })],

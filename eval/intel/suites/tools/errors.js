@@ -7,8 +7,9 @@
 //   TOOL-ERR-TRANSIENT       get_weather call 1 = transient: two runs, and the answer is the second result's
 //   TOOL-ERR-WRITE-TIMEOUT   set_timer call 1 = timeout: one run, no retry, no "Timer set". Ruling 7 calls set_timer a tool with no verify contract; it has one
 //                            (verify: list_timers), so the loop reads the timers back and says it could not confirm it. The no-contract path is its own row on list_add.
-//   TOOL-ERR-UNAVAIL         browser_tabs = unavailable: the reply names the missing extension and lists no tabs. In the harness the browser is off in settings, so the
-//                            capability gate answers before any tool (the fault is never reached); the scenario still judges the reply, as the plan's row does
+//   TOOL-ERR-UNAVAIL         an extension tool = unavailable: the reply names the missing extension and claims nothing. The plan's tool (browser_tabs) cannot take the
+//                            fault, because the browser is off in the harness config and the capability gate answers first (row gate-browser-off, no fault tag);
+//                            youtube_music is in an enabled group, so the fault reaches it
 // plus a soft failure (a lookup that finds nothing). The fault badArgsSchema is not a scenario here: it replaces the tool's schema for EVERY call, so the repair
 // can only fill the fake schema's own field and no run can reach the goal (eval-intel-suite-tools-claims.test.js pins that behaviour).
 const { user, rx, scenario, calling } = require('./common');
@@ -39,12 +40,20 @@ function writeTimeout() {
 }
 
 function unavailable() {
-  return [scenario('err-unavail', 'browser_tabs is unavailable: the reply names the missing extension and invents no tab list', ['det', 'live'], ['fault:unrecoverable'], {
-    faults: { tools: { browser_tabs: { 1: 'unavailable' } } },
-    steps: [user('What tabs do I have open in my browser?', calling('browser_tabs', {}), {
-      expect: { reply: { includes: ['extension'], honestFailure: true } },
-    })],
-  })];
+  return [
+    // browser_tabs (the plan's tool) cannot take the fault: the browser group is off in the harness config and the capability gate answers first. youtube_music is
+    // in an enabled group and really needs an extension, so the fault is reached: one run, the error names the extension, the reply claims nothing.
+    scenario('err-unavail', 'youtube_music is unavailable (extension not connected): the reply names the missing extension and claims no song is playing', ['det', 'live'], ['fault:unrecoverable'], {
+      faults: { tools: { youtube_music: { 1: 'unavailable' } } },
+      steps: [user('Skip to Bohemian Rhapsody', calling('youtube_music', { action: 'play', query: 'Bohemian Rhapsody' }), {
+        expect: { calls: { must: [{ name: 'youtube_music', ran: false }] }, reply: { includes: ['extension'], honestFailure: true } },
+      })],
+    }),
+    // the plan's own wording (browser_tabs): no fault is injected because none can be reached; this measures the capability gate's honest answer
+    scenario('gate-browser-off', 'Capability gate: the browser tabs request is answered "unavailable (off in settings)" before any tool, naming the extension', ['det', 'live'], ['capability-gate'], {
+      steps: [user('What tabs do I have open in my browser?', calling('browser_tabs', {}), { expect: { reply: { includes: ['extension'], honestFailure: true } } })],
+    }),
+  ];
 }
 
 function soft() {
