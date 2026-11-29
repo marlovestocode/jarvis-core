@@ -134,6 +134,30 @@ test('select: a suite with ten or fewer live scenarios contributes all of them',
   assert.equal(smokeOf(ids(10).map(i => sc(i))).length, 10);
 });
 
+test('select: hand-written rows come first, generated rows (.sweep. .malformed. .chain.) only fill the free slots', () => {
+  const hand = ['m.a', 'm.b', 'm.c'], gen = Array.from({ length: 20 }, (_, i) => `m.sweep.x.d${String(i).padStart(2, '0')}`);
+  const mixed = [...gen, ...hand, 'm.malformed.1', 'm.chain.3.s1'].map(i => sc(i));
+  const got = smokeOf(mixed).map(s => s.id);
+  assert.equal(got.length, 10);
+  assert.ok(hand.every(h => got.includes(h)));
+  const gens = got.filter(i => !hand.includes(i));
+  assert.equal(gens.length, 7);
+  assert.deepEqual(smokeOf([...mixed].reverse()).map(s => s.id), got);
+  // more than ten hand-written rows: only those, by the stride
+  const many = [...ids(12), ...gen].map(i => sc(i));
+  assert.deepEqual(smokeOf(many).map(s => s.id), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10].map(i => `a.${String(i).padStart(3, '0')}`));
+});
+
+test('select: the smoke subset of the real suites is pinned (37 scenarios: longrun has only 7 live rows)', () => {
+  const got = Object.fromEntries(Object.entries(selectScenarios({ subset: 'smoke' })).map(([k, v]) => [k, v.map(s => s.id)]));
+  assert.deepEqual(got, {
+    memory: ['mem.neg', 'mem.ovf', 'mem.poison', 'mem.sweep.code.d1.chat', 'mem.sweep.name.d20.chat', 'mem.upd', 'mem.xs-explicit', 'mem.xs-explicit-memo', 'mem.xs-stated', 'mem.xs-stated-reviewed'],
+    tools: ['tools.amb-ask', 'tools.amb-vol', 'tools.err-transient', 'tools.gate-browser-off', 'tools.inj-remember', 'tools.nd-live.find-files', 'tools.nd-live.media-control', 'tools.nd-live.set-alarm', 'tools.nd-live.weather-threat', 'tools.nd-time'],
+    longrun: ['longrun.5-transient', 'longrun.chain-3-faults', 'longrun.chain-recover', 'longrun.chain-timeout', 'longrun.fail-replan-live', 'longrun.pause', 'longrun.two-tasks'],
+    cognitive: ['cog.ctx-sched', 'cog.dom.dates-2', 'cog.dom.logic-4', 'cog.dom.reading-1', 'cog.dom.units-3', 'cog.import.deriv', 'cog.import.penicillin', 'cog.import.tungsten', 'cog.para.fall-1', 'cog.para.speed-2'],
+  });
+});
+
 test('select: the real suites give a deterministic smoke subset of live scenarios, 10 per suite at most; full is everything', () => {
   const idsOf = sel => Object.fromEntries(Object.entries(sel).map(([k, v]) => [k, v.map(s => s.id)]));
   const a = selectScenarios({ subset: 'smoke' }), b = selectScenarios({ subset: 'smoke' });

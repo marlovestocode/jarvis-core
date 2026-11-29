@@ -1,5 +1,7 @@
 'use strict';
 // Pinning the model of a live run: one model answers every call, so a report says what ONE model does and routing cannot swap it mid-run.
+// This DIFFERS from production on purpose: the app's Ollama provider routes (auto on, a fast model, a retry on another installed model after a failure), and the live eval
+// must measure one model, so all of that is switched off here. A pinned run says what the model does, not what the app's routing would add.
 // Three layers, because src/core/providers/ollama.js resolveModel() can still pick another installed model on a retry (hints.avoid) even with auto off:
 //   config    ollama.model = the pinned model, auto: false, fastModel: '' (no quick-chat model, no thinking routing); host = the preflighted local host
 //   provider  pinProvider drops the hints that steer the choice (avoid, prefer) before the Ollama provider sees them, and reports resolveModel() as the pin
