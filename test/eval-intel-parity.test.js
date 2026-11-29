@@ -70,18 +70,58 @@ test('parity: the keys buildCore passes to createTaskRunner equal those of main.
   } finally { await done(); }
 });
 
+// The wiring facts of main.js the harness mirrors, each as a pattern both sources must match (`side` says which harness file holds it). DRIFTS then changes one thing in
+// each fact's line, in the real source, and the pattern must stop matching: a guard that matched a drifted line would pass the very drift it exists to catch.
+const FACTS = [
+  { what: 'one ledger over the action log, so an unknown write survives a restart', re: /createLedger\(\{\s*journal:\s*ctx\.actionLog\s*\}\)/, side: 'core.js', drifts: [['journal: ctx.actionLog', 'journal: null'], ['journal: ctx.actionLog', 'journal: ctx.workLog']] },
+  { what: 'the task runner gets that ledger as a getter', re: /ledger:\s*\(\)\s*=>\s*ctx\.ledger/, side: 'core.js', drifts: [['ledger: () => ctx.ledger', 'ledger: ctx.ledger'], ['ledger: () => ctx.ledger', 'ledger: () => ctx.otherLedger']] },
+  { what: 'every model call takes the arbiter slot, by lane', re: /ctx\.providers\s*=\s*ctx\.arbiter\.wrapRegistry\(ctx\.providers\)/, side: 'core.js', drifts: [['ctx.arbiter.wrapRegistry(ctx.providers)', 'ctx.providers'], ['ctx.arbiter.wrapRegistry(ctx.providers)', 'ctx.arbiter.wrapRegistry(registry)']] },
+  { what: 'the confirm tells the task runner what became of a question', re: /createConfirm\(\{\s*actionLog[^}]*onResolved:[^}]*onReasked:/, side: 'world.js', drifts: [['onReasked:', 'onAsked:'], ['onResolved:', 'onDone:']] },
+  { what: 'the tool runner is built over the catalog groups and the tool index', re: /createToolRunner\(.*\{\s*groups:.*toolIndex:\s*ctx\.toolIndex/, side: 'core.js', drifts: [['toolIndex: ctx.toolIndex', 'toolIndex: null'], ['groups: ', 'groupz: ']] },
+];
+const harnessSource = side => fs.readFileSync(path.join(HARNESS, side), 'utf8');
+
 test('parity: the wiring facts of main.js the harness mirrors are still in both sources', () => {
   const main = fs.readFileSync(MAIN, 'utf8');
-  const core = fs.readFileSync(path.join(HARNESS, 'core.js'), 'utf8');
-  const world = fs.readFileSync(path.join(HARNESS, 'world.js'), 'utf8');
-  const FACTS = [
-    ['one ledger over the action log, so an unknown write survives a restart', /createLedger\(\{\s*journal:\s*ctx\.actionLog\s*\}\)/, core],
-    ['the task runner gets that ledger as a getter', /ledger:\s*\(\)\s*=>\s*ctx\.ledger/, core],
-    ['every model call takes the arbiter slot, by lane', /ctx\.providers\s*=\s*ctx\.arbiter\.wrapRegistry\(ctx\.providers\)/, core],
-    ['the confirm tells the task runner what became of a question', /createConfirm\(\{\s*actionLog[^}]*onResolved:[^}]*onReasked:/, world],
-    ['the tool runner is built over the catalog groups and the tool index', /createToolRunner\(.*\{\s*groups:.*toolIndex:\s*ctx\.toolIndex/, core],
-  ];
-  for (const [what, re, side] of FACTS) { assert.match(main, re, `main.js: ${what}`); assert.match(side, re, `harness: ${what}`); }
+  for (const { what, re, side } of FACTS) { assert.match(main, re, `main.js: ${what}`); assert.match(harnessSource(side), re, `harness: ${what}`); }
+});
+
+test('parity: every fact stops matching when its line drifts, in main.js and in the harness (negative fixtures)', () => {
+  const main = fs.readFileSync(MAIN, 'utf8');
+  for (const { what, re, side, drifts } of FACTS) {
+    for (const [source, file] of [[main, 'main.js'], [harnessSource(side), side]]) {
+      // the fixture is the real source with one replacement inside the matched line; a drift whose text is not in that spelling of the line does not apply to it
+      const applied = drifts.map(([from, to]) => ({ from, to, drifted: source.replace(re, hit => hit.replace(from, to)) })).filter(d => d.drifted !== source);
+      assert.ok(applied.length >= 1, `${file}: no drift of "${what}" applies, so the fact would be asserted against one source only`);
+      for (const { from, to, drifted } of applied) assert.doesNotMatch(drifted, re, `${file}: "${what}" still matches after "${from}" became "${to}"`);
+    }
+  }
+});
+
+test('parity: callKeys on createTaskRunner fails on an extra key and on a missing key, on either side', async () => {
+  const { core, done } = await buildCoreOf();
+  try {
+    const main = fs.readFileSync(MAIN, 'utf8');
+    const want = callKeys(main, 'createTaskRunner');
+    assert.deepEqual(compareKeys(want, core.taskRunnerKeys), { missing: [], extra: [] });
+    // main.js gains a key the harness does not pass, or loses one it does
+    const gained = callKeys(main.replace('createTaskRunner({', 'createTaskRunner({ brandNewOption: 1,'), 'createTaskRunner');
+    assert.deepEqual(compareKeys(gained, core.taskRunnerKeys), { missing: ['brandNewOption'], extra: [] });
+    const lostLine = main.replace(/\n\s*onCancel:[^\n]*/, '');
+    assert.notEqual(lostLine, main, 'the fixture removed onCancel');
+    assert.deepEqual(compareKeys(callKeys(lostLine, 'createTaskRunner'), core.taskRunnerKeys), { missing: [], extra: ['onCancel'] });
+    // the harness gains or loses one
+    assert.deepEqual(compareKeys(want, [...core.taskRunnerKeys, 'oops']), { missing: [], extra: ['oops'] });
+    assert.deepEqual(compareKeys(want, core.taskRunnerKeys.filter(k => k !== 'ledger')), { missing: ['ledger'], extra: [] });
+  } finally { await done(); }
+});
+
+test('parity: callKeys on createTaskRunner reads the call and not the require, and refuses a spread or a missing call', () => {
+  const src = "const { createTaskRunner } = require('../core/tasks/runner');\nctx.tasks = createTaskRunner({ store, bus, ledger: () => ctx.ledger });";
+  assert.deepEqual(callKeys(src, 'createTaskRunner'), ['store', 'bus', 'ledger']);
+  assert.throws(() => callKeys("const { createTaskRunner } = require('x');", 'createTaskRunner'), /createTaskRunner/, 'a require alone is not a call');
+  assert.throws(() => callKeys('createTaskRunner({ store, ...rest });', 'createTaskRunner'), /spread/);
+  assert.throws(() => callKeys('createTaskRunner({ store, bus', 'createTaskRunner'), /not closed/);
 });
 
 test('parity: a task runner given a proactive engine detaches (task_run answers at once, the end is announced); without one it runs inline, as the long-run rows do', async () => {
