@@ -136,12 +136,13 @@ function rotateIfBig(file) {
   if (fs.existsSync(file) && fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.old');
 }
 
+const configLog = [];   // what the first config load refused or migrated; written to the log once ctx.log exists
 const ctx = {
   dataDir: DATA_DIR,
   version,
   startedAt: Date.now(),
   bootLog: [],   // every boot stage result, for the self-check
-  config: loadConfig(DATA_DIR),
+  config: loadConfig(DATA_DIR, { log: line => configLog.push(line) }),
   sessionId: null,
   hotkeys: { failed: [], registered: [] },
   bridge: null,
@@ -158,6 +159,7 @@ const ctx = {
 };
 
 ctx.bus = createBus({ onError: err => ctx.log('listener error:', err?.message) });
+for (const line of configLog) ctx.log(line);
 // the one writer of the legacy 'state' event; turns, voice and the mic write their own channels (core/presence.js)
 const { createPresence } = require('../core/presence');
 ctx.presence = createPresence({ bus: ctx.bus });
@@ -207,9 +209,7 @@ ctx.openDashboard = async ({ range = 'day' } = {}) => {
   await shell.openExternal(url);
   return url;
 };
-// the StockMan page (src/ui/stockman): served by the same bridge at /ai/stockman, numbers from the engine process (worker op `dashboard`)
-const STOCKMAN_UI = path.join(__dirname, '../ui/stockman');
-const readStockman = f => { try { return fs.readFileSync(path.join(STOCKMAN_UI, f)); } catch { return Buffer.from(''); } };
+// the StockMan page (src/ui/stockman) is served by the same bridge at /ai/stockman; its files and numbers come from the stockman plugin's route (core/stockman/plugin.js)
 ctx.openStockman = async () => {
   if (!ctx.bridge) return null;
   const url = `http://127.0.0.1:${ctx.bridge.port}/ai/stockman`;
@@ -227,7 +227,7 @@ ctx.arbiter = createArbiter();
 ctx.providers = ctx.arbiter.wrapRegistry(ctx.providers);   // get(id) now returns an arbitrated provider (a new view each call: never compare them); add()/list() unchanged
 ctx.hardware = createHardwareProbe();
 ctx.getConfig = () => ctx.config;
-ctx.saveConfig = next => { saveConfig(DATA_DIR, next); ctx.config = loadConfig(DATA_DIR); return ctx.config; };
+ctx.saveConfig = next => { saveConfig(DATA_DIR, next); ctx.config = loadConfig(DATA_DIR, { log: ctx.log }); return ctx.config; };
 
 // What jarvis_status reports: this PC plus the live state of every JARVIS part.
 async function jarvisStatus() {
@@ -360,17 +360,14 @@ ctx.actionLog = createActionLog({ file: path.join(DATA_DIR, 'actions.log'), log:
 ctx.confirm = createConfirm({ actionLog: ctx.actionLog, onResolved: r => ctx.tasks?.onConfirmResolved(r), onReasked: r => ctx.tasks?.onConfirmReasked(r) });   // a task step waiting on this yes/no hears the outcome
 ctx.timerStore = createTimerStore({ file: path.join(DATA_DIR, 'timers.json'), log: ctx.log });
 ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: ctx.bus, log: ctx.log });
-ctx.lists = require('../core/lists/store').createListStore({ file: path.join(DATA_DIR, 'lists.json'), log: ctx.log });
-// StockMan engine (src/core/stockman, vault: Finance/StockMan, D16): its own child process, started at boot and stopped on quit, which
-// owns <data>/stockman.db. jarvis only supervises it (restart after a crash) and asks it through messages. The worker builds its own
-// fetcher with the same host policy and is told jarvis's online switches, so online.finance still applies. A failure here leaves JARVIS without it.
-try {
-  ctx.stockman = require('../core/stockman/process').createStockmanProcess({ bus: ctx.bus, log: ctx.log, getConfig: ctx.getConfig, dataDir: DATA_DIR });
-} catch (err) { ctx.log(`stockman unavailable: ${err.message}`); }
-// closed StockMan paper trades → cortex (vault D30): a writer outside any turn, source tool/stockman-engine, numbers from the ledger only
-try {
-  if (ctx.stockman && ctx.cortex) { ctx.stockmanCortex = require('../core/stockman/jarvis/cortex-writer').createCortexWriter({ cortex: ctx.cortex, request: (op, args) => ctx.stockman.request(op, args), bus: ctx.bus, log: ctx.log }); ctx.stockmanCortex.start(); }
-} catch (err) { ctx.log(`stockman cortex writer unavailable: ${err.message}`); }
+// Plugins (core/plugins): parts that join jarvis through one manifest instead of hand wiring here. Listed in boot order; each one's create() runs where
+// its hand wiring used to. stockman: the engine child process, the cortex writer, its skill group, the dashboard route, its boot stage, the hourly
+// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). A failing plugin is
+// logged as "<id> unavailable" and leaves jarvis without it.
+ctx.plugins = require('../core/plugins/host').createPluginHost({ ctx, log: ctx.log })
+  .use(require('../core/lists/plugin').listsPlugin)
+  .use(require('../core/stockman/plugin').stockmanPlugin);
+ctx.plugins.create();
 // Saved multi-step tasks (src/core/tasks): steps run through ctx.tools, which is built after the catalog, so it is read lazily.
 // Any failure here leaves JARVIS without task tools, as before.
 try {
@@ -403,7 +400,7 @@ const visionResize = async png => {
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
-ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, lists: ctx.lists, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...(ctx.stockman ? { stockman: ctx.stockman } : {}) });
+ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
@@ -605,14 +602,8 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   // stored tasks from the task store (titles and status only); no task system → none
   createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
 // hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
-ctx.stockInfo = async () => {
-  const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
-  if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
-  return info;
-};
-const hourlyReport = require('../core/stockman/jarvis/hourly-report');
-ctx.hourly = hourlyReport.createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text), getInfo: ctx.stockInfo });
-ctx.hourly.start();
+ctx.plugins.start();   // second phase: the StockMan hourly reporter and ctx.stockInfo (they need ctx.alertNow, made above)
+const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remote chat's status command builds the same report
 // remote chat (CL-0104, vault D34): the owner's direct messages to the Discord bot reach jarvis. Needs online.alerts true, JARVIS_DISCORD_BOT_TOKEN and JARVIS_DISCORD_OWNER_ID; only the
 // owner's id is read. A few commands are plain code (status, research, pause, resume with a one-time code); the rest goes to the brain as a 'remote' turn with read-only tools only.
 {
@@ -677,7 +668,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.hourly?.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), () => { ctx.stockmanCortex?.stop(); }, () => { ctx.stockman?.stop().catch(() => {}); }];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());
@@ -700,7 +691,7 @@ app.whenReady().then(async () => {
       // the skill groups (and their tool names) are neurons too: a tool call fires its group
       skills: () => ctx.catalog.groups.map(g => ({ id: g.id, label: g.label, tools: g.tools.map(t => t.name) })) },
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
-    stockman: ctx.stockman ? { state: () => ctx.stockman.request('dashboard'), files: { html: readStockman('index.html'), js: readStockman('stockman.js'), css: readStockman('stockman.css'), echarts: readUi('vendor/echarts.min.js') } } : null,
+    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
     onOpen: mode => { ctx.log(`open from wallpaper: ${mode}`); if (mode === 'voice') ctx.startVoice(); else ctx.windows?.showChat(); },
   });
   bridgeStarting.catch(() => {});
@@ -786,12 +777,7 @@ app.whenReady().then(async () => {
     } },
     { stage: 'pc', run: async () => `${(await pcAllowlist()).length} apps allowed` },
     { stage: 'timers', run: async () => { let r; try { r = ctx.scheduler.start(); } finally { ctx.monitors.start(); } return `${r.armed} set${r.fired ? `, ${r.fired} missed while off` : ''}`; } },
-    { stage: 'stockman', run: async () => {
-      if (!ctx.stockman) return { ok: false, detail: 'unavailable' };
-      await ctx.stockman.start();
-      const h = ctx.stockman.health();
-      return h.started ? `database v${h.db.version}, ${h.stocks.provider}` : { ok: false, detail: 'off' };
-    } },
+    ...ctx.plugins.bootStages(),   // stockman
     { stage: 'sysmon', run: async () => {
       return (await sysmonUp(fetch, 1000)) ? 'linked' : { ok: false, detail: 'not running' };
     } },

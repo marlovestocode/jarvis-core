@@ -1,15 +1,17 @@
 // Watches the event bus and writes what JARVIS does to the local metrics store. Reads only facts that are already events
 // (a turn finished, a tool ran, a prompt was confirmed); it stores names, counts, timings and sizes, never what was said.
 // Every 60 s it also takes one sample of the parts that have no events: process memory, memory-store size, and whether each
-// connection is up (the share of samples that are up is the dashboard's uptime).
-//   createMetrics({ dir, bus, groupOf(toolName), sample() → { svc, cortexNodes, ... }, usage() }) → { add, query, summary, flush, close, start, stop, stats }
+// connection is up (the share of samples that are up is the dashboard's uptime). start() also starts the event-loop lag monitor
+// (lag.js: main-thread delay split by voice activity, to decide whether VAD/audio needs its own process); lag: false turns it off.
+//   createMetrics({ dir, bus, groupOf(toolName), sample() → { svc, cortexNodes, ... }, usage(), lag }) → { add, query, summary, lagSummary, flush, close, start, stop, stats }
 const { createStore } = require('./store');
-const { summarize, describe } = require('./aggregate');
+const { summarize, describe, describeLag } = require('./aggregate');
+const { createLagMonitor } = require('./lag');
 
 const SAMPLE_MS = 60000;
 const MAX_OPEN_TOOLS = 200;
 
-function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, sample = () => ({}), usage = () => process.memoryUsage(), sampleMs = SAMPLE_MS, flushMs, maxDays, log = () => {} } = {}) {
+function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, sample = () => ({}), usage = () => process.memoryUsage(), sampleMs = SAMPLE_MS, flushMs, maxDays, lag = {}, log = () => {} } = {}) {
   const store = createStore({ dir, now, flushMs, maxDays, log });
   const open = new Map();   // tool call id → start time (a call that never ends is dropped when the map grows)
   let timer = null;
@@ -49,8 +51,11 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
     offs.push(bus.on('log', e => { if (e.level === 'warn' || e.level === 'error') add({ k: 'warn', text: String(e.text || '').slice(0, 80) }); }));
   }
 
-  function start() { if (!timer) { timer = setInterval(takeSample, sampleMs); timer.unref?.(); takeSample(); } }
-  function stop() { clearInterval(timer); timer = null; }
+  // lag: false = off; an object overrides the monitor's options (tests inject a histogram). It listens to voice.mode on the same bus.
+  const lagMonitor = lag === false ? null : createLagMonitor({ bus, add, now, log, ...lag });
+
+  function start() { if (!timer) { timer = setInterval(takeSample, sampleMs); timer.unref?.(); takeSample(); lagMonitor?.start(); } }
+  function stop() { clearInterval(timer); timer = null; lagMonitor?.stop(); }
   function close() { stop(); for (const off of offs.splice(0)) { try { off(); } catch { /* bus gone */ } } store.close(); }
 
   // opts: { from, to, bucketMs, group, tool, source }; range defaults to the last 24 hours
@@ -60,7 +65,7 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
     return summarize(store.read(from, to), { ...opts, from, to });
   }
 
-  return { add, query, summary: opts => describe(query(opts)), flush: () => store.flush(), close, start, stop, sampleNow: takeSample, stats: () => ({ ...store.stats(), openTools: open.size }) };
+  return { add, query, summary: opts => describe(query(opts)), lagSummary: opts => describeLag(query(opts)), flush: () => store.flush(), close, start, stop, sampleNow: takeSample, stats: () => ({ ...store.stats(), openTools: open.size }) };
 }
 
 module.exports = { createMetrics, SAMPLE_MS };

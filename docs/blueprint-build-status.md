@@ -42,10 +42,15 @@ Also: four read-only tools now declare `effect: 'read'` (web_open, memory_list, 
 Tests after Core: 2821 tests, 2821 pass, 0 fail, 0 todo. `tsc`: 0 errors. Vault: CL-0136, CL-0137, CL-0138.
 Needs a live check: voice turns (statechart), a detached task announcing itself, a voice turn during memory summarising, two quick Discord messages.
 
-## Expansion: not started
+## Expansion: done or deferred (not yet run live)
 
-- [ ] Plugin manifest; StockMan boundary + 1-2 skill groups (needs a decision)
-- [ ] VAD/audio to a `utilityProcess` (needs a decision)
-- [ ] Cortex to a worker thread (only if traces justify it)
-- [ ] Config schema + versioned migrations
-- [~] Remote/guest allowlists from contracts: deferred by the user; consistency test only
+| Item | Status | Where / reason |
+|---|---|---|
+| Plugin manifest; StockMan boundary + 1-2 skill groups | [x] | `src/core/plugins/{manifest,host}.js`; `src/core/stockman/plugin.js` (boundary only, nothing inside StockMan changed), `src/core/lists/plugin.js`; `remotePolicy` only describes the allowlist, pinned by a test (CL-0140) |
+| VAD/audio to a `utilityProcess` | [~] deferred: measure first (user, 2026-11-29) | Built the measurement: `src/core/metrics/lag.js` (event-loop lag p50/p99 split by speech vs idle), `analytics_summary` topic `lag`, dashboard panel with a verdict. Move VAD only if p99 during speech is above 50 ms in 20 %+ of windows |
+| Cortex to a worker thread | [~] deferred (user, 2026-11-29) | ~50 nodes; the turn trace now records recall stage ms. Revisit if recall is often above ~200 ms |
+| Config schema + versioned migrations | [x] | `src/core/config-schema.js`, `configVersion` 1 + `MIGRATIONS` in `config.js`; enums/ranges for security-relevant switches; defaults unchanged (CL-0139) |
+| Remote/guest allowlists from contracts | [~] deferred (user, 2026-11-28) | Allowlists stay a hand-kept vault constraint; `test/tool-allowlists.test.js` checks each listed tool against its contract |
+
+Tests after Expansion: 2852 tests, 2852 pass, 0 fail, 0 todo. `tsc`: 0 errors. Vault: CL-0139, CL-0140; note 07 updated.
+Needs a live check: StockMan boot line, `/ai/stockman` page, hourly report, list tools by voice, clean quit, first start on a v0 `config.json`, the dashboard lag panel.

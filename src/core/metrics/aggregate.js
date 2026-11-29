@@ -1,11 +1,15 @@
 // Turns raw metric events into what the dashboard (and "how have you been doing?") shows. Pure: events in, numbers out.
-// Event kinds (see collector.js): turn, tool, route, clarify, ytprompt, err, warn, sample, conn.
-// summarize(events, { from, to, bucketMs, group, tool, source }) → { range, totals, series, tools, groups, connections, memory, filters }
+// Event kinds (see collector.js): turn, tool, route, clarify, ytprompt, err, warn, sample, conn, lag (see lag.js).
+// summarize(events, { from, to, bucketMs, group, tool, source }) → { range, totals, series, tools, groups, connections, memory, lag, filters }
 // Filters: group (skill group id) and tool narrow the tool rows and tool series; source ('voice' | 'text') narrows turns.
 
 const pct = (sorted, p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null);
 const round = (n, d = 0) => (n === null || n === undefined || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
 const avg = list => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
+
+const LAG_BUDGET_MS = 50;      // lag.js: the line the VAD-move decision is drawn at
+const LAG_MIN_WINDOWS = 3;     // speech windows needed before the verdict says anything
+const LAG_OFTEN = 0.2;         // "often": this share of speech windows with a p99 above the budget
 
 const SERVICES = ['ollama', 'ytmusic', 'wallpaper', 'speechHost', 'mediaHost', 'pcHost'];
 
@@ -32,6 +36,8 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
   const toolRows = new Map();
   const groupsSeen = new Set(), toolsSeen = new Set(), sourcesSeen = new Set();
   const conn = new Map(), mem = [], drops = new Map(), ups = new Map();
+  const lagEvs = { speech: [], idle: [] };
+  series.lagSpeechP99 = new Array(n).fill(null); series.lagIdleP99 = new Array(n).fill(null);
 
   for (const e of evs) {
     if (e.k === 'turn') {
@@ -61,6 +67,11 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
     else if (e.k === 'ytprompt') { if (e.confirmed) totals.prompts.confirmed++; else totals.prompts.skipped++; }
     else if (e.k === 'err') { totals.errors++; series.errors[at(e.t)]++; }
     else if (e.k === 'warn') totals.warnings++;
+    else if (e.k === 'lag' && Object.hasOwn(lagEvs, e.mode) && Number.isFinite(e.n) && e.n > 0) {
+      lagEvs[e.mode].push(e);
+      const key = e.mode === 'speech' ? 'lagSpeechP99' : 'lagIdleP99', i = at(e.t);   // the worst p99 of the interval
+      if (Number.isFinite(e.p99)) series[key][i] = Math.max(series[key][i] ?? 0, e.p99);
+    }
     else if (e.k === 'conn' && e.service) { const m = e.up ? ups : drops; m.set(e.service, (m.get(e.service) || 0) + 1); }
     else if (e.k === 'sample') {
       mem.push(e);
@@ -93,6 +104,7 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
     series: { ...series, latencyP50: latency.p50, latencyP95: latency.p95 },
     tools, groups: [...groups.values()].map(g => ({ ...g, successRate: round(g.ok / g.calls * 100, 1) })).sort((a, b) => b.calls - a.calls),
     connections,
+    lag: lagSummary(lagEvs),
     memory: {
       t: mem.map(m => m.t), rssMB: mem.map(m => m.rssMB ?? null), heapMB: mem.map(m => m.heapMB ?? null), cortexNodes: mem.map(m => m.cortexNodes ?? null), cortexBytes: mem.map(m => m.cortexBytes ?? null), plays: mem.map(m => m.plays ?? null),
       latest: last ? { rssMB: last.rssMB ?? null, heapMB: last.heapMB ?? null, cortexNodes: last.cortexNodes ?? null, cortexBytes: last.cortexBytes ?? null, plays: last.plays ?? null } : null,
@@ -100,6 +112,35 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
     },
     filters: { groups: [...groupsSeen].sort(), tools: [...toolsSeen].sort(), sources: [...sourcesSeen].sort(), services: SERVICES },
   };
+}
+
+// event-loop lag per mode: windows are one-minute parts (lag.js). p99Ms is the median window p99 ("typical"), worstP99Ms the worst one.
+function lagRow(list) {
+  if (!list.length) return null;
+  const samples = list.reduce((a, e) => a + e.n, 0), over = list.reduce((a, e) => a + (e.over || 0), 0);
+  const p99s = list.map(e => e.p99).filter(Number.isFinite).sort((a, b) => a - b);
+  const p50 = list.reduce((a, e) => a + (Number.isFinite(e.p50) ? e.p50 * e.n : 0), 0) / samples;   // weighted by ticks
+  return {
+    windows: list.length, samples, p50Ms: round(p50, 1), p99Ms: round(pct(p99s, 0.5), 1), worstP99Ms: round(p99s.at(-1), 1),
+    maxMs: round(Math.max(...list.map(e => (Number.isFinite(e.max) ? e.max : 0))), 1), over, overPct: round(over / samples * 100, 1),
+    windowsOverBudget: p99s.filter(v => v > LAG_BUDGET_MS).length,
+  };
+}
+function lagSummary(lagEvs) {
+  const speech = lagRow(lagEvs.speech), idle = lagRow(lagEvs.idle);
+  const verdict = !speech || speech.windows < LAG_MIN_WINDOWS ? 'not-enough-data' : speech.windowsOverBudget / speech.windows >= LAG_OFTEN ? 'justified' : 'not-needed';
+  return { budgetMs: LAG_BUDGET_MS, speech, idle, verdict };
+}
+
+// "show event loop lag": what the main thread's delay was while talking and while idle, and whether moving audio out is justified
+function describeLag(s) {
+  const l = s.lag;
+  if (!l || (!l.speech && !l.idle)) return 'No event loop lag recorded in that period yet.';
+  const row = (name, r) => (r ? `${name}: typical p99 ${r.p99Ms} ms, worst ${r.worstP99Ms} ms, longest stall ${r.maxMs} ms, ${r.overPct}% of ticks over ${l.budgetMs} ms (${r.windows} one-minute windows)` : `${name}: nothing measured`);
+  const end = { justified: `Often above ${l.budgetMs} ms while talking, so moving voice audio into its own process is justified.`,
+    'not-needed': `Under the ${l.budgetMs} ms line while talking, so voice audio can stay where it is.`,
+    'not-enough-data': `Not enough talking measured yet to decide (need at least ${LAG_MIN_WINDOWS} one-minute windows).` }[l.verdict];
+  return `Event loop lag, ${row('while talking', l.speech)}; ${row('while idle', l.idle)}. ${end}`;
 }
 
 // a short spoken-style summary of the last day or so, for "how have you been doing?"
@@ -114,9 +155,10 @@ function describe(s) {
   if (t.prompts.confirmed) parts.push(`${t.prompts.confirmed} YouTube prompts confirmed`);
   const worst = s.tools.filter(r => r.calls >= 3).sort((a, b) => a.successRate - b.successRate)[0];
   if (worst && worst.successRate < 90) parts.push(`weakest skill: ${worst.name} at ${worst.successRate}%`);
+  if (s.lag && s.lag.speech) parts.push(`event loop lag while talking: typical p99 ${s.lag.speech.p99Ms} ms, worst ${s.lag.speech.worstP99Ms} ms`);
   const down = Object.entries(s.connections).filter(([, c]) => c.upPct < 95).map(([k, c]) => `${k} ${c.upPct}%`);
   if (down.length) parts.push(`connection uptime below 95% for ${down.join(', ')}`);
   return parts.join('; ') + '.';
 }
 
-module.exports = { summarize, describe, autoBucket, SERVICES };
+module.exports = { summarize, describe, describeLag, autoBucket, SERVICES, LAG_BUDGET_MS };
