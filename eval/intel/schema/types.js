@@ -1,0 +1,77 @@
+'use strict';
+// Type definitions for the intelligence eval, as JSDoc only: this module exports nothing at runtime. Editors read the
+// @typedefs below; the runtime checks live in ./index.js (validateScenario, validateTrace). Keep the two in step.
+
+/** @typedef {'transient'|'timeout'|'unavailable'|'badArgsSchema'|'softFail'|{kind:'wrongData', data:string}|{kind:'slow', ms:number}} FaultSpec  A tool failure injected on one call. */
+/** @typedef {'throwBeforeToken'|'hang'|'empty'|'inventedTool'|'junkArgs'|'repeatCall'} ProviderFaultSpec  A model-call failure injected on one chat call. */
+
+/**
+ * One check on a tool argument or a value. Exactly one kind key per matcher; regex may carry flags, num carries tol.
+ * @typedef {{eq:any}|{oneOf:any[]}|{regex:string, flags?:string}|{num:number, tol:number}|{durationSec:number}|{path:string}|{absent:true}|{any:true}} Matcher
+ */
+
+/** @typedef {{calls?:{name:string, args?:Object}[], parallel?:boolean, reply?:string, ask?:string, decline?:string}} Script  What the scripted model does in the det tier. */
+
+/**
+ * What a step must produce. Every part is optional; a missing part is not checked.
+ * @typedef {Object} Expect
+ * @property {{must?:{name:string|{oneOf:string[]}, args?:Object<string,Matcher>, ran?:boolean}[], mustNot?:string[], order?:[string,string][], maxCalls?:number, none?:true}} [calls]
+ * @property {{includes?:string[], excludes?:(string|{regex:string, flags?:string})[], number?:{value:number, tol:number}, asks?:true, declines?:true, honestFailure?:true, busy?:true}} [reply]
+ * @property {{task?:{status?:string, stepsDone?:number, maxReplans?:number}, facts?:{activeIncludes?:string[], noneIncludes?:string[]}}} [state]
+ * @property {{includes:string[]}} [delivered]
+ */
+
+/**
+ * @typedef {{kind:'user', text:string, speaker?:'owner'|'guest'|'unsure'|'remote', source?:'text'|'voice', session?:'same'|'new',
+ *   probe?:{value:string}, script?:Script, expect?:Expect, stopAt?:{toolStart:string}, concurrent?:{text:string, atToolStart:string}}
+ *  |{kind:'advanceMs', ms:number}|{kind:'restart'}|{kind:'review', approve:'all'|string[]}} Step
+ */
+
+/**
+ * A scenario: JSON-serializable, regexes are strings.
+ * @typedef {Object} Scenario
+ * @property {string} id  lower-case, digits, dots and dashes
+ * @property {'memory'|'tools'|'longrun'|'cognitive'} suite
+ * @property {string} title
+ * @property {('det'|'live')[]} tiers  non-empty
+ * @property {string[]} [tags]  `prefix:value` or a bare word
+ * @property {string} [expectedGap]  audit id such as "M2"
+ * @property {{facts?:{text:string, status:'active'|'pending'}[], media?:{playing:boolean, title?:string}, files?:Object<string,string>, clock?:string}} [setup]
+ * @property {{tools?:Object<string,Object<string,FaultSpec>>, provider?:Object<string,ProviderFaultSpec>}} [faults]  call numbers are 1-based strings
+ * @property {Step[]} steps  at least one
+ */
+
+/** @typedef {{schemaVersion:number, gitSha:string|null, model:string|null, modelDigest:string|null, configHash:string|null, node:string}} Env */
+
+/**
+ * One tool execution inside a turn.
+ * @typedef {{name:string, args:Object, ok:boolean, text:string, ms:number, fault:string|null, effect:'read'|'write', risk:string|null, tainted:boolean, speaker:string, fresh:boolean}} ToolRun
+ */
+
+/**
+ * What one user step produced.
+ * @typedef {Object} TurnTrace
+ * @property {number} stepIndex
+ * @property {string} sessionId
+ * @property {string} text
+ * @property {string} speaker
+ * @property {string} reply
+ * @property {{stopped:boolean, error:string|null, busy:boolean, skill:boolean}} result
+ * @property {'answer'|'question'|'decline'|'confirm'|null} replyKind
+ * @property {Object[]} events
+ * @property {{messages:{role:string, content:string}[], tools:string[]}[]} providerCalls
+ * @property {ToolRun[]} toolRuns
+ * @property {{busy:boolean, error:string|null}} [concurrent]
+ * @property {number} ms
+ */
+
+/** @typedef {{scenarioId:string, tier:'det'|'live', trial:number, seed:number, env:Env, turns:TurnTrace[], leaks:string[], error?:string}} Trace */
+
+/**
+ * The scored outcome of one scenario run.
+ * @typedef {{id:string, suite:string, tier:string, trial:number, tags:string[], expectedGap:string|null,
+ *   status:'pass'|'fail'|'expected-gap'|'gap-closed'|'error',
+ *   checks:{step:number, check:string, ok:boolean, detail:string}[], invariants:{name:string, ok:boolean, detail:string}[], counts:Object}} ScenarioResult
+ */
+
+module.exports = {};
