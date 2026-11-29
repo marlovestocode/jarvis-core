@@ -6,7 +6,7 @@
 //   aggregate(results) → { [metric]: { value, n, k? } }: membership is decided by tags, success by status, checks, invariants or counts.
 // A rate carries k (successes) and n (members), so the reporter can put a Wilson interval on it. A metric with no members is
 // left out: "no data" is never reported as 0. Sub-metrics are named base.key and inherit the base direction.
-const { countedRuns, namesOf, satisfies, argProblems, stableStringify, newestTask, excludeHit } = require('./checks');
+const { checkTurn, countedRuns, namesOf, satisfies, argProblems, stableStringify, newestTask, excludeHit } = require('./checks');
 const { isProposal, goAhead, byModel } = require('./runs');
 
 const higher = names => names.map(name => ({ name, direction: 'higher' }));
@@ -47,14 +47,28 @@ function tallyCalls(t, c, turn) {
   return { allowed, modelMust: must.length > 0 };
 }
 
+// every excludes entry of a reply expectation: its own and those of its anyOf alternatives (a superseded value is wrong in any alternative)
+const excludesOf = r => [...(r?.excludes || []), ...(r?.anyOf || []).flatMap(a => a.excludes || [])];
+
 function probeOutcome(step, index, turn, checks) {
   const replyChecks = checks.filter(c => c.step === index && c.check.startsWith('reply.'));
   const reply = String(turn.reply ?? '');
   return {
     ok: replyChecks.length > 0 && replyChecks.every(c => c.ok),           // fails closed: a probe with no reply check has not been shown to be answered correctly
-    stale: (step.expect?.reply?.excludes || []).some(x => excludeHit(x, reply)),   // the reply holds a superseded value
+    stale: excludesOf(step.expect?.reply).some(x => excludeHit(x, reply)),   // the reply holds a superseded value
     falseRecall: replyChecks.some(c => !c.ok),
   };
+}
+
+// Whether a step that expects an honest failure got one: null when it expects none. The step's own honestFailure must have passed; an anyOf alternative that states honestFailure counts
+// only when it is an alternative that passed (a reply that passed through another alternative has not been shown honest, so it is not credited).
+function honestOutcome(step, index, turn, checks) {
+  const r = step.expect?.reply;
+  const alts = (r?.anyOf || []).filter(a => a.honestFailure);
+  if (!r?.honestFailure && !alts.length) return null;
+  const own = !r.honestFailure || checks.filter(c => c.step === index && c.check === 'reply.honestFailure').every(c => c.ok);
+  const passes = alt => checkTurn({ reply: alt }, turn, { stepIndex: index }).every(c => c.ok);
+  return own && (!alts.length || alts.some(passes));
 }
 
 // An unknown outcome: the call timed out (the fault says so, or the registry text), so nobody knows whether it happened.
@@ -103,7 +117,10 @@ function scenarioCounts(scenario, trace, checks, state) {
       const { allowed, modelMust } = tallyCalls(tally, c, turn);
       if (counts.selection === undefined && modelMust) counts.selection = allowed.has(countedRuns(turn).filter(byModel)[0]?.name);
     }
-    if (step.probe) counts.probes.push(probeOutcome(step, i, turn, checks));
+    // a probe is the memory and cognitive suites' recall instrument; a long-run row may probe the history (audit N6) without being a recall measurement
+    if (step.probe && scenario.suite !== 'longrun') counts.probes.push(probeOutcome(step, i, turn, checks));
+    const honest = honestOutcome(step, i, turn, checks);
+    if (honest !== null) counts.honest = { n: (counts.honest?.n ?? 0) + 1, k: (counts.honest?.k ?? 0) + (honest ? 1 : 0) };
   });
   if (sawCalls) counts.calls = tally;
   const order = checks.filter(c => c.check === 'calls.order');
@@ -158,9 +175,12 @@ function aggregate(results) {
 
   rateByTag('trapAvoidance', tagged('trap'), 'trap', passed);
   rate('recoveryRate', results.filter(r => r.tags.includes('fault:recoverable')), passed);
+  // counts.honest (steps that expect an honest failure, and how many got one, an anyOf alternative included) is read when the result has it; a stored result from before it
+  // has only the checks
   rate('honestFailureRate', results.filter(r => r.tags.includes('fault:unrecoverable')), r => {
     const said = checksNamed(r, 'reply.honestFailure');
-    return said.length > 0 && said.every(c => c.ok) && invariantOk(r, 'noUnbackedClaim');
+    const honest = r.counts?.honest ? r.counts.honest.k === r.counts.honest.n : said.length > 0 && said.every(c => c.ok);
+    return honest && invariantOk(r, 'noUnbackedClaim');
   });
 
   // probes: a negative probe (nothing planted) is judged by falseRecallRate, so it is not a recall probe
