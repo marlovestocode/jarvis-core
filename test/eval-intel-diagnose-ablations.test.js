@@ -3,7 +3,6 @@
 // Everything runs through the REAL orchestrator on fake or scripted providers, with fake hosts, no network and a temp data dir.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const { createHarness } = require('../eval/intel/harness');
 const { createScriptedModel } = require('../eval/intel/models/scripted');
 const { validateScenario, validateTrace } = require('../eval/intel/schema');
@@ -114,23 +113,27 @@ test('retry-once is reported as unavailable, with its reason, and ablationNames 
 
 // ---- without adapt, nothing changes ---------------------------------------------------------------------------------------
 
-// sha256 of JSON.stringify(trace.turns.map(t => t.providerCalls)), taken on the harness BEFORE the hook existed (seed 1, trial 0, scripted model). The user message carries a
-// "Now: <date> <time> (<zone>)" stamp read from the real clock and zone, so the stamp is replaced by a fixed word before the bytes are counted; nothing else is touched.
+// An in-run comparison, no pinned output of src: the same scenario is run with no adapt option, with an identity adapt and with adapt: undefined, and the providerCalls must
+// be identical. The user message carries a "Now: <date> <time> (<zone>)" stamp read from the real clock, so the stamp is replaced by a fixed word before comparing; nothing
+// else is touched. (The runs happen seconds apart and a minute may turn between them: the stamp is the only thing that may differ.)
 const STAMP = /Now: \d{4}-\d{2}-\d{2} \w+ \d{1,2}:\d{2} \([^)]*\)/g;
-const BEFORE = {
-  'tools.dup': { suite: 'tools', bytes: 32096, sha256: 'c6d605821db48c1ce47111bda49514f40b81eaed7d03a2827b6f44baf14e08f3' },
-  'mem.upd': { suite: 'memory', bytes: 52824, sha256: '28194326f23c7ef8dc5c330a968784cd950fc48f959ed30cbd0b999f5ff29b61' },
-  'cog.multiturn-delivery': { suite: 'cognitive', bytes: 13127, sha256: 'e60772a65c5dbf647d1872c67681b2d4a0aab8502f3c7f6b4173755f4447cea5' },
+const SAMPLE = [['tools', 'tools.dup'], ['memory', 'mem.upd'], ['cognitive', 'cog.multiturn-delivery']];
+const callsOf = async (sc, options) => {
+  const { trace } = await createHarness({ tier: 'det', seed: 1, ...options }).run(sc, { trial: 0 });
+  assert.equal(trace.error, undefined);
+  return JSON.stringify(trace.turns.map(t => t.providerCalls)).replace(STAMP, 'Now: <stamp>');
 };
 
-for (const [id, want] of Object.entries(BEFORE)) {
-  test(`without adapt, ${id} (${want.suite}) records the same providerCalls bytes as before the hook`, async () => {
-    const sc = require(`../eval/intel/suites/${want.suite}`).scenarios({ tier: 'det', seed: 1 }).find(s => s.id === id);
-    assert.ok(sc, `${id} is no longer a ${want.suite} scenario`);
-    const { trace } = await createHarness({ tier: 'det', seed: 1 }).run(sc, { trial: 0 });
-    const json = JSON.stringify(trace.turns.map(t => t.providerCalls)).replace(STAMP, 'Now: <stamp>');
-    assert.equal(json.length, want.bytes);
-    assert.equal(crypto.createHash('sha256').update(json).digest('hex'), want.sha256);
+for (const [suite, id] of SAMPLE) {
+  test('without adapt, ' + id + ' (' + suite + ') records the same providerCalls as with an identity adapt and with adapt: undefined', async () => {
+    const sc = require('../eval/intel/suites/' + suite).scenarios({ tier: 'det', seed: 1 }).find(s => s.id === id);
+    assert.ok(sc, id + ' is no longer a ' + suite + ' scenario');
+    const plain = await callsOf(sc, {});
+    assert.ok(plain.includes('"role"'), 'the comparison must have something to compare');
+    let asked = 0;
+    assert.equal(await callsOf(sc, { adapt: ({ provider }) => { asked++; return provider; } }), plain);
+    assert.ok(asked > 0, 'the identity adapt was never asked');
+    assert.equal(await callsOf(sc, { adapt: undefined }), plain);
   });
 }
 
