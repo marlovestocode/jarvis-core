@@ -1,7 +1,9 @@
 'use strict';
 // The resume file of a live run: JSONL, one finished trial per line, { id, trial, model, digest, result, trace? }, appended as each trial ends so a crash, a Ctrl-C or a
 // closed lid costs at most the trial in flight. A rerun reads it and skips the (id, trial) pairs already there.
-//   corrupt line      (an interrupted write) is ignored with a warning and the file is rewritten without it, so the next append does not glue onto half a line; its trial is redone
+//   corrupt line      (an interrupted write) is ignored with a warning and the file is rewritten without it (temp file, then rename: never in place), so the next append does not glue
+//                     onto half a line; its trial is redone. An append first makes sure the file ends with a newline, so a valid last line without one is not glued to either
+//   error results     are never written (see run.js): a trial that ended on a timeout or a dead Ollama is not done, and a rerun redoes it
 //   another model     a line recorded for a different model or digest is not reused (a run must report one model), with a warning
 //   trace             a compact trace (what was asked and answered, which tools ran), kept only when it fits the cap: the line is for a human to look at, the result is what counts
 const fs = require('node:fs');
@@ -36,16 +38,32 @@ function readResume(file, { model = null, digest = null } = {}) {
   }
   if (corrupt) {
     warnings.push(`resume file ${file}: ignored ${corrupt} corrupt line${corrupt > 1 ? 's' : ''} (an interrupted write); those trials are redone`);
-    fs.writeFileSync(file, keep.length ? `${keep.join('\n')}\n` : '');
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, keep.length ? `${keep.join('\n')}\n` : '');
+    fs.renameSync(tmp, file);   // never rewritten in place: a crash here leaves the old file whole
   }
   if (foreign) warnings.push(`resume file ${file}: ${foreign} recorded trial${foreign > 1 ? 's were' : ' was'} for a different model or digest and ${foreign > 1 ? 'are' : 'is'} not reused`);
   return { done, warnings };
+}
+
+// true when the file is missing, empty or ends with a newline
+function endsWithNewline(file) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return true; }
+  try {
+    const size = fs.fstatSync(fd).size;
+    if (!size) return true;
+    const b = Buffer.alloc(1);
+    fs.readSync(fd, b, 0, 1, size - 1);
+    return b[0] === 10;
+  } finally { fs.closeSync(fd); }
 }
 
 function appendResume(file, { id, trial, model, digest, result, trace }) {
   if (!file) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const t = compactTrace(trace);
+  if (!endsWithNewline(file)) fs.appendFileSync(file, '\n');
   fs.appendFileSync(file, `${JSON.stringify({ id, trial, model, digest, result, ...(t ? { trace: t } : {}) })}\n`);
 }
 

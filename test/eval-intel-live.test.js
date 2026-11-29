@@ -341,3 +341,102 @@ test('runLive: the default provider is the Ollama provider pinned to the model: 
   assert.equal(report.results.length, 2);
   assert.equal(report.statusCounts.error, 0);
 });
+
+// ---- infrastructure errors, notes and crash safety (fix round 1) ---------------------------------------------------------------------
+
+const hangingProvider = () => ({ ...fakeProvider(), chat: async function* (req) { await new Promise(resolve => req.signal.addEventListener('abort', resolve, { once: true })); throw new Error('aborted'); } });
+const five = () => suites(['live.a', 'live.b', 'live.c', 'live.d', 'live.e'].map(i => sc(i)));
+
+test('runLive: an infrastructure error is not saved as done: a rerun redoes it', async () => {
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    let n = 0;
+    const flaky = () => (++n === 2 ? hangingProvider() : fakeProvider());   // the second trial times out, the others answer
+    const first = await runLive(base({ suites: three(), subset: 'full', trials: 1, resumeFile, turnTimeoutMs: 80, providerFactory: flaky }));
+    assert.equal(first.statusCounts.error, 1);
+    assert.equal(fs.readFileSync(resumeFile, 'utf8').trim().split('\n').length, 2);   // the error was not written
+    const redone = [];
+    const second = await runLive(base({ suites: three(), subset: 'full', trials: 1, resumeFile, providerFactory: o => { redone.push(o.scenario.id); return fakeProvider(); } }));
+    assert.deepEqual(redone, ['live.three']);   // the scenarios sort one, three, two: the second one ran was live.three
+    assert.equal(second.statusCounts.error, 0);
+    assert.equal(second.results.length, 3);
+  });
+});
+
+test('runLive: the run stops after 3 infrastructure errors in a row, with a clear message, and a rerun resumes', async () => {
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    const warned = [], made = [];
+    const stopped = await runLive(base({ suites: five(), subset: 'full', trials: 1, resumeFile, turnTimeoutMs: 60, onWarning: w => warned.push(w), providerFactory: o => { made.push(o.scenario.id); return hangingProvider(); } }));
+    assert.equal(made.length, 3);
+    assert.equal(stopped.live.complete, false);
+    assert.match(stopped.live.stopped, /Ollama stopped answering .*3 trials in a row.*resume with the same --resume file after restarting it/);
+    assert.ok(warned.some(w => /stopped answering/.test(w)));
+    assert.ok(!fs.existsSync(resumeFile) || fs.readFileSync(resumeFile, 'utf8').trim() === '');
+    const redone = [];
+    const full = await runLive(base({ suites: five(), subset: 'full', trials: 1, resumeFile, providerFactory: o => { redone.push(o.scenario.id); return fakeProvider(); } }));
+    assert.equal(redone.length, 5);
+    assert.equal(full.live.complete, true);
+    assert.equal(full.statusCounts.error, 0);
+  });
+});
+
+test('runLive: an answer between infrastructure errors resets the count', async () => {
+  let n = 0;
+  const pattern = [true, true, false, true, true];   // two errors, an answer, two errors: never 3 in a row
+  const report = await runLive(base({ suites: five(), subset: 'full', trials: 1, turnTimeoutMs: 60, providerFactory: () => (pattern[n++] ? hangingProvider() : fakeProvider()) }));
+  assert.equal(report.results.length, 5);
+  assert.equal(report.live.complete, false);   // 4 trials have no saved result yet
+  assert.equal(report.live.stopped, null);
+  assert.equal(report.statusCounts.error, 4);
+});
+
+test('runLive: a harness crash (a thrown provider factory) is an error result that is not saved either', async () => {
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    const report = await runLive(base({ suites: suites([sc('live.one')]), trials: 1, resumeFile, providerFactory: () => { throw new Error('factory broke'); } }));
+    assert.equal(report.statusCounts.error, 1);
+    assert.ok(!fs.existsSync(resumeFile) || fs.readFileSync(resumeFile, 'utf8').trim() === '');
+  });
+});
+
+test('runLive: without --model the report notes that production config may name another model; with --model it does not', async () => {
+  const none = await runLive({ host: 'http://127.0.0.1:11434', fetch: fakeOllama(), suites: suites([sc('live.one')]), trials: 1, providerFactory: () => fakeProvider() });
+  assert.equal(none.live.notes.length, 1);
+  assert.match(none.live.notes[0], /production config may name a different model \(e\.g\. jarvis-worker8\); pass --model to match/);
+  const given = await runLive(base({ suites: suites([sc('live.one')]), trials: 1, providerFactory: () => fakeProvider() }));
+  assert.deepEqual(given.live.notes, []);
+});
+
+test('resume: a valid last line without a trailing newline is not glued to the next record', async () => {
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    await runLive(base({ suites: three(), subset: 'full', trials: 1, resumeFile, providerFactory: () => fakeProvider() }));
+    const lines = fs.readFileSync(resumeFile, 'utf8').trim().split('\n');
+    fs.writeFileSync(resumeFile, lines.slice(0, 2).join('\n'));   // whole lines, no newline at the end
+    const redone = [];
+    const report = await runLive(base({ suites: three(), subset: 'full', trials: 1, resumeFile, providerFactory: o => { redone.push(o.scenario.id); return fakeProvider(); } }));
+    assert.equal(redone.length, 1);
+    const after = fs.readFileSync(resumeFile, 'utf8').trim().split('\n');
+    assert.equal(after.length, 3);
+    after.forEach(l => JSON.parse(l));
+    assert.ok(fs.readFileSync(resumeFile, 'utf8').endsWith('\n'));
+    assert.equal(report.results.length, 3);
+  });
+});
+
+test('resume: a corrupt line is removed through a temp file and rename, never in place', async () => {
+  const { readResume } = require('../eval/intel/live/resume');
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    const good = JSON.stringify({ id: 'a', trial: 0, result: { status: 'pass' } });
+    fs.writeFileSync(resumeFile, `${good}\n{"id":"b","tri`);
+    const inode = fs.statSync(resumeFile).ino;
+    const { done, warnings } = readResume(resumeFile);
+    assert.equal(done.size, 1);
+    assert.match(warnings[0], /corrupt/);
+    assert.equal(fs.readFileSync(resumeFile, 'utf8'), `${good}\n`);
+    assert.deepEqual(fs.readdirSync(dir), ['resume.jsonl']);   // no temp file left behind
+    assert.notEqual(fs.statSync(resumeFile).ino, inode);       // a new file was renamed over it
+  });
+});

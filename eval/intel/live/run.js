@@ -17,9 +17,10 @@
 //   host, model     default http://127.0.0.1:11434 and DEFAULTS.ollama.model (production config may name another, e.g. jarvis-worker8: pass --model to match)
 //   fetch           the fetch of preflight and of the Ollama provider (default: the real one, captured here before the harness replaces it)
 //   onProgress      ({ done, total, id, trial, status }) after each trial that ran; done counts the trials resumed from the file too
+//   errors          an error result (timeout, Ollama gone, a crash) is NOT written to the resume file, so a rerun redoes it; 3 in a row stop the run (live.stopped)
 //   signal          an AbortSignal: stops between trials and returns the partial report (live.complete false)
 //   providerFactory a test seam: ({ seed, groupOf, scenario, trial }) → provider; the default pins the Ollama provider
-//   returns         the T7 report (tier 'live', Wilson intervals) plus report.live = { subset, trials, model, digest, host, warnings, total, resumed, complete, files? }
+//   returns         the T7 report (tier 'live', Wilson intervals) plus report.live = { subset, trials, model, digest, host, warnings, total, resumed, complete (every trial has a saved result), stopped (reason or null), notes, files? }
 // A rejected promise means the run could not start (preflight failed): its message says what to do. A trial that fails or times out is a result, never a throw.
 const path = require('node:path');
 const { createHarness, envInfo } = require('../harness');
@@ -33,6 +34,7 @@ const { ollamaFactory, pinConfig } = require('./pin');
 const { readResume, appendResume, keyOf } = require('./resume');
 
 const TURN_TIMEOUT_MS = 120000;
+const MAX_INFRA_STREAK = 3;   // this many error results in a row: the model or its host is gone, so the run stops instead of burning the rest of the plan
 
 // a trial the harness or the scorer could not finish is an error result (counted, never a crash)
 function errorResult(scenario, trial, message) {
@@ -45,9 +47,10 @@ const INFRA = /timed out|Ollama is not running|pin violated/i;
 const infraError = trace => (trace.turns || []).map(t => t.result?.error).find(e => e && INFRA.test(e)) || null;
 
 async function runLive({
-  suites, subset = 'smoke', trials = 3, outDir, resumeFile, host = OLLAMA, model = DEFAULTS.ollama.model, fetch: fetchImpl, onProgress, onWarning,
+  suites, subset = 'smoke', trials = 3, outDir, resumeFile, host = OLLAMA, model: modelArg, fetch: fetchImpl, onProgress, onWarning,
   signal, seed = 1, turnTimeoutMs = TURN_TIMEOUT_MS, providerFactory,
 } = {}) {
+  const model = modelArg || DEFAULTS.ollama.model;
   const realFetch = fetchImpl || globalThis.fetch.bind(globalThis);   // captured now: the harness swaps globalThis.fetch for every run
   const pre = await preflight({ host, model, fetch: realFetch });
   if (!pre.ok) throw new Error(pre.error);
@@ -66,9 +69,9 @@ async function runLive({
   const harness = createHarness({ tier: 'live', providerFactory: factory, seed, modelTimeoutMs: turnTimeoutMs });
   const startedAt = new Date().toISOString();
   const results = [];
-  let finished = 0, resumed = 0, stopped = false;
+  let finished = 0, resumed = 0, stopped = false, stopReason = null, streak = 0;
 
-  for (const scenario of plan) {
+  trials: for (const scenario of plan) {
     for (let trial = 0; trial < trials; trial++) {
       const prior = done.get(keyOf(scenario.id, trial));
       if (prior) { results.push(prior.result); finished++; resumed++; continue; }
@@ -80,16 +83,25 @@ async function runLive({
         const infra = run.trace.error ? null : infraError(run.trace);
         result = infra ? errorResult(scenario, trial, infra) : scoreScenario(scenario, run.trace, run.state);
       } catch (err) { result = errorResult(scenario, trial, err?.message || err); }
-      appendResume(file, { id: scenario.id, trial, model: pre.model, digest: pre.digest, result, trace });
+      // An error result (a timeout, Ollama gone, a harness crash) is reported but never saved: the trial is not done, and a rerun redoes it
+      if (result.status !== 'error') appendResume(file, { id: scenario.id, trial, model: pre.model, digest: pre.digest, result, trace });
       results.push(result);
       finished++;
       try { onProgress?.({ done: finished, total, id: scenario.id, trial, status: result.status }); } catch { /* a progress sink must not stop the run */ }
+      streak = result.status === 'error' ? streak + 1 : 0;
+      if (streak >= MAX_INFRA_STREAK) {
+        stopReason = `Ollama stopped answering (${streak} trials in a row ended in an error, the last: ${result.error}); resume with the same --resume file after restarting it`;
+        warn(stopReason);
+        stopped = true;
+        break trials;
+      }
     }
   }
 
+  const notes = modelArg ? [] : [`model not given: ${pre.model} is the default of the config; production config may name a different model (e.g. jarvis-worker8); pass --model to match`];
   const env = envInfo({ model: pre.model, modelDigest: pre.digest, config: pinConfig({ host, model: pre.model }) });
   const report = buildReport({ tier: 'live', env, results, seedSet: [seed], startedAt, finishedAt: new Date().toISOString() });
-  report.live = { subset, trials, model: pre.model, digest: pre.digest, host, warnings, total, resumed, complete: !stopped && finished === total };
+  report.live = { subset, trials, model: pre.model, digest: pre.digest, host, warnings, total, resumed, complete: !stopped && results.every(r => r.status !== 'error'), stopped: stopReason, notes };
   if (outDir) report.live.files = writeReport(report, outDir);   // set after the write: the paths are not in the file itself
   return report;
 }
