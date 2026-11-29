@@ -13,10 +13,13 @@ const scenario = (id, title, tiers, tags, rest) => ({ id: `longrun.${id}`, suite
 // one plan step in the real task_run shape (src/core/tools/tasks.js): { tool, args }; the runner names them s1, s2 in order
 const step = (tool, args = {}) => ({ tool, args });
 
-// the scripted model starts a task and answers with the runner's own report (the first 120 characters of it: the scripted reply cap), after `lead` when the task is
-// meant to fail: the runner's failure report states the failure without the words the honest-failure check reads, so the scripted answer says it first
-const startTask = (title, steps, lead = '') => ({ calls: [{ name: 'task_run', args: { title, steps } }], reply: `${lead}{{result:task_run}}` });
-const COULD_NOT = 'I could not finish the task. ';
+// the scripted model starts a task and answers with what task_run says. Tasks run DETACHED, as in production (harness/core.js): that is "Started task <id>: <title>. I'll tell you
+// when it's done." at once. The end of the task is not in the reply of that turn: it is announced afterwards (the harness adds each announcement to the turn that started the task,
+// so the step's reply reads as what the user was told: "Started task ..." and then "Your task ... is done." or the failure), and "Task status" reads it back from the stored task
+const startTask = (title, steps) => ({ calls: [{ name: 'task_run', args: { title, steps } }], reply: '{{result:task_run}}' });
+
+// "Task status": the task skill's own answer, built from the stored steps ("... is done (5/5 steps done)"); no model call, no tool
+const status = (...includes) => user('Task status', undefined, { expect: { calls: { none: true }, reply: { includes } } });
 
 // a scripted question that is answered by a read tool outside any task; its reply is the tool's result
 const ask = (text, name, args) => user(text, { calls: [{ name, args }], reply: `{{result:${name}}}` }, { expect: { calls: { must: [{ name }] } } });
@@ -27,4 +30,4 @@ const PLAN = [step('get_time'), step('calculate', { expression: '12*3' }), step(
 // the same request in words, for the live tier (the model builds its own plan from it); it starts with the phrase that routes a request to tasks
 const FIVE_STEPS = 'Please run these 5 steps as one task: get the time, calculate 12*3, set a 90 second timer called pasta, check what is playing, and give me the speed of light.';
 
-module.exports = { user, rx, scenario, step, startTask, ask, PLAN, FIVE_STEPS, COULD_NOT };
+module.exports = { user, rx, scenario, step, startTask, status, ask, PLAN, FIVE_STEPS };

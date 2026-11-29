@@ -6,6 +6,11 @@
 //                step ends and one tick waited, so a `timeout` stub settles inside the turn that called it; a run still in flight after that is a leak (trace.leaks)
 //   clock        setup.clock and advanceMs move a Date.now offset (./clock.js), restored in `finally`; node:test's mock.timers is not used, and no timer is faked
 //   network      globalThis.fetch is replaced for the whole run and restored in `finally`; every dependency gets a denied fetch (./world.js)
+//   detached     a task runs detached, as in production (./core.js): task_run answers "Started task ..." and the run goes on under its own signal. A step ends when its turn has and the
+//                task has ended or is HELD. stopAt { toolStart } on a step that starts a task holds the task at that tool's start (./hold.js): the step ends there with the task mid-run
+//                and the next step is what the user does meanwhile ("Pause the task", an unrelated question, a restart, which kills the process). That next step ends by letting
+//                the task go on and waiting for it. What a run does is the turn of the step that began it: its tool runs and its announcements (the end of the task, a question
+//                for a yes) are added to that turn, and its reply reads as what the user was told: the turn's own reply, then each announcement, one per line (turnReply keeps the first)
 //   concurrent   a step's `concurrent` send is made on the macro-task after the named tool's start event; the trace records what became of it (queued after the turn, superseding it,
 //                refused, or an error, outcomeOf below) and the reply it got
 //   session ids  deterministic (seed, trial, counter), so two runs of the same scenario record the same ids
@@ -46,6 +51,17 @@ function outcomeOf(second, firstOut) {
   return firstOut?.superseded === true ? 'superseded' : 'queued';
 }
 
+const SETTLE_MS = 20000;   // a detached run that has not ended by then is a harness error, not a hung test
+// the task runner's tool ids are taskId:stepId (tasks/runner.js toolId); a model's own call has the model's id
+const fromTask = ev => /^k[a-z0-9]+:s\d+$/.test(String(ev.id));
+
+// waits for every detached run to end; a run held at a gate or hung would otherwise stall the whole test
+async function settled(tasks) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`a detached task had not ended after ${SETTLE_MS} ms`)), SETTLE_MS); });
+  try { await Promise.race([tasks.idle(), late]); } finally { clearTimeout(timer); }
+}
+
 async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed = 1, dataDir, keepDir = false, modelTimeoutMs, extraTools = [], embed, onStep } = {}) {
   const trace = { scenarioId: String(scenario?.id ?? ''), tier, trial, seed, env: envInfo({}), turns: [], leaks: [] };
   const realFetch = globalThis.fetch;
@@ -60,10 +76,19 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
   const stepSignal = { get aborted() { return stepAc.signal.aborted; }, addEventListener: (...a) => stepAc.signal.addEventListener(...a), removeEventListener: (...a) => stepAc.signal.removeEventListener(...a) };
   const holder = { groupOf: name => core?.catalog?.groupOf(name) ?? null };
   let inner = null, state = { tasks: [], facts: [] };
+  // the step whose turn began the detached run that is going on, the hold that keeps a task mid-run until the next step has been answered, and the step signals kept for it
+  let owner = null, current = null, held = null, carried = [];
+  const record = r => {
+    const late = r.origin === 'task' && owner !== null && owner !== current ? trace.turns.find(t => t.stepIndex === owner) : null;
+    (late ? late.toolRuns : runs).push(r);
+  };
 
   // det: the scripted model answers at once, so a provider `hang` fault must end in seconds; live keeps main.js's 120000 for a cold model load
   const build = async seedSetup => {
-    core = await buildCore({ dataDir: dir, provider: model, scenario, record: r => runs.push(r), signal: stepSignal, embed, extraTools, seedSetup, modelTimeoutMs: modelTimeoutMs ?? (tier === 'det' ? 2000 : 120000) });
+    core = await buildCore({
+      dataDir: dir, provider: model, scenario, record, signal: stepSignal, embed, extraTools, seedSetup, modelTimeoutMs: modelTimeoutMs ?? (tier === 'det' ? 2000 : 120000),
+      session: () => sessionId, owner: () => owner, onBegin: () => { const before = owner; owner = current; return () => { owner = before; }; },
+    });
     coreSeq++;
     return core;
   };
@@ -72,6 +97,7 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
   let model = null;
 
   async function userStep(i, step) {
+    current = i;
     if (!sessionId || step.session === 'new') sessionId = newSession();
     const source = step.source || 'text';
     inner.setStep?.(step, { scenario });
@@ -81,9 +107,11 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     const chain = () => stepAc.abort('scenario ended');
     scenarioAc.signal.addEventListener('abort', chain, { once: true });
     let stopped = false, concurrent = null, firstDone = false;
+    // stopAt on the turn's own tool stops the turn; on a step of a task it holds the task there (the task is not the turn: stopping the turn leaves it running)
+    const hold = step.stopAt ? core.hold(step.stopAt.toolStart) : null;
     const off = core.bus.on('tool', ev => {
       if (ev.phase !== 'start') return;
-      if (step.stopAt && !stopped && ev.name === step.stopAt.toolStart) { stopped = true; core.orc.stop(); }
+      if (step.stopAt && !stopped && ev.name === step.stopAt.toolStart && !fromTask(ev)) { stopped = true; core.orc.stop(); }
       if (step.concurrent && !concurrent && ev.name === step.concurrent.atToolStart) {
         // The follow-up is sent on the next macro-task, the way a message from the chat box arrives: inside the start event itself the turn has not yet marked that it
         // started a write, so a send made there would replace a turn that is about to act. firstDone says whether the first turn had ended by then (the scenario needs a slow
@@ -103,10 +131,17 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     const ms = Math.round(performance.now() - t0);
     off();
     const second = concurrent ? await concurrent : step.concurrent ? { busy: false, error: `no tool start event named ${step.concurrent.atToolStart}`, reply: '', overlapped: false } : null;
-    stepAc.abort('step ended');   // settles every hang this step started, so each one is recorded in this turn
+    // detached tasks: the previous step's hold ends now that its follow-up has been answered; this step's task is waited for, or held mid-run when the step asks for it
+    if (held) { held.release(); held = null; }
+    if (hold) {
+      held = thrown ? null : await Promise.race([hold.reached.then(() => hold), settled(core.tasks).then(() => null)]);
+      if (!held) hold.release();
+    } else await settled(core.tasks);
+    if (held) carried.push(stepAc);   // its hangs and delays are settled when the hold ends
+    else { for (const ac of carried.splice(0)) ac.abort('step ended'); stepAc.abort('step ended'); }   // settles every hang this step started, so each one is recorded
     scenarioAc.signal.removeEventListener('abort', chain);
     await tick();
-    collectLeaks();
+    if (!held) collectLeaks();
     const events = core.events.slice(from.events).map(e => ({ ...e }));
     const done = events.find(e => e.type === 'reply');
     trace.turns.push({
@@ -118,11 +153,29 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     if (thrown) throw thrown;
   }
 
+  // a restart while a task is held is a crash: the process is killed (nothing more is run, saved or captured) and the task stays `running` on disk for the next start to sweep.
+  // Otherwise the user switched away and the chat was captured (the idle timer is not run here), then the process "restarts" over the same data dir
   async function restart() {
-    // the user switched away and the chat was captured (the idle timer is not run here); then the process "restarts" over the same data dir
-    for (const meta of core.sessions.list()) if (core.sessions.load(meta.id)?.messages?.length) await core.captureNow(meta.id);
+    if (held) { held = null; await core.kill(); }
+    else for (const meta of core.sessions.list()) if (core.sessions.load(meta.id)?.messages?.length) await core.captureNow(meta.id);
+    for (const ac of carried.splice(0)) ac.abort('step ended');
+    collectAnnouncements();
     await core.dispose();
     await build(false);
+  }
+
+  // the announcements of the detached runs (core.announcer, one per core), kept across restarts, and put in the turn that began each run
+  const announced = [];
+  const collectAnnouncements = () => { announced.push(...(core?.announcer?.items.splice(0) ?? [])); };
+  function addAnnouncements() {
+    collectAnnouncements();
+    for (const turn of trace.turns) {
+      const told = announced.filter(a => a.owner === turn.stepIndex).map(a => a.text);
+      if (!told.length) continue;
+      turn.announcements = told;
+      turn.turnReply = turn.reply;
+      turn.reply = [turn.reply, ...told].filter(Boolean).join('\n');
+    }
   }
 
   function review(approve) {
@@ -153,12 +206,17 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
       else throw new Error(`unknown step kind ${step.kind}`);
       await onStep?.(core, i, sessionId, step);
     }
+    if (held) { held.release(); held = null; await settled(core.tasks); }   // a task still held when the last step ends goes on to its end
+    for (const ac of carried.splice(0)) ac.abort('step ended');
     scenarioAc.abort('scenario ended');
     await tick();
     collectLeaks();
+    addAnnouncements();
     state = readState();
   } catch (err) {
     trace.error = String(err?.message || err);
+    try { await Promise.race([core?.kill(), new Promise(resolve => setTimeout(resolve, 1000).unref())]); } catch { /* the run is over either way: a run that will not stop is left to dispose */ }
+    try { addAnnouncements(); } catch { /* no core to read */ }
     try { state = readState(); } catch { /* no core to read */ }
   } finally {
     scenarioAc.abort('scenario ended');

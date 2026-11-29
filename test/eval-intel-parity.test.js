@@ -61,7 +61,8 @@ test('parity: a spread inside the options cannot be checked statically, so the s
 });
 
 // The task runner's keys are the same; what differs is the VALUE of `proactive`: main.js hands it the proactive engine, which turns task detaching on (the run goes on after the
-// turn, its end announced), and the harness hands it nothing unless a test gives one, so the long-run rows (written for the inline mode) run inline. The last test below shows both.
+// turn, its end announced). The harness does the same by default (EF2 k: a recording announcer), so the long-run rows measure the mode production uses; `proactive: null` is the
+// inline mode, kept only to show the difference. The last test below shows all three.
 test('parity: the keys buildCore passes to createTaskRunner equal those of main.js', async () => {
   const { core, done } = await buildCoreOf();
   try {
@@ -124,17 +125,17 @@ test('parity: callKeys on createTaskRunner reads the call and not the require, a
   assert.throws(() => callKeys('createTaskRunner({ store, bus', 'createTaskRunner'), /not closed/);
 });
 
-test('parity: a task runner given a proactive engine detaches (task_run answers at once, the end is announced); without one it runs inline, as the long-run rows do', async () => {
+test('parity: the harness detaches tasks by default, as main.js does (task_run answers at once, the end is announced); only an explicit proactive: null runs one inline', async () => {
   const pushed = [];
   const steps = [{ tool: 'get_time', args: {} }];
-  const run = async proactive => {
+  const run = async (...given) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-parity-'));
-    const core = await buildCore({ dataDir, provider: createScriptedModel({}), scenario: { id: 'parity', suite: 'longrun', title: 't', tiers: ['det'], steps: [{ kind: 'user', text: 'hi' }] }, proactive });
+    const core = await buildCore({ dataDir, provider: createScriptedModel({}), scenario: { id: 'parity', suite: 'longrun', title: 't', tiers: ['det'], steps: [{ kind: 'user', text: 'hi' }] }, ...(given.length ? { proactive: given[0] } : {}) });
     try {
       const res = await core.tasks.start({ title: 'one step', steps });
       const during = core.taskStore.list().map(t => core.taskStore.get(t.id)?.status);
       await core.tasks.idle();
-      return { text: res.text, during, after: core.taskStore.list().map(t => core.taskStore.get(t.id)?.status) };
+      return { text: res.text, during, after: core.taskStore.list().map(t => core.taskStore.get(t.id)?.status), announced: core.announcer?.items.map(i => [i.kind, i.text]) ?? null };
     } finally { await core.dispose(); fs.rmSync(dataDir, { recursive: true, force: true }); }
   };
   const inline = await run(null);
@@ -143,4 +144,8 @@ test('parity: a task runner given a proactive engine detaches (task_run answers 
   assert.match(detached.text, /^Started task \S+: one step\. I'll tell you when it's done\.$/);
   assert.deepEqual(detached.after, ['done']);
   assert.deepEqual(pushed.map(p => [p.kind, p.text]), [['task', 'Your task "one step" is done.']]);
+  const byDefault = await run();   // nothing given: the recording announcer, which is what the long-run rows run with
+  assert.match(byDefault.text, /^Started task \S+: one step\. I'll tell you when it's done\.$/);
+  assert.deepEqual([byDefault.after, byDefault.announced], [['done'], [['task', 'Your task "one step" is done.']]]);
+  assert.equal(inline.announced, null, 'an inline run has no announcer');
 });
