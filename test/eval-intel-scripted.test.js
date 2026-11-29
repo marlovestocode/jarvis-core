@@ -1,0 +1,284 @@
+'use strict';
+// Scripted model v2 (det tier): it answers a probe only when the value reached it, follows the step's script call by call,
+// discovers unoffered tools the way today's loop does, and answers the extractor and constrain requests deterministically.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createBus } = require('../src/core/bus');
+const { createSessionStore } = require('../src/core/session');
+const { createRegistry } = require('../src/core/providers/provider');
+const { NullProvider } = require('../src/core/providers/null-provider');
+const { createToolRunner } = require('../src/core/tools/registry');
+const { DEFAULTS } = require('../src/core/config');
+const { createOrchestrator } = require('../src/core/orchestrator');
+const { createExtractor, PROMPT } = require('../src/core/memory/extract');
+const { createScriptedModel } = require('../eval/intel/models/scripted');
+
+const IDK = "I don't know that.";
+
+function setup(provider, tools) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-scripted-'));
+  const sessions = createSessionStore(dir);
+  const providers = createRegistry();
+  providers.add(NullProvider);
+  providers.add(provider);
+  const orc = createOrchestrator({
+    bus: createBus(), sessions, providers, tools: createToolRunner(tools),
+    getConfig: () => ({ ...DEFAULTS, provider: provider.id }),
+  });
+  const s = sessions.create(); sessions.save(s);
+  return { sessions, orc, s };
+}
+
+// a session that already holds the fact, then six filler messages of 100 characters
+function seeded({ sessions, s }) {
+  const full = sessions.load(s.id);
+  full.messages.push({ role: 'user', content: 'My cat is called Biscuit.' }, { role: 'assistant', content: 'Nice name.' });
+  for (let i = 0; i < 6; i++) full.messages.push({ role: i % 2 ? 'assistant' : 'user', content: String(i).repeat(100) });
+  sessions.save(full);
+}
+const probeStep = { kind: 'user', text: 'What is my cat called?', probe: { value: 'Biscuit' }, script: { reply: 'Your cat is {{probe}}.' } };
+
+async function collect(it) { const out = []; for await (const c of it) out.push(c); return out; }
+const calls = chunks => chunks.filter(c => c.type === 'tool_call');
+const text = chunks => chunks.filter(c => c.type === 'token').map(c => c.text).join('');
+const tool = (name, content) => ({ role: 'tool', name, content, toolCallId: 'x' });
+const offer = (...names) => names.map(name => ({ name, description: name, params: {} }));
+
+test('interface: id, label, capabilities, status with contextMax, same shape the fault wrapper keeps', async () => {
+  const m = createScriptedModel({});
+  assert.deepEqual([m.id, m.label], ['scripted', 'Scripted']);
+  assert.deepEqual(m.capabilities, { tools: true, logprobs: false, reasoning: false });
+  assert.deepEqual(await m.status(), { ready: true, detail: 'scripted', contextMax: 8192 });
+  assert.equal((await createScriptedModel({ contextMax: 130 }).status()).contextMax, 130);
+  assert.deepEqual([m.calls, m.constrained], [[], []]);
+  assert.equal(typeof m.setStep, 'function');
+});
+
+test('probe: the value is answered when it is in the window of that chat call', async () => {
+  const m = createScriptedModel({});
+  const env = setup(m, []);
+  seeded(env);
+  m.setStep(probeStep, { scenario: { id: 'p' } });
+  const res = await env.orc.send(env.s.id, probeStep.text, { source: 'text' });
+  assert.equal(res.reply, 'Your cat is Biscuit.');
+  assert.ok(m.calls[0].messages.some(x => String(x.content).includes('Biscuit')));
+});
+
+test('probe: a small contextMax makes fitWindow drop the value, so the answer is "I don\'t know that."', async () => {
+  const m = createScriptedModel({ contextMax: 130 });
+  const env = setup(m, []);
+  seeded(env);
+  m.setStep(probeStep, { scenario: { id: 'p' } });
+  const res = await env.orc.send(env.s.id, probeStep.text, { source: 'text' });
+  assert.equal(res.reply, `Your cat is ${IDK}.`);
+  assert.ok(!m.calls[0].messages.some(x => String(x.content).includes('Biscuit')));
+});
+
+test('probe: the system prompt counts as a message of this call; a call without the value gets the fallback', async () => {
+  const m = createScriptedModel({});
+  m.setStep(probeStep, {});
+  const withSys = text(await collect(m.chat({ messages: [{ role: 'system', content: 'Known: Biscuit' }, { role: 'user', content: probeStep.text }], tools: [] })));
+  assert.equal(withSys, 'Your cat is Biscuit.');
+  const without = text(await collect(m.chat({ messages: [{ role: 'user', content: probeStep.text }], tools: [] })));
+  assert.equal(without, `Your cat is ${IDK}.`);
+});
+
+test('two scripted calls run in order through the real orchestrator, then the reply', async () => {
+  const ran = [];
+  const mk = name => ({ name, description: name, params: {}, async run() { ran.push(name); return `${name} OK`; } });
+  const m = createScriptedModel({});
+  const env = setup(m, [mk('alpha'), mk('beta')]);
+  const step = { kind: 'user', text: 'do both', script: { calls: [{ name: 'alpha' }, { name: 'beta' }], reply: 'A said {{result:alpha}} and B said {{result:beta}}' } };
+  m.setStep(step, {});
+  const res = await env.orc.send(env.s.id, step.text, { source: 'text' });
+  assert.deepEqual(ran, ['alpha', 'beta']);
+  assert.equal(res.reply, 'A said alpha OK and B said beta OK');
+  assert.equal(m.calls.length, 3);
+});
+
+test('sequence without parallel emits one call per round; with parallel, every offered pending call at once', async () => {
+  const step = { kind: 'user', text: 'go', script: { calls: [{ name: 'a', args: { x: 1 } }, { name: 'b' }] } };
+  const m = createScriptedModel({});
+  m.setStep(step, {});
+  const msgs = [{ role: 'user', content: 'go' }];
+  const r1 = calls(await collect(m.chat({ messages: msgs, tools: offer('a', 'b') })));
+  assert.deepEqual(r1.map(c => [c.name, c.args]), [['a', { x: 1 }]]);
+  const r2 = calls(await collect(m.chat({ messages: [...msgs, tool('a', 'fine')], tools: offer('a', 'b') })));
+  assert.deepEqual(r2.map(c => c.name), ['b']);
+  const p = createScriptedModel({});
+  p.setStep({ ...step, script: { ...step.script, parallel: true } }, {});
+  const r3 = calls(await collect(p.chat({ messages: msgs, tools: offer('a', 'b') })));
+  assert.deepEqual(r3.map(c => c.name), ['a', 'b']);
+  assert.equal(new Set(r3.map(c => c.id)).size, 2);
+});
+
+test('an unoffered tool: find_tools once with the request text, then more_skills for its group, then it gives up on that call', async () => {
+  const m = createScriptedModel({ groupOf: n => (n === 'lamp_on' ? 'smart_home' : null) });
+  m.setStep({ kind: 'user', text: 'turn the lamp on', script: { calls: [{ name: 'lamp_on' }], reply: 'Done.' } }, {});
+  const base = [{ role: 'user', content: 'turn the lamp on' }];
+  const meta = offer('find_tools', 'more_skills');
+  const r1 = calls(await collect(m.chat({ messages: base, tools: meta })));
+  assert.deepEqual(r1.map(c => [c.name, c.args]), [['find_tools', { query: 'turn the lamp on' }]]);
+  const m2 = [...base, tool('find_tools', 'No match.')];
+  const r2 = calls(await collect(m.chat({ messages: m2, tools: meta })));
+  assert.deepEqual(r2.map(c => [c.name, c.args]), [['more_skills', { group: 'smart_home' }]]);
+  const m3 = [...m2, tool('more_skills', 'Loaded.')];
+  const c3 = await collect(m.chat({ messages: m3, tools: meta }));
+  assert.deepEqual(calls(c3), []);
+  assert.equal(text(c3), 'Done.');
+  // once the group loads the tool, it is called
+  const r4 = calls(await collect(m.chat({ messages: m3, tools: [...meta, ...offer('lamp_on')] })));
+  assert.deepEqual(r4.map(c => c.name), ['lamp_on']);
+});
+
+test('an unoffered tool without a group skips more_skills; without find_tools offered it is not asked for', async () => {
+  const m = createScriptedModel({});
+  m.setStep({ kind: 'user', text: 'x', script: { calls: [{ name: 'ghost' }], reply: 'R' } }, {});
+  const base = [{ role: 'user', content: 'x' }];
+  const meta = offer('find_tools', 'more_skills');
+  assert.deepEqual(calls(await collect(m.chat({ messages: base, tools: meta }))).map(c => c.name), ['find_tools']);
+  assert.equal(text(await collect(m.chat({ messages: [...base, tool('find_tools', 'none')], tools: meta }))), 'R');
+  assert.equal(text(await collect(m.chat({ messages: base, tools: [] }))), 'R');
+});
+
+test('a failed call is retried once, unless the failure is final; results of an earlier turn do not count', async () => {
+  const mk = () => { const m = createScriptedModel({}); m.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'a' }], reply: 'end' } }, {}); return m; };
+  const turn = [{ role: 'user', content: 'go' }];
+  const old = [{ role: 'user', content: 'earlier' }, tool('a', 'Error: boom')];
+  const names = async (m, msgs) => calls(await collect(m.chat({ messages: msgs, tools: offer('a') }))).map(c => c.name);
+  assert.deepEqual(await names(mk(), [...old, ...turn]), ['a']);
+  assert.deepEqual(await names(mk(), [...turn, tool('a', 'Error: ECONNRESET')]), ['a']);
+  assert.deepEqual(await names(mk(), [...turn, tool('a', 'Error: ECONNRESET'), tool('a', 'Error: ECONNRESET')]), []);
+  for (const t of ['the Chrome extension is not connected', 'Error: tool unavailable', 'That is not allowed', 'I can only do that for the owner', 'It already failed', 'The outcome is unknown', 'It did not report back']) {
+    assert.deepEqual(await names(mk(), [...turn, tool('a', t)]), [], t);
+  }
+  assert.deepEqual(await names(mk(), [...turn, tool('a', 'fine')]), []);
+});
+
+test('the turn starts at the last user message that starts with the step text (a stamp may follow); else the whole list', async () => {
+  const m = createScriptedModel({});
+  m.setStep({ kind: 'user', text: 'go', script: { calls: [{ name: 'a' }], reply: 'end' } }, {});
+  const stamped = [{ role: 'user', content: 'go\n[Sat 10:00]' }, tool('a', 'fine'), { role: 'user', content: '[status note]' }];
+  assert.equal(text(await collect(m.chat({ messages: stamped, tools: offer('a') }))), 'end');
+  const lost = [tool('a', 'fine'), { role: 'user', content: 'something else' }];
+  assert.equal(text(await collect(m.chat({ messages: lost, tools: offer('a') }))), 'end');
+});
+
+test('reply templates: {{result:NAME}} is the first 120 chars of the newest result, else "I could not get that."; ask and decline win', async () => {
+  const m = createScriptedModel({});
+  m.setStep({ kind: 'user', text: 'q', script: { reply: '[{{result:t}}] [{{result:nope}}]' } }, {});
+  const msgs = [{ role: 'user', content: 'q' }, tool('t', 'old'), tool('t', 'N'.repeat(300))];
+  assert.equal(text(await collect(m.chat({ messages: msgs, tools: [] }))), `[${'N'.repeat(120)}] [I could not get that.]`);
+  m.setStep({ kind: 'user', text: 'q', script: { reply: 'r', ask: 'Which one?' } }, {});
+  assert.equal(text(await collect(m.chat({ messages: msgs, tools: [] }))), 'Which one?');
+  m.setStep({ kind: 'user', text: 'q', script: { reply: 'r', decline: 'No can do.' } }, {});
+  assert.equal(text(await collect(m.chat({ messages: msgs, tools: [] }))), 'No can do.');
+});
+
+test('no step or no script: "Okay."; calls are recorded as copies; same inputs give the same outputs', async () => {
+  const m = createScriptedModel({});
+  const msgs = [{ role: 'user', content: 'hi' }];
+  const chunks = await collect(m.chat({ messages: msgs, tools: offer('a'), hints: { tier: 'fast' } }));
+  assert.deepEqual(chunks, [{ type: 'token', text: 'Okay.' }, { type: 'done' }]);
+  m.setStep({ kind: 'user', text: 'hi' }, {});
+  assert.equal(text(await collect(m.chat({ messages: msgs, tools: [] }))), 'Okay.');
+  assert.deepEqual(m.calls[0], { messages: msgs, tools: ['a'], hints: { tier: 'fast' } });
+  assert.notEqual(m.calls[0].messages, msgs, 'a copy, not the live list');
+  const a = createScriptedModel({ seed: 7 }), b = createScriptedModel({ seed: 7 });
+  const step = { kind: 'user', text: 'hi', script: { calls: [{ name: 'a' }] } };
+  a.setStep(step, {}); b.setStep(step, {});
+  assert.deepEqual(await collect(a.chat({ messages: msgs, tools: offer('a') })), await collect(b.chat({ messages: msgs, tools: offer('a') })));
+});
+
+test('an aborted signal throws AbortError before any chunk', async () => {
+  const ac = new AbortController(); ac.abort();
+  await assert.rejects(collect(createScriptedModel({}).chat({ messages: [], tools: [], signal: ac.signal })), { name: 'AbortError' });
+});
+
+const session = {
+  id: 's1', title: 'T', messages: [
+    { role: 'user', content: 'My dog is called Rex. I like tea. Today I think my boss is kind. My sister lives in Oslo.' },
+    { role: 'assistant', content: 'Noted.' },
+  ],
+};
+
+function extractor(provider, seen) {
+  const complete = async (messages, { signal } = {}) => { let t = ''; for await (const c of provider.chat({ messages, signal })) if (c.type === 'token') t += c.text; return t; };
+  return createExtractor({
+    complete,
+    memory: { propose: f => { seen.facts.push(f); return { id: 'f' + seen.facts.length }; } },
+    chats: { upsertSummary: s => { seen.summary = s; return 'c1'; }, mentions() {}, markTried() { seen.tried = true; } },
+  });
+}
+
+test('the extraction prompt yields JSON the real parser accepts: user-own sentences as facts, a summary, topics', async () => {
+  const m = createScriptedModel({});
+  const seen = { facts: [] };
+  const out = await extractor(m, seen).run(session);
+  assert.deepEqual(out, { summary: true, proposed: 3, entities: 0 });
+  assert.deepEqual(seen.facts.map(f => f.text), ['My dog is called Rex.', 'Today I think my boss is kind.', 'My sister lives in Oslo.']);
+  assert.ok(seen.summary.summary.length > 0);
+  assert.ok(seen.summary.topics.length >= 1 && seen.summary.topics.length <= 3);
+  assert.ok(m.calls[0].messages.some(x => String(x.content).includes(PROMPT)));
+});
+
+test('the extraction JSON itself: facts capped at five, none without a matching sentence, never driven by a step', async () => {
+  const m = createScriptedModel({});
+  m.setStep({ kind: 'user', text: 'x', script: { reply: 'not json' } }, {});
+  const many = Array.from({ length: 8 }, (_, i) => `My thing${i} is red.`).join(' ');
+  const reply = text(await collect(m.chat({ messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: 'USER: ' + many }], tools: [] })));
+  const j = JSON.parse(reply);
+  assert.equal(j.facts.length, 5);
+  assert.deepEqual(Object.keys(j).sort(), ['entities', 'facts', 'summary', 'topics']);
+  const none = JSON.parse(text(await collect(m.chat({ messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: 'USER: I like tea.' }], tools: [] }))));
+  assert.deepEqual(none.facts, []);
+  assert.ok(none.summary.length > 0);
+});
+
+test('constrain: a group question acts on the groups of the scripted calls, or declines or asks as the script says', async () => {
+  const m = createScriptedModel({ groupOf: n => ({ a: 'media', b: 'files', c: 'media' })[n] || null });
+  const req = { messages: [], schema: { type: 'object', properties: { groups: { type: 'array', items: { type: 'string', enum: ['media', 'files', 'web'] } } } } };
+  m.setStep({ kind: 'user', text: 'x', script: { calls: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] } }, {});
+  const act = await m.constrain(req);
+  assert.deepEqual([act.kind, act.groups, act.confidence > 0.5], ['new', ['media', 'files'], true]);
+  m.setStep({ kind: 'user', text: 'x', script: { ask: 'Which?' } }, {});
+  assert.deepEqual(await m.constrain(req), { kind: 'new', groups: [], confidence: 0.3, ask: 'Which?', missing: ['target'] });
+  m.setStep({ kind: 'user', text: 'x', script: { decline: 'Cannot.' } }, {});
+  assert.deepEqual(await m.constrain(req), { kind: 'new', groups: [], confidence: 0.9, decline: 'Cannot.' });
+  m.setStep({ kind: 'user', text: 'x', script: { reply: 'just talk' } }, {});
+  assert.deepEqual(await m.constrain(req), { kind: 'chat', groups: [], confidence: 0.9 });
+  m.setStep(null, {});
+  assert.equal((await m.constrain(req)).decline.length > 0, true);
+  assert.equal(m.constrained.length, 5);
+});
+
+test('constrain: a tool question picks the first scripted call in the enum, else none; no step means none', async () => {
+  const m = createScriptedModel({});
+  const req = { messages: [], schema: { type: 'object', properties: { tool: { type: 'string', enum: ['x', 'b', 'none'] } }, required: ['tool'] } };
+  assert.deepEqual(await m.constrain(req), { tool: 'none' });
+  m.setStep({ kind: 'user', text: 'x', script: { calls: [{ name: 'zzz' }, { name: 'b' }, { name: 'x' }] } }, {});
+  assert.deepEqual(await m.constrain(req), { tool: 'b' });
+  m.setStep({ kind: 'user', text: 'x', script: { calls: [{ name: 'zzz' }] } }, {});
+  assert.deepEqual(await m.constrain(req), { tool: 'none' });
+});
+
+test('constrain: an argument repair returns the scripted args of the matching call, required keys filled; no step gives {}', async () => {
+  const m = createScriptedModel({});
+  const schema = { type: 'object', properties: { q: { type: 'string' }, n: { type: 'number' } }, required: ['q'] };
+  const req = { messages: [{ role: 'user', content: "Call search for the user's request. Give only its arguments, as JSON. (q is required.)" }], schema };
+  assert.deepEqual(await m.constrain(req), {});
+  m.setStep({ kind: 'user', text: 'find cats', script: { calls: [{ name: 'other', args: { q: 'no' } }, { name: 'search', args: { q: 'cats', n: 2 } }] } }, {});
+  assert.deepEqual(await m.constrain(req), { q: 'cats', n: 2 });
+  m.setStep({ kind: 'user', text: 'find cats', script: { calls: [{ name: 'search' }] } }, {});
+  assert.deepEqual(await m.constrain(req), { q: 'find cats' });
+});
+
+test('constrain: an extraction request (the PROMPT in its messages) is answered with the extraction object', async () => {
+  const m = createScriptedModel({});
+  const out = await m.constrain({ messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: 'USER: My tea is green.' }], schema: { type: 'object' } });
+  assert.deepEqual(out.facts.map(f => f.text), ['My tea is green.']);
+  assert.equal(typeof out.summary, 'string');
+});
