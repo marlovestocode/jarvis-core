@@ -16,6 +16,7 @@
     "typescript": "6.0.3"
   },
   "dependencies": {
-    "onnxruntime-node": "1.31.1"
+    "onnxruntime-node": "1.31.1",
+    "phonemizer": "1.2.1"
   }
 }

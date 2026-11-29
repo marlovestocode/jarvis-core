@@ -95,6 +95,7 @@ const { createVoiceController } = require('../core/voice/controller');
 const { createWhisperStt, whisperModelPath, pickSttModel } = require('../core/voice/whisper');
 const { sttPrompt, withTerms } = require('../core/voice/stt-prompt');
 const { createPiperTts } = require('../core/voice/piper');
+const { createKokoroTts } = require('../core/voice/kokoro');
 const { createModelVad } = require('../core/voice/vad-model');
 const { createEnginePick } = require('../core/voice/engine-pick');
 const { createSileroProvider } = require('../core/voice/silero-provider');
@@ -525,6 +526,9 @@ ctx.piper = createPiperTts({
 });
 ctx.engines.stt.add(ctx.whisper);
 ctx.engines.tts.add(ctx.piper);
+// Kokoro, the default voice: George and Lewis blended, British RP (engines/kokoro); Piper is next when its files are missing
+ctx.kokoro = createKokoroTts({ dir: path.join(ENGINES, 'kokoro'), play: (pcm, rate, o) => ctx.mic.play(pcm, rate, o), log: ctx.log });
+ctx.engines.tts.add(ctx.kokoro);
 // wake word heard by Whisper on the mic chosen in settings (Windows' recognizer only hears the default device)
 ctx.engines.wake.add({
   id: 'whisper', label: 'Whisper on your mic', kind: 'listen',
@@ -668,7 +672,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());

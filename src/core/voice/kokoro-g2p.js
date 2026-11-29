@@ -1,0 +1,95 @@
+// Text → phonemes for Kokoro, British English. Kokoro was trained on misaki's phoneme set, so words come from misaki's British
+// dictionary (gb_gold, then gb_silver: Apache-2.0, engines/kokoro) and only unknown words go to espeak-ng (RP), whose symbols are
+// then mapped onto misaki's (one letter per diphthong: A = eɪ, I = aɪ, W = aʊ, Y = ɔɪ, Q = əʊ; ʤ, ʧ). The dictionary leaves
+// function words ("the", "of", "to", "and") unstressed; espeak stresses nearly every word, which made each word start with a punch.
+//   createG2p({ gold, silver, espeak }) → { phonemes(text) → Promise<string> }
+//     gold, silver: { word: ipa | { DEFAULT: ipa, ... } }      espeak(text) → Promise<string> (RP phonemes, words separated by spaces)
+
+// our own words, checked first: names the dictionaries do not have or say wrong
+const OWN = { jarvis: 'ʤˈɑːvɪs', kokoro: 'kˈQkəɹQ', ollama: 'əlˈɑːmə', linux: 'lˈɪnʊks', kiwix: 'kˈiːwɪks', wifi: 'wˈIfI', stockman: 'stˈɒkman' };
+
+// written forms a voice should expand before reading
+const EXPAND = [
+  [/\bvs\.?(?=\s)/gi, 'versus'], [/\be\.g\.,?/gi, 'for example,'], [/\bi\.e\.,?/gi, 'that is,'], [/\betc\./gi, 'et cetera.'],
+  [/\bDr\.(?=\s+[A-Z])/g, 'Doctor'], [/\bMr\.(?=\s+[A-Z])/g, 'Mister'], [/\bMrs\.(?=\s+[A-Z])/g, 'Missus'], [/\bMs\.(?=\s+[A-Z])/g, 'Miz'],
+  [/\bSt\.(?=\s+[A-Z])/g, 'Saint'], [/&/g, ' and '],
+];
+
+// espeak (RP) symbols → misaki's British set; longest first
+const E2M = [
+  ['eɪ', 'A'], ['aɪ', 'I'], ['aʊ', 'W'], ['ɔɪ', 'Y'], ['əʊ', 'Q'], ['oʊ', 'Q'], ['dʒ', 'ʤ'], ['tʃ', 'ʧ'], ['eə', 'ɛː'],
+  ['æ', 'a'], ['ɐ', 'ə'], ['r', 'ɹ'], ['x', 'k'], ['ç', 'k'], ['ɬ', 'l'], ['ʲ', ''], ['ʔ', 't'], ['e', 'ɛ'],
+];
+const fromEspeak = ps => E2M.reduce((s, [a, b]) => s.split(a).join(b), ps);
+
+const VOWEL_START = /^[aeiouAEIOUæɑɒɔəɛɜɪʊʌIAWYQO]/;
+const PUNCT = ';:,.!?—…"()';
+const TOKEN = /([A-Za-z][A-Za-z']*|\d+(?:[.,]\d+)*)|([;:,.!?—…"()]+)|(\S)/g;
+
+function createG2p({ gold = {}, silver = {}, espeak }) {
+  const pick = e => (typeof e === 'string' ? e : e && typeof e === 'object' ? (e.DEFAULT ?? Object.values(e).find(v => typeof v === 'string')) : undefined);
+  function lookup(word) {
+    const lower = word.toLowerCase();
+    if (OWN[lower.replace(/[^a-z]/g, '')]) return OWN[lower.replace(/[^a-z]/g, '')];
+    for (const w of [word, lower, lower[0].toUpperCase() + lower.slice(1)]) {
+      const p = pick(gold[w]) ?? pick(silver[w]);
+      if (p) return p;
+    }
+    // possessive or plural of a known word: add the ending the last sound needs
+    const m = /^(.+?)('s|s')$/i.exec(word) || (/^(.+[^s])s$/i.test(word) && /^(.+)s$/i.exec(word));
+    if (m) {
+      const base = pick(gold[m[1]]) ?? pick(gold[m[1].toLowerCase()]) ?? pick(silver[m[1].toLowerCase()]);
+      if (base) return base + (/[szʃʒʧʤ]$/.test(base) ? 'ɪz' : /[ptkfθ]$/.test(base) ? 's' : 'z');
+    }
+    return null;
+  }
+
+  // the few words whose sound depends on the next one
+  function special(lower, next) {
+    const vowel = next && VOWEL_START.test(next.replace(/^[ˈˌ]/, ''));
+    if (lower === 'the') return vowel ? 'ði' : 'ðə';
+    if (lower === 'a') return 'ɐ';
+    if (lower === 'to') return vowel ? 'tʊ' : 'tə';
+    return null;
+  }
+
+  async function phonemes(text) {
+    let t = String(text || '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ');
+    for (const [rx, to] of EXPAND) t = t.replace(rx, to);
+    const tokens = [];
+    for (const m of t.matchAll(TOKEN)) {
+      if (m[1]) tokens.push({ word: m[1] }); else if (m[2]) tokens.push({ punct: m[2] });
+    }
+    // words the dictionaries know are filled in now; the rest go to espeak in runs, so it still sees them in context
+    const out = new Array(tokens.length);
+    for (let i = 0; i < tokens.length; i++) {
+      const tk = tokens[i];
+      if (tk.punct) { out[i] = tk.punct; continue; }
+      const nextWord = tokens[i + 1]?.word;
+      const nextPs = nextWord ? (lookup(nextWord) || nextWord) : null;
+      out[i] = special(tk.word.toLowerCase(), nextPs) ?? lookup(tk.word);
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      if (out[i] != null) continue;
+      let j = i;
+      while (j < tokens.length && out[j] == null) j++;
+      const run = tokens.slice(i, j).map(x => x.word).join(' ');
+      const ps = fromEspeak(String(await espeak(run)).trim());
+      out[i] = ps;
+      for (let k = i + 1; k < j; k++) out[k] = '';
+      i = j - 1;
+    }
+    // words are space-separated; punctuation sits on the word before it, then a space
+    let s = '';
+    for (let i = 0; i < out.length; i++) {
+      if (!out[i]) continue;
+      if (tokens[i].punct) s = s.replace(/ $/, '') + out[i] + ' ';
+      else s += out[i] + ' ';
+    }
+    return s.trim();
+  }
+
+  return { phonemes, lookup };
+}
+
+module.exports = { createG2p, fromEspeak, PUNCT };

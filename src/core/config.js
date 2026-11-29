@@ -6,7 +6,7 @@ const { DEFAULT_MONITORS, cleanMonitors, clampNumber } = require('./proactive/mo
 const { createConfigSchema } = require('./config-schema');
 
 // The version this build writes. Raise it only with a migration below (from: the old version) that turns an old file into the new shape.
-const CONFIG_VERSION = 1;
+const CONFIG_VERSION = 2;
 
 const DEFAULTS = Object.freeze({
   configVersion: CONFIG_VERSION,       // set by save/load, never by hand; see MIGRATIONS
@@ -20,7 +20,7 @@ const DEFAULTS = Object.freeze({
     keepAlive: '30m',                   // keep models in VRAM between questions
   }),
   startAtLogin: true,
-  engines: Object.freeze({ stt: 'whisper', tts: 'piper', wake: 'whisper' }), // Windows speech is the fallback
+  engines: Object.freeze({ stt: 'whisper', tts: 'kokoro', wake: 'whisper' }), // tts falls back Kokoro -> Piper -> Windows speech
   wakeEnabled: false,
   wakeInterrupt: 'now',                // "Jarvis" while JARVIS speaks: 'now' cuts the speech | 'sentence' (old) lets it finish
   sttModel: 'ggml-small.en-q5_1.bin', // Whisper model file under engines/whisper (bare *.bin name); small.en on the GPU, base.en when sttGpu is off
@@ -124,6 +124,9 @@ function cleanApps(v) {
 // gives the file its configVersion on the next save. A later change that renames or reshapes a setting adds an entry here, with a test.
 const MIGRATIONS = Object.freeze([
   { from: 0, to: 1, name: 'stamp configVersion', run: raw => raw },
+  // Kokoro replaced Piper as the voice (2026-11-29); Piper was the default, so a file saying piper moves once. Choosing Piper again in
+  // Settings after this sticks, since the file is then version 2.
+  { from: 1, to: 2, name: 'voice piper to kokoro', run: raw => (isObj(raw.engines) && raw.engines.tts === 'piper' ? { ...raw, engines: { ...raw.engines, tts: 'kokoro' } } : raw) },
 ]);
 
 // -> { raw, from, to } with raw migrated step by step; a file newer than this build is read as it is (unknown keys are dropped by merge())

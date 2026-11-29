@@ -19,7 +19,7 @@ test('defaults and their meaning are unchanged: the security switches keep their
   assert.equal(DEFAULTS.speakerGate, true);
   assert.equal(DEFAULTS.provider, 'null');
   assert.equal(DEFAULTS.configVersion, CONFIG_VERSION);
-  assert.equal(CONFIG_VERSION, 1);
+  assert.equal(CONFIG_VERSION, 2);
 });
 
 test('a v0 file (no configVersion) loads with its values unchanged and is not logged as a problem', () => {
@@ -33,19 +33,32 @@ test('a v0 file (no configVersion) loads with its values unchanged and is not lo
   assert.equal(c.online.finance, true);
   assert.equal(c.speakerMode, 'block');
   assert.equal(c.user.name, 'Sam');
-  assert.equal(c.configVersion, 1);
-  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)']);
+  assert.equal(c.configVersion, 2);
+  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)', 'config: migrated config.json from version 1 to 2 (voice piper to kokoro)']);
 });
 
-test('the file gains configVersion on the next save, and a v1 file migrates silently', () => {
+test('the file gains configVersion on the next save, and a current file loads silently', () => {
   const d = tmp();
   put(d, { voiceRate: 1.1 });
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, undefined);
   saveConfig(d, loadConfig(d));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 2);
   const lines = [];
   assert.equal(loadConfig(d, { log: l => lines.push(l) }).voiceRate, 1.1);
   assert.deepEqual(lines, []);
+});
+
+test('v1 -> v2: a saved Piper voice moves to Kokoro once; another choice is kept, and Piper chosen after that sticks', () => {
+  const d = tmp();
+  put(d, { configVersion: 1, engines: { stt: 'whisper', tts: 'piper', wake: 'whisper' } });
+  const c = loadConfig(d);
+  assert.equal(c.engines.tts, 'kokoro');
+  assert.equal(c.engines.stt, 'whisper');
+  put(d, { configVersion: 1, engines: { tts: 'windows' } });
+  assert.equal(loadConfig(d).engines.tts, 'windows');
+  put(d, { configVersion: 2, engines: { tts: 'piper' } });
+  assert.equal(loadConfig(d).engines.tts, 'piper');
+  assert.deepEqual(migrate({ configVersion: 1 }).raw, { configVersion: 1 }, 'a file with no engines is left alone');
 });
 
 test('migrations: ordered, one step each, and every version up to the current one has a step', () => {

@@ -6,24 +6,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { polishPcm } = require('./polish');
+const { createSentenceStream } = require('./sentence-stream');
 
 // noise_scale: how much each sound wobbles (lower is cleaner, higher is looser). noise_w: how much the timing of sounds
 // varies. A little under the model's own 0.667 and 0.8 keeps the sound steadier; going much lower makes it flat.
 const NOISE_SCALE = 0.5;
 const NOISE_W = 0.8;
-
-// small async queue usable with for-await
-function channel() {
-  const items = [], waiters = [];
-  let closed = false;
-  return {
-    put(v) { if (closed) return; const w = waiters.shift(); if (w) w({ value: v, done: false }); else items.push(v); },
-    close() { closed = true; while (waiters.length) waiters.shift()({ value: undefined, done: true }); },
-    [Symbol.asyncIterator]() {
-      return { next: () => (items.length ? Promise.resolve({ value: items.shift(), done: false }) : closed ? Promise.resolve({ value: undefined, done: true }) : new Promise(r => waiters.push(r))) };
-    },
-  };
-}
 
 function createPiperTts({
   exe, model, outDir, play, label = 'Piper neural (British, Alan)', sampleRate = 22050, noiseScale = NOISE_SCALE, noiseW = NOISE_W,
@@ -93,48 +81,7 @@ function createPiperTts({
 
   function createStream({ rate = 1, signal } = {}) {
     if (!installed()) throw new Error('Piper is not installed');
-    const levels = channel();
-    const jobs = [];
-    let ended = false, wake = null;
-    let finishing = false, playing = false;   // finishSentence(): end the sentence now playing, drop the rest
-    const kick = () => { if (wake) { const w = wake; wake = null; w(); } };
-
-    let taken = 0;   // jobs whose WAV was read or removed
-    const done = (async () => {
-      try {
-        for (let i = 0; ; i++) {
-          while (i >= jobs.length && !ended && !finishing && !signal?.aborted) await new Promise(r => { wake = r; });
-          if (signal?.aborted || finishing || i >= jobs.length) break;
-          let path;
-          try { path = await jobs[i]; } catch (err) { if (signal?.aborted || finishing) break; throw err; }
-          taken = i + 1;
-          if (signal?.aborted || finishing) { remove(path); break; }
-          playing = true;
-          try { await play(pcmOf(path), sampleRate, { signal, onLevel: v => levels.put(v) }); } finally { playing = false; }
-        }
-      } finally {
-        levels.close();
-        // a cut reply: piper still writes the queued sentences, and nothing else would delete those files
-        for (const job of jobs.slice(taken)) job.then(remove, () => {});
-      }
-    })();
-    signal?.addEventListener('abort', kick, { once: true });
-
-    return {
-      push(text) {
-        const t = String(text || '').replace(/\s+/g, ' ').trim();
-        if (!t || ended || finishing || signal?.aborted) return;
-        const job = synth(t, rate);
-        job.catch(() => {});
-        jobs.push(job);
-        kick();
-      },
-      end() { ended = true; kick(); },
-      // soft stop: the sentence now playing ends naturally, queued ones are dropped
-      finishSentence() { finishing = true; kick(); return done.catch(() => {}); },
-      levels,
-      done,
-    };
+    return createSentenceStream({ synth: t => synth(t, rate), toPcm: pcmOf, discard: remove, play, sampleRate, signal });
   }
 
   return {
