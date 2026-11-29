@@ -26,7 +26,7 @@ const directionOf = name => METRICS.find(m => m.name === String(name).split('.')
 // matter here: choosing and filling the call is judged, the tool's own failure is not the model's. fields = the argument matchers of
 // the best-matching entry of the same name. Only the model's own calls are tallied: the runs of the task runner (origin 'task') are the
 // plan being carried out, so they are not made, correct or named, and a must entry that only the runner satisfied is not the model's
-// to make (it leaves the recall denominator; a must nobody satisfied still counts against it). Returns the allowed names.
+// to make (it leaves the recall denominator; a must nobody satisfied still counts against it). Returns the allowed names and whether any must is the model's.
 function tallyCalls(t, c, turn) {
   const all = countedRuns(turn), runs = all.filter(byModel);
   const must = (c.must || []).filter(m => runs.some(r => satisfies(m, r)) || !all.some(r => satisfies(m, r)));
