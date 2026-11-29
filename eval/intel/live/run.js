@@ -17,7 +17,8 @@
 //   host, model     default http://127.0.0.1:11434 and DEFAULTS.ollama.model (production config may name another, e.g. jarvis-worker8: pass --model to match)
 //   fetch           the fetch of preflight and of the Ollama provider (default: the real one, captured here before the harness replaces it)
 //   onProgress      ({ done, total, id, trial, status }) after each trial that ran; done counts the trials resumed from the file too
-//   errors          an error result (timeout, Ollama gone, a crash) is NOT written to the resume file, so a rerun redoes it; 3 in a row stop the run (live.stopped)
+//   errors          an error result (timeout, Ollama gone, a crash) is NOT written to the resume file, so a rerun redoes it; 3 infrastructure errors in a row stop the run (live.stopped).
+//                   A crash of the harness is not infrastructure: it neither counts toward the stop nor ends the streak, so one scenario that always crashes cannot stall the run
 //   signal          an AbortSignal: stops between trials and returns the partial report (live.complete false)
 //   providerFactory a test seam: ({ seed, groupOf, scenario, trial }) → provider; the default pins the Ollama provider
 //   returns         the T7 report (tier 'live', Wilson intervals) plus report.live = { subset, trials, model, digest, host, warnings, total, resumed, complete (every trial has a saved result), stopped (reason or null), notes, files? }
@@ -34,7 +35,7 @@ const { ollamaFactory, pinConfig } = require('./pin');
 const { readResume, appendResume, keyOf } = require('./resume');
 
 const TURN_TIMEOUT_MS = 120000;
-const MAX_INFRA_STREAK = 3;   // this many error results in a row: the model or its host is gone, so the run stops instead of burning the rest of the plan
+const MAX_INFRA_STREAK = 3;   // this many infrastructure errors in a row: the model or its host is gone, so the run stops instead of burning the rest of the plan
 
 // a trial the harness or the scorer could not finish is an error result (counted, never a crash)
 function errorResult(scenario, trial, message) {
@@ -44,7 +45,14 @@ function errorResult(scenario, trial, message) {
 // What a turn reports when the model or its host failed, not the answer: a timeout (the 120 s per-turn limit), Ollama gone mid-run, a pin violation. Such a trial is an
 // error result with no counts (the same as a harness error), never a quiet fail: a stuck GPU must not read as a model that answers wrongly.
 const INFRA = /timed out|Ollama is not running|pin violated/i;
+const isInfra = result => result.status === 'error' && INFRA.test(String(result.error));
 const infraError = trace => (trace.turns || []).map(t => t.result?.error).find(e => e && INFRA.test(e)) || null;
+
+// Why the run stopped. Ollama is named only when the last error says the model or its host failed; any other error is worded without a cause (the same words would send the user to
+// restart a healthy Ollama)
+const stopMessage = (streak, error) => (INFRA.test(String(error))
+  ? `Ollama stopped answering (${streak} trials in a row ended in an error, the last: ${error}); resume with the same --resume file after restarting it`
+  : `${streak} trials in a row ended in an error, the last: ${error}; find the cause, then resume with the same --resume file`);
 
 async function runLive({
   suites, subset = 'smoke', trials = 3, outDir, resumeFile, host = OLLAMA, model: modelArg, fetch: fetchImpl, onProgress, onWarning,
@@ -88,9 +96,10 @@ async function runLive({
       results.push(result);
       finished++;
       try { onProgress?.({ done: finished, total, id: scenario.id, trial, status: result.status }); } catch { /* a progress sink must not stop the run */ }
-      streak = result.status === 'error' ? streak + 1 : 0;
+      if (isInfra(result)) streak++;
+      else if (result.status !== 'error') streak = 0;   // an answer: the model is there. A harness crash says nothing about it
       if (streak >= MAX_INFRA_STREAK) {
-        stopReason = `Ollama stopped answering (${streak} trials in a row ended in an error, the last: ${result.error}); resume with the same --resume file after restarting it`;
+        stopReason = stopMessage(streak, result.error);
         warn(stopReason);
         stopped = true;
         break trials;
@@ -106,4 +115,4 @@ async function runLive({
   return report;
 }
 
-module.exports = { runLive, errorResult, TURN_TIMEOUT_MS };
+module.exports = { runLive, errorResult, stopMessage, TURN_TIMEOUT_MS };

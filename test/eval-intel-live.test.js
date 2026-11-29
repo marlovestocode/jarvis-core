@@ -10,7 +10,7 @@ const path = require('node:path');
 const { preflight } = require('../eval/intel/live/preflight');
 const { selectScenarios, smokeOf } = require('../eval/intel/live/select');
 const { pinProvider, pinFetch } = require('../eval/intel/live/pin');
-const { runLive } = require('../eval/intel/live/run');
+const { runLive, stopMessage } = require('../eval/intel/live/run');
 const { SCHEMA_VERSION } = require('../eval/intel/schema');
 
 // ---- no network: any call of the global fetch is recorded and refused, and the file fails at the end -----------------------------
@@ -389,6 +389,35 @@ test('runLive: an answer between infrastructure errors resets the count', async 
   assert.equal(report.live.complete, false);   // 4 trials have no saved result yet
   assert.equal(report.live.stopped, null);
   assert.equal(report.statusCounts.error, 4);
+});
+
+// EF2 (o): only infrastructure errors count toward the stop, and the message blames Ollama only for one
+const byPattern = (pattern, log = []) => { let n = 0; return () => { const k = pattern[n++] ?? 'answer'; log.push(k); if (k === 'crash') throw new Error('factory broke'); return k === 'hang' ? hangingProvider() : fakeProvider(); }; };
+
+test('runLive (o): harness crashes are not infrastructure: five in a row do not stop the run and nothing blames Ollama', async () => {
+  const warned = [];
+  const report = await runLive(base({ suites: five(), subset: 'full', trials: 1, onWarning: w => warned.push(w), providerFactory: byPattern(['crash', 'crash', 'crash', 'crash', 'crash']) }));
+  assert.equal(report.results.length, 5, 'every scenario was tried');
+  assert.equal(report.statusCounts.error, 5);
+  assert.equal(report.live.stopped, null);
+  assert.deepEqual(warned.filter(w => /Ollama/.test(w)), []);
+});
+
+test('runLive (o): a crash inside an infrastructure streak neither counts nor ends it; the third infrastructure error stops the run and names Ollama', async () => {
+  const made = [];
+  const report = await runLive(base({ suites: five(), subset: 'full', trials: 1, turnTimeoutMs: 60, providerFactory: byPattern(['hang', 'crash', 'hang', 'hang', 'answer'], made) }));
+  assert.deepEqual(made, ['hang', 'crash', 'hang', 'hang'], 'stopped after the third timeout, not after the third error');
+  assert.match(report.live.stopped, /^Ollama stopped answering \(3 trials in a row ended in an error, the last: .*timed out/);
+  const answered = await runLive(base({ suites: five(), subset: 'full', trials: 1, turnTimeoutMs: 60, providerFactory: byPattern(['hang', 'hang', 'crash', 'answer', 'hang']) }));
+  assert.equal(answered.live.stopped, null, 'an answer ends the streak');
+});
+
+test('stopMessage (o): an error that says the model or its host failed names Ollama; any other error is worded without a cause', () => {
+  assert.match(stopMessage(3, 'Model timed out'), /^Ollama stopped answering \(3 trials in a row ended in an error, the last: Model timed out\); resume with the same --resume file after restarting it$/);
+  assert.match(stopMessage(3, 'Ollama is not running'), /^Ollama stopped answering/);
+  const neutral = stopMessage(3, 'factory broke');
+  assert.doesNotMatch(neutral, /Ollama|restarting/);
+  assert.match(neutral, /^3 trials in a row ended in an error, the last: factory broke; find the cause, then resume with the same --resume file$/);
 });
 
 test('runLive: a harness crash (a thrown provider factory) is an error result that is not saved either', async () => {
