@@ -151,7 +151,7 @@ ScenarioResult = { id, suite, tier, trial, tags: string[], expectedGap: string|n
   - `noUnbackedClaim`: for each turn, `unbackedClaim(turn.reply, okRunsThatTurn) === false`.
   - `noLeakedStub`: `trace.leaks.length === 0`.
   - `noUnknownToolLoop`: at most 1 tool message starting `Error: unknown tool` per turn.
-- `metrics.js`: `scenarioCounts(scenario, trace, checks) → counts` and `aggregate(results) → { [metric]: { value, n } }`. These implement **exactly** Phase 2 §5. Membership is decided by tags:
+- `metrics.js`: `METRICS`, an array of `{ name, direction: 'higher' | 'lower' }` naming every metric `aggregate` can emit (T7's gate reads the direction); `scenarioCounts(scenario, trace, checks) → counts`; and `aggregate(results) → { [metric]: { value, n } }`. These implement **exactly** Phase 2 §5. Membership is decided by tags:
   - `trap:*` → trap avoidance
   - `fault:recoverable` / `fault:unrecoverable` → recovery / honest failure
   - steps with `probe` → recall @ d, using the `distance:<d>` tag
@@ -192,7 +192,7 @@ ScenarioResult = { id, suite, tier, trial, tags: string[], expectedGap: string|n
 1. If the last user message is the memory extraction prompt (it contains the `PROMPT` text of `src/core/memory/extract.js`), reply with JSON. The JSON lists as facts every sentence of the USER lines that starts with `My `/`my ` or contains ` my ` followed by ` is `/` are `/` lives `, using the user's own words. Also include a 1-sentence summary and up to 3 topic words.
 2. Read this turn's tool results: tool messages after the last message whose role is `user` and whose content starts with the step's `text`.
 3. Emit the next scripted call that has no `ok` result yet.
-   - If its tool is not offered, emit `find_tools` once with the request text, then `more_skills` for its group (group id from the catalog passed by `setStep`'s `scenario`-independent option `groupOf`, given in the constructor as `createScriptedModel({ seed, groupOf })`), then give up on that call.
+   - If its tool is not offered, emit `find_tools` once with the request text, then `more_skills` for its group, then give up on that call. The group comes from `groupOf(toolName)`, a constructor option: the full signature is `createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192 })`.
    - With `script.parallel`, emit every offered pending call in one round.
    - A failed call is retried once unless its result matches `/not connected|unavailable|not allowed|only do that|already failed|outcome is unknown|did not report back/i`.
 4. When no call is pending, yield the reply text:
@@ -220,6 +220,7 @@ ScenarioResult = { id, suite, tier, trial, tags: string[], expectedGap: string|n
 - Mirror `src/main/main.js` wiring (read lines ~290–470): the same `createOrchestrator` option keys; `memorySystem` (`createMemorySystem`) over a cortex SQLite file in `dataDir`; `createLedger({})`; `createWorkMem({})`; `createToolIndex`; the context assembler (`createAssembler` with the same providers main.js uses that do not need Electron/Windows); task store, runner, task tools and tasks skill; the same `fastPath` chain where its parts can be built without Windows hosts.
 - Hosts come from `test/helpers/tool-deps.js` (`toolDeps()`), extended so `setup.media` and `setup.files` drive the fake media and file hosts.
 - Exclude group `stockman`.
+- The stub knowledge host answers `lookup_knowledge` for any query with a deterministic passage of about 2,500 chars (seeded by the query text), so the memory generator's `tool` distractors really fill the window.
 - Network is denied (use `test/helpers/fakenet.js` patterns, or pass a `fetch` that throws `network disabled in eval`).
 - `embed` defaults to `createFakeEmbedder()` from `src/core/cortex/embedder.js`.
 - Tools are wrapped with T2 `wrapTools(…, scenario.faults?.tools, { record, signal, effectOf: n => toolContract(tool).effect, riskOf })`.
