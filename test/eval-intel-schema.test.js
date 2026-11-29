@@ -1,3 +1,4 @@
+'use strict';
 // Tests for the intelligence-eval contracts (eval/intel/schema). The validators are the gate every scenario and
 // every trace passes through, so each malformed fixture pins the exact error path it must be reported at.
 // The "accepts" group writes real scenarios from docs/eval/2026-11-28-phase2-plan.md section 3.
@@ -195,6 +196,15 @@ for (const [name, scenario] of Object.entries(EXAMPLES)) {
   });
 }
 
+test('validateScenario accepts setup.clock as date-only, no seconds, with offset, zone-less and fractional', () => {
+  for (const clock of ['2026-11-29', '2026-11-29T09:00', '2026-11-29T09:00:00', '2026-11-29T09:00:00.250', '2026-11-29T09:00+01:00',
+    '2026-11-29T09:00:00-05:30', '2026-11-29T09:00:00.5Z', '2024-02-29']) {
+    const s = base();
+    s.setup = { clock };
+    assert.deepEqual(validateScenario(s), { ok: true }, clock);
+  }
+});
+
 test('validateScenario accepts a scenario that survives a JSON round trip', () => {
   const copy = JSON.parse(JSON.stringify(EXAMPLES['MEM-XS-STATED']));
   assert.deepEqual(validateScenario(copy), { ok: true });
@@ -325,7 +335,9 @@ const MALFORMED = [
   ['setup file content not a string', s => { s.setup = { files: { 'C:\\a.txt': 4 } }; }, ['setup.files["C:\\\\a.txt"]']],
   ['setup files is an array', s => { s.setup = { files: [] }; }, ['setup.files']],
   ['setup clock is not ISO-8601', s => { s.setup = { clock: 'tomorrow' }; }, ['setup.clock']],
+  ['setup clock is a date with a zone', s => { s.setup = { clock: '2026-11-29Z' }; }, ['setup.clock']],
   ['setup clock has an impossible day', s => { s.setup = { clock: '2026-02-30T00:00:00Z' }; }, ['setup.clock']],
+  ['setup clock has an impossible date-only day', s => { s.setup = { clock: '2026-02-30' }; }, ['setup.clock']],
   ['setup clock has an impossible month', s => { s.setup = { clock: '2026-13-01T00:00:00Z' }; }, ['setup.clock']],
   ['faults is not an object', s => { s.faults = []; }, ['faults']],
   ['tool fault call index is zero', s => { s.faults = { tools: { t: { 0: 'timeout' } } }; }, ['faults.tools.t.0']],
@@ -381,6 +393,12 @@ const trace = () => ({
   scenarioId: 'mem-d5-chat', tier: 'det', trial: 1, seed: 42,
   env: { schemaVersion: S.SCHEMA_VERSION, gitSha: null, model: 'qwen', modelDigest: null, configHash: 'abc', node: 'v22.0.0' },
   turns: [turn()], leaks: [],
+});
+
+test('validateTrace accepts negative and zero seeds but not unsafe ones', () => {
+  for (const seed of [-5, 0, Number.MAX_SAFE_INTEGER]) { const t = trace(); t.seed = seed; assert.deepEqual(validateTrace(t), { ok: true }, String(seed)); }
+  const t = trace(); t.seed = 2 ** 60;
+  assert.deepEqual(paths(validateTrace(t)), ['seed']);
 });
 
 test('validateTrace accepts a valid trace, with and without the optional fields', () => {

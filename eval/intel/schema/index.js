@@ -24,7 +24,8 @@ const CALL_INDEX_RE = /^[1-9]\d*$/;
 const BARE_TAG_RE = /^[a-z][a-z0-9-]*$/;
 const TAG_VALUE_RE = /^[A-Za-z0-9._-]+$/;
 const ABS_PATH_RE = /^([A-Za-z]:[\\/]|\/)/;
-const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+// YYYY-MM-DD, or a date-time (seconds and fraction optional) with an optional Z or offset; zone-less means local time.
+const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 
 // ---- path and checker helpers -----------------------------------------------------------------------------------------------
 // A checker is (value, path, errors) => void. Combinators below build checkers from smaller ones.
@@ -43,6 +44,7 @@ const object = (v, p, e) => { if (!isObj(v)) fail(e, p, 'must be an object'); };
 const finite = (v, p, e) => { if (typeof v !== 'number' || !Number.isFinite(v)) fail(e, p, 'must be a finite number'); };
 const nonNeg = (v, p, e) => { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(e, p, 'must be a number >= 0'); };
 const int = min => (v, p, e) => { if (!Number.isInteger(v) || v < min) fail(e, p, `must be an integer >= ${min}`); };
+const safeInt = (v, p, e) => { if (!Number.isSafeInteger(v)) fail(e, p, 'must be a safe integer'); };
 const lit = want => (v, p, e) => { if (v !== want) fail(e, p, `must be ${want}`); };
 const oneOf = list => (v, p, e) => { if (!list.includes(v)) fail(e, p, `must be one of ${list.join(', ')}`); };
 const matches = (re, hint) => (v, p, e) => { if (typeof v !== 'string' || !re.test(v)) fail(e, p, `must be ${hint}`); };
@@ -130,7 +132,7 @@ function isoTime(v, p, e) {
   const m = typeof v === 'string' && ISO_RE.exec(v);
   let ok = !!m && !Number.isNaN(Date.parse(v));
   if (ok) { const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); ok = d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; }
-  if (!ok) fail(e, p, 'must be an ISO-8601 date-time such as 2026-11-29T09:00:00Z');
+  if (!ok) fail(e, p, 'must be an ISO-8601 date or date-time such as 2026-11-29 or 2026-11-29T09:00:00Z');
 }
 
 const setup = shape({
@@ -244,7 +246,7 @@ const turnTrace = shape({
   ms: nonNeg,
 }, false);
 const traceShape = shape({
-  scenarioId: nonEmpty, tier: oneOf(TIERS), trial: int(0), seed: int(0),
+  scenarioId: nonEmpty, tier: oneOf(TIERS), trial: int(0), seed: safeInt,
   env: shape({
     schemaVersion: lit(SCHEMA_VERSION), gitSha: nullable(string), model: nullable(string),
     modelDigest: nullable(string), configHash: nullable(string), node: string,
