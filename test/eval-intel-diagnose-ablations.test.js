@@ -22,6 +22,8 @@ const saying = text => () => ({
 });
 const scripted = ({ seed, groupOf }) => createScriptedModel({ seed, groupOf });
 const go = (s, o = {}) => createHarness({ tier: 'det', providerFactory: saying('Okay.'), ...o }).run(valid(s)).then(r => { assert.equal(r.trace.error, undefined); return r; });
+// the orchestrator stamps the wall-clock minute ("Now: 2026-11-29 Sunday 16:10 (zone)") on the user message: two runs that straddle a minute differ only there, so the comparisons mask it
+const sameCalls = calls => JSON.parse(JSON.stringify(calls).replace(/Now: [^"\\]*/g, 'Now: <stamp>'));
 const adaptOf = name => ABLATIONS[name].adapt;
 
 // ---- the hook -------------------------------------------------------------------------------------------------------------
@@ -59,7 +61,7 @@ test('offer-expected: tools already offered are kept, and an offered expected to
 test('offer-expected: a step with no expected tools is left as it was', async () => {
   const plain = await go(scenario());
   const after = await go(scenario(), { adapt: adaptOf('offer-expected') });
-  assert.deepEqual(after.trace.turns[0].providerCalls, plain.trace.turns[0].providerCalls);
+  assert.deepEqual(sameCalls(after.trace.turns[0].providerCalls), sameCalls(plain.trace.turns[0].providerCalls));
 });
 
 // ---- minimal-tools --------------------------------------------------------------------------------------------------------
@@ -76,7 +78,7 @@ test('minimal-tools: a step with no expected tools is left unchanged', async () 
   const s = scenario({ steps: [{ kind: 'user', text: 'what time is it' }] });
   const plain = await go(s);
   const after = await go(s, { adapt: adaptOf('minimal-tools') });
-  assert.deepEqual(after.trace.turns[0].providerCalls, plain.trace.turns[0].providerCalls);
+  assert.deepEqual(sameCalls(after.trace.turns[0].providerCalls), sameCalls(plain.trace.turns[0].providerCalls));
 });
 
 // ---- clean-context --------------------------------------------------------------------------------------------------------
@@ -98,7 +100,7 @@ test('clean-context: a second-step call has the system messages and the current 
 test('clean-context: the first step, which has nothing earlier, is unchanged', async () => {
   const plain = await go(scenario());
   const after = await go(scenario(), { adapt: adaptOf('clean-context') });
-  assert.deepEqual(after.trace.turns[0].providerCalls, plain.trace.turns[0].providerCalls);
+  assert.deepEqual(sameCalls(after.trace.turns[0].providerCalls), sameCalls(plain.trace.turns[0].providerCalls));
 });
 
 // ---- the list -------------------------------------------------------------------------------------------------------------
