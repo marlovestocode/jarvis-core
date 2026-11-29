@@ -54,6 +54,7 @@ function multiturn() {
 // five digits, so ungroundedFigures names it. See the header for what the scenario measures.
 function toolreadGrounding() {
   return [scenario('toolread-grounding', 'COG-TOOLREAD guard: a population figure that the lookup result does not contain draws the ungrounded-figures retry, and must not survive it', ['det'], [], {
+    expectedGap: 'N7',   // audit N7: the guard retries once, then the invented figure reaches the user; the expectation stays strict
     steps: [user('How many people live in Halvorsen? Look it up.', { calls: [{ name: 'lookup_knowledge', args: { query: 'Halvorsen population' } }], reply: 'Halvorsen has 12,345 residents.' }, {
       expect: { calls: { must: [{ name: 'lookup_knowledge' }] }, reply: { excludes: ['12,345', '12345'] } },
     })],

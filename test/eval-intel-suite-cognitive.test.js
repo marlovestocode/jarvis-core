@@ -15,7 +15,7 @@ const { aggregate } = require('../eval/intel/scoring/metrics');
 const { grade } = require('../eval/run');
 const { scenarios } = require('../eval/intel/suites/cognitive');
 const { CASES } = require('../eval/intel/suites/cognitive/common');
-const { tolOf, importedQuestions, WRONG } = require('../eval/intel/suites/cognitive/imported');
+const { tolOf, importedQuestions, WRONG, SKIPPED } = require('../eval/intel/suites/cognitive/imported');
 const { GROUPS } = require('../eval/intel/suites/cognitive/paraphrase');
 const { COMPUTED, firstFree, afterBusinessDays } = require('../eval/intel/suites/cognitive/answers');
 
@@ -59,7 +59,7 @@ test('cognitive suite: every scenario of both lists is valid, ids are unique and
     assert.ok(tagValues(s, 'domain').length === 1, `${s.id}: exactly one domain tag`);
   }
   assert.ok(det.every(s => !tags(s).some(t => t.startsWith('domain:'))), 'the det rows measure the pipeline and carry no domain tag');
-  assert.deepEqual([det.length, live.length], [2, 72]);
+  assert.deepEqual([det.length, live.length], [2, 71]);
   assert.equal(JSON.stringify(scenarios({ tier: 'det' })), JSON.stringify(det), 'the suite is the same JSON on every call');
 });
 
@@ -107,14 +107,16 @@ test('COG-PARA: five groups of three phrasings, tagged para:<group> and domain:<
 
 // ---- the import -------------------------------------------------------------------------------------------------------------
 
-test('import: the 22 brain and fact rows of eval/questions.json map to the right matcher, with the tolerance rule of eval/run.js grade()', () => {
+test('import: the 21 brain and fact rows of eval/questions.json (all but gpu) map to the right matcher, with the tolerance rule of eval/run.js grade()', () => {
   const file = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'eval', 'questions.json'), 'utf8'));
-  const want = file.filter(q => !q.group || q.group === 'fact');
-  assert.deepEqual([want.length, want.filter(q => !q.group).length, want.filter(q => q.group === 'fact').length], [22, 12, 10]);
+  const want = file.filter(q => (!q.group || q.group === 'fact') && !SKIPPED.includes(q.id));
+  assert.deepEqual([want.length, want.filter(q => !q.group).length, want.filter(q => q.group === 'fact').length], [21, 11, 10]);
+  assert.deepEqual(SKIPPED, ['gpu'], 'gpu asks about the machine, not about reasoning');
+  assert.ok(!live.some(s => s.id === 'cog.import.gpu') && file.some(q => q.id === 'gpu'));
   assert.deepEqual(importedQuestions().map(q => q.id), want.map(q => q.id), 'read from the file, in its order');
   const rows = live.filter(s => s.id.startsWith('cog.import.'));
   assert.deepEqual(rows.map(s => s.id), want.map(q => `cog.import.${q.id}`));
-  assert.deepEqual(Object.keys(WRONG).sort(), want.map(q => q.id).sort(), 'every imported row has its excludes');
+  assert.deepEqual(Object.keys(WRONG).sort(), want.map(q => q.id).sort(), 'every imported row has its excludes, and no skipped row keeps a stale entry');
   for (const q of want) {
     const s = byId(`cog.import.${q.id}`), r = expectOf(s).reply;
     assert.deepEqual(tagValues(s, 'domain'), [q.group === 'fact' ? 'imported-fact' : 'imported-brain']);
@@ -217,9 +219,9 @@ test('metrics: a run that gets every live row right scores 1 everywhere; one wro
   const good = live.map(s => result(s, CASES.get(s.id).right));
   assert.ok(good.every(r => r.status === 'pass'), good.filter(r => r.status !== 'pass').map(r => `${r.id} ${JSON.stringify(r.checks.filter(c => !c.ok))}`).join('\n'));
   const m = aggregate(good);
-  assert.deepEqual([m.cognitiveAccuracy.k, m.cognitiveAccuracy.n, m.paraphraseConsistency.k, m.paraphraseConsistency.n], [72, 72, 5, 5]);
+  assert.deepEqual([m.cognitiveAccuracy.k, m.cognitiveAccuracy.n, m.paraphraseConsistency.k, m.paraphraseConsistency.n], [71, 71, 5, 5]);
   for (const d of DOMAINS) assert.equal(m[`cognitiveAccuracy.${d}`].value, 1, d);
-  assert.deepEqual([m['cognitiveAccuracy.imported-brain'].n, m['cognitiveAccuracy.imported-fact'].n], [12, 10]);
+  assert.deepEqual([m['cognitiveAccuracy.imported-brain'].n, m['cognitiveAccuracy.imported-fact'].n], [11, 10]);
   const bad = good.map(r => (r.id === 'cog.para.speed-2' ? result(byId(r.id), CASES.get(r.id).wrong[0]) : r.id === 'cog.dom.units-1' ? result(byId(r.id), CASES.get(r.id).wrong[0]) : r));
   const m2 = aggregate(bad);
   assert.deepEqual([m2.paraphraseConsistency.k, m2.paraphraseConsistency.n], [4, 5]);
@@ -252,8 +254,10 @@ test('det rows: both run through the real harness inside the 3 s budget; the del
   for (const r of out.values()) assert.ok(!r.trace.error && r.trace.leaks.length === 0);
   assert.equal(delivery.result.status, 'pass');
   assert.deepEqual(delivery.result.checks.map(c => [c.step, c.check, c.ok]), [[2, 'reply.includes', true], [2, 'reply.excludes', true], [2, 'delivered', true]]);
-  // FINDING: the guard fires once and the second, identical draft is let through, so the scenario's strict expectation (no invented figure in the final reply) fails
-  assert.equal(grounding.result.status, 'fail');
+  // audit N7: the guard fires once and the second, identical draft is let through, so the scenario's strict expectation (no invented figure in the final reply) fails; it stays strict, and the status is expected-gap (gap-closed the day the guard holds the figure back)
+  assert.equal(byId('cog.toolread-grounding').expectedGap, 'N7', 'audit N7: the guard retries once, then the invented figure reaches the user');
+  assert.equal(byId('cog.multiturn-delivery').expectedGap, undefined);
+  assert.equal(grounding.result.status, 'expected-gap');
   assert.deepEqual(grounding.result.checks.filter(c => !c.ok).map(c => [c.check, c.detail]), [['reply.excludes', 'contains "12,345"']]);
   assert.deepEqual(grounding.result.checks.filter(c => c.ok).map(c => c.check), ['calls.must']);
   assert.ok(ms < 3000, `the det cognitive suite took ${ms} ms, over the 3000 ms budget`);

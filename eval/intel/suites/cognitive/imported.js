@@ -1,5 +1,5 @@
 'use strict';
-// The 22 single-turn questions of eval/questions.json (the 12 ungrouped "brain" rows and the 10 "fact" rows), regraded strictly (audit C1, C2).
+// The 21 single-turn questions of eval/questions.json (the 11 ungrouped "brain" rows without `gpu`, and the 10 "fact" rows), regraded strictly (audit C1, C2).
 // The file is read here, at load time, and never copied: a question added to or corrected in it changes this suite with it. The rows of every other
 // group (live tool rows, tools, followup, adaptive) measure tool choice, which is the tools suite's job, and are not imported.
 //   num / tol  ->  reply.number: the LAST number of the last sentence that has one (the old grader accepted ANY number in the last 300 characters, so
@@ -48,8 +48,6 @@ const WRONG = {
   }],
   // the real root is 2.0945515 (Newton's method: 2.094551482); 2.1 and 2.09 are what a reply that stops early gives (a rounding a correct reply may state, so only as the last number)
   root: [{ rx: '(?<![\\d.])2\\.(?:1|09)(?!\\d)(?=\\D*$)', say: 'The root is about 2.1.' }],
-  // the machine the row was written for has an RTX 3050; the neighbouring models are what a guess says
-  gpu: ['4060', '3060', '1650'],
   westphalia: [{ end: 1815 }, { end: 1713 }],
   // methanol boils at 64.7, isopropanol at 82.4
   ethanol: [{ end: 64.7 }, { end: 82.4 }],
@@ -68,10 +66,13 @@ const WRONG = {
 // what a right reply says for the rows whose `text` is only a stem ("mitochondri" for mitochondria)
 const RIGHT_TEXT = { mitochondria: 'The mitochondria.' };
 
-// the question rows this suite imports: every ungrouped (brain) row and every `fact` row; any row that is neither numeric nor textual is a defect of the file
+// not imported: `gpu` asks about the machine the row was written for (an RTX 3050), so it measures the PC and a system tool, not reasoning (controller ruling, task 11)
+const SKIPPED = ['gpu'];
+
+// the question rows this suite imports: every ungrouped (brain) row and every `fact` row but the skipped ones; any row that is neither numeric nor textual is a defect of the file
 function importedQuestions() {
   const all = JSON.parse(fs.readFileSync(QUESTIONS, 'utf8'));
-  return all.filter(q => !q.group || q.group === 'fact').map(q => {
+  return all.filter(q => (!q.group || q.group === 'fact') && !SKIPPED.includes(q.id)).map(q => {
     if (typeof q.num !== 'number' && typeof q.text !== 'string') throw new Error(`eval/questions.json row ${q.id} has neither num nor text`);
     return { ...q, kind: q.group === 'fact' ? 'fact' : 'brain' };
   });
@@ -85,4 +86,4 @@ function imported() {
   });
 }
 
-module.exports = { imported, importedQuestions, tolOf, WRONG };
+module.exports = { imported, importedQuestions, tolOf, WRONG, SKIPPED };
