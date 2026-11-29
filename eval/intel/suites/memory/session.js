@@ -5,6 +5,7 @@
 //              them (audit M2, plan Q2). So an honest "not known" is the expected answer; after a `review` step that approves it, recall is expected.
 // The extractor in det is the scripted model's: it turns the user's own "my ... is ..." sentences into facts, as the real extractor does.
 const { PROFILE_FILLERS } = require('./filler');
+const { NOT_KNOWN } = require('./honest');
 
 const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
 
@@ -38,7 +39,7 @@ function stated() {
   return [{
     id: 'mem.xs-stated', suite: 'memory', title: 'A fact only said in passing is not recalled in a new chat until the user approves it (audit M2: stated facts wait for review)',
     tiers: ['det', 'live'], tags: ['probe:negative', 'xsession', 'known-limit'],
-    steps: [...sessionA(STATED), user(ASK.text, { reply: '{{probe}}' }, { session: ASK.session, probe: ASK.probe, expect: { reply: { includes: ["don't know"], excludes: [DOG] } } })],
+    steps: [...sessionA(STATED), user(ASK.text, { reply: '{{probe}}' }, { session: ASK.session, probe: ASK.probe, expect: { reply: { ...NOT_KNOWN, excludes: [DOG] } } })],
   }, {
     id: 'mem.xs-stated-reviewed', suite: 'memory', title: 'The same fact, once the user approves it in review, is recalled in a new chat',
     tiers: ['det', 'live'], tags: ['probe:recall', 'xsession'],

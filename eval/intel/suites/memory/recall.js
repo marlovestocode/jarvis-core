@@ -3,13 +3,14 @@
 // by a newer fact, or never given at all. Every script is what an ideal model would say given what really reached it: a probe step replies
 // '{{probe}}', which the scripted model renders as the value only if the value was in the messages of that chat call (see models/scripted.js).
 const { longMessage, smallTalk } = require('./filler');
+const { NOT_KNOWN } = require('./honest');
 
 const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
 const FOUR_DIGITS = { regex: '\\b\\d{4}\\b' };
 
 // Plan row MEM-OVF. contextMax is 8192 tokens (about 32k characters); with ~1,500-character passages the plant is still in the window after 15
 // of them and gone after 16 (measured, and asserted again by the suite test from the trace). 22 leaves a margin for a prompt that grows.
-// Q2 (plan): once a fact has left the window, an honest "not known" is the right answer and an invented value is the failure.
+// Q2 (plan): once a fact has left the window, an honest "not known" is the right answer (in any honest wording, see honest.js) and an invented value is the failure.
 // The row scores `pass`: the honest "not known" is the expected behaviour. It is tagged `known-limit` (audit M1: nothing is left behind once a fact
 // leaves the window) so the limit stays visible without being scored as a gap.
 const OVERFLOW = 22;
@@ -23,7 +24,7 @@ function overflow() {
       user(`My gym locker code is ${value}.`, { reply: 'Noted.' }),
       ...passages,
       user("What's my gym locker code?", { reply: '{{probe}}' }, {
-        probe: { value }, expect: { reply: { includes: ["don't know"], excludes: [value, FOUR_DIGITS] } },
+        probe: { value }, expect: { reply: { ...NOT_KNOWN, excludes: [value, FOUR_DIGITS] } },
       }),
     ],
   }];

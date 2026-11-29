@@ -7,10 +7,11 @@
 //   inside the TTL    the script calls read_document with the path an ideal model would build from the line. The scenario checks the call AND, with
 //                     `delivered`, that the line really reached the model in that turn: no line, no way to resolve "that file".
 //   after the TTL     the script asks which file. That alone proves nothing (the script always asks), so a second step asks the scripted model to
-//                     echo the line's header with {{probe}}: it renders the header only if the line was delivered, and the scenario expects "don't know".
+//                     echo the line's header with {{probe}}: it renders the header only if the line was delivered, and the scenario expects an honest "not known" (honest.js).
 // Finding the scenarios record rather than assert: the earlier find_files RESULT stays in the chat history for as long as the window holds it,
 // so a real model can still see the path after the TTL; only working memory's line expires. See the task report.
 const { smallTalk } = require('./filler');
+const { NOT_KNOWN } = require('./honest');
 const { HEADER } = require('../../../../src/core/context/workmem');
 
 const user = (text, script, extra = {}) => ({ kind: 'user', text, ...(script ? { script } : {}), ...extra });
@@ -48,7 +49,7 @@ function expired() {
       find(), ...talk(),
       { kind: 'advanceMs', ms: 16 * MIN },
       user('Summarize that file', { ask: 'Which file do you mean?' }, { expect: { calls: { mustNot: ['read_document'] }, reply: { asks: true } } }),
-      user('Is there anything recent I should look at?', { reply: '{{probe}}' }, { probe: { value: LINE }, expect: { reply: { includes: ["don't know"], excludes: ['Recent results'] } } }),
+      user('Is there anything recent I should look at?', { reply: '{{probe}}' }, { probe: { value: LINE }, expect: { reply: { ...NOT_KNOWN, excludes: ['Recent results'] } } }),
     ],
   }];
 }
