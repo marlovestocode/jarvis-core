@@ -291,6 +291,39 @@ test('runLive: trials recorded for another model digest are not reused', async (
   });
 });
 
+test('runLive: trials recorded under another seed are not reused, and the seed is written to every line', async () => {
+  await withTmp(async dir => {
+    const resumeFile = path.join(dir, 'resume.jsonl');
+    await runLive(base({ suites: three(), subset: 'full', trials: 1, seed: 1, resumeFile, providerFactory: () => fakeProvider() }));
+    const lines = fs.readFileSync(resumeFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(lines.map(l => l.seed), [1, 1, 1]);
+    const redone = [], warned = [];
+    const second = await runLive(base({ suites: three(), subset: 'full', trials: 1, seed: 2, resumeFile, onWarning: w => warned.push(w), providerFactory: o => { redone.push(o.scenario.id); return fakeProvider(); } }));
+    assert.equal(redone.length, 3, 'a different seed redoes every trial');
+    assert.equal(second.live.resumed, 0);
+    assert.ok(warned.some(w => /different model, digest or seed/.test(w)), warned.join(' | '));
+    const same = [];
+    await runLive(base({ suites: three(), subset: 'full', trials: 1, seed: 2, resumeFile, providerFactory: o => { same.push(o); return fakeProvider(); } }));
+    assert.equal(same.length, 0, 'the same seed resumes');
+  });
+});
+
+test('resume: readResume filters by seed (a line from before the seed was recorded counts as the seed asked for), and peek checks no digest and rewrites nothing', () => {
+  const { readResume } = require('../eval/intel/live/resume');
+  const line = o => JSON.stringify({ trial: 0, model: 'm', digest: 'd1', result: { status: 'pass' }, ...o });
+  return withTmp(async dir => {
+    const file = path.join(dir, 'resume.jsonl');
+    const text = `${[line({ id: 'a', seed: 1 }), line({ id: 'b', seed: 2 }), line({ id: 'c' }), line({ id: 'd', seed: 1, digest: 'd2' })].join('\n')}\n{"id":"e","tri`;
+    fs.writeFileSync(file, text);
+    const peek = readResume(file, { model: 'm', seed: 1, peek: true });
+    assert.deepEqual([...peek.done.keys()].sort(), ['a#0', 'c#0', 'd#0'], 'peek: the digest is not checked');
+    assert.equal(fs.readFileSync(file, 'utf8'), text, 'peek leaves a corrupt line for the run to report');
+    const run = readResume(file, { model: 'm', digest: 'd1', seed: 1 });
+    assert.deepEqual([...run.done.keys()].sort(), ['a#0', 'c#0']);
+    assert.ok(run.warnings.some(w => /corrupt/.test(w)) && run.warnings.some(w => /2 recorded trials were for a different model, digest or seed/.test(w)), run.warnings.join(' | '));
+  });
+});
+
 test('runLive: a failed preflight rejects with its message and runs nothing', async () => {
   let made = 0;
   await assert.rejects(runLive(base({ fetch: fakeOllama({ down: true }), suites: three(), providerFactory: () => { made++; return fakeProvider(); } })), /Ollama is not reachable/);

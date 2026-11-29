@@ -70,6 +70,7 @@ function parseArgs(argv) {
   const suites = got.has('suite') ? [...new Set(got.get('suite').split(',').map(s => s.trim()))] : [...SUITE_NAMES];
   const unknown = suites.find(s => !SUITE_NAMES.includes(s));
   if (unknown !== undefined) throw new UsageError(`unknown suite "${unknown}": choose from ${SUITE_NAMES.join(', ')}`);
+  if (got.has('update-baseline') && got.has('seed') && wholeNumber('seed', got.get('seed'), 0) !== 1) throw new UsageError('--update-baseline needs --seed 1 (the default): the gate test runs seed 1, so a baseline of another seed would fail it');
   if (got.has('update-baseline') && SUITE_NAMES.some(s => !suites.includes(s))) throw new UsageError('--update-baseline needs all four suites: a baseline of some suites would fail the gate of the rest');
   const subset = got.get('subset') || 'smoke';
   if (subset !== 'smoke' && subset !== 'full') throw new UsageError(`--subset must be smoke or full, not "${subset}"`);
@@ -148,9 +149,24 @@ async function mainDet(opts, { stdout, stderr, runDet: run = runDet, baselinePat
   return 1;
 }
 
+// How many trials of this run's plan a rerun will skip: the (scenario, trial) pairs already in the resume file for this model and seed (the run itself also checks the digest)
+function finishedTrials(opts, file) {
+  const { readResume, keyOf } = require('./live/resume');
+  const { selectScenarios } = require('./live/select');
+  const { DEFAULTS } = require('../../src/core/config');
+  const { done } = readResume(file, { model: opts.model || DEFAULTS.ollama.model, seed: opts.seed, peek: true });
+  if (!done.size) return 0;
+  let n = 0;
+  for (const list of Object.values(selectScenarios({ suites: opts.suites, subset: opts.subset, seed: opts.seed }))) for (const s of list) for (let t = 0; t < opts.trials; t++) if (done.has(keyOf(s.id, t))) n++;
+  return n;
+}
+
 async function mainLive(opts, { stdout, stderr, runLive: run }) {
   const { toMarkdown } = require('./report');
   const live = run || require('./live/run').runLive;
+  const resumeFile = path.join(opts.out, 'live-resume.jsonl');
+  const resumed = finishedTrials(opts, resumeFile);
+  if (resumed) stdout(`resuming ${resumed} finished trial${resumed > 1 ? 's' : ''} from ${resumeFile}\n`);
   const controller = new AbortController();
   let interrupts = 0;
   const onSigint = () => {

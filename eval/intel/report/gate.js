@@ -1,7 +1,7 @@
 'use strict';
 // diff and gate: compare a Report with a stored baseline Report. The gate runs inside npm test on the deterministic tier, so it is
 // strict about what must never happen (an invariant broken, a harness error, an unsafe retry, a metric that vanished) and lenient
-// about noise: rates get an absolute tolerance, counts a relative one, and wall-clock latency values are never compared (a latency
+// about noise (a det row with status fail is strict too): rates get an absolute tolerance, counts a relative one, and wall-clock latency values are never compared (a latency
 // metric that goes missing still fails, like any other). A baseline of another schemaVersion is refused outright.
 const { directionOf } = require('../scoring/metrics');
 
@@ -25,8 +25,11 @@ function diff(report, baseline) {
 function gate(report, baseline, { tol = 0.02, relTol = 0.05 } = {}) {
   const failures = [];
   for (const r of report.results || []) {
-    // a waived invariant is the gap its scenario measures (scenario.waives): reported in the markdown, not a failure of the gate
-    for (const inv of (r.invariants || []).filter(i => i.ok === false && !i.waived)) failures.push(`${r.id}: invariant ${inv.name} failed${inv.detail ? ` (${inv.detail})` : ''}`);
+    // a waived invariant is the gap its scenario measures (scenario.waives, which the schema allows only with an expectedGap): reported in the markdown, not a failure of the gate.
+    // The flag counts only on a result that carries an expectedGap, so a forged flag on an ordinary row waives nothing.
+    for (const inv of (r.invariants || []).filter(i => i.ok === false && !(i.waived && r.expectedGap))) failures.push(`${r.id}: invariant ${inv.name} failed${inv.detail ? ` (${inv.detail})` : ''}`);
+    // The det tier is deterministic: a row that fails is a regression whatever the rates say (a rate tolerance can hide one row in a hundred). A known gap is `expected-gap`, never `fail`.
+    if (r.status === 'fail' && (r.tier || report.tier) === 'det') failures.push(`${r.id}: status fail`);
     if (r.status === 'error') failures.push(`${r.id}: status error${typeof r.error === 'string' ? ` (${r.error})` : ''}`);
   }
   const retries = metricsOf(report).unsafeRetries?.value;

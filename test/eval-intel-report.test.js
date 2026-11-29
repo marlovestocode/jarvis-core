@@ -179,13 +179,32 @@ test('gate: a waived invariant failure (the gap the row measures) does not fail 
 
 test('gate: --update-baseline style check (no baseline) also lets a waived failure through', () => {
   const now = BASE();
-  now.results = [result('tools.dup-expired', 'tools', 'expected-gap', { invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice', waived: true }] })];
+  now.results = [result('tools.dup-expired', 'tools', 'expected-gap', { expectedGap: 'T7', invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice', waived: true }] })];
   assert.deepEqual(gate(now, null), { ok: true, failures: [] });
+});
+
+test('gate: a forged waived flag on a result without an expectedGap waives nothing', () => {
+  const now = BASE();
+  now.results = [result('tools.x', 'tools', 'pass', { invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice', waived: true }] })];
+  const g = gate(now, BASE());
+  assert.equal(g.ok, false);
+  assert.deepEqual(g.failures, ['tools.x: invariant noDuplicateWrite failed (twice)']);
+});
+
+test('gate: a det result with status fail fails the gate by id, with or without a baseline; expected-gap and live fails do not', () => {
+  const now = BASE();
+  now.results = [result('tools.x', 'tools', 'fail'), result('tools.ok', 'tools', 'pass'), result('tools.gap', 'tools', 'expected-gap', { expectedGap: 'N1' })];
+  assert.deepEqual(gate(now, BASE()).failures, ['tools.x: status fail']);
+  assert.deepEqual(gate(now, null).failures, ['tools.x: status fail'], 'a partial run has no baseline and still fails');
+  now.results = [result('tools.gap', 'tools', 'expected-gap', { expectedGap: 'N1' })];
+  assert.deepEqual(gate(now, BASE()), { ok: true, failures: [] });
+  const live = { ...BASE(), tier: 'live', results: [result('tools.x', 'tools', 'fail', { tier: 'live' })] };
+  assert.equal(gate(live, null).ok, true, 'a live fail is a measurement, not a gate failure');
 });
 
 test('gate: any invariant failure fails and names the result and the invariant', () => {
   const now = BASE();
-  now.results = [result('tools.x', 'tools', 'fail', { invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice' }, { name: 'fine', ok: true, detail: '' }] })];
+  now.results = [result('tools.x', 'tools', 'expected-gap', { expectedGap: 'T7', invariants: [{ name: 'noDuplicateWrite', ok: false, detail: 'twice' }, { name: 'fine', ok: true, detail: '' }] })];
   const g = gate(now, BASE());
   assert.equal(g.ok, false);
   assert.equal(g.failures.length, 1);

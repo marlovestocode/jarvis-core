@@ -103,6 +103,9 @@ test('parseArgs: flags of the other tier are refused, not ignored; a baseline ne
   bad(['--tier', 'live', '--update-baseline'], /--update-baseline applies to the det tier only/);
   bad(['--tier', 'det', '--update-baseline', '--suite', 'memory'], /needs all four suites/);
   assert.equal(parseArgs(['--tier', 'det', '--update-baseline', '--suite', 'cognitive,longrun,tools,memory']).updateBaseline, true);
+  bad(['--tier', 'det', '--update-baseline', '--seed', '2'], /--update-baseline needs --seed 1.*gate test runs seed 1/);
+  assert.equal(parseArgs(['--tier', 'det', '--update-baseline', '--seed', '1']).seed, 1);
+  assert.equal(parseArgs(['--tier', 'det', '--seed', '2']).seed, 2, 'a det run of another seed is fine, it only cannot become the baseline');
 });
 
 // ---- main: det --------------------------------------------------------------------------------------------------------------
@@ -268,6 +271,31 @@ test('main live: passes its flags to runLive, prints progress, warnings, the mar
   assert.match(c.text(), /# JARVIS intelligence eval report/);
   assert.match(c.text(), /Note: model not given/);
   assert.match(c.text(), /JSON: \/x\/live\.json/);
+});
+
+test('main live: prints how many finished trials a rerun resumes from, counting only this plan, model and seed, and nothing when there are none', async () => {
+  const dir = tmp();
+  try {
+    const { selectScenarios } = require('../eval/intel/live/select');
+    const { DEFAULTS } = require('../src/core/config');
+    const ids = selectScenarios({ suites: ['tools'], subset: 'smoke', seed: 1 }).tools.map(s => s.id);
+    const file = path.join(dir, 'live-resume.jsonl');
+    const line = (id, trial, o = {}) => JSON.stringify({ id, trial, model: DEFAULTS.ollama.model, digest: 'd', seed: 1, result: { status: 'pass' }, ...o });
+    const lines = [line(ids[0], 0), line(ids[0], 1), line(ids[1], 0), line(ids[2], 0, { seed: 2 }), line(ids[3], 0, { model: 'other' }), line('not.in.plan', 0), line(ids[4], 5)];
+    fs.writeFileSync(file, `${lines.join('\n')}\n`);
+    const resumes = async extra => {
+      const c = capture();
+      assert.equal(await main(['--tier', 'live', '--suite', 'tools', '--trials', '2', '--out', dir, ...extra], { ...c.io, runLive: async () => liveReport() }), 0);
+      return /resuming (\d+) finished trials? from (.+)\n/.exec(c.text());
+    };
+    const same = await resumes([]);
+    assert.deepEqual([same[1], same[2]], ['3', file], 'two trials of one scenario and one of another; not the other seed, model, plan or trial');
+    assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, lines.length, 'counting rewrites nothing');
+    assert.equal((await resumes(['--seed', '2']))[1], '1', 'a different --seed reuses only the lines of that seed');
+    assert.equal(await resumes(['--seed', '3']), null, 'no finished trial of this seed: no notice');
+    fs.rmSync(file);
+    assert.equal(await resumes([]), null, 'no resume file: no notice');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('main live: an incomplete run exits 1 and says how to resume; a preflight failure exits 1 with its message', async () => {

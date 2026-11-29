@@ -70,7 +70,7 @@ async function runLive({
   const plan = Object.values(selected).flat();
   const total = plan.length * trials;
   const file = resumeFile || (outDir ? path.join(outDir, 'live-resume.jsonl') : null);
-  const { done, warnings: resumeWarnings } = readResume(file, { model: pre.model, digest: pre.digest });
+  const { done, warnings: resumeWarnings } = readResume(file, { model: pre.model, digest: pre.digest, seed });
   resumeWarnings.forEach(warn);
 
   const factory = providerFactory || ollamaFactory({ host, model: pre.model, digest: pre.digest, fetch: realFetch });
@@ -92,7 +92,7 @@ async function runLive({
         result = infra ? errorResult(scenario, trial, infra) : scoreScenario(scenario, run.trace, run.state);
       } catch (err) { result = errorResult(scenario, trial, err?.message || err); }
       // An error result (a timeout, Ollama gone, a harness crash) is reported but never saved: the trial is not done, and a rerun redoes it
-      if (result.status !== 'error') appendResume(file, { id: scenario.id, trial, model: pre.model, digest: pre.digest, result, trace });
+      if (result.status !== 'error') appendResume(file, { id: scenario.id, trial, model: pre.model, digest: pre.digest, seed, result, trace });
       results.push(result);
       finished++;
       try { onProgress?.({ done: finished, total, id: scenario.id, trial, status: result.status }); } catch { /* a progress sink must not stop the run */ }
