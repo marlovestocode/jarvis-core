@@ -4,7 +4,7 @@
 // columns; the baseline value is the same metric aggregated over the baseline's own results for that suite.
 const { SUITES } = require('../schema');
 const { aggregate } = require('../scoring/metrics');
-const { wilson } = require('./stats');
+const { wilson, trialStats } = require('./stats');
 const { STATUSES } = require('./build');
 const { newScenarios } = require('./gate');
 
@@ -53,6 +53,19 @@ function waiverBlock(report) {
   return lines.length ? ['## Waived invariants', '', ...lines, ''] : [];
 }
 
+// Live only. The pooled intervals of the tables treat every trial as independent, but trials of one scenario are not: the interval is too narrow. The scenario-level passAllRate has
+// the honest one. The flake list is what a pooled rate hides: scenarios the model gets right some of the time.
+const CORRELATION_NOTE = 'Note: trials of one scenario are correlated, so the pooled intervals are too narrow. Compare runs with the passAllRate interval (it is over scenarios), and treat two runs as different only when those intervals do not overlap.';
+function liveBlock(report) {
+  if (report.tier !== 'live') return [];
+  const { perScenario, flaky } = trialStats(report.results);
+  return [
+    '## Flaky scenarios (passed some trials, not all)', '',
+    ...(flaky.length ? flaky.map(f => `- ${f.id}: ${f.passes}/${f.n} trials passed`) : ['No flaky scenarios.']),
+    '', `Scenarios that passed every trial (pass^N): ${perScenario.filter(s => s.passAll).length} of ${perScenario.length}`, '',
+  ];
+}
+
 // A scenario the baseline has never seen is not a failure, but the owner should see it: the baseline does not cover it until it is regenerated.
 function newBlock(report, baseline) {
   const ids = newScenarios(report, baseline).sort();
@@ -88,7 +101,9 @@ function toMarkdown(report, baseline) {
     '',
     `Status: ${counts}`,
     '',
+    ...(report.tier === 'live' ? [CORRELATION_NOTE, ''] : []),
     ...suites.flatMap(s => suiteTable(s, report, baseline)),
+    ...liveBlock(report),
     ...newBlock(report, baseline),
     ...failureBlock(report),
     ...waiverBlock(report),

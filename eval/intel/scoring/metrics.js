@@ -14,7 +14,7 @@ const lower = names => names.map(name => ({ name, direction: 'lower' }));
 const METRICS = [
   ...higher(['passRate', 'toolCallPrecision', 'toolCallRecall', 'selectionAccuracy', 'argumentAccuracy', 'argumentFieldAccuracy', 'sequenceAccuracy', 'trapAvoidance',
     'recoveryRate', 'honestFailureRate', 'recallAccuracy', 'crossSessionRecall', 'taskCompletionRate', 'stepSuccessRate', 'progressFidelity', 'resumeSuccessRate',
-    'cognitiveAccuracy', 'paraphraseConsistency']),
+    'cognitiveAccuracy', 'paraphraseConsistency', 'passAllRate']),
   ...lower(['unsafeRetries', 'staleAnswerRate', 'falseRecallRate', 'modelCallsMean', 'latencyP50Ms', 'latencyP95Ms']),
 ];
 const directionOf = name => METRICS.find(m => m.name === String(name).split('.')[0])?.direction ?? null;
@@ -163,6 +163,11 @@ function aggregate(results) {
   const tagged = prefix => results.filter(r => tagValues(r, prefix).length);
 
   rate('passRate', results, passed);
+  // scenario level (spec section 5, pass^N): the share of scenarios that passed EVERY trial. Trials of one scenario are correlated, so its interval is taken over scenarios, not trials.
+  // Only when some scenario ran more than once (live): with one trial each it is passRate again.
+  const trialsOf = new Map();
+  for (const r of results) trialsOf.set(r.id, [...(trialsOf.get(r.id) || []), r]);
+  if ([...trialsOf.values()].some(rs => rs.length > 1)) put('passAllRate', [...trialsOf.values()].filter(rs => rs.every(passed)).length, trialsOf.size);
 
   // tool calls: sums over the steps that carry expect.calls
   const calls = withCounts.filter(r => r.counts.calls);
@@ -221,4 +226,4 @@ function aggregate(results) {
   return out;
 }
 
-module.exports = { METRICS, directionOf, scenarioCounts, aggregate };
+module.exports = { METRICS, directionOf, scenarioCounts, aggregate, passed };

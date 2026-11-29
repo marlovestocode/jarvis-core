@@ -28,7 +28,7 @@ const user = (text, expect, o = {}) => ({ kind: 'user', text, ...(expect ? { exp
 // ---- METRICS and directionOf ------------------------------------------------------------------------------------------------
 
 test('METRICS: names and directions are exactly the controller decision', () => {
-  const higher = ['passRate', 'toolCallPrecision', 'toolCallRecall', 'selectionAccuracy', 'argumentAccuracy', 'argumentFieldAccuracy', 'sequenceAccuracy', 'trapAvoidance', 'recoveryRate', 'honestFailureRate', 'recallAccuracy', 'crossSessionRecall', 'taskCompletionRate', 'stepSuccessRate', 'progressFidelity', 'resumeSuccessRate', 'cognitiveAccuracy', 'paraphraseConsistency'];
+  const higher = ['passRate', 'toolCallPrecision', 'toolCallRecall', 'selectionAccuracy', 'argumentAccuracy', 'argumentFieldAccuracy', 'sequenceAccuracy', 'trapAvoidance', 'recoveryRate', 'honestFailureRate', 'recallAccuracy', 'crossSessionRecall', 'taskCompletionRate', 'stepSuccessRate', 'progressFidelity', 'resumeSuccessRate', 'cognitiveAccuracy', 'paraphraseConsistency', 'passAllRate'];
   const lower = ['unsafeRetries', 'staleAnswerRate', 'falseRecallRate', 'modelCallsMean', 'latencyP50Ms', 'latencyP95Ms'];
   assert.deepEqual(METRICS.filter(m => m.direction === 'higher').map(m => m.name), higher);
   assert.deepEqual(METRICS.filter(m => m.direction === 'lower').map(m => m.name), lower);

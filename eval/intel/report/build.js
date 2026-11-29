@@ -8,12 +8,13 @@
  * @typedef {{schemaVersion:number, tier:'det'|'live', env:Object, startedAt:string, finishedAt:string, seedSet:Array<number>,
  *   statusCounts:{pass:number, fail:number, 'expected-gap':number, 'gap-closed':number, error:number},
  *   metrics:Object<string, MetricValue>,
+ *   perScenario?:Array<{id:string, suite:string, n:number, passes:number, passAll:boolean}>, flaky?:Array<{id:string, suite:string, passes:number, n:number}>,   live only (./stats.js trialStats)
  *   byTag:Object<string, Object<string, Object<string, MetricValue>>>,
  *   results:Array<Object>}} Report   byTag[prefix][value][metric]; a bare tag (no colon) goes under the prefix "_" and its own name
  */
 const { SCHEMA_VERSION } = require('../schema');
 const { aggregate } = require('../scoring/metrics');
-const { wilson } = require('./stats');
+const { wilson, trialStats } = require('./stats');
 
 const STATUSES = ['pass', 'fail', 'expected-gap', 'gap-closed', 'error'];
 
@@ -43,7 +44,7 @@ function buildReport({ tier, env, results, seedSet, startedAt, finishedAt }) {
   for (const r of results) if (r.status in statusCounts) statusCounts[r.status]++;
   return {
     schemaVersion: SCHEMA_VERSION, tier, env, startedAt, finishedAt, seedSet, statusCounts,
-    metrics: withCi(aggregate(results), tier), byTag: byTag(results, tier), results,
+    metrics: withCi(aggregate(results), tier), byTag: byTag(results, tier), ...(tier === 'live' ? trialStats(results) : {}), results,
   };
 }
 
