@@ -1,0 +1,52 @@
+'use strict';
+// The resume file of a live run: JSONL, one finished trial per line, { id, trial, model, digest, result, trace? }, appended as each trial ends so a crash, a Ctrl-C or a
+// closed lid costs at most the trial in flight. A rerun reads it and skips the (id, trial) pairs already there.
+//   corrupt line      (an interrupted write) is ignored with a warning and the file is rewritten without it, so the next append does not glue onto half a line; its trial is redone
+//   another model     a line recorded for a different model or digest is not reused (a run must report one model), with a warning
+//   trace             a compact trace (what was asked and answered, which tools ran), kept only when it fits the cap: the line is for a human to look at, the result is what counts
+const fs = require('node:fs');
+const path = require('node:path');
+
+const TRACE_CAP = 12000;
+const cut = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
+const keyOf = (id, trial) => `${id}#${trial}`;
+
+function compactTrace(trace) {
+  if (!trace) return undefined;
+  const out = { error: trace.error ?? null, turns: (trace.turns || []).map(t => ({ step: t.stepIndex, text: cut(t.text, 300), reply: cut(t.reply, 600), ms: t.ms, tools: (t.toolRuns || []).map(r => r.name), error: t.result?.error ?? null })) };
+  return JSON.stringify(out).length <= TRACE_CAP ? out : undefined;
+}
+
+const valid = e => e && typeof e === 'object' && typeof e.id === 'string' && Number.isInteger(e.trial) && e.result && typeof e.result.status === 'string';
+
+// → { done: Map(key → entry), warnings: string[] } ; a missing file is an empty map
+function readResume(file, { model = null, digest = null } = {}) {
+  const done = new Map(), warnings = [];
+  if (!file || !fs.existsSync(file)) return { done, warnings };
+  const keep = [];
+  let corrupt = 0, foreign = 0;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    let e = null;
+    try { e = JSON.parse(line); } catch { /* counted below */ }
+    if (!valid(e)) { corrupt++; continue; }
+    keep.push(line);
+    if ((e.model ?? model) !== model || (e.digest ?? digest) !== digest) { foreign++; continue; }
+    if (!done.has(keyOf(e.id, e.trial))) done.set(keyOf(e.id, e.trial), e);
+  }
+  if (corrupt) {
+    warnings.push(`resume file ${file}: ignored ${corrupt} corrupt line${corrupt > 1 ? 's' : ''} (an interrupted write); those trials are redone`);
+    fs.writeFileSync(file, keep.length ? `${keep.join('\n')}\n` : '');
+  }
+  if (foreign) warnings.push(`resume file ${file}: ${foreign} recorded trial${foreign > 1 ? 's were' : ' was'} for a different model or digest and ${foreign > 1 ? 'are' : 'is'} not reused`);
+  return { done, warnings };
+}
+
+function appendResume(file, { id, trial, model, digest, result, trace }) {
+  if (!file) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const t = compactTrace(trace);
+  fs.appendFileSync(file, `${JSON.stringify({ id, trial, model, digest, result, ...(t ? { trace: t } : {}) })}\n`);
+}
+
+module.exports = { readResume, appendResume, compactTrace, keyOf };
