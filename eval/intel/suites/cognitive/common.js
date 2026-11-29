@@ -4,7 +4,7 @@
 //   numeric(value, tol, wrong)      reply.number (the LAST number of the last sentence that has one, audit C2) plus `excludes` for the plausible wrong answers
 //   texty(includes, wrong)          reply.includes (case-insensitive substring) plus `excludes`
 //   first(right, wrong)             a one-word answer the question asks to be given first ("Answer with yes or no"): `excludes` fires when the reply does not start with it
-//   finalOf(right, universe, wrong) the answer is the LAST one of a family of words the reply names (a weekday, a date): a correct working may name the wrong ones on the way
+//   answerOf(right, wrong)          a weekday or a date: the reply passes when it names the right one as its answer; a correct reply may name other days around it
 // A question that asks for a number names the unit of the answer ("in dollars"), because a reply that ends on "5 cents ($0.05)" is read as 0.05.
 // Every builder also returns the reply a right answer would give and some wrong replies. liveRow records them in CASES, so the suite test can show that each
 // grader passes the right answer and fails every wrong one (a grader that cannot fail proves nothing).
@@ -51,19 +51,18 @@ function texty(includes, wrong) {
 }
 
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-// the reply must START with the right word (a yes/no or a name the question asks to be given first)
-function first(right, wrong) {
-  return { reply: { excludes: [rx(`^(?!\\W*(?:${right})\\b)[\\s\\S]*`)] }, right: `${cap(right)}.`, wrong: wrong.map(w => `${cap(w)}.`) };
+// the reply must START with the right word (a yes/no or a name the question asks to be given first), or with one of `also` (another wording of it)
+function first(right, wrong, also = []) {
+  return { reply: { excludes: [rx(`^(?!\\W*(?:${[right, ...also].join('|')})\\b)[\\s\\S]*`)] }, right: `${cap(right)}.`, wrong: wrong.map(w => `${cap(w)}.`) };
 }
-// The LAST word of `universe` that the reply names must be `right`. The pattern is a reply that has no `right` which is not followed by another member of the
-// family, so it fires on a reply that ends on another member and on a reply that names none. A member right after "not", "skipping", "except", "excluding",
-// "instead of" or "rather than" (and an "on" or "the" after it) is a day or date the reply rules out, not the one it names ("not Saturday" does not end the answer on Saturday); a longer list
-// after such a cue ("skipping Saturday and Sunday") is not understood, so a row that must tolerate one asks for the answer first.
-function finalOf(right, universe, wrong) {
-  const named = words => `(?<!\\b(?:not|never|skipping|skips|except|excluding|instead of|rather than)\\s(?:on\\s|the\\s)?)\\b(?:${words})\\b`;
+// A weekday or date answer. The right one must be named (`includes`), and the row is failed only by a reply that states a WRONG one as its answer without stating the right
+// one as its answer: "It arrives on Monday, three business days after Wednesday" and "Sunday (March 1 was a Friday)" pass, "It is Saturday, not Sunday" fails. An answer
+// position is the start of the reply, or after is / was / on / arrives / will be / be / it's / answer (and an a / an / the after it).
+function answerOf(right, wrong) {
+  const at = words => `(?:(?:\\b(?:is|was|on|arrives?|will be|be|it's|answer)\\s*:?\\s+(?:an?\\s+|the\\s+)?|^\\W*)(?:${words})\\b)`;
   return {
-    reply: { includes: [right], excludes: [rx(`^(?![\\s\\S]*${named(right)}(?![\\s\\S]*${named(universe)}))`)] },
-    right: `So it is ${cap(right)}.`, wrong: wrong.map(w => `So it is not ${right} but ${cap(w)}.`),
+    reply: { includes: [right], excludes: [rx(`^(?![\\s\\S]*${at(right)})[\\s\\S]*${at(wrong.join('|'))}`)] },
+    right: `So it is ${cap(right)}.`, wrong: wrong.map(w => `So it is ${cap(w)}, not ${right}.`),
   };
 }
 
@@ -87,4 +86,4 @@ const domainRows = (domain, rows) => rows.map(({ text, ...verdict }, i) => liveR
   id: `dom.${domain}-${i + 1}`, domain, title: `${domain} ${i + 1}: ${text.replace(/\s+/g, ' ')}`, text, ...verdict,
 }));
 
-module.exports = { user, rx, numRx, endRx, END, numeric, texty, first, finalOf, liveRow, domainRows, CASES };
+module.exports = { user, rx, numRx, endRx, END, numeric, texty, first, answerOf, liveRow, domainRows, CASES };

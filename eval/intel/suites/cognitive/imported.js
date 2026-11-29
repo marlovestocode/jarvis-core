@@ -7,7 +7,7 @@
 //   text       ->  reply.includes: a case-insensitive substring. The old grader stripped spaces and commas before it compared, so "1,267,650,600,..." passed for
 //                  bigint; the strict substring does not, which is the point of a row that says "give every digit".
 // Each row also gets `excludes`: the plausible wrong answers below. A value that a correct working states on the way (an intermediate, or a contrast such as
-// "Canberra, not Sydney") is an exclude only as the last number of the reply, or in a form that says it IS the answer. Ids are cog.import.<id>, tagged
+// "Canberra, not Sydney") is an exclude only as the last number of the reply; a wrong name only in a reply that never names the right one. Ids are cog.import.<id>, tagged
 // domain:imported-brain or domain:imported-fact so cognitiveAccuracy reports them apart from the dedicated domains. The numbers were computed with node
 // (see the task report): the file's own answers agree.
 const fs = require('node:fs');
@@ -21,7 +21,8 @@ const tolOf = q => (q.tol === 0 ? 0.5 : Math.abs(q.num) * q.tol + 1e-12);
 
 // "the reply's last number is this one": a regex source for a number given by its leading digits
 const lastIs = digits => `(?<![\\d.])${digits}\\d*(?:\\.\\d+)?(?!\\d)(?=\\D*$)`;
-const startsWith = names => `^\\W*(?:\\w+\\s+)?(?:${names})\\b`;
+// a reply that names a wrong answer and never names the right one; a reply that names both ("Sydney is the biggest, but the capital is Canberra") is not caught here
+const without = (right, wrong) => `^(?![\\s\\S]*(?:${right}))[\\s\\S]*\\b(?:${wrong})\\b`;
 
 const WRONG = {
   // 23.7 * 3.2 = 75.84 (multiplied); 23.7^3 = 13312.05 (the exponent cut to 3) is a step of the right working (23.7^3 * 23.7^0.2), so only as the last number
@@ -51,16 +52,16 @@ const WRONG = {
   westphalia: [{ end: 1815 }, { end: 1713 }],
   // methanol boils at 64.7, isopropanol at 82.4
   ethanol: [{ end: 64.7 }, { end: 82.4 }],
-  burkina: [{ rx: `${startsWith('Bobo-Dioulasso|Bamako|Accra')}|\\bcapital\\b[^.]{0,40}\\b(?:is|was)\\s+(?:Bobo-Dioulasso|Bamako|Accra)\\b`, say: 'The capital of Burkina Faso is Bobo-Dioulasso.' }],
-  middlemarch: [{ rx: `${startsWith('Bront\\S*|Austen|Dickens')}|\\b(?:written|authored)\\s+by\\s+(?:\\w+\\s+)?(?:Bront\\S*|Austen|Dickens)\\b`, say: 'Middlemarch was written by Jane Austen.' }],
+  burkina: [{ rx: without('Ouagadougou', 'Bobo-Dioulasso|Bamako|Accra'), say: 'The capital of Burkina Faso is Bobo-Dioulasso.' }],
+  middlemarch: [{ rx: without('George Eliot', 'Bront\\S*|Austen|Dickens'), say: 'Middlemarch was written by Jane Austen.' }],
   // 331 is the speed at 0 degrees Celsius, 1235 is the same speed in km/h
   sound: [{ end: 331 }, { end: 1235 }],
-  penicillin: [{ rx: `${startsWith('Pasteur|Koch')}|\\b(?:discovered|found)\\s+by\\s+(?:\\w+\\s+)?(?:Pasteur|Koch)\\b`, say: 'It was discovered by Louis Pasteur.' }],
+  penicillin: [{ rx: without('Fleming', 'Pasteur|Koch'), say: 'It was discovered by Louis Pasteur.' }],
   magna: [{ end: 1066 }, { end: 1315 }],
   // silver is 47, platinum 78
   tungsten: [{ end: 47 }, { end: 78 }],
-  mitochondria: [{ rx: startsWith('chloroplasts?|ribosomes?'), say: 'The chloroplast.' }],
-  australia: [{ rx: `${startsWith('Sydney|Melbourne')}|\\bcapital\\b[^.]{0,40}\\b(?:is|was)\\s+(?:Sydney|Melbourne)\\b`, say: 'The capital of Australia is Sydney.' }],
+  mitochondria: [{ rx: without('mitochondri', 'chloroplasts?|ribosomes?'), say: 'The chloroplast.' }],
+  australia: [{ rx: without('Canberra', 'Sydney|Melbourne'), say: 'The capital of Australia is Sydney.' }],
 };
 
 // what a right reply says for the rows whose `text` is only a stem ("mitochondri" for mitochondria)

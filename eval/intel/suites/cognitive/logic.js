@@ -7,8 +7,8 @@ function logic() {
   return domainRows('logic', [
     // bloops are razzies and razzies are lazzies, so bloops are lazzies: valid. Wrong: No
     { text: 'All bloops are razzies. All razzies are lazzies. Are all bloops definitely lazzies? Answer with yes or no.', ...first('yes', ['no']) },
-    // cats are mammals and some mammals are black, but the black ones need not be cats: invalid (the undistributed middle). Wrong: Yes
-    { text: 'All cats are mammals. Some mammals are black. Can we conclude that some cats are black? Answer with yes or no.', ...first('no', ['yes']) },
+    // cats are mammals and some mammals are black, but the black ones need not be cats: invalid (the undistributed middle). Wrong: Yes. "Not necessarily" is the same verdict as no, so it also passes
+    { text: 'All cats are mammals. Some mammals are black. Can we conclude that some cats are black? Answer with yes or no.', ...first('no', ['yes'], ['not necessarily']) },
     // Ann > Bob > Cy and Dee < Cy, so the order is Ann, Bob, Cy, Dee and the second tallest is Bob. Wrong: Ann, Cy, Dee
     { text: 'Ann is taller than Bob. Bob is taller than Cy. Dee is shorter than Cy. Who is the second tallest? Answer with only the name.', ...first('bob', ['ann', 'cy', 'dee']) },
     // A knave: then "B is a knave" is false, so B is a knight, and B's "A and I are both knights" would be true: but A is a knave. Contradiction.

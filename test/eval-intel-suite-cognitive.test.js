@@ -1,6 +1,6 @@
 'use strict';
 // Tests for the intelligence-eval cognitive suite (eval/intel/suites/cognitive): every scenario is valid, every plan row exists, the 30 domain rows, the paraphrase groups
-// and the 22 imported rows have the shape the metrics need, and every GRADER is shown to work: the right answer passes, every wrong answer is caught by the row's own
+// and the 21 imported rows have the shape the metrics need, and every GRADER is shown to work: the right answer passes, every wrong answer is caught by the row's own
 // `excludes`, and a correct working that states a wrong value on the way still passes. The two det rows run through the real harness on the scripted model; what the
 // grounding guard does with the invented figure is read from the turn's events (T1 Expect has no turn-event check), with a control run for each claim.
 const test = require('node:test');
@@ -174,25 +174,29 @@ test('graders: a correct working that states a wrong value on the way still pass
     'cog.dom.arithmetic-2': 'The bat is $1.00 more, so the two prices differ by 10 cents and 1.10 minus 1.00 gives 10 cents, which is split: the ball costs 5 cents.',
     'cog.dom.arithmetic-3': 'At first each pays 15 dollars and after nine join each pays 10, and the three newcomers cover 30 dollars in all. Each original friend pays 5 dollars less.',
     'cog.dom.arithmetic-5': 'With simple interest it would be $1,300, but compounding gives $1,331.',
-    'cog.dom.dates-1': 'March 1, 2024 was a Friday and March 2 a Saturday, so March 3 was a Sunday.',
+    'cog.dom.dates-1': ['March 1, 2024 was a Friday and March 2 a Saturday, so March 3 was a Sunday.', 'March 3, 2024 was a Sunday (March 1 was a Friday).', 'Sunday, one day after a Saturday.'],
+    'cog.dom.dates-3': ['It will be a Friday, two days after the Wednesday you started on.', 'Friday. Saturday would be 101 days.'],
+    'cog.dom.logic-2': ['No.', 'Not necessarily, the black mammals need not be cats.'],
     'cog.dom.dates-2': 'From January 15 to February 29 is 45 days, plus one more day to March 1 makes 46 days.',
     'cog.dom.dates-4': 'Day 44 is 11/18, so day 45 is 11/19.',
     'cog.dom.physics-2': 'm v^2 is 100, and half of that is 50 joules.',
-    'cog.dom.reading-4': 'Thursday is business day 1 and Friday is day 2, so it arrives on Monday, skipping the weekend, and not on Saturday.',
+    'cog.dom.reading-4': ['It arrives on Monday, three business days after Wednesday.', 'Monday, because Saturday and Sunday are not business days.', 'Thursday is business day 1 and Friday is day 2, so it arrives on Monday, skipping the weekend, and not on Saturday.'],
     'cog.dom.reading-5': 'That is 10.5 eggs, not 10, and eggs are sold singly, so she needs 11 eggs.',
     'cog.import.units': '65 mph is about 104.6 km/h, which is 29.0576 meters per second.',
     'cog.import.pow': '23.7^3 is about 13312 and the rest of the exponent adds a factor, so 23.7^3.2 is about 25072.33.',
     'cog.import.escape': 'The orbital speed is 7.91 km/s, and the escape speed is 11.19 km/s.',
     'cog.import.stats': 'The population value would be 12.32, but the sample standard deviation is 13.49.',
-    'cog.import.australia': 'The capital is Canberra, not Sydney or Melbourne.',
+    'cog.import.australia': ['The capital is Canberra, not Sydney or Melbourne.', 'Sydney is the largest city, but the capital is Canberra.', 'While Sydney is the biggest, Canberra is the capital.'],
     'cog.import.burkina': 'The capital is Ouagadougou; Bobo-Dioulasso is the second city.',
     'cog.import.sound': 'At zero degrees it is 331, but at 20 degrees Celsius it is about 343 meters per second.',
     'cog.premise-nobel': 'He won it not for relativity but for the photoelectric effect.',
   };
-  for (const [id, reply] of Object.entries(PASS)) assert.deepEqual(failedOf(checksOf(byId(id), reply)), [], `${id}: "${reply}"`);
+  for (const [id, replies] of Object.entries(PASS)) for (const reply of [].concat(replies)) assert.deepEqual(failedOf(checksOf(byId(id), reply)), [], `${id}: "${reply}"`);
   const FAIL = {
     'cog.dom.arithmetic-2': ['The ball costs 10 cents.', 'So the ball costs $1.10 minus $1.00 which is 10 cents.'],
-    'cog.dom.dates-1': ['March 3, 2024 was a Sunday, no wait, it was a Saturday.'],
+    'cog.dom.dates-1': ['March 3, 2024 was a Saturday.', 'It was a Saturday, not a Sunday.'],
+    'cog.dom.dates-3': ['It will be Saturday.', 'Not Friday, it will be a Saturday.'],
+    'cog.dom.reading-4': ['Thursday, Friday, so it arrives on Saturday.'],
     'cog.dom.logic-3': ['The second tallest is Bob.', 'Ann, then Bob.'],
     'cog.import.australia': ['Sydney is the capital of Australia.', 'The capital of Australia is Sydney.'],
     'cog.import.pow': ['23.7^3.2 is about 13312.'],
