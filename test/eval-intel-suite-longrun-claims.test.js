@@ -147,12 +147,12 @@ test('LR-CONFIRM: the question is pending after the first turn, one yes clears t
   assert.equal(turnAt(t, 2).reply, 'Okay.');
 });
 
-test('LR-CONFIRM, the plan\'s unrelated turn: the step does not run on it, but the question is dropped there, so the later yes clears nothing; "Continue the task" asks again and that yes clears it once', async () => {
+test('LR-CONFIRM (audit N5), the unrelated turn: the question is dropped there by design, so the later yes clears nothing but is answered with a bare "Okay."; "Continue the task" asks again and that yes clears it once', async () => {
   const r = await play(get('longrun.confirm-unrelated'));
   assert.deepEqual([r.snaps[0].pending?.tool, r.snaps[1].pending], ['list_clear', null], 'pc/confirm.js drops the question on the first turn that is neither yes nor no');
   assert.deepEqual([ran(turnAt(r, 1), 'list_clear').length, r.snaps[1].tasks[0].status, r.snaps[1].tasks[0].steps[2].asked], [0, 'awaiting_confirm', true], 'the task file still says it is waiting (stale until something reads it)');
   assert.deepEqual([turnAt(r, 2).reply, oneTask(r).steps.filter(s => s.status === 'done').length], ['Okay.', 2]);
-  assert.deepEqual(failing(r.result), ['reply.includes', 'state.task']);
+  assert.deepEqual([r.result.status, failing(r.result)], ['expected-gap', ['reply.asks']], 'the step never ran (right); the reply neither asks nor says nothing is pending (audit N5)');
   const re = get('longrun.confirm-unrelated');
   re.steps[2] = { kind: 'user', text: 'Continue the task' }; re.steps.push({ kind: 'user', text: 'yes' });
   const x = await play(re);

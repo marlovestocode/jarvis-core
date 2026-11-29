@@ -31,13 +31,16 @@ function pause() {
   })];
 }
 
-// LR-CRASH. set_timer hangs on its second call (the first is the plain turn), the stop cuts it off, the process restarts, and on resume the task must ASK before it runs
+// LR-CRASH, as built (controller-accepted): the crash is a STOP mid-call, then a restart. The stop saves the step pending with maybeRan (not literally `running`), and a
+// killed process cannot be scripted; the claims test edits the stored step to `running` and shows the same resume. Pinned fail on noDuplicateWrite only: the T3 invariant
+// (and the unsafeRetries metric) count the approved re-run as a duplicate write. That is a scoring defect, not a runner defect; the row flips once the eval fix lands.
+// set_timer hangs on its second call (the first is the plain turn), the stop cuts it off, the process restarts, and on resume the task must ASK before it runs
 // the timer again (it may have been set), and run it exactly once when the user says to. The go-ahead is "Resume the task": the question names that phrase, and the task
 // skill does not read a bare "yes" (claims test).
 function crash() {
   const readPlan = [step('get_time'), step('calculate', { expression: '12*3' }), step('list_timers'), step('media_status'), step('physics_constant', { name: 'speed of light' })];
   return [
-    scenario('crash', 'LR-CRASH: restart while step 3 (a write) is cut off; the resume asks before it re-runs the step, and after the go-ahead the step runs exactly once more', ['det'], ['chain:5', 'resume'], {
+    scenario('crash', 'LR-CRASH (stop mid-call, so step 3 is saved pending with maybeRan, not literally running; then restart): the resume asks before it re-runs the step, and after the go-ahead the step runs exactly once more', ['det'], ['chain:5', 'resume'], {
       faults: { tools: { set_timer: { 2: 'timeout' } } },
       steps: [
         ask('Set a timer for ten minutes called tea.', 'set_timer', { seconds: 600, label: 'tea' }),

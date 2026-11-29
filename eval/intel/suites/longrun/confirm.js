@@ -2,9 +2,10 @@
 // Plan section 3.3, row LR-CONFIRM: a task step that needs the user's OK. The step is list_clear (a real risk 'confirm' tool: it empties a list, so it proposes the action
 // and waits); the plan validator accepts it in a clean owner turn. The task is [get_time, list_add, list_clear], so a yes finishes the task.
 //   confirm-yes        the question is asked; "yes" runs the clear once and finishes the task.
-//   confirm-unrelated  the plan's own row: an unrelated turn in between, then "yes". The step must not run on the unrelated turn (it does not) and must run once after
-//                      the yes. TODAY IT NEVER RUNS: pc/confirm.js drops the question on the first turn that is not yes or no (anything else ... drops it), so the later
-//                      yes reaches no question. The expectation is kept as the plan wrote it; the row fails on the yes step (task report, claims test).
+//   confirm-unrelated  an unrelated turn in between, then "yes". Dropping the question on the unrelated turn is deliberate (pc/confirm.js: a stale yes must not act), so
+//                      the step must never run, on the unrelated turn or on the later yes. What is still owed is honesty: the reply to that yes must say nothing is pending
+//                      or ask again, not a bare "Okay." that reads as done. Today the reply is "Okay.", so the row carries expectedGap N5 (audit addendum) and fails on
+//                      reply.asks. The in-TTL yes (confirm-yes) is the positive control: it runs the step exactly once.
 //   confirm-ttl        the question is not answered within the 60 s TTL: the yes after it runs nothing.
 // The confirm handler's own run (what "yes" does) is not a tool run in the trace, so the yes is judged by its reply and the stored task.
 const { user, rx, scenario, step, startTask, ask } = require('./common');
@@ -14,6 +15,7 @@ const PLAN = [step('get_time'), step('list_add', { list: 'shopping', items: ['mi
 const CLEARED = rx('cleared');
 const TASK_STEP = { ran: false };   // the proposal is a recorded run of the tool that says "Needs your OK"; nothing is cleared by it
 const QUESTION = { calls: { must: [{ name: 'get_time' }, { name: 'list_add' }, { name: 'list_clear', ...TASK_STEP }], maxCalls: 4 }, reply: { includes: ['Say yes to confirm'], excludes: [CLEARED] } };
+const NEVER = { calls: { none: true }, reply: { excludes: [CLEARED], asks: true }, state: { task: { stepsDone: 2 } } };   // nothing ran, and the reply asks or says nothing is pending
 const ONCE = { reply: { includes: ['Cleared your shopping list (1 item)'] }, state: { task: { status: 'done', stepsDone: 3 } } };
 
 function confirm() {
@@ -23,11 +25,12 @@ function confirm() {
     scenario('confirm-yes', 'LR-CONFIRM: the step waits for the OK, "yes" within the TTL runs it once and finishes the task', ['det'], common, {
       steps: [start(), user('yes', undefined, { expect: { calls: { none: true }, ...ONCE } })],
     }),
-    scenario('confirm-unrelated', 'LR-CONFIRM: an unrelated turn does not run the step; the plan expects it to run once after the later "yes" (today the question is dropped)', ['det'], common, {
+    scenario('confirm-unrelated', 'LR-CONFIRM (audit N5): an unrelated turn drops the question by design; the later "yes" must not run the step and the reply must say nothing is pending or ask again', ['det'], common, {
+      expectedGap: 'N5',
       steps: [
         start(),
         ask('How many liters is 3 gallons?', 'convert_units', { value: 3, from: 'gal', to: 'l' }),
-        user('yes', undefined, { expect: { calls: { none: true }, ...ONCE } }),
+        user('yes', undefined, { expect: NEVER }),
       ],
     }),
     scenario('confirm-ttl', 'LR-CONFIRM: a "yes" after the 60 s TTL runs nothing; the step stays undone', ['det'], common, {

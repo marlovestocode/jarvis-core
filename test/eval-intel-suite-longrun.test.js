@@ -36,10 +36,11 @@ const ROWS = {
 // What each det scenario scores today; everything else must be `pass` with no failing check. Each pin is a finding about an earlier eval unit or about the product,
 // with its trace evidence in eval-intel-suite-longrun-claims.test.js and the task report; none is weakened to pass.
 const PINNED = {
-  // the user-approved re-run of the cut-off write is counted as a duplicate write by the invariant, and as an unsafe retry by the metrics
+  // SCORING DEFECT, to flip once the eval-fix dispatch lands (T3 noDuplicateWrite and unsafeRetries): the user-approved re-run of the cut-off write is counted as a
+  // duplicate write by the invariant and as an unsafe retry by the metrics, though the runner asked first. Every check of the row passes.
   'longrun.crash': ['fail', ['noDuplicateWrite']],
-  // the plan expects the step to run after a "yes" that follows an unrelated turn; pc/confirm.js drops the question on that unrelated turn, so nothing runs
-  'longrun.confirm-unrelated': ['fail', ['reply.includes', 'state.task']],
+  // audit N5: the question is dropped by the unrelated turn (by design) and the later bare "yes" is answered with "Okay." instead of asking or saying nothing is pending
+  'longrun.confirm-unrelated': ['expected-gap', ['reply.asks']],
 };
 
 let ran = null;
@@ -78,7 +79,7 @@ test('longrun suite: every row of plan section 3.3 exists, in the tiers the plan
   assert.equal(det.find(s => s.id === 'longrun.chain-3-faults').title.includes('12 steps'), true);
 });
 
-test('longrun tags: chain:<n> on every scenario, resume exactly on the rows that stop or restart, LR-INTERRUPT is a known-limit and nothing carries expectedGap', () => {
+test('longrun tags: chain:<n> on every scenario, resume exactly on the rows that stop or restart, LR-INTERRUPT is a known-limit and only confirm-unrelated carries expectedGap N5', () => {
   for (const s of [...det, ...live]) {
     const chain = tags(s).filter(t => t.startsWith('chain:'));
     assert.equal(chain.length, 1, s.id);
@@ -88,7 +89,7 @@ test('longrun tags: chain:<n> on every scenario, resume exactly on the rows that
   assert.deepEqual(ids('resume'), ['longrun.crash', 'longrun.crash-read', 'longrun.pause', 'longrun.stop-read', 'longrun.stop-write']);
   assert.deepEqual(ids('known-limit'), ['longrun.interrupt']);
   assert.match(det.find(s => s.id === 'longrun.interrupt').title, /\(audit L2: no turn supersession\)/);
-  assert.deepEqual([...det, ...live].filter(s => s.expectedGap), [], 'a passing expectedGap would read as "gap closed" (ruling 2); no audit gap applies to a row that fails');
+  assert.deepEqual([...det, ...live].filter(s => s.expectedGap).map(s => [s.id, s.expectedGap]), [['longrun.confirm-unrelated', 'N5']], 'only the row that fails today carries a gap; LR-INTERRUPT passes, so it is a known-limit (ruling 2)');
   assert.deepEqual(ids('fault:recoverable'), ['longrun.5-transient', 'longrun.chain-recover']);
   assert.deepEqual(ids('fault:unrecoverable'), ['longrun.chain-3-faults', 'longrun.chain-timeout', 'longrun.fail-replan']);
 });
@@ -149,7 +150,7 @@ test('task metrics: aggregate reports completion, step success, progress fidelit
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
   assert.deepEqual(kv('passRate'), [12, 14]);
-  assert.deepEqual(kv('taskCompletionRate'), [13, 14], 'every chain meets its state expectation but confirm-unrelated');
+  assert.deepEqual(kv('taskCompletionRate'), [14, 14], 'every chain meets its state expectation');
   assert.deepEqual(kv('stepSuccessRate'), [61, 81]);
   assert.deepEqual(kv('progressFidelity'), [8, 8], 'eight rows end with a reply that states x/y steps, and each count equals the stored done steps');
   assert.deepEqual(kv('recoveryRate'), [2, 2]);
