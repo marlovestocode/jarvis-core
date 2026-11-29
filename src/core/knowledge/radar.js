@@ -6,13 +6,22 @@ const zlib = require('node:zlib');
 
 const BASE = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer/exportImage';
 const R_EARTH = 6378137, MERC = 20037508.34;
-const FRAME_TTL = 5 * 60000;
+const FRAME_TTL = 5 * 60000, CONUS_TTL = 2.5 * 3600000;   // composite frames are fixed past times: keep them for the whole loop
 
 function radarBox(place, halfKm = 150) {
   const lat = place.lat * Math.PI / 180;
   const cx = place.lon * MERC / 180, cy = Math.log(Math.tan(Math.PI / 4 + lat / 2)) * R_EARTH;
   const half = halfKm * 1000 / Math.cos(lat);   // Web Mercator stretches distances by 1 / cos(lat)
   return { xmin: Math.round(cx - half), ymin: Math.round(cy - half), xmax: Math.round(cx + half), ymax: Math.round(cy + half) };
+}
+
+// the US composite: the whole contiguous US in EPSG:4326 (lat/lon linear), so the wallpaper drapes it on the globe exactly. No home involved.
+const CONUS = { west: -126, south: 24, east: -66, north: 50 }, CONUS_W = 1600, CONUS_H = 694;
+const conusUrl = (timeMs, w = CONUS_W, h = CONUS_H) => `${BASE}?bbox=${CONUS.west},${CONUS.south},${CONUS.east},${CONUS.north}&bboxSR=4326&imageSR=4326&size=${w},${h}&format=png32&transparent=true&time=${Math.round(timeMs)}&f=image`;
+// composite frame times snap to a 10-minute grid: a past frame's URL never changes, so the fetcher cache serves it and each refresh fetches one new frame
+function conusTimes(now, { n = 12, stepMin = 10, lagMin = 10 } = {}) {
+  const step = stepMin * 60000, last = Math.floor((now - lagMin * 60000) / step) * step;
+  return Array.from({ length: n }, (_, i) => last - (n - 1 - i) * step);
 }
 
 const radarUrl = (b, timeMs, size = 256) => `${BASE}?bbox=${b.xmin},${b.ymin},${b.xmax},${b.ymax}&bboxSR=3857&imageSR=3857&size=${size},${size}&format=png32&transparent=true&time=${Math.round(timeMs)}&f=image`;
@@ -124,7 +133,10 @@ function createRadarProvider({ fetcher, getConfig, now = Date.now, size = 512, h
   return {
     async frames() { return home() ? { halfKm, times: times() } : null; },
     async frame(i) { const h = home(), t = h ? times()[i] : undefined; return t === undefined ? null : getRadarFrame(fetcher, h, t, { size, halfKm }); },
+    // the US composite: works without a home, sends only the fixed box and a time
+    async conus() { return { bbox: [CONUS.west, CONUS.south, CONUS.east, CONUS.north], w: CONUS_W, h: CONUS_H, times: conusTimes(now()) }; },
+    async conusFrame(i) { const t = conusTimes(now())[i]; if (t === undefined) return null; return (await fetcher.getBytes('weather', conusUrl(t), { ttlMs: CONUS_TTL })).data; },
   };
 }
 
-module.exports = { createRadarProvider, radarBox, radarUrl, frameTimes, getRadarFrame, getRadarCells, decodePng, dbzOf, findCells, trackCells };
+module.exports = { createRadarProvider, radarBox, radarUrl, conusUrl, conusTimes, CONUS, frameTimes, getRadarFrame, getRadarCells, decodePng, dbzOf, findCells, trackCells };

@@ -93,3 +93,23 @@ test('radar routes: a localhost web page or sandboxed frame may not read them; w
   assert.equal((await get(none.port, '/ai/radar')).status, 404);
   await none.close();
 });
+
+const conusRadar = { ...radar, conus: async () => ({ bbox: [-126, 24, -66, 50], w: 1600, h: 694, times: [1000, 2000] }), conusFrame: async i => (i < 2 ? PNGB : null) };
+
+test('radar conus routes: box and times, PNG per frame, 404 out of range, same origin rule; 404 without a composite source', async () => {
+  const p = await freePort();
+  const br = await startBridge({ bus: createBus(), version: '1', ports: [p, p + 1], radar: conusRadar });
+  const list = await get(br.port, '/ai/radar/conus');
+  assert.equal(list.status, 200);
+  assert.deepEqual(JSON.parse(list.body.toString()), { bbox: [-126, 24, -66, 50], w: 1600, h: 694, times: [1000, 2000] });
+  const f = await get(br.port, '/ai/radar/conus/1.png');
+  assert.equal(f.status, 200); assert.equal(f.headers['content-type'], 'image/png'); assert.deepEqual(f.body, PNGB);
+  assert.equal((await get(br.port, '/ai/radar/conus/5.png')).status, 404);
+  assert.equal((await get(br.port, '/ai/radar/conus', { Origin: 'http://localhost:3000' })).status, 403);
+  assert.equal((await get(br.port, '/ai/radar/1.png')).status, 200, 'the home loop is unchanged');
+  await br.close();
+  const p2 = await freePort();
+  const old = await startBridge({ bus: createBus(), version: '1', ports: [p2, p2 + 1], radar });
+  assert.equal((await get(old.port, '/ai/radar/conus')).status, 404, 'a radar source without the composite: 404');
+  await old.close();
+});
