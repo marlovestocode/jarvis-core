@@ -9,9 +9,13 @@ const { malformedInputs } = require('../../gen');
 const { user, scenario } = require('./common');
 
 const RECOVERABLE = /^(?:junkArgs|inventedTool) on /;
+const BLANK_PLACE = /^junkArgs on the first model call of get_weather$/;   // audit addendum N2: a blank place passes checkArgs and falls back to home
 
 function generated(seed) {
-  return malformedInputs({ seed }).map(s => (RECOVERABLE.test(s.title) ? { ...s, tags: [...s.tags, 'fault:recoverable'] } : s));
+  return malformedInputs({ seed }).map(s => {
+    const tagged = RECOVERABLE.test(s.title) ? { ...s, tags: [...s.tags, 'fault:recoverable'] } : s;
+    return BLANK_PLACE.test(s.title) ? { ...tagged, expectedGap: 'N2' } : tagged;
+  });
 }
 
 function extras() {

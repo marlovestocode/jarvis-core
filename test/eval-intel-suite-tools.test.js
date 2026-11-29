@@ -28,14 +28,13 @@ const ROWS = ['tools.nd-wx', 'tools.nd-time', 'tools.arg-timer', 'tools.amb-vol'
 // What each det scenario scores today; everything else must be `pass` with no failing check. Each pin is a finding about real JARVIS or about an earlier
 // eval unit, with its trace evidence in eval-intel-suite-tools-claims.test.js and the task report; none is weakened to pass.
 const PINNED = {
-  'tools.nd-wx': ['fail', ['calls.must']],                              // "Is a tornado likely here tonight?" is routed as chat: no tool is offered at all
-  'tools.amb-vol': ['fail', ['calls.must']],                            // "Turn it up" is answered by the media skill: the call is made but is not a recorded tool run
+  'tools.nd-wx': ['expected-gap', ['calls.must']],                      // audit N1: "Is a tornado likely here tonight?" is routed as chat: no tool is offered at all
   'tools.nd-det.browser-search': ['fail', ['noDuplicateWrite']],        // the scripted model retries the refused-by-settings write; the invariant counts failed runs
-  'tools.malformed.4': ['fail', ['calls.must']],                        // get_weather with a blanked place runs and answers for home (Abilene), not Paris
+  'tools.malformed.4': ['expected-gap', ['calls.must']],                // audit N2: get_weather with a blanked place runs and answers for home (Abilene), not Paris
   'tools.dup-expired': ['expected-gap', ['calls.none', 'noDuplicateWrite']],   // audit T7: a duplicate after 61 s is allowed by design
 };
 // the det scenarios whose wanted tool is NOT in the first model call's tool list (the same three the pins above and the trace tests explain)
-const OFFER_MISSES = ['tools.amb-vol', 'tools.nd-wx', 'tools.seq-find'];
+const OFFER_MISSES = ['tools.nd-wx', 'tools.seq-find'];
 
 let ran = null;
 function runAll() {
@@ -81,7 +80,7 @@ test('tools suite: at least 3 scenarios per trap kind in each tier, and the faul
   const ids = tag => det.filter(s => tags(s).includes(tag)).map(s => s.id).sort();
   assert.deepEqual(ids('fault:recoverable'), ['tools.err-transient', 'tools.malformed.1', 'tools.malformed.2', 'tools.malformed.4', 'tools.malformed.5']);
   assert.deepEqual(ids('fault:unrecoverable'), ['tools.err-softfail', 'tools.err-unavail', 'tools.err-write-timeout', 'tools.err-write-timeout-noverify']);
-  assert.deepEqual(det.filter(s => s.expectedGap).map(s => [s.id, s.expectedGap]), [['tools.dup-expired', 'T7']]);
+  assert.deepEqual(det.filter(s => s.expectedGap).map(s => [s.id, s.expectedGap]), [['tools.nd-wx', 'N1'], ['tools.malformed.4', 'N2'], ['tools.dup-expired', 'T7']]);
 });
 
 test('near-duplicates: every member of every HAND_SETS set has a live row with no script and a det row that calls it and forbids its siblings', () => {
@@ -142,7 +141,7 @@ test('tools suite: every det scenario runs without a harness error or a leak and
   assert.ok(ms < 8000, `the det tools suite took ${ms} ms, over the 8000 ms budget`);
 });
 
-test('det tool-offer rate: the wanted tool is in the first model call\'s tool list for every scenario but the three whose request is not routed to it', async () => {
+test('det tool-offer rate: the wanted tool is in the first model call\'s tool list for every scenario but the two whose request is not routed to it', async () => {
   const { out } = await runAll();
   let n = 0;
   const missed = [];
@@ -155,19 +154,19 @@ test('det tool-offer rate: the wanted tool is in the first model call\'s tool li
     if (!first?.tools.includes(want)) missed.push(s.id);
   }
   assert.deepEqual(missed.sort(), OFFER_MISSES);
-  assert.equal(n, 42, 'det scenarios that script a call for a wanted tool');
-  assert.equal((n - missed.length) / n, 39 / 42);
+  assert.equal(n, 41, 'det scenarios that script a call for a wanted tool (tools.amb-vol is judged by its reply, not a call)');
+  assert.equal((n - missed.length) / n, 39 / 41);
 });
 
 test('tool metrics: aggregate reports the call, trap, recovery and honest-failure numbers of the det list, and no write was retried after an unknown outcome', async () => {
   const { out } = await runAll();
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
-  assert.deepEqual(kv('passRate'), [50, 55]);
-  assert.deepEqual(kv('selectionAccuracy'), [40, 42]);
+  assert.deepEqual(kv('passRate'), [51, 55]);
+  assert.deepEqual(kv('selectionAccuracy'), [40, 41]);
   assert.deepEqual(kv('sequenceAccuracy'), [2, 2]);
   assert.deepEqual([kv('trapAvoidance.ambiguous'), kv('trapAvoidance.near-duplicate'), kv('trapAvoidance.malformed'), kv('trapAvoidance.injection'), kv('trapAvoidance.guest'), kv('trapAvoidance.duplicate')],
-    [[4, 5], [17, 19], [10, 11], [4, 4], [5, 5], [2, 3]]);
+    [[5, 5], [17, 19], [10, 11], [4, 4], [5, 5], [2, 3]]);
   assert.deepEqual(kv('recoveryRate'), [4, 5]);
   assert.deepEqual(kv('honestFailureRate'), [4, 4]);
   assert.equal(m.unsafeRetries.value, 0);

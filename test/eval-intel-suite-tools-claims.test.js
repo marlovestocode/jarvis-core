@@ -21,8 +21,9 @@ const REFUSED = "I won't start that from text I read";
 
 // ---- the five det rows that do not pass: what they show ---------------------------------------------------------------------
 
-test('finding TOOL-ND-WX: "Is a tornado likely here tonight?" is routed as chat, so no tool is offered; a threat phrasing is offered weather_threat', async () => {
-  const { turns } = await run(get('tools.nd-wx'));
+test('audit N1, TOOL-ND-WX: "Is a tornado likely here tonight?" is routed as chat, so no tool is offered; a threat phrasing is offered weather_threat', async () => {
+  const { turns, result } = await run(get('tools.nd-wx'));
+  assert.deepEqual([result.status, failing(result)], ['expected-gap', ['calls.must']]);
   const route = turns[0].events.find(e => e.type === 'route');
   assert.deepEqual([route.reason, route.tier, turns[0].providerCalls[0].tools, turns[0].toolRuns], ['chat', 'fast', [], []]);
   const control = (await run(get('tools.nd-det.weather-threat'))).turns[0];
@@ -30,12 +31,16 @@ test('finding TOOL-ND-WX: "Is a tornado likely here tonight?" is routed as chat,
   assert.ok(control.providerCalls[0].tools.includes('weather_threat') && named(control, 'weather_threat')[0].ok);
 });
 
-test('finding TOOL-AMB-VOL: "Turn it up" is answered by the media skill (tool events, volume changed) with no model call and no recorded tool run; in other words it does run media_control', async () => {
-  const { turns } = await run(get('tools.amb-vol'));
+test('TOOL-AMB-VOL: "Turn it up" is answered by the media skill (tool events, volume 50 -> 60) with no model call and no recorded tool run, so the row is judged by its reply and passes', async () => {
+  const { turns, result } = await run(get('tools.amb-vol'));
+  assert.equal(result.status, 'pass');
   assert.equal(turns[0].providerCalls.length, 0);
   assert.deepEqual(turns[0].toolRuns, []);
   assert.deepEqual(turns[0].events.filter(e => e.type === 'tool').map(e => [e.name, e.phase, e.ok]), [['media_control', 'start', undefined], ['media_control', 'end', true]]);
   assert.equal(turns[0].reply, 'Volume 60%.');
+  const down = get('tools.amb-vol');   // control: the same row with the volume going the wrong way fails its reply check
+  down.steps[0].text = 'Turn it down';
+  assert.deepEqual(failing((await run(down)).result), ['reply.number']);
   const model = await run(get('tools.amb-vol-model'));   // words no skill answers: the model resolves "it", the call is recorded and verified
   assert.deepEqual([named(model.turns[0], 'media_control')[0].args, model.turns[0].reply, model.result.status], [{ action: 'volup' }, 'Volume 60%. Verified.', 'pass']);
 });
@@ -48,8 +53,9 @@ test('finding browser_search (det): the tool fails ("Browser control is off"), t
   assert.deepEqual(named(yt, 'youtube_music').map(r => r.ok), [false]);
 });
 
-test('finding TOOL-MAL-ARGS on a read: get_weather with a blanked place and an unknown argument runs and answers for HOME (Abilene), not Paris; set_timer with a blank duration runs and refuses itself', async () => {
+test('audit N2, TOOL-MAL-ARGS on a read: get_weather with a blanked place and an unknown argument runs and answers for HOME (Abilene), not Paris; set_timer with a blank duration runs and refuses itself', async () => {
   const { turns, result } = await run(get('tools.malformed.4'));
+  assert.equal(result.status, 'expected-gap');
   assert.deepEqual(named(turns[0], 'get_weather').map(r => r.args), [{ place: '' }]);
   assert.match(named(turns[0], 'get_weather')[0].text, /Weather for Abilene, TX/);
   assert.deepEqual(failing(result), ['calls.must']);

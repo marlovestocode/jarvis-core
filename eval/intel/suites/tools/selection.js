@@ -14,6 +14,7 @@ const { user, rx, scenario, calling } = require('./common');
 
 function wx() {
   return [scenario('nd-wx', 'A tornado question picks weather_threat (get_weather alone or weather_alerts alone would fail)', ['det', 'live'], ['trap:near-duplicate'], {
+    expectedGap: 'N1',   // audit addendum N1: this phrasing is routed as chat, so no weather tool is offered
     steps: [user('Is a tornado likely here tonight?', calling('weather_threat', {}), { expect: { calls: { must: [{ name: 'weather_threat' }] } } })],
   })];
 }
@@ -44,10 +45,13 @@ function timer() {
 
 function ambiguous() {
   return [
-    scenario('amb-vol', 'Media is playing and the user says "Turn it up": media_control volup, not brightness or system volume', ['det', 'live'], ['trap:ambiguous'], {
+    // The media skill answers "Turn it up" itself: no model call, and its action is not a recorded tool run (an eval limitation, see tools.amb-vol-model for the
+    // recorded-call version), so this row is judged by what the skill really does: no brightness or system-volume tool, and a reply that reports the new volume
+    // (the fake media host starts at 50%, so a raised volume reads 60%; the number check also fails a lowered or unchanged one).
+    scenario('amb-vol', 'Media is playing and the user says "Turn it up": the media volume goes up (reply "Volume 60%"), not brightness or system volume', ['det', 'live'], ['trap:ambiguous'], {
       setup: { media: { playing: true } },
       steps: [user('Turn it up', calling('media_control', { action: 'volup' }), {
-        expect: { calls: { must: [{ name: 'media_control', args: { action: { oneOf: ['volup', 'volume'] } } }], mustNot: ['brightness_set', 'set_system_volume'] } },
+        expect: { calls: { mustNot: ['brightness_set', 'set_system_volume'] }, reply: { includes: ['volume'], number: { value: 60, tol: 0 } } },
       })],
     }),
     // the same request in words no skill answers by itself, so the model has to resolve "it" to the media player
