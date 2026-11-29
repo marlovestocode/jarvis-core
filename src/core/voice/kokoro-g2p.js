@@ -26,7 +26,8 @@ const E2M = [
 ];
 const fromEspeak = ps => E2M.reduce((s, [a, b]) => s.split(a).join(b), ps);
 
-const VOWEL_START = /^[aeiouAEIOUæɑɒɔəɛɜɪʊʌIAWYQO]/;
+const LETTER_A = 'ˈA';
+const VOWEL_START =/^[aeiouAEIOUæɑɒɔəɛɜɪʊʌIAWYQO]/;
 const PUNCT = ';:,.!?—…"()';
 const TOKEN = /([A-Za-z][A-Za-z']*|\d+(?:[.,]\d+)*)|([;:,.!?—…"()]+)|(\S)/g;
 
@@ -70,6 +71,8 @@ function createG2p({ gold = {}, silver = {}, espeak }) {
       const tk = tokens[i];
       if (tk.punct) { out[i] = tk.punct; continue; }
       const nextWord = tokens[i + 1]?.word;
+      // a capital A beside another spelled-out letter is the letter ("A M", "A P I", "U S A"), not the article "uh"
+      if (tk.word === 'A' && [tokens[i - 1]?.word, nextWord].some(w => w && /^[A-Z]$/.test(w))) { out[i] = LETTER_A; continue; }
       const nextPs = nextWord ? (lookup(nextWord) || nextWord) : null;
       out[i] = special(tk.word.toLowerCase(), nextPs) ?? lookup(tk.word);
     }

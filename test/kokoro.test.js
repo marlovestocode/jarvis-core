@@ -49,6 +49,10 @@ test('g2p: "am" is never swallowed, and a time\'s am / pm is read as letters', a
   assert.match(await p.phonemes('9 a.m. tomorrow'), /ˌAˈɛm tˈɛst$/, 'mid-sentence the dot of a.m. is not a full stop');
   assert.match(await p.phonemes('at 5 pm.'), /pˌiːˈɛm\.$/);
   assert.match(await p.phonemes('9 amps'), /tˈɛst$/, 'only a.m. on its own');
+  // speech-text writes "2:24 AM" as "2 24 A M": the A is the letter, not the article
+  const letters = createG2p({ gold: { ...GOLD, M: 'ˈɛm' }, espeak: async () => 'tˈɛst' });
+  assert.equal(await letters.phonemes('two twenty-four A M.'), 'tˈɛst ˈA ˈɛm.');
+  assert.equal(await letters.phonemes('A car.'), 'ɐ kˈɑː.', 'the article at the start of a sentence is still "uh"');
 });
 
 test('g2p: written forms are expanded before reading', async () => {
