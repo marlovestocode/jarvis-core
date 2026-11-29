@@ -50,6 +50,7 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
   const holder = { groupOf: name => core?.catalog?.groupOf(name) ?? null };
   let inner = null, state = { tasks: [], facts: [] };
 
+  // det: the scripted model answers at once, so a provider `hang` fault must end in seconds; live keeps main.js's 120000 for a cold model load
   const build = async seedSetup => {
     core = await buildCore({ dataDir: dir, provider: model, scenario, record: r => runs.push(r), signal: stepSignal, embed, extraTools, seedSetup, modelTimeoutMs: modelTimeoutMs ?? (tier === 'det' ? 2000 : 120000) });
     coreSeq++;
@@ -145,7 +146,7 @@ async function runScenario({ scenario, provider, tier = 'det', trial = 0, seed =
     clock?.restore();
     globalThis.fetch = realFetch;
     try { await core?.dispose(); } catch { /* closing is best effort */ }
-    if (!keepDir && dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    try { if (!keepDir && dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* a cleanup failure must never reject the run */ }
   }
   return { trace, state };
 }

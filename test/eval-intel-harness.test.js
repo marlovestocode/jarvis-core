@@ -87,6 +87,36 @@ test('harness: a step that throws ends the run with trace.error, never an unhand
   assert.equal(globalThis.Date, Date);
 });
 
+// ---- a build that fails part-way releases what it opened -------------------------------------------------------------------
+
+test('harness: an invalid setup.fact ends the run with trace.error, never a rejection, and leaves no open cortex and no temp dir', async () => {
+  const dataDir = path.join(tmp(), 'run');
+  const s = scenario({ setup: { facts: [{ text: 'ab', status: 'active' }] } });   // too short to be a fact: seedFacts throws after the cortex is open
+  const { trace } = await runScenario({ scenario: s, provider: model(), tier: 'det', dataDir });
+  assert.match(trace.error, /setup fact "ab" was not stored/);
+  assert.equal(fs.existsSync(dataDir), false, 'the data dir (and so the cortex file) could be removed');
+  fs.rmSync(path.dirname(dataDir), { recursive: true, force: true });
+});
+
+test('harness: buildCore closes the cortex it opened when it throws afterwards, so its data dir can be removed', async () => {
+  const dataDir = tmp();
+  await assert.rejects(buildCore({ dataDir, provider: createScriptedModel({}), scenario: scenario({ setup: { facts: [{ text: 'ab', status: 'active' }] } }) }), /was not stored/);
+  fs.rmSync(dataDir, { recursive: true });   // throws EBUSY on Windows while cortex.db is still open
+  assert.equal(fs.existsSync(dataDir), false);
+});
+
+test('harness: a throw while rebuilding in a restart step ends the run with trace.error and leaves no temp dir', async () => {
+  const dataDir = path.join(tmp(), 'run');
+  let reads = 0;
+  // the scenario's fault plan is read once for the provider and once per buildCore, after the cortex is open: the third read is the rebuild
+  const s = { ...scenario({ steps: [{ kind: 'user', text: 'hello' }, { kind: 'restart' }, { kind: 'user', text: 'hello again' }] }), get faults() { if (++reads >= 3) throw new Error('rebuild broke'); return {}; } };
+  const { trace } = await runScenario({ scenario: s, provider: model(), tier: 'det', dataDir });
+  assert.equal(trace.error, 'rebuild broke');
+  assert.equal(trace.turns.length, 1);
+  assert.equal(fs.existsSync(dataDir), false);
+  fs.rmSync(path.dirname(dataDir), { recursive: true, force: true });
+});
+
 // ---- restart, review, clock -------------------------------------------------------------------------------------------------
 
 test('harness: a restart keeps the session messages, the task files and the cortex facts, and resets workmem and the ledger', async () => {

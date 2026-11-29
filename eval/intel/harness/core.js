@@ -64,7 +64,20 @@ function seedFacts(memory, facts = []) {
   }
 }
 
-async function buildCore({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true } = {}) {
+// Whatever was opened before a failure (event listener, cortex, temp dir of the doubles) is released here, so a throw while building leaves nothing open
+// (an open cortex file would keep the data dir from being removed on Windows) and the caller gets the original error.
+async function buildCore(options = {}) {
+  const opened = {};
+  try { return await assemble(options, opened); } catch (err) {
+    try { opened.offEvents?.(); } catch { /* best effort */ }
+    try { opened.memorySystem?.close(); } catch { /* already closed */ }
+    try { require('../../../src/core/livestate/persist').flush(); } catch { /* best effort */ }
+    try { opened.world?.cleanup(); } catch { /* best effort */ }
+    throw err;
+  }
+}
+
+async function assemble({ dataDir, provider, scenario = {}, record = () => {}, signal, embed, modelTimeoutMs = 120000, extraTools = [], seedSetup = true } = {}, opened) {
   if (!dataDir || !provider) throw new TypeError('buildCore needs a dataDir and a provider');
   fs.mkdirSync(dataDir, { recursive: true });
   const setup = scenario.setup || {};
@@ -72,6 +85,7 @@ async function buildCore({ dataDir, provider, scenario = {}, record = () => {}, 
   const bus = createBus({ onError: () => {} });
   const events = [];
   const offEvents = bus.on('*', ev => events.push(ev));
+  opened.offEvents = offEvents;
   const ctx = { dataDir };
 
   ctx.config = { ...loadConfig(dataDir), provider: provider.id };
@@ -101,6 +115,7 @@ async function buildCore({ dataDir, provider, scenario = {}, record = () => {}, 
     dataDir, log, bus, sessions: ctx.sessions, getConfig: ctx.getConfig, isIdle: () => true, complete: completeQuick, notify: () => {},
     isUntrusted: name => isUntrustedTool(name, ctx.catalog), makeEmbedder: () => embedder,
   });
+  opened.memorySystem = ctx.memorySystem;
   await ctx.memorySystem.ready;   // the cortex is reopened with the embedder before anything is written
   ctx.cortex = ctx.memorySystem.cortex;
   ctx.memory = ctx.memorySystem.memory;
@@ -111,6 +126,7 @@ async function buildCore({ dataDir, provider, scenario = {}, record = () => {}, 
   // ---- the world around the core (hosts, network, files), tasks and the catalog ----
   const hooks = {};
   const world = buildWorld({ dataDir, bus, getConfig: ctx.getConfig, setup, log, hooks });
+  opened.world = world;
   Object.assign(ctx, { ...world, tools: null });
   ctx.taskStore = createTaskStore({ dir: path.join(dataDir, 'tasks'), log });
   ctx.taskStore.sweep();   // a task left running by a crash or quit is marked interrupted
