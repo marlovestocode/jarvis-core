@@ -44,6 +44,7 @@ function createWebTools({ web }) {
     description: 'Read one page that web_search returned (give its exact address). Optional focus words pick the relevant paragraphs.',
     params: { type: 'object', properties: { url: { type: 'string', description: 'An address from a web_search result' }, focus: { type: 'string', description: 'Words to look for on the page' } }, required: ['url'], additionalProperties: false },
     timeoutMs: 20000,
+    effect: 'read',   // fetches a page, changes nothing
     async run({ url, focus } = {}) {
       const p = await web.open(url);
       const body = focusText(p.text, focus, PAGE_MAX - 200) || '(the page has no readable text)';

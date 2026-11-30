@@ -131,7 +131,7 @@ function createSelfTools({ getChecks = () => [], about = () => ({}), logFile, da
     hint: 'self_config: see self_diagnostics.',
     description: 'The JARVIS version, which language model and memory embedder it runs on, how long it has been running, where its data is, and its settings: every setting changed from the default, and entries in config.json that are ignored. Use it for "what version are you", "what are your settings".',
     params: obj({}),
-    risk: 'safe',
+    risk: 'safe', effect: 'read', volatile: true,   // settings change from the UI too
     async run() {
       const a = about();
       const L = [[`JARVIS core v${a.version || '?'}`, a.electron && `Electron ${a.electron}`, a.node && `Node ${a.node}`].filter(Boolean).join(', ') + (a.startedAt ? `; running for ${duration(Date.now() - a.startedAt)}` : '') + '.'];

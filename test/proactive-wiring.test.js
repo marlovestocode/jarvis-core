@@ -7,20 +7,23 @@ const { createProactiveEngine } = require('../src/core/proactive/engine');
 const { createMonitors } = require('../src/core/proactive/monitors');
 const timersSoon = require('../src/core/proactive/monitors/timers-soon');
 const { DEFAULTS } = require('../src/core/config');
+const { createPresence } = require('../src/core/presence');
+const { drive } = require('./helpers/presence-drive');
 
 // 7:30 PM local, outside quiet hours (22:00-07:00)
 const T0 = new Date(2026, 10, 10, 19, 30).getTime();
 const MIN = 60000;
 const tick = () => new Promise(r => setImmediate(r));
 
-// Note: the bus delivers typed subscribers before '*', so on 'state idle' the engine pumps before live state
-// has recorded idle; isBusy still reads the old voice state and the engine's 2 s retry does the delivery.
+// Note: presence writes the legacy 'state' event (live state reads it) before it tells the engine, so live state has recorded idle by the
+// time the engine pumps. A pending confirm is not part of presence: isBusy holds the line and the engine's 2 s retry does the delivery.
 // the same wiring main.js does: real bus, live state, engine (with main's isBusy) and monitor runner
 function setup({ pcfg = {} } = {}) {
   let t = T0;
   const timers = new Map(); let seq = 0;
   const calls = [];
   const bus = createBus();
+  const presence = createPresence({ bus });   // the one writer of the legacy state event that live state reads
   const config = { ...DEFAULTS, proactive: { ...DEFAULTS.proactive, ...pcfg, monitors: { ...DEFAULTS.proactive.monitors, timersSoon: { enabled: true, leadMin: 10 }, sysmon: { enabled: false } } } };
   const list = [{ id: 't1', label: 'pasta', kind: 'timer', due: T0 + 9 * MIN }];
   const live = createLiveState({ bus, now: () => t });
@@ -29,7 +32,7 @@ function setup({ pcfg = {} } = {}) {
   const setTimer = (fn, ms) => { const id = ++seq; timers.set(id, { fn, at: t + ms }); return id; };
   const clearTimer = id => timers.delete(id);
   const engine = createProactiveEngine({
-    bus, getConfig: () => config,
+    bus, presence, getConfig: () => config,
     speak: async text => { calls.push(['speak', text]); return true; },
     chime: () => calls.push(['chime']),
     notify: (title, body) => calls.push(['notify', title, body]),
@@ -55,21 +58,21 @@ const LINE = 'Your pasta timer is in 9 minutes.';
 
 test('wiring: monitor line is held while speaking, spoken once on idle', async () => {
   const s = setup();
-  s.bus.emit('state', { state: 'speaking' });
+  drive(s.bus, 'speaking');
   await s.monitors.tick(); await tick();
   assert.deepEqual(s.spoken(), []);
-  s.bus.emit('state', { state: 'idle' });
-  await s.advance(2500);   // live state hears 'idle' after the engine does (see the note above setup), so the 2 s retry delivers it
+  drive(s.bus, 'idle');
+  await s.advance(2500);   // the 2 s retry still covers a held line
   assert.deepEqual(s.spoken(), [LINE]);
 });
 
 test('wiring: listening and thinking hold the line too', async () => {
   for (const v of ['listening', 'thinking']) {
     const s = setup();
-    s.bus.emit('state', { state: v });
+    drive(s.bus, v);
     await s.monitors.tick(); await tick();
     assert.deepEqual(s.spoken(), [], v);
-    s.bus.emit('state', { state: 'idle' });
+    drive(s.bus, 'idle');
     await s.advance(2500);
     assert.deepEqual(s.spoken(), [LINE], v);
   }

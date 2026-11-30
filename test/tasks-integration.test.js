@@ -281,3 +281,33 @@ test('without the tasks option the core group and a plain turn are as before', a
   assert.equal(a.reply, 'It is noon');
   assert.deepEqual(a.roles, ['user', 'assistant', 'tool', 'assistant']);
 });
+
+// ---- A-007 G8: a second proposal drops the first; the task step linked to it is told ----
+test('a second proposal drops the one a task step waits on: the step goes back to pending, the user hears of it, yes runs only the new one', async () => {
+  const c = setup([call('c1', 'task_run', { title: 'Clean up', steps: [{ tool: 'delete_file', args: { name: 'movie.mkv' } }, { tool: 'big_files' }] }), say('Okay.')]);
+  await c.orc.send(c.s.id, 'delete movie.mkv as a task', { source: 'text' });
+  assert.equal(c.only().status, 'awaiting_confirm');
+  const q = c.confirm.propose({ tool: 'delete_file', summary: 'Delete other.txt', args: { name: 'other.txt' }, run: async () => { c.ran.push('other:run'); return 'Deleted other.txt.'; } });
+  assert.match(q, /The earlier question is dropped: Delete movie\.mkv\. Delete other\.txt\. Say yes to confirm\./);
+  let t = c.only();
+  assert.equal(t.status, 'paused', 'the task does not hang on a question that is gone');
+  assert.equal(t.steps[0].status, 'pending');
+  assert.equal(t.steps[0].asked, undefined);
+  const yes = await c.orc.send(c.s.id, 'yes', { source: 'text' });
+  assert.equal(yes.reply, 'Deleted other.txt.');
+  assert.ok(!c.ran.includes('delete_file:run'), 'the dropped delete never ran');
+  assert.equal(c.only().steps[0].status, 'pending');
+});
+
+test('a yes resolves the task step by fingerprint, even when the task was saved before steps had one', async () => {
+  const c = setup([call('c1', 'task_run', { title: 'Clean up', steps: [{ tool: 'delete_file', args: { name: 'movie.mkv' } }, { tool: 'big_files' }] }), say('Okay.')]);
+  await c.orc.send(c.s.id, 'delete movie.mkv as a task', { source: 'text' });
+  let t = c.only();
+  assert.match(t.steps[0].askedFp, /^[0-9a-f]{16}$/);
+  delete t.steps[0].askedFp;   // a task file from before this change: summary only
+  c.store.save(t);
+  const yes = await c.orc.send(c.s.id, 'yes', { source: 'text' });
+  t = c.only();
+  assert.equal(t.steps[0].status, 'done');
+  assert.match(yes.reply, /^Deleted movie\.mkv\./);
+});

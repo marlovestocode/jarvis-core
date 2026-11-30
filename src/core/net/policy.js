@@ -11,8 +11,13 @@ const BASE_HOSTS = Object.freeze([
   'gmail.googleapis.com', 'oauth2.googleapis.com', // email (src/core/email): Gmail API, OAuth2 token endpoint
   'mapservices.weather.noaa.gov', // weather (src/core/weather): NOAA radar map tiles, keyless
   'paper-api.alpaca.markets', 'data.alpaca.markets',
+  // alerts (CL-0099): Discord webhook POSTs of fixed-text StockMan/jarvis failure and daily-summary lines to the user's own private channel. Source 'alerts', its own
+  // switch online.alerts, OFF by default; the webhook URL (a secret) comes from the environment, never from config or the repo.
+  'discord.com',
+  // research (StockMan research agent, CL-0103), source 'finance': SEC EDGAR company facts (public, keyless, read-only) and per-ticker Yahoo headlines (counted, never shown).
+  'data.sec.gov', 'www.sec.gov', 'feeds.finance.yahoo.com',
 ]);
-const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email'];
+const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts'];
 const { isIP } = require('node:net');
 
 function feedUrl(value) {

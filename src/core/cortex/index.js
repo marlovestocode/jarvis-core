@@ -99,6 +99,15 @@ function open({ file = ':memory:', log = () => {}, bus = null, embedder = null, 
       return { nodes: count('node'), edges: count('edge'), vectors: v.vectors, events: count('event'), bytes: pages + wal, matrixBytes: v.matrixBytes,
         queue: consolidate.queue.size, mode: embedder ? 'hybrid' : 'keyword', lastConsolidate: consolidate.lastAt() };
     }),
+    // counts for diagnostics and the metrics sample (CL-0115): nodes by kind and status, events by kind with the newest time.
+    // No text leaves; a flat or empty count is how a writer that stopped shows up.
+    census: safe(() => {
+      const nodes = {};
+      for (const r of db.stmt('SELECT kind, status, count(*) n FROM node GROUP BY kind, status').all()) (nodes[r.kind] ||= {})[r.status] = r.n;
+      const events = {};
+      for (const r of db.stmt('SELECT kind, count(*) n, max(at) last FROM event GROUP BY kind').all()) events[r.kind] = { n: r.n, last: r.last };
+      return { nodes, events };
+    }),
     trim: () => { vectors.trim(); },
     health: () => ({ ok: ok && !db.readOnly, readOnly: db.readOnly, quickCheck: opened.quickCheck, embedder: embedder?.id || null,
       queue: consolidate.queue.size, lastBackupAt: maint.lastBackupAt(), restoredFrom: opened.restoredFrom, recoveredEmpty: opened.recoveredEmpty }),

@@ -12,7 +12,7 @@ function fakeCtx(over = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jchk-'));
   const engines = {
     stt: { id: 'whisper', label: 'Whisper', status: async () => ({ ready: true, detail: 'small.en' }) },
-    tts: { id: 'piper', label: 'Piper', status: async () => ({ ready: true, detail: '' }) },
+    tts: { id: 'kokoro', label: 'Kokoro', status: async () => ({ ready: true, detail: '' }) },
     wake: { id: 'whisper', label: 'Whisper on your mic', status: async () => ({ ready: true, detail: '' }) },
   };
   const ollama = { id: 'ollama', label: 'Ollama', status: async () => ({ ready: true, detail: 'jarvis-worker loaded' }) };
@@ -86,7 +86,7 @@ test('selfChecks: real faults are problems, each with its reason', async () => {
     settings: 'ignored or adjusted entries in config.json: vad',
     model: 'Ollama: connect ECONNREFUSED',
     'speech-to-text': 'whisper is set but not available; using Windows speech',
-    'text-to-speech': 'no engine (piper is set)',
+    'text-to-speech': 'no engine (kokoro is set)',
     'wake word': 'Whisper on your mic: Whisper is not installed',
     microphone: 'unavailable',
     'wallpaper link': 'the bridge did not start',

@@ -69,7 +69,7 @@ test('runner: a call with bad arguments does not run the tool, says so, and coun
   assert.equal(ran, 0);
   assert.equal(runner.stats().get('set_thing').badArgs, 1);
   const good = await runner.run('set_thing', { level: '7' });
-  assert.deepEqual(good, { ok: true, text: 'level 7' });
+  assert.deepEqual(good, { ok: true, text: 'level 7', status: 'ok' });
   assert.equal(ran, 1);
 });
 

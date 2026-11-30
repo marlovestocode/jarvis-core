@@ -27,10 +27,20 @@ test('engine pick: Piper not installed → Windows voice, one warning naming the
 });
 
 test('engine pick: an unknown configured engine → fallback, warning says it is unknown', () => {
-  const r = rig(() => true);
+  const r = rig(() => false);
   r.setCfg({ engines: { tts: 'elevenlabs' } });
   assert.equal(r.pick('tts').id, 'windows');
   assert.match(r.logs[0], /Text-to-speech: no engine "elevenlabs"; using Windows speech/);
+});
+
+test('engine pick: Kokoro missing → Piper (the other neural voice) before Windows speech', () => {
+  const r = rig(() => true);
+  r.setCfg({ engines: { tts: 'kokoro' } });
+  assert.equal(r.pick('tts').id, 'piper');
+  assert.match(r.logs[0], /Text-to-speech: no engine "kokoro"; using Piper/);
+  const r2 = rig(() => false);
+  r2.setCfg({ engines: { tts: 'kokoro' } });
+  assert.equal(r2.pick('tts').id, 'windows');
 });
 
 test('engine pick: warns again only if the reason changes (e.g. installed later, then removed)', () => {

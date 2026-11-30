@@ -178,3 +178,107 @@ test('list is newest-updated first; remove deletes', () => {
     assert.deepEqual(s.list().map(x => x.id), [b.id]);
   } finally { rm(dir); }
 });
+
+// T6: the header index
+const countReads = fn => {
+  const real = fs.readFileSync;
+  let n = 0;
+  fs.readFileSync = function (...a) { n++; return real.apply(this, a); };
+  try { fn(); } finally { fs.readFileSync = real; }
+  return n;
+};
+
+test('headers: id, title, status, done and total without the steps; newest first', () => {
+  const dir = tmp();
+  let n = 1000;
+  try {
+    const s = createTaskStore({ dir, now: () => n });
+    const a = mk(s, 'a'); n = 2000;
+    const b = mk(s, 'b');
+    b.steps[0].status = 'done'; b.tainted = true; s.save(b);
+    const h = s.headers();
+    assert.deepEqual(h.map(x => x.id), [b.id, a.id]);
+    assert.deepEqual(h[0], { id: b.id, title: 'b', status: 'planned', created: 1000 + 1000, updated: 2000, tainted: true, done: 1, total: 1 });
+    h[0].status = 'tampered';
+    assert.equal(s.headers()[0].status, 'planned', 'callers get copies');
+  } finally { rm(dir); }
+});
+
+test('headers: after the first build no file is read again, however often it is asked', () => {
+  const dir = tmp();
+  try {
+    const s = createTaskStore({ dir });
+    for (let i = 0; i < 5; i++) mk(s, 't' + i);
+    s.headers();
+    const reads = countReads(() => { for (let i = 0; i < 20; i++) { s.headers(); s.list(); } });
+    assert.equal(reads, 0);
+  } finally { rm(dir); }
+});
+
+test('headers: a fresh store builds the index once from the files', () => {
+  const dir = tmp();
+  try {
+    const a = createTaskStore({ dir });
+    for (let i = 0; i < 4; i++) mk(a, 't' + i);
+    const b = createTaskStore({ dir });
+    assert.equal(countReads(() => b.headers()), 4);
+    assert.equal(countReads(() => b.headers()), 0);
+  } finally { rm(dir); }
+});
+
+test('headers: save updates the entry in place, remove drops it, a failed save rebuilds from disk', () => {
+  const dir = tmp();
+  let n = 1000;
+  try {
+    const s = createTaskStore({ dir, now: () => n });
+    const a = mk(s, 'a');
+    s.headers();
+    n = 5000;
+    a.status = 'paused'; a.steps[0].status = 'done';
+    s.save(a);
+    assert.equal(countReads(() => assert.deepEqual(s.headers().map(h => [h.status, h.done, h.updated]), [['paused', 1, 5000]])), 0);
+    const b = mk(s, 'b');
+    assert.equal(s.headers().length, 2);
+    s.remove(b.id);
+    assert.deepEqual(s.headers().map(h => h.id), [a.id]);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.writeFileSync(dir, 'i am a file');
+    assert.throws(() => s.save(a));
+    fs.rmSync(dir, { force: true });
+    fs.mkdirSync(dir);
+    assert.deepEqual(s.headers(), [], 'the index was dropped with the failed write and rebuilt from the (empty) dir');
+  } finally { rm(dir); }
+});
+
+test('headers: a file that turns out corrupt is quarantined and leaves the index', () => {
+  const dir = tmp();
+  try {
+    const s = createTaskStore({ dir });
+    const a = mk(s, 'a');
+    assert.equal(s.headers().length, 1);
+    fs.writeFileSync(path.join(dir, a.id + '.json'), '{broken');
+    assert.equal(s.get(a.id), null);
+    assert.deepEqual(s.headers(), []);
+  } finally { rm(dir); }
+});
+
+test('headers: prune and sweep use the index, and the runner readers (active, current, lastFinished) read no files', () => {
+  const dir = tmp();
+  try {
+    const { createTaskRunner } = require('../src/core/tasks/runner');
+    const s = createTaskStore({ dir });
+    const a = mk(s, 'a'); a.status = 'running'; s.save(a);
+    const b = mk(s, 'b'); b.status = 'done'; s.save(b);
+    const runner = createTaskRunner({ store: s, tools: { resolves: () => true, run: async () => ({ ok: true, text: '' }) } });
+    runner.active();   // builds nothing new: create/save already filled the index
+    const reads = countReads(() => {
+      for (let i = 0; i < 10; i++) { runner.active(); runner.current(); runner.lastFinished(1e12); }
+    });
+    assert.equal(reads, 0);
+    assert.equal(runner.active().title, 'a');
+    assert.equal(runner.current().id, a.id);
+    assert.equal(runner.lastFinished(1e12).id, b.id);
+    assert.equal(s.sweep(), 1);
+    assert.equal(s.headers().find(h => h.id === a.id).status, 'interrupted');
+  } finally { rm(dir); }
+});

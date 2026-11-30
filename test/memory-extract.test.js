@@ -147,3 +147,17 @@ test('memory-extract: a session gone before writing writes nothing', async () =>
   assert.equal(cortex.node.find({ kind: 'chat', key: 'chat:' + SID }), null);
   assert.equal(memory.pending().length, 0);
 });
+
+test('memory-extract: assistant text from a turn where a tool failed is never sent', async () => {
+  const msgs = [
+    { role: 'user', content: 'check the browser extension' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'browser_tabs', args: {} }] },
+    { role: 'tool', name: 'browser_tabs', content: "Error: I don't do that over chat. Do it on the PC." },
+    { role: 'assistant', content: 'The extension is disconnected from Chrome.' },
+    { role: 'user', content: 'thanks, I love Peru' },
+  ];
+  const reply = JSON.stringify({ summary: 'Chat.', topics: [], facts: [{ text: 'I love Peru', kind: 'note' }], entities: [] });
+  const { ex, calls } = setup([reply]);
+  await ex.run(session(msgs));
+  assert.doesNotMatch(calls[0].messages[1].content, /disconnected/);
+});

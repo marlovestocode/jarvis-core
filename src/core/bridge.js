@@ -4,6 +4,7 @@
 //   POST /ai/open[?mode=voice] 204; foreign Origins refused (the wallpaper sends none)
 //   GET  /ai/brain[?max=&focus=1,2]   the shape of the cortex (ids, kinds, weights, links), no text
 //   GET  /ai/radar, /ai/radar/<n>.png   radar frame times and images (same origin rule as labels: only a page with no Origin or file://)
+//   GET  /ai/radar/conus, /ai/radar/conus/<n>.png   the US composite: fixed EPSG:4326 box, frame times, PNGs (same origin rule)
 //   GET  /ai/brain/labels?ids=1,2     a few words per node: only when the user allows it, and only to a page with no Origin
 //                                     or file:// (never a localhost web page or a sandboxed frame, which sends Origin: null)
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
@@ -91,16 +92,19 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     memory: { level: oneOf('ok', 'warn', 'critical'), rssMB: num, heapMB: num, externalMB: num, peakMB: num },
     modelfail: { model: word },
     speaker: { ok: bool, score: num, verdict: oneOf('owner', 'unsure', 'guest') },
-    retract: {},
+    reply: { kind: oneOf('answer', 'question', 'decline', 'confirm'), chars: num },   // the turn's reply was released by the gate: kind and length, never text
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
   };
+  const INTERNAL = new Set(['turn.phase', 'voice.mode', 'mic.status']);
   function publicEvent(ev) {
-    const out = { type: ev.type, t: ev.t };
-    const spec = PUBLIC_FIELDS[ev.type];
+    // a 'draft' token (JARVIS still composing; the reply gate holds the text) reaches the wallpaper as the same blank 'token' spark as before
+    const type = ev.type === 'draft' ? 'token' : ev.type;
+    const out = { type, t: ev.t };
+    const spec = PUBLIC_FIELDS[type];
     if (!spec) return out;
     for (const [k, ok] of Object.entries(spec)) { const v = ok(ev[k]); if (v !== undefined) out[k] = v; }
-    if (ev.type === 'token') {
+    if (type === 'token') {
       out.text = '';
       if (Array.isArray(ev.alts)) out.alts = ev.alts.slice(0, 8).map(a => ({ prob: num(a?.prob) ?? 0 }));
     }
@@ -113,6 +117,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
   }
 
   const offBus = bus.on('*', ev => {
+    if (INTERNAL.has(ev.type)) return;   // per-producer channels: presence turns them into the 'state' event this stream carries
     if (ev.type === 'state') lastState = ev;
     if (ev.type === 'provider') lastProvider = ev;
     if (ev.type === 'weather') lastWeather = ev;
@@ -155,6 +160,20 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       try { skills = brain.skills?.() || []; } catch { /* the picture works without them */ }
       return res.end(JSON.stringify({ ...body, labels: !!brain.labelsOn?.(), skills }));
     }
+    if (radar && radar.conus && (url === '/ai/radar/conus' || /^\/ai\/radar\/conus\/\d{1,2}\.png$/.test(url))) {
+      // the wallpaper is a file:// page, and Chromium (Wallpaper Engine's CEF too) sends a file page's Origin as "null", not "file://".
+      // The composite is NOAA's public picture of a fixed US box with nothing of home in it, so "null" is let in here. The home loop and
+      // the memory labels keep the strict rule: a sandboxed iframe on any site also sends "null".
+      if (!okLabelOrigin(origin) && origin !== 'null') { res.writeHead(403, cors); return res.end(); }
+      const m = /^\/ai\/radar\/conus\/(\d+)\.png$/.exec(url);
+      Promise.resolve(m ? radar.conusFrame(Number(m[1])) : radar.conus()).then(out => {
+        if (!out) { res.writeHead(404, cors); return res.end(); }
+        if (m) { res.writeHead(200, { ...cors, 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); return res.end(out); }
+        res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ bbox: (out.bbox || []).slice(0, 4).map(Number), w: Number(out.w) || 0, h: Number(out.h) || 0, times: (out.times || []).slice(0, 12).filter(Number.isFinite) }));
+      }).catch(() => { res.writeHead(503, cors); res.end(); });
+      return;
+    }
     if (radar && (url === '/ai/radar' || /^\/ai\/radar\/\d{1,2}\.png$/.test(url))) {
       if (!okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }
       const m = /^\/ai\/radar\/(\d+)\.png$/.exec(url);
@@ -193,7 +212,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
         'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
       return res.end(asset[1]);
     }
-    if (stockman && (url === '/ai/stockman' || url === '/ai/stockman.js' || url === '/ai/stockman.css' || url === '/ai/stockman/state' || (KIT[url] && dashboard?.files?.[KIT[url][1]]))) {
+    if (stockman && (url === '/ai/stockman' || url === '/ai/stockman.js' || url === '/ai/stockman.css' || url === '/ai/stockman/state' || (url === '/ai/vendor/echarts.js' && stockman.files.echarts) || (KIT[url] && dashboard?.files?.[KIT[url][1]]))) {
       if (origin && origin !== `http://${HOST}:${port}` && origin !== `http://localhost:${port}`) { res.writeHead(403, cors); return res.end(); }
       if (url === '/ai/stockman/state') {
         return Promise.resolve().then(() => stockman.state()).then(body => {
@@ -205,7 +224,9 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
           res.end(JSON.stringify({ error: String(err?.message || err).slice(0, 200), code: err?.code || 'UNAVAILABLE' }));
         });
       }
-      const asset = KIT[url] ? [KIT[url][0], dashboard.files[KIT[url][1]]] : url === '/ai/stockman' ? ['text/html; charset=utf-8', stockman.files.html] : url === '/ai/stockman.js' ? ['text/javascript; charset=utf-8', stockman.files.js] : ['text/css; charset=utf-8', stockman.files.css];
+      const asset = KIT[url] ? [KIT[url][0], dashboard.files[KIT[url][1]]] : url === '/ai/stockman' ? ['text/html; charset=utf-8', stockman.files.html] : url === '/ai/stockman.js' ? ['text/javascript; charset=utf-8', stockman.files.js]
+        // the chart library (Apache ECharts 5.6.0, vendored in src/ui/vendor with its licence): served from here, never from a CDN
+        : url === '/ai/vendor/echarts.js' ? ['text/javascript; charset=utf-8', stockman.files.echarts] : ['text/css; charset=utf-8', stockman.files.css];
       res.writeHead(200, { 'Content-Type': asset[0], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
       return res.end(asset[1]);

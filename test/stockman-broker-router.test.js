@@ -18,9 +18,9 @@ const D = '2026-11-16', EXIT = '2026-11-23';
 const MEMBERS = Array.from({ length: 24 }, (_, i) => `M${String(i).padStart(2, '0')}`);
 const PRICE = new Map([...MEMBERS, 'SPY'].map(s => [s, walk(s, s === 'SPY' ? 400 : 60 + (s.charCodeAt(2) % 7) * 10, 0.012)]));
 
-async function make({ enabled = true, late = false } = {}) {
+async function make({ enabled = true, late = false, logs = null } = {}) {
   const shadowNow = clock(late ? '2026-11-18T22:00:00Z' : '2026-11-16T22:00:00Z');
-  const app = createStockman({ env: {}, dataDir: os.tmpdir(), dbFile: ':memory:', log: () => {}, provider: createMockProvider({ bars: {}, ranges: ['1mo'], intervals: ['1d'], now: shadowNow }), now: shadowNow, sleep: async () => {} });
+  const app = createStockman({ env: {}, dataDir: os.tmpdir(), dbFile: ':memory:', log: logs ? l => logs.push(l) : () => {}, provider: createMockProvider({ bars: {}, ranges: ['1mo'], intervals: ['1d'], now: shadowNow }), now: shadowNow, sleep: async () => {} });
   const bars = createBars({ now: shadowNow, sleep: async () => {} });
   const data = { bars: bars.api, universe: { membersAsOf: () => ({ sp500: { snapshotAsOf: '2026-10-01', kind: 'history', symbols: [...MEMBERS] }, ndx100: null }) },
     runs: { getRun: day => ({ run_id: `run-${day}`, trade_day: day, state: 'ingested' }) }, earnings: { flags: () => ({ earnings_in_window: false, earnings_possible: false, earnings_data: 'confirmed' }) } };
@@ -126,6 +126,17 @@ test('router: fills reach the ledger as broker-paper; before the close of the ex
   ps = X.list();
   assert.ok(ps.every(p => p.status === 'closed' && p.cost_bps === 0 && Math.abs(p.gross_return - 0.02) < 1e-9 && Math.abs(p.net_return - 0.02) < 1e-9 && typeof p.benchmark_return === 'number'));
   assert.match(X.router.health().summary, /0 open, 20 closed/);
+  await X.app.stop();
+});
+
+test('router: a filled order with no ledger position (the old test trade) is reported once, not on every reconcile', async () => {
+  const logs = [];
+  const X = await make({ logs });
+  X.orders.push({ id: 'ord-orphan', clientOrderId: 'sm-993660-entry', symbol: 'AAPL', side: 'buy', status: 'new', filledQty: null, filledAvgPrice: null, filledAt: null });
+  X.filled.set('sm-993660-entry', { filledAvgPrice: 200, filledQty: 0.005, filledAt: '2026-11-17T14:31:00Z' });
+  X.at('2026-11-17T14:35:00Z');
+  for (let i = 0; i < 4; i++) await X.router.step();
+  assert.equal(logs.filter(l => /fill not stored/.test(l) && /no position 993660/.test(l)).length, 1);
   await X.app.stop();
 });
 

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isYes, isNo, NEEDS_OK } = require('../src/core/brain/guard');
-const { createConfirm } = require('../src/core/pc/confirm');
+const { createConfirm, fingerprint } = require('../src/core/pc/confirm');
 const { createActionLog } = require('../src/core/pc/actions-log');
 const { createToolRunner } = require('../src/core/tools/registry');
 const { createBus } = require('../src/core/bus');
@@ -81,6 +81,125 @@ test('confirm: a new proposal replaces the old one; yes runs only the new one', 
   c.propose(action('new'));
   await c.handle('yes');
   assert.deepEqual(ran, ['new']);
+});
+
+test('confirm: the replacing question tells the user the earlier one was dropped', () => {
+  const { c, action } = confirmSetup();
+  assert.equal(c.propose(action('old')), `${NEEDS_OK}Move 2 files (old). Say yes to confirm.`);
+  const q = c.propose({ tool: 'x', summary: 'Do the new thing', args: { n: 2 }, run: async () => 'ok' });
+  assert.equal(q, `${NEEDS_OK}The earlier question is dropped: Move 2 files (old). Do the new thing. Say yes to confirm.`);
+});
+
+test('confirm: the observer hears the dropped action (nothing ran), with its id and fingerprint', async () => {
+  const seen = [];
+  const c = createConfirm({ onResolved: r => { seen.push(r); } });
+  const ran = [];
+  c.propose({ tool: 'a', summary: 'first', args: { n: 1 }, run: async () => { ran.push('first'); return 'ok'; } });
+  const first = c.pendingInfo();
+  c.propose({ tool: 'b', summary: 'second', args: { n: 2 }, run: async () => { ran.push('second'); return 'ok'; } });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].dropped, true);
+  assert.equal(seen[0].ok, false);
+  assert.equal(seen[0].tool, 'a');
+  assert.equal(seen[0].summary, 'first');
+  assert.equal(seen[0].id, first.id);
+  assert.equal(seen[0].fingerprint, fingerprint('a', { n: 1 }));
+  assert.notEqual(c.pendingInfo().id, first.id);
+  await c.handle('yes');
+  assert.deepEqual(ran, ['second']);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].dropped, undefined);
+  assert.equal(seen[1].tool, 'b');
+});
+
+test('confirm: the same action asked again is a refresh: no notice, no drop', () => {
+  const seen = [];
+  const c = createConfirm({ onResolved: r => { seen.push(r); } });
+  const mk = () => ({ tool: 'a', summary: 'first', args: { x: 1, y: [1, 2] }, run: async () => 'ok' });
+  c.propose(mk());
+  assert.equal(c.propose(mk()), `${NEEDS_OK}first. Say yes to confirm.`);
+  assert.deepEqual(seen, []);
+});
+
+test('confirm: a timed-out question is dropped without a notice, but the observer still hears it', () => {
+  const seen = [];
+  let t = 1_000_000;
+  const c = createConfirm({ now: () => t, onResolved: r => { seen.push(r); } });
+  c.propose({ tool: 'a', summary: 'Old', args: {}, run: async () => 'ok' });
+  t += 61000;
+  assert.equal(c.propose({ tool: 'x', summary: 'New', args: {}, run: async () => 'ok' }), `${NEEDS_OK}New. Say yes to confirm.`);
+  assert.equal(seen[0].dropped, true);
+});
+
+test('fingerprint: stable across key order at any depth, differs by tool and by args', () => {
+  assert.equal(fingerprint('t', { a: 1, b: { c: 2, d: [1, { e: 3, f: 4 }] } }), fingerprint('t', { b: { d: [1, { f: 4, e: 3 }], c: 2 }, a: 1 }));
+  assert.notEqual(fingerprint('t', { a: 1 }), fingerprint('u', { a: 1 }));
+  assert.notEqual(fingerprint('t', { a: 1 }), fingerprint('t', { a: 2 }));
+  assert.notEqual(fingerprint('t', { a: [1, 2] }), fingerprint('t', { a: [2, 1] }));
+  assert.equal(fingerprint('t', undefined), fingerprint('t', undefined));
+  assert.match(fingerprint('t', {}), /^[0-9a-f]{16}$/);
+  const loop = {}; loop.me = loop;
+  assert.match(fingerprint('t', loop), /^[0-9a-f]{16}$/);
+});
+
+test('confirm: every pending action has its own id and the fingerprint of its tool + args', () => {
+  const { c } = confirmSetup();
+  c.propose({ tool: 'a', summary: 's', args: { k: 1, j: 2 }, run: async () => 'ok' });
+  const i1 = c.pendingInfo();
+  assert.equal(i1.fingerprint, fingerprint('a', { j: 2, k: 1 }));
+  c.propose({ tool: 'b', summary: 's2', args: {}, run: async () => 'ok' });
+  assert.notEqual(c.pendingInfo().id, i1.id);
+  c.clear();
+  assert.equal(c.pendingInfo(), null);
+});
+
+test('confirm: the observer payloads carry id and fingerprint (yes, no, re-ask)', async () => {
+  const resolved = [], reasked = [];
+  const c = createConfirm({ onResolved: r => { resolved.push(r); }, onReasked: r => { reasked.push(r); } });
+  c.propose({ tool: 'close_app', summary: 'Close it', args: { name: 'n' }, run: async () => c.propose({ tool: 'close_app', summary: 'Force it', args: { name: 'n', force: true }, run: async () => 'Forced.' }) });
+  const first = c.pendingInfo();
+  await c.handle('yes');
+  assert.equal(reasked.length, 1);
+  assert.equal(reasked[0].from, 'Close it');
+  assert.equal(reasked[0].summary, 'Force it');
+  assert.equal(reasked[0].fromId, first.id);
+  assert.equal(reasked[0].fromFingerprint, first.fingerprint);
+  assert.equal(reasked[0].fingerprint, fingerprint('close_app', { force: true, name: 'n' }));
+  await c.handle('yes');
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].id, reasked[0].id);
+  assert.equal(resolved[0].fingerprint, reasked[0].fingerprint);
+  c.propose({ tool: 'a', summary: 'x', args: {}, run: async () => 'ok' });
+  await c.handle('no');
+  assert.equal(resolved[1].declined, true);
+  assert.equal(typeof resolved[1].id, 'string');
+  assert.equal(resolved[1].fingerprint, fingerprint('a', {}));
+});
+
+test('confirm: handle refuses an action whose args changed after the user was asked', async () => {
+  const resolved = [];
+  const c = createConfirm({ onResolved: r => { resolved.push(r); } });
+  const ran = [];
+  const action = { tool: 'delete', summary: 'Delete a.txt', args: { path: 'a.txt' }, run: async () => { ran.push('ran'); return 'Deleted.'; } };
+  c.propose(action);
+  c.pending().args.path = 'secret.txt';   // someone mutates the shown action
+  const r = await c.handle('yes');
+  assert.deepEqual(ran, []);
+  assert.equal(r.ok, false);
+  assert.match(r.reply, /changed after I asked/);
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].ok, false);
+  assert.equal(c.pending(), null);
+  assert.equal(await c.handle('yes'), null);
+});
+
+test('confirm: handle refuses an action whose tool changed after the user was asked', async () => {
+  const c = createConfirm({});
+  let ran = 0;
+  c.propose({ tool: 'safe_tool', summary: 'Do it', args: {}, run: async () => { ran++; return 'ok'; } });
+  c.pending().tool = 'power';
+  assert.match((await c.handle('yes')).reply, /changed after I asked/);
+  assert.equal(ran, 0);
 });
 
 test('confirm: a failed action says so honestly and is logged as failed', async () => {

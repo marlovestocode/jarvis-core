@@ -9,7 +9,7 @@ const STEPS = {
     properties: {
       tool: { type: 'string' },
       args: { type: 'object' },
-      expect: { type: 'object', description: 'optional check on the result: one of nonEmpty, contains, matches' },
+      expect: { type: 'object', description: 'optional check on the result, exactly one of: nonEmpty:true, contains:"text" (anywhere), startsWith:"text" (result begins with it). Prefer these. matches (regex) is refused if long or risky.' },
     },
     required: ['tool'],
   },
@@ -19,10 +19,10 @@ function createTaskTools({ runner }) {
   const taskRun = {
     name: 'task_run',
     hint: 'task_run: a job of several dependent tool calls that must survive a restart; give title and steps. Step ids are s1, s2 in order. task_control: status, pause, resume, cancel or replan it.',
-    description: 'Run a multi-step job as a saved task (max 12 steps). steps: [{tool,args,expect?}]; ids are s1, s2... in order. A later step may use an earlier result in args: {"$ref":"s1"} or {"$ref":"s1","pick":"a.b[0]"}. expect is optional: nonEmpty, contains or matches.',
+    description: 'Run a multi-step job as a saved task (max 12 steps). It runs in the background: this returns at once and JARVIS announces when it is done, failed or needs a yes, so just say it started. steps: [{tool,args,expect?}]; ids are s1, s2... in order. A later step may use an earlier result in args: {"$ref":"s1"} or {"$ref":"s1","pick":"a.b[0]"} (JSON path), or {"$ref":"s1","after":"Total:"} (text after that marker to the end of its line). Do not write regexes. expect is optional, one of: nonEmpty, contains, startsWith.',
     params: { type: 'object', properties: { title: { type: 'string' }, steps: STEPS }, required: ['title', 'steps'], additionalProperties: false },
     risk: 'safe',   // the steps themselves are checked by the tool runner
-    timeoutMs: 600000,
+    timeoutMs: 30000,   // starts the task and returns; the run itself is not under this timer
     async run({ title, steps } = {}, ctx = {}) {
       const res = await runner.start({ title, steps, turn: ctx.turn, signal: ctx.signal, sessionId: ctx.sessionId });
       return res.text;
@@ -35,7 +35,7 @@ function createTaskTools({ runner }) {
     description: 'Control a saved task. action: status, pause, resume, cancel or replan. id is the task id (optional for status). replan needs steps [{tool,args,expect?}] to replace the failed step and the rest; refs look like {"$ref":"s1"}.',
     params: { type: 'object', properties: { id: { type: 'string' }, action: { type: 'string', enum: ACTIONS }, steps: STEPS }, required: ['action'], additionalProperties: false },
     risk: 'safe',
-    timeoutMs: 600000,
+    timeoutMs: 30000,
     async run({ id, action, steps } = {}, ctx = {}) {
       const opts = { turn: ctx.turn, signal: ctx.signal, sessionId: ctx.sessionId };
       let res;

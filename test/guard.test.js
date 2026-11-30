@@ -75,7 +75,7 @@ test('router: factual questions the old routing sent to tool-less quick chat now
 test('tools: made-up names map to the real tool; truly unknown names list what exists', async () => {
   const calls = [];
   const runner = createToolRunner([{ name: 'youtube_music', aliases: ['ytm_music'], description: '', params: {}, run: async a => { calls.push(a); return 'Playing'; } }, { name: 'get_time', description: '', params: {}, run: async () => 'noon' }]);
-  assert.deepEqual(await runner.run('ytm_music', { action: 'queue' }), { ok: true, text: 'Playing' });
+  assert.deepEqual(await runner.run('ytm_music', { action: 'queue' }), { ok: true, text: 'Playing', status: 'ok' });
   const bad = await runner.run('get_stock_data', {});
   assert.equal(bad.ok, false);
   assert.match(bad.text, /Tools that exist: youtube_music, get_time/);
@@ -100,4 +100,20 @@ test('guard: plain facts with passive verbs are not claims; things JARVIS contro
   ]) assert.equal(unbackedClaim(r, 0), false, r);
   for (const r of ['The timer is set.', 'The window was closed.', 'It has stopped.', 'That was opened.', 'The volume is set.', 'The app was opened.', 'Music has stopped.'])
     assert.equal(unbackedClaim(r, 0), true, r);
+});
+
+test('guard: work claimed as under way with no tool is an unbacked claim (the "running diagnostics on the Ryzen" reply)', () => {
+  for (const r of ['Not much, Marquis. Just running diagnostics on the Ryzen and checking the Cowboys\' schedule for you.', "I'm checking your calendar now.", 'Currently monitoring the network.', 'Scanning the system for you.'])
+    assert.equal(unbackedClaim(r, 0), true, r);
+  for (const r of ['Not much. What do you need?', 'Checking is easy, just ask.', "I'm here, Marquis.", 'Diagnostics are available if you want them.'])
+    assert.equal(unbackedClaim(r, 0), false, r);
+  assert.equal(unbackedClaim("I'm checking your calendar now.", 1), false, 'a tool ran');
+});
+
+test('guard: a number under the wrong ALL-CAPS label is flagged, a right one is not', () => {
+  const { ungroundedFigures } = require('../src/core/brain/guard');
+  const ev = ['paper P&L -0.00% vs SPY -0.31% since 2026-11-17'];
+  assert.deepEqual(ungroundedFigures('P&L -0.31% vs SPY (-0.00%).', ev), ['P&L -0.31', 'SPY -0.00']);
+  assert.deepEqual(ungroundedFigures('P&L -0.00% vs SPY -0.31%.', ev), []);
+  assert.deepEqual(ungroundedFigures('SPY is at 1.5.', ev), [], 'a label with no number after it in the evidence is not judged');
 });

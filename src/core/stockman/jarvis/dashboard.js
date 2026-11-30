@@ -72,6 +72,16 @@ function spreadPanel(db, spreads, day) {
   return { day, summary: s, buckets, latest, widest, tightest, assumedBps: COST_BPS };
 }
 
+// the Alpaca paper account's stored end-of-day equity beside SPY (the sandbox's own daily record, at most 400 days), as % change since the first day,
+// so the page can draw one line for each on one axis. Only days with both numbers are kept; nothing is filled in.
+function equityCurve(sandbox) {
+  if (!sandbox?.readState) return null;
+  const eh = (sandbox.readState()?.equityHistory || []).filter(e => e && typeof e.day === 'string' && e.equity > 0 && e.spy > 0);
+  if (!eh.length) return { points: [] };
+  const e0 = eh[0].equity, s0 = eh[0].spy;
+  return { from: eh[0].day, to: eh.at(-1).day, startEquity: e0, points: eh.map(e => ({ day: e.day, equity: e.equity, account: e.equity / e0 - 1, spy: e.spy / s0 - 1 })) };
+}
+
 function buildState({ app, api, config = {}, now = Date.now }) {
   const t = now(), day = nyDate(t), db = app.db;
   const health = part(() => app.health());
@@ -84,6 +94,13 @@ function buildState({ app, api, config = {}, now = Date.now }) {
     options: part(() => (api.options ? api.options.summary({ from: day, to: day }) : null)),
     router: part(() => (api.router ? api.router.status() : null)),
     sandbox: part(() => (api.sandbox ? api.sandbox.status() : null)),
+    equity: part(() => equityCurve(api.sandbox)),
+    research: part(() => (api.research ? { latest: api.research.latest()?.latest ?? null, summary: api.research.summary() } : null)),
+    market: part(() => (api.insight ? api.insight.market() : null)),
+    scoreboard: part(() => (api.scoreboard ? api.scoreboard.scoreboard() : null)),
+    risk: part(() => (api.risk ? api.risk.portfolio({ scope: 'sandbox' }) : null)),
+    trades: part(() => (api.attribution ? api.attribution.trades({ status: 'closed', show: 0 }).summary : null)),
+    watch: part(() => (api.watch ? api.watch.watch() : null)),
     shadow: part(() => ({ reversal: api.shadow.status('reversal'), momentum: api.shadow.status('momentum') })),
     forward: part(() => forwardResults(db, api.scoring)),
     calibration: part(() => api.calibration.health()),
@@ -95,4 +112,4 @@ function buildState({ app, api, config = {}, now = Date.now }) {
   };
 }
 
-module.exports = { buildState, forwardResults, backtests, spreadPanel };
+module.exports = { buildState, forwardResults, backtests, spreadPanel, equityCurve };

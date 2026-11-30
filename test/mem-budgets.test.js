@@ -143,7 +143,7 @@ test('voice: a speech-to-text call that never answers ends the turn after 60 s a
   const stt = { id: 's', label: 'S', transcribe: (pcm, rate, sig) => { signal = sig; return new Promise(() => {}); } };
   const bus = createBus();
   const logs = [], states = [];
-  bus.on('log', l => logs.push(l)); bus.on('state', s => states.push(s.state));
+  bus.on('log', l => logs.push(l)); bus.on('voice.mode', s => states.push(s.mode));
   const vc = createVoiceController({
     bus, orchestrator: { busy: false, stop() {}, send: async () => ({ reply: '', sessionId: 's' }) },
     engines: { stt, tts: null, wake: null }, getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's',
