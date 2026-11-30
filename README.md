@@ -10,7 +10,7 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-22.13%2B-339933?logo=node.js&logoColor=white)
 ![Model](https://img.shields.io/badge/LLM-Ollama%20(local%20only)-000000?logo=ollama&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-3%2C700%2B-brightgreen)
+![Tests](https://img.shields.io/badge/tests-3%2C797%20passing-brightgreen)
 
 [What it does](#-what-it-does) ·
 [How it works](#-how-it-works) ·
@@ -220,8 +220,9 @@ StockMan is a market-data and paper-trading **research** engine that runs inside
 |---|---|
 | **Data** | S&P 500 and Nasdaq-100 universe with point-in-time membership, daily bars from 2019, NYSE calendar, earnings dates, quoted spreads every 15 minutes, options snapshots; idempotent, resumable, gaps recorded and never filled |
 | **Learning** | two pre-registered rules (5-day reversal, momentum) scored by one shared scorer for backtest and live, a shadow log of 12 variants, calibration, a locked holdout |
-| **Trading** | an append-only paper ledger, a cost model, a backtester, an Alpaca **paper** router and a user-edited sandbox strategy with a kill switch |
+| **Trading** | an append-only paper ledger, a cost model, a backtester, an Alpaca **paper** router and a user-edited sandbox strategy; one pause switch stops every order path, late exits go out any time in the session, and a daily compare checks the paper account against the ledger |
 | **Research** | attribution, scoreboard, risk (beta, volatility, correlation, sector weight, VaR), regime and sector context |
+| **Self-check** | 11 read-only checks across modules every 10 minutes (overdue exits, closes with no benchmark, failing data cycles, wrong-company series, ledger vs broker…), shown in the hourly report, the dashboard and `stockman_status` |
 | **Jarvis side** | read-only tools, the dashboard at `http://127.0.0.1:47801/ai/stockman`, an hourly phone report, and closed trades written to the cortex |
 
 **Honest status:** both pre-registered rules failed their tuning tests, so paper trading is data collection, not evidence of an edge. Live money is refused by design. The engine's own guide is [src/core/stockman/README.md](src/core/stockman/README.md); its plan, decisions (D1 to D34) and full change history live in a separate vault that every change to financial code must follow.
@@ -408,7 +409,7 @@ test/          node:test suites with fakes for Ollama, network, PC host and ONNX
 ## ✦ Testing and evaluation
 
 ```powershell
-npm test                 # ~3,700 tests in about 40 s; no GPU, network or Electron needed
+npm test                 # ~3,800 tests in about 40 s; no GPU, network or Electron needed
 npm run typecheck        # tsc --checkJs over the typed slice
 npm run eval:det         # intelligence eval, scripted model: the CI gate (~7 s)
 npm run eval:live        # intelligence eval, real model through Ollama (hours; run only when JARVIS is idle)
@@ -433,6 +434,7 @@ What is built, what is next and what is waiting on a decision. Dated items come 
 - [x] Intelligence eval (det + live tiers), failure diagnosis (F1) and real-chat replay (F2)
 - [x] Windows CI (tests + type check)
 - [x] StockMan: Alpaca paper router, sandbox strategy, research agent, dashboard with live charts, Discord report and pause
+- [x] StockMan foundation: cross-module self-check, identity check against reused tickers, a sweep that survives a missing day, full order paging, benchmark-safe closes, a close-time cortex cursor, dead-order handling, late exits, one pause switch, a daily broker compare
 
 ### 🔜 Next
 
@@ -440,7 +442,7 @@ What is built, what is next and what is waiting on a decision. Dated items come 
 - [ ] **Intelligence: live GPU runs** of the eval smoke suite on the production model, then fixes picked by `diagnose`
 - [ ] **Memory quality** — drop the poison chat summaries, triage pending facts, 14-day expiry already built
 - [ ] **StockMan data correctness** — purge the wrong-company series found by the identity check, re-run the 12 tuning backtests, correct the old figures
-- [ ] **StockMan paper record** — close only with a benchmark bar, a cortex cursor by close time, late exits at any time in the session, one pause switch for every order path, cancel dead ledger rows, cache health and dashboard state
+- [ ] **StockMan risk and speed** — a loss limit on the strategy's own capital (not the whole account), a missed *entry* window, caching health and dashboard state, risk limits in the strategy schema
 
 ### 🧭 Needs a decision first
 
