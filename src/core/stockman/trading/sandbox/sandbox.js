@@ -21,6 +21,7 @@ const { dayInfo, isTradingDay, nextTradingDay, prevTradingDay } = require('../..
 const { StockmanError, PolicyError } = require('../../errors');
 const { buildTargets, isRebalanceDay } = require('./engine');
 const E = require('../engine');
+const { benchmarkFor } = require('../benchmark');
 
 const SOURCE = 'broker-paper';
 const PLAN_AFTER_CLOSE_MIN = 45, EXEC_WINDOW_MIN = 30;
@@ -74,6 +75,9 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
   const holdings = () => ledger.list({ source: SOURCE, status: 'open', limit: 100000 }).filter(p => typeof p.scoring_build === 'string' && p.scoring_build.startsWith('sbx-'));
   const noteKey = (p, k) => { const m = new RegExp(`\\b${k}=(\\S+)`).exec(p.note || ''); return m ? m[1] : null; };
   const fillQty = p => Number(need().stmt("SELECT SUM(quantity) AS q FROM paper_fill WHERE position_id = ? AND leg = 'entry' AND source = ?").get(p.id, SOURCE).q) || 0;
+  const soldQty = p => Number(need().stmt("SELECT SUM(quantity) AS q FROM paper_fill WHERE position_id = ? AND leg = 'exit' AND source = ?").get(p.id, SOURCE).q) || 0;
+  const openQty = p => Math.max(0, fillQty(p) - soldQty(p));   // bought and not sold yet: what an exit order sells (a partly filled exit leaves a remainder)
+  const QTY_TOL = 1e-6, DEAD = ['rejected', 'canceled', 'cancelled', 'expired'];
 
   // ---- the plan -----------------------------------------------------------------------------------------------------------------------
   // how many stocks have a bar on `day`, out of those with any bar in the 14 days before it (a delisted name's old bars fall outside the window)
@@ -125,8 +129,8 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       }
       if (!reason && rebalance && !targetSet.has(p.symbol)) reason = 'no longer in the target portfolio';
       if (reason && !noteKey(p, 'xit')) {
-        const qty = fillQty(p);
-        if (qty > 0) orders.push({ leg: 'exit', symbol: p.symbol, positionId: p.id, qty, price, reason, cid: `sm-sbx-${day}-${p.symbol}-exit` });
+        const qty = openQty(p);
+        if (qty > QTY_TOL) orders.push({ leg: 'exit', symbol: p.symbol, positionId: p.id, qty, price, reason, cid: `sm-sbx-${day}-${p.symbol}-exit` });
         else refused.push({ symbol: p.symbol, leg: 'exit', reason: 'no filled entry quantity yet' });
       }
     }
@@ -160,6 +164,7 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     const ex = strategy.execution, out = { sent: 0, failed: 0, skipped: 0, ids: [] };
     for (const x of p.orders) {
       if (stopping) break;
+      if (readState().killed) { out.paused = true; break; }   // B-7: the switch is read before EVERY order, so a pause during the loop stops the next one
       try {
         let positionId = x.positionId, tif = ex.order === 'opg' ? 'opg' : 'day', qty = x.qty ?? null, notionalUsd = x.notionalUsd ?? null, limitPrice = null;
         const mid = ex.order === 'limit' || ex.order === 'opg' ? await alpaca.stockMid(x.symbol).catch(() => x.price) : null;
@@ -215,7 +220,7 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       checked++;
       const high = Math.max(p.fill_entry_price, Number(need().stmt('SELECT MAX(close) AS h FROM bar WHERE symbol = ? AND day >= ?').get(p.symbol, p.entry_day)?.h) || 0, price || 0);
       const reason = exitReason(X, p, price, high);
-      if (reason) { const qty = fillQty(p); if (qty > 0) orders.push({ leg: 'exit', symbol: p.symbol, positionId: p.id, qty, price, reason, cid: `sm-sbx-${c.day}-${p.symbol}-exit` }); }
+      if (reason) { const qty = openQty(p); if (qty > QTY_TOL) orders.push({ leg: 'exit', symbol: p.symbol, positionId: p.id, qty, price, reason, cid: `sm-sbx-${c.day}-${p.symbol}-exit` }); }
     }
     const res = { status: 'checked', checked, hits: orders.length };
     if (orders.length) {
@@ -237,22 +242,34 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
   const CID = /^sm-sbx-(\d{4}-\d{2}-\d{2})-([A-Z0-9.\-]+)-(entry|exit)$/;
   async function reconcile(t) {
     const orders = await alpaca.listOrders({ status: 'all', after: new Date(t - 12 * 86400000).toISOString() });
-    let delivered = 0;
+    let delivered = 0, cancelled = 0, retried = 0;
     for (const ord of orders) {
       const m = CID.exec(ord.clientOrderId || '');
-      if (!m || ord.status !== 'filled' || !ord.filledAvgPrice || !ord.filledAt) continue;
+      const dead = DEAD.includes(ord.status);
+      if (!m || (ord.status !== 'filled' && !dead)) continue;
       const key = m[3] === 'entry' ? 'sbx' : 'xit';
       const pos = need().stmt('SELECT id FROM paper_position WHERE source = ? AND scoring_build LIKE ? AND note LIKE ?').get(SOURCE, 'sbx-%', `%${key}=${ord.clientOrderId}%`);
       if (!pos) continue;
-      try { ledger.recordFill({ positionId: Number(pos.id), leg: m[3], price: ord.filledAvgPrice, day: nyDate(Date.parse(ord.filledAt)), quantity: ord.filledQty > 0 ? ord.filledQty : null, source: SOURCE, externalId: ord.id }); delivered++; } catch (err) { emit('warn', 'sandbox: fill not stored', { message: String(err.message).slice(0, 160), id: ord.id }); }
+      // B-3: a filled order, or an order that ended with a PARTIAL fill, is recorded at its real quantity; a dead order with no fill frees what it held
+      const at = ord.filledAt || ord.submittedAt, got = ord.filledQty > 0;
+      if (ord.filledAvgPrice && at && (ord.status === 'filled' || got)) {
+        try { ledger.recordFill({ positionId: Number(pos.id), leg: m[3], price: ord.filledAvgPrice, day: nyDate(Date.parse(at)), quantity: got ? ord.filledQty : null, source: SOURCE, externalId: ord.id }); delivered++; } catch (err) { emit('warn', 'sandbox: fill not stored', { message: String(err.message).slice(0, 160), id: ord.id }); }
+      }
+      if (!dead) continue;
+      const p = ledger.getPosition(Number(pos.id));
+      if (!p || p.status !== 'open') continue;
+      if (m[3] === 'entry') { if (!got && p.fill_entry_price === null) { ledger.cancel(p.id, `entry order ${ord.status}`); cancelled++; } }
+      else if (soldQty(p) < fillQty(p) - QTY_TOL) { ledger.annotate(p.id, (p.note || '').split(` xit=${ord.clientOrderId}`).join('')); retried++; }   // the exit died: the next plan can exit it again
     }
     let closed = 0;
     for (const p of need().stmt("SELECT * FROM paper_position WHERE source = ? AND status = 'open' AND scoring_build LIKE 'sbx-%' AND fill_entry_price IS NOT NULL AND fill_exit_price IS NOT NULL").all(SOURCE)) {
-      const e = need().stmt('SELECT open, close, adj_close AS adj FROM bar WHERE symbol = ? AND day = ?').get(o.benchmark, p.entry_day), x = need().stmt('SELECT adj_close AS adj FROM bar WHERE symbol = ? AND day = ?').get(o.benchmark, p.exit_day);
-      const bench = e && x && e.open > 0 && e.close > 0 ? x.adj / (e.open * (e.adj / e.close)) - 1 : null;
-      try { ledger.close(p.id, { costBps: 0, benchmarkReturn: bench }); closed++; } catch (err) { emit('warn', 'sandbox: could not close', { id: p.id, message: String(err.message).slice(0, 160) }); }
+      const b = benchmarkFor(need(), { benchmark: o.benchmark, entryDay: p.entry_day, exitDay: p.exit_day });
+      if (b.status === 'wait') continue;                                 // B-4: SPY's bar for the exit day is stored after the close; try again next tick
+      const bought = fillQty(p), sold = soldQty(p);   // B-3: close only when what was sold equals what was bought (fills stored without a quantity count as 0: then compare nothing)
+      if (bought > 0 && sold > 0 && sold < bought - QTY_TOL) continue;
+      try { if (b.status === 'give-up') ledger.annotate(p.id, `${(p.note || '').trim()} no-benchmark`); ledger.close(p.id, { costBps: 0, benchmarkReturn: b.value }); closed++; } catch (err) { emit('warn', 'sandbox: could not close', { id: p.id, message: String(err.message).slice(0, 160) }); }
     }
-    return { seen: orders.length, delivered, closed };
+    return { seen: orders.length, delivered, cancelled, retried, closed };
   }
 
   // ---- the daily cycle ----------------------------------------------------------------------------------------------------------------
@@ -275,21 +292,23 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     const cur = store.check();
     const p = plan(day);
     const state = readState();
+    let killNew = null;
     if (scheduled) {
-      const eq = await recordEquity(state, day);
+      const eq = await recordEquity(state, day);     // an await: the state file may change meanwhile (a pause), so the write below re-reads and merges (B-7, audit B10)
       const R = cur.strategy.risk;
       if (eq.prev && eq.prev.equity > 0) {
         const lossPct = (eq.prev.equity - eq.equity) / eq.prev.equity * 100;
         if (lossPct >= R.dailyLossKillPct && !state.killed) {
-          state.killed = { at: now(), day, reason: `equity fell ${lossPct.toFixed(2)}% since ${eq.prev.day} (kill at ${R.dailyLossKillPct}%)` };
-          emit('warn', `SANDBOX KILL SWITCH: ${state.killed.reason}. Orders are switched off until \`strategy enable\`.`);
+          killNew = { at: now(), day, reason: `equity fell ${lossPct.toFixed(2)}% since ${eq.prev.day} (kill at ${R.dailyLossKillPct}%)` };
+          emit('warn', `SANDBOX KILL SWITCH: ${killNew.reason}. Orders are switched off until \`strategy enable\`.`);
         }
       }
-      state.lastPlanDay = day;
-      if (p.rebalance) state.lastRebalanceDay = day;
     }
-    state.lastPlan = { ...p, scheduled };
-    writeState(state);
+    const written = patchState(s => {
+      if (scheduled) { s.equityHistory = state.equityHistory; if (killNew && !s.killed) s.killed = killNew; s.lastPlanDay = day; if (p.rebalance) s.lastRebalanceDay = day; }
+      s.lastPlan = { ...p, scheduled };
+    });
+    state.lastPlan = written.lastPlan;
     emit('info', `sandbox plan ${day}: ${p.orders.length} order(s), ${p.refused.length} refused, rebalance ${p.rebalance}, ${p.dryRun ? 'DRY RUN' : 'live paper'}`, { hash: p.strategyHash });
     return state.lastPlan;
   }
@@ -338,9 +357,28 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
           else if (lp.dryRun || cur.strategy.execution.dryRun) { lp.executedAt = t; lp.executed = { dryRun: true, sent: 0 }; st.lastPlan = lp; writeState(st); res.exec = { status: 'dry-run', sent: 0 }; }
           else {
             const x = await send(lp, cur.strategy);
-            lp.executedAt = t; lp.executed = x; st.ordersByDay[c.day] = (st.ordersByDay[c.day] || 0) + x.sent; st.lastPlan = lp; st.lastRun = t;
-            writeState(st); res.exec = { status: 'sent', ...x };
+            // a pause that arrived during the loop stopped it: the plan is not marked executed (the rest may go out after a resume, inside the window); the write re-reads the file so the pause is kept
+            if (x.paused) lp.executed = x; else { lp.executedAt = t; lp.executed = x; }
+            patchState(s => { s.ordersByDay[c.day] = (s.ordersByDay[c.day] || 0) + x.sent; s.lastPlan = lp; s.lastRun = t; });
+            res.exec = { status: x.paused ? 'paused' : 'sent', ...x };
             emit('info', `sandbox: sent ${x.sent} order(s), ${x.failed} failed`, { day: c.day });
+          }
+        }
+        // B-1: the plan's window was missed (jarvis was not up in the first half hour, or before the open for opg): its EXIT orders still go out later in the same session,
+        // until 2 minutes before the close, once. Its entries stay unsent (a day jarvis was not up at the open is never traded after it). The kill switch, dryRun and
+        // maxOrdersPerDay apply as for the normal send. An opg plan is sent as a day order now: opg is refused after 9:28.
+        else if (lp && lp.scheduled && lp.entryDay === c.day && !lp.executedAt && !lp.lateExitsAt && !lp.dryRun && !cur.strategy.execution.dryRun && !inWindow && c.minSinceOpen >= 1 && c.minSinceClose <= -2) {
+          const exits = (lp.orders || []).filter(x => x.leg === 'exit');
+          if (exits.length) {
+            if (st.killed) res.exec = { status: 'killed', note: st.killed.reason };
+            else {
+              const ex = cur.strategy.execution, late = { ...cur.strategy, execution: { ...ex, order: ex.order === 'opg' ? 'market' : ex.order } };
+              const x = await send({ ...lp, orders: exits }, late);
+              if (x.paused) lp.lateExits = x; else { lp.lateExitsAt = t; lp.lateExits = x; }
+              patchState(s => { s.ordersByDay[c.day] = (s.ordersByDay[c.day] || 0) + x.sent; s.lastPlan = lp; s.lastRun = t; });
+              res.exec = { status: x.paused ? 'paused' : 'late-exits', ...x };
+              emit('info', `sandbox: the window was missed; sent ${x.sent} planned exit order(s) late, ${x.failed} failed, no entries`, { day: c.day });
+            }
           }
         }
         // R6, D31: during the session, check stop, take-profit and trailing on live quotes (off unless exits.intraday)
@@ -363,7 +401,7 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     return {
       label: LABEL, enabled: on(), hash: cur.hash, buildId: cur.buildId, strategyName: cur.strategy?.name ?? null, dryRun: cur.strategy?.execution.dryRun ?? null, rebalance: cur.strategy?.portfolio.rebalance ?? null,
       strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, dataHalt: st.dataHalt || null, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
-      lastPlan: st.lastPlan && { day: st.lastPlan.day, entryDay: st.lastPlan.entryDay, rebalance: st.lastPlan.rebalance, dryRun: st.lastPlan.dryRun, regime: st.lastPlan.regime, orders: st.lastPlan.orders, refused: st.lastPlan.refused, targets: st.lastPlan.targets, counts: st.lastPlan.counts, executed: st.lastPlan.executed ?? null, executedAt: st.lastPlan.executedAt ?? null },
+      lastPlan: st.lastPlan && { day: st.lastPlan.day, entryDay: st.lastPlan.entryDay, rebalance: st.lastPlan.rebalance, dryRun: st.lastPlan.dryRun, regime: st.lastPlan.regime, orders: st.lastPlan.orders, refused: st.lastPlan.refused, targets: st.lastPlan.targets, counts: st.lastPlan.counts, executed: st.lastPlan.executed ?? null, executedAt: st.lastPlan.executedAt ?? null, lateExitsAt: st.lastPlan.lateExitsAt ?? null, lateExits: st.lastPlan.lateExits ?? null },
       lastEquity: last ? { day: last.day, equity: last.equity } : null,
       dayChange: eh.length >= 2 && eh.at(-2).equity > 0 ? { equityPct: (last.equity / eh.at(-2).equity - 1) * 100, spyPct: eh.at(-2).spy && last.spy ? (last.spy / eh.at(-2).spy - 1) * 100 : null } : null,
       openPositions: held.map(p => ({ symbol: p.symbol, entryDay: p.entry_day, exitDay: p.exit_day, fill: p.fill_entry_price })), pnl, lastTune: st.lastTune, lastError,

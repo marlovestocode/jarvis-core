@@ -56,6 +56,8 @@ const stockmanPlugin = Object.freeze({
     ctx.stockInfo = async () => {
       const info = { uptimeS: process.uptime(), rssMb: process.memoryUsage().rss / 1e6, proc: ctx.stockman ? ctx.stockman.health().process : null, state: null };
       if (ctx.stockman && info.proc?.state === 'running') { try { info.state = await ctx.stockman.request('dashboard'); } catch (err) { info.error = err.message; } }
+      // trade events the cortex holds, for the report's "cortex is behind the ledger" check (cortex census: counts only, no text); null when unknown
+      try { const c = ctx.cortex?.census?.(); info.cortexTrades = c ? Number(c.events?.trade?.n || 0) : null; } catch { info.cortexTrades = null; }
       return info;
     };
     ctx.hourly = require('./jarvis/hourly-report').createHourlyReporter({ log: ctx.log, send: text => ctx.alertNow(text), getInfo: ctx.stockInfo });

@@ -278,7 +278,18 @@ function createUniverse({ fetcher, now = Date.now, sleep = ms => new Promise(r =
   // every symbol that is in any stored ok list (today's or a dated one): what the backtest needs bars for
   const allSymbols = () => db.stmt("SELECT DISTINCT m.symbol FROM universe_member m JOIN universe_snapshot s ON s.id = m.snapshot_id WHERE s.status = 'ok' ORDER BY m.symbol").all().map(r => r.symbol);
 
-  const api = { refresh, symbols, allSymbols, describe, membersAsOf, backfill, backfillStatus, parseSp500, parseNdxWiki, parseNasdaqApi };
+  // who a ticker was in the index lists (audit B2): { current, names, firstMember, lastMember }, or null for a symbol in no ok list.
+  // `current` = it is in the newest ok current list of either index; names = every distinct name stored for it; the dates are the first and
+  // last snapshot (any kind) that held it. Read-only. A current member cannot be a reused ticker: the provider's series for it IS that company.
+  function identityOf(symbol) {
+    const rows = db.stmt("SELECT m.name AS name, s.as_of AS asOf FROM universe_member m JOIN universe_snapshot s ON s.id = m.snapshot_id WHERE s.status = 'ok' AND m.symbol = ?").all(symbol);
+    if (!rows.length) return null;
+    const dates = rows.map(r => r.asOf).sort();
+    const current = INDEXES.some(index => { const snap = latestCurrent(index); return Boolean(snap && db.stmt('SELECT 1 AS x FROM universe_member WHERE snapshot_id = ? AND symbol = ?').get(snap.id, symbol)); });
+    return { current, names: [...new Set(rows.map(r => r.name).filter(n => n && String(n).trim()))], firstMember: dates[0], lastMember: dates.at(-1) };
+  }
+
+  const api = { refresh, symbols, allSymbols, identityOf, describe, membersAsOf, backfill, backfillStatus, parseSp500, parseNdxWiki, parseNasdaqApi };
   const feature = {
     id: 'universe', migrations: [migration],
     async start(ctx) { db = ctx.db; log = ctx.log; stopping = false; },
