@@ -179,7 +179,7 @@ function createRuns({ universe, bars, calendar, earnings = null, halt = async ()
     if (o.backfill && !stopping) { try { out.backfill = await universe.backfill(); } catch (err) { log.warn('universe backfill failed', { message: err.message }); } }
     if (o.history && !stopping && bars.lastBarDay() !== null) {
       // only once the daily data exists: the deep fetch must not race the first sweep for the same symbols
-      try { out.deepen = await bars.deepen({ symbols: historySymbols(), from: o.historyFrom, target }); } catch (err) { log.warn('deep history step failed', { message: err.message }); }
+      try { out.deepen = await bars.deepen({ symbols: historySymbols(), from: o.historyFrom, target, identity: s => universe.identityOf(s) }); } catch (err) { log.warn('deep history step failed', { message: err.message }); }
     }
     if (o.history && earnings && !stopping) { try { out.earnings = await earnings.step(); } catch (err) { log.warn('earnings calendar step failed', { message: err.message }); } }
     return out;

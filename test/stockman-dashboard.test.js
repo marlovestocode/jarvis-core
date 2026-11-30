@@ -58,6 +58,20 @@ test('state: one object with every part; a part whose table is missing reports i
   await L.app.stop();
 });
 
+test('state: selfcheck is the cached last result and is never run by the dashboard; without the feature it is null', async () => {
+  const L = await learned();
+  const cached = { at: 1, day: '2026-11-17', checks: [{ id: 'exit_overdue', severity: 'error', title: 't', count: 2, sample: ['A exit 2026-11-12'] }], failing: 1, warnings: 0, closedLive: 3 };
+  let runs = 0;
+  const base = { runs: { health: () => ({ summary: 'x', targetSession: D, coverage: { fresh: 5, of: 6 }, dataAgeMs: 1 }) }, spreads: { summary: () => ({ samples: 0 }) }, shadow: L.shadow, scoring: L.scoring, calibration: L.calibration };
+  const cfg = { paperTrading: { enabled: false }, broker: { enabled: false } }, now = () => Date.parse('2026-11-17T16:00:00Z');
+  const withSc = buildState({ app: L.app, api: { ...base, selfcheck: { last: () => cached, run: () => { runs++; } } }, config: cfg, now });
+  assert.deepEqual(withSc.selfcheck, cached); assert.equal(runs, 0, 'reading the state never runs the checks');
+  assert.equal(buildState({ app: L.app, api: base, config: cfg, now }).selfcheck, null);
+  const failing = buildState({ app: L.app, api: { ...base, selfcheck: { last: () => { throw new Error('boom'); } } }, config: cfg, now });
+  assert.equal(failing.selfcheck.error, 'boom'); assert.equal(failing.engine.started, true, 'the other parts still render');
+  await L.app.stop();
+});
+
 test('equity curve: the stored daily equity and SPY as % change since the first day; rows missing either number are skipped, never filled in', () => {
   assert.equal(equityCurve(null), null);
   assert.deepEqual(equityCurve({ readState: () => ({}) }), { points: [] });

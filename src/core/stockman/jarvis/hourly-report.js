@@ -27,7 +27,7 @@ function marketLine(t) {
 }
 
 // state: the engine's dashboard state (or null when it could not be read); proc: { state, restarts, pid }; extra: { uptimeS, rssMb, alertsOn }
-function buildReport({ state = null, proc = null, error = null, uptimeS = null, rssMb = null, now = Date.now() } = {}) {
+function buildReport({ state = null, proc = null, error = null, uptimeS = null, rssMb = null, cortexTrades = null, now = Date.now() } = {}) {
   const issues = [], lines = [];
   const mk = marketLine(now);
   const procOk = proc?.state === 'running';
@@ -51,10 +51,19 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
   const nyToday = nyDate(now);
   if (lp && lp.entryDay === nyToday && !lp.dryRun && !lp.executedAt && mk.open) {
     const t = nyWallToMs(nyToday, dayInfo(nyToday).open);
-    if ((now - t) / 60000 > 40 && (lp.orders?.length ?? 0) > 0) issues.push(`none of today's ${lp.orders.length} planned orders went out`);
+    if ((now - t) / 60000 > 40 && (lp.orders?.length ?? 0) > 0) {
+      if (lp.lateExitsAt) { const e = lp.orders.filter(x => x.leg === 'entry').length, n = Number(lp.lateExits?.sent) || 0; issues.push(`the entry window was missed: ${n} planned exit order${n === 1 ? '' : 's'} went out late, none of the ${e} entries`); }
+      else issues.push(`none of today's ${lp.orders.length} planned orders went out`);
+    }
   }
   if (lp && !lp.dryRun && Array.isArray(lp.orders) && lp.orders.length === 0 && (sb.openPositions?.length ?? 0) === 0 && lp.entryDay >= nyToday) issues.push(`the sandbox holds nothing and planned NO orders for ${mdDay(lp.entryDay)} (${lp.rebalance ? 'nothing to buy' : 'not a rebalance day'})`);
   if (lp?.executed && Number(lp.executed.failed) > 0) issues.push(`${lp.executed.failed} order(s) failed on ${mdDay(lp.entryDay)}`);
+  // the daily self-check (selfcheck.js, CL-0146): every failing error check is one issue; warnings only count on its own line below
+  const self = state?.selfcheck && !state.selfcheck.error && Array.isArray(state.selfcheck.checks) ? state.selfcheck : null;
+  if (self) {
+    for (const c of self.checks) if (c.severity === 'error' && c.count > 0) issues.push(`self-check: ${String(c.title).slice(0, 90)} (${c.count}; ${(c.sample || []).slice(0, 2).join(', ')})`);
+    if (num(cortexTrades) !== null && num(self.closedLive) !== null && self.closedLive > cortexTrades) issues.push(`cortex is behind the ledger: ${self.closedLive} closed live trades, ${cortexTrades} in the cortex`);
+  }
 
   lines.push(`**${issues.length ? '🔴' : '🟢'} JARVIS hourly · ${when(now)}**`);
   lines.push(issues.length ? `**${issues.length} thing${issues.length === 1 ? ' needs' : 's need'} attention**\n${issues.map(i => `⚠️ ${i}`).join('\n')}` : '**All good.** Nothing needs attention.');
@@ -103,6 +112,7 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
       const planned = Array.isArray(lp.orders) ? lp.orders.length : (lp.targets?.length ?? 0);
       let s = `plan for ${mdDay(lp.entryDay)}: ${planned} order${planned === 1 ? '' : 's'}${planned === 0 && !lp.rebalance ? ' (not a rebalance day)' : ''}`;
       if (lp.executedAt) s += ` · sent ${Number(lp.executed?.sent) || 0}, failed ${Number(lp.executed?.failed) || 0}`;
+      else if (lp.lateExitsAt) s += ` · entries missed, ${Number(lp.lateExits?.sent) || 0} exit${Number(lp.lateExits?.sent) === 1 ? '' : 's'} sent late`;
       else if (lp.dryRun) s += ' · dry run';
       else s += lp.entryDay > nyToday || (lp.entryDay === nyToday && !mk.open && now < nyWallToMs(nyToday, dayInfo(nyToday).open)) ? ' · waiting for the open' : ' · not sent';
       if (Array.isArray(lp.refused) && lp.refused.length) s += ` · ${lp.refused.length} refused`;
@@ -115,6 +125,10 @@ function buildReport({ state = null, proc = null, error = null, uptimeS = null, 
   if (data) {
     const c = data.coverage;
     lines.push(`**🗂 Data** · prices through ${mdDay(c?.newestDay)}${c ? ` · ${c.fresh}/${c.of} stocks fresh` : ''}${num(data.dataAgeMs) !== null ? ` · ${dur(data.dataAgeMs / 60000)} old` : ''}`);
+  }
+  if (self) {
+    const n = self.failing || 0, m = self.warnings || 0;
+    lines.push(`**🩺 Self-check** · ${n || m ? `${n} error${n === 1 ? '' : 's'}, ${m} warning${m === 1 ? '' : 's'}` : 'all clear'}`);
   }
   if (router && router.positions) {
     const o = router.positions.open || 0, cl = router.positions.closed || 0;

@@ -12,6 +12,7 @@
 const { addDays, nyDate } = require('./ny-time');
 const { tradingDays } = require('./calendar-rules');
 const { StockmanError } = require('../errors');
+const { identityVerdict, refusalNote } = require('./identity');
 
 const MIGRATION_VERSION = 3;
 const HISTORY_MIGRATION_VERSION = 6;
@@ -121,7 +122,8 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
         const old = db.stmt('SELECT day, close, adj_close AS adj FROM bar WHERE symbol = ? AND day >= ? AND day <= ?').all(symbol, days[0], days.at(-1));
         const olderKept = old.length > 0 && db.stmt('SELECT 1 AS x FROM bar WHERE symbol = ? AND day < ? LIMIT 1').get(symbol, days[0]);
         const differs = (a, b, tol) => a != null && b != null && Math.abs(a / b - 1) > tol;
-        readjusted = Boolean(olderKept) && old.some(r => { const b = byDay.get(r.day); return differs(b.close, r.close, CLOSE_TOL) || differs(b.adjClose, r.adj, ADJ_TOL); });
+        // the adapter skips unusable rows, so a stored day can be missing from a later answer: that is no evidence either way (audit B1)
+        readjusted = Boolean(olderKept) && old.some(r => { const b = byDay.get(r.day); return b !== undefined && (differs(b.close, r.close, CLOSE_TOL) || differs(b.adjClose, r.adj, ADJ_TOL)); });
         if (readjusted) {
           db.stmt(`INSERT INTO bar_history(symbol, status, attempts, note) VALUES (?, 'readjust', 0, ?)
             ON CONFLICT(symbol) DO UPDATE SET status = 'readjust', attempts = 0, note = excluded.note`).run(symbol, `stored closes changed on ${nyDate(now())} (split or dividend); the full series is fetched again`);
@@ -180,7 +182,14 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
         if (res.failures.length < 10) res.failures.push({ symbol, code: 'STALE', message: 'only an old cached copy was available' });
         continue;
       }
-      const r = store(symbol, history, target, before);
+      let r;
+      try { r = store(symbol, history, target, before); } catch (err) {
+        // one symbol that cannot be stored must not stop the symbols after it (audit B1: 18 failed cycles on 2026-11-23 and 11-24)
+        res.failed++;
+        try { setGap(symbol, target, 'fetch_failed:STORE'); } catch { /* the gap table must not stop the sweep */ }
+        if (res.failures.length < 10) res.failures.push({ symbol, code: 'STORE', message: String(err.message).slice(0, 160) });
+        continue;
+      }
       res.barsWritten += r.written; res.partialDropped += r.partialDropped; res.gaps += r.gaps;
       if (r.readjusted) res.readjust++;
       if (r.written) res.symbolsStored++;
@@ -211,14 +220,17 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
         attempts = CASE WHEN excluded.status = 'failed' THEN bar_history.attempts + 1 ELSE 1 END, fetched_at = excluded.fetched_at, note = excluded.note`)
       .run(symbol, f.status, f.from, f.firstDay ?? null, f.lastDay ?? null, f.n ?? 0, f.missing ?? 0, f.name ?? null, now(), f.note ? String(f.note).slice(0, 400) : null);
   }
-  // deepen({ symbols, from, target, limit }) → summary. One full-series fetch per pending symbol, paced like the sweep, each stored on its
-  // own (resumable). The whole returned series is written, so every stored adjusted close of that symbol is on one basis.
-  async function deepen({ symbols, from, target, limit = o.deepPerRun, onProgress } = {}) {
+  // deepen({ symbols, from, target, limit, identity }) → summary. One full-series fetch per pending symbol, paced like the sweep, each stored on
+  // its own (resumable). The whole returned series is written, so every stored adjusted close of that symbol is on one basis.
+  // identity (optional): symbol → { current, names, firstMember, lastMember } or null (universe.identityOf; passed in by runs, bars never
+  // imports the universe). For a FORMER member (not current) the series must be that company and cover its membership, else nothing is
+  // stored and the symbol is `not_found` for recovery (audit B2: a reused ticker such as PARA, or a series that starts after the membership).
+  async function deepen({ symbols, from, target, limit = o.deepPerRun, onProgress, identity = null } = {}) {
     if (!db) throw new StockmanError('bars: not started');
     if (!Array.isArray(symbols) || !from || !target) throw new TypeError('deepen needs { symbols: string[], from, target }');
     const todo = deepPending({ symbols, from }).slice(0, Math.max(0, limit));
     const range = pickRange(tradingDays(from, target).length + 5);
-    const res = { from, target, range, attempted: 0, ok: 0, notFound: 0, failed: 0, barsWritten: 0, failures: [], aborted: null, stopped: false, remaining: 0 };
+    const res = { from, target, range, attempted: 0, ok: 0, notFound: 0, failed: 0, barsWritten: 0, identityRefused: 0, failures: [], aborted: null, stopped: false, remaining: 0 };
     for (const symbol of todo) {
       if (stopping) { res.stopped = true; break; }
       await pace();
@@ -234,7 +246,28 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
         continue;
       }
       if (history.stale) { res.failed++; setHistory(symbol, { status: 'failed', from, note: 'STALE: only an old cached copy was available' }); continue; }
-      const r = store(symbol, history, target, null, { from, deep: true });
+      let idn = null, v = { ok: true };
+      try {
+        idn = identity ? identity(symbol) : null;
+        if (idn && !idn.current) {
+          const finished = history.bars.map(b => nyDate(b.t)).filter(d => d >= from && d <= target);
+          if (finished.length) v = identityVerdict(idn, { providerName: history.name, firstDay: finished[0], lastDay: finished.at(-1) });
+        }
+      } catch (err) {
+        // the check itself failed: fail closed (store nothing unchecked) and carry on with the next symbol, as a store failure does
+        res.failed++;
+        try { setHistory(symbol, { status: 'failed', from, note: `IDENTITY: ${err.message}` }); } catch { /* keep going */ }
+        if (res.failures.length < 10) res.failures.push({ symbol, code: 'IDENTITY', message: String(err.message).slice(0, 160) });
+        continue;
+      }
+      if (!v.ok) { setHistory(symbol, { status: 'not_found', from, name: history.name, note: refusalNote(v, { providerName: history.name, identity: idn }) }); res.identityRefused++; continue; }
+      let r;
+      try { r = store(symbol, history, target, null, { from, deep: true }); } catch (err) {
+        res.failed++;
+        try { setHistory(symbol, { status: 'failed', from, note: `STORE: ${err.message}` }); } catch { /* keep going */ }
+        if (res.failures.length < 10) res.failures.push({ symbol, code: 'STORE', message: String(err.message).slice(0, 160) });
+        continue;
+      }
       const missing = r.firstDay ? tradingDays(r.firstDay, r.lastDay).length - r.written : 0;
       // an answer with no usable bars at all (seen live 2026-11-17: BK, K, CTRA, WBD and others, relisted or renamed tickers) is the same
       // survivorship gap as an unknown symbol: recorded as not_found so reports count it, never as a symbol with history
@@ -248,6 +281,31 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
     }
     res.remaining = deepPending({ symbols, from }).length;
     return res;
+  }
+  // identityAudit({ identity, apply }): the stored former-member series that fail the identity check (audit B2). Report only by default.
+  // With apply, per symbol in one transaction: delete its bars from the direct provider (never alpaca-sip or yahoo:rename:*) and make its
+  // bar_history row not_found with the reason, so recovery tries it. Recovered rows (note starting 'recover:') did not come through deepen.
+  function identityAudit({ identity, apply = false } = {}) {
+    if (typeof identity !== 'function') throw new TypeError('identityAudit needs { identity: symbol -> identity }');
+    const out = [];
+    for (const r of db.stmt("SELECT symbol, first_day AS firstDay, last_day AS lastDay, n, provider_name AS providerName, note FROM bar_history WHERE status = 'ok' ORDER BY symbol").all()) {
+      if (String(r.note || '').startsWith('recover:') || r.providerName === 'alpaca' || r.providerName === 'yahoo') continue;
+      const idn = identity(r.symbol);
+      if (!idn || idn.current) continue;
+      const v = identityVerdict(idn, { providerName: r.providerName, firstDay: r.firstDay, lastDay: r.lastDay });
+      if (v.ok) continue;
+      const note = refusalNote(v, { providerName: r.providerName, identity: idn });
+      const item = { symbol: r.symbol, rule: v.rule, providerName: r.providerName, names: idn.names, membership: `${idn.firstMember}..${idn.lastMember}`, series: `${r.firstDay}..${r.lastDay}`, n: r.n, note, deleted: 0 };
+      if (apply) {
+        item.deleted = db.tx(() => {
+          const del = Number(db.stmt("DELETE FROM bar WHERE symbol = ? AND source != 'alpaca-sip' AND source NOT LIKE 'yahoo:rename:%'").run(r.symbol).changes);
+          db.stmt("UPDATE bar_history SET status = 'not_found', first_day = NULL, last_day = NULL, n = 0, missing_n = 0, fetched_at = ?, note = ? WHERE symbol = ?").run(now(), note.slice(0, 400), r.symbol);
+          return del;
+        });
+      }
+      out.push(item);
+    }
+    return out;
   }
   // how far the deep history is for `symbols` (counts only rows fetched from `from` or earlier)
   function deepStatus({ symbols, from }) {
@@ -301,7 +359,7 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
   // trading days after the newest stored bar up to target: the span a catch-up has to cover (all of the days, when nothing is stored)
   const missingTradingDays = target => { const last = lastBarDay(); return last ? (last >= target ? [] : tradingDays(addDays(last, 1), target)) : null; };
 
-  const api = { sweep, deepen, deepPending, deepStatus, coverageNow, recordCoverage, lastCoverage, symbolsWithBarOn, gapCount, gapDays, openGaps, lastBarDay, missingTradingDays, pickRange, options: o };
+  const api = { sweep, deepen, identityAudit, deepPending, deepStatus, coverageNow, recordCoverage, lastCoverage, symbolsWithBarOn, gapCount, gapDays, openGaps, lastBarDay, missingTradingDays, pickRange, options: o };
   const feature = {
     id: 'bars', migrations: [migration, historyMigration],
     async start(ctx) { db = ctx.db; stocks = ctx.stocks; log = ctx.log; stopping = false; void log; },

@@ -99,3 +99,76 @@ test('the writer reads no outside text and the cortex accepts the new kinds', ()
   const { TYPES, STRUCTURAL } = require('../src/core/cortex/edges');
   assert.ok(TYPES.traded); assert.ok(!STRUCTURAL.has('traded'));
 });
+
+// ---- B-5 (foundation plan, CL-0147): the cursor is (closed_at, id), not the position id ----
+const { CURSOR_KEY } = require('../src/core/stockman/jarvis/cortex-writer');
+const openPos = (s, symbol, source = 'broker-paper') => s.ledger.open({ ...base, source, symbol, entryDay: '2026-11-19', exitDay: '2026-11-25' });
+const closeRaw = (s, id, at, bench = 0.01) => s.app.db.stmt("UPDATE paper_position SET status = 'closed', fill_entry_price = 100, fill_exit_price = 102, gross_return = 0.02, cost_bps = 0, net_return = 0.02, benchmark_return = ?, closed_at = ? WHERE id = ?").run(bench, at, id);
+const traded = s => s.cortex.event.query({ kind: 'trade' }).map(e => e.payload.positionId).sort((a, b) => a - b);
+function writerFor(s, extra = {}) {
+  return createCortexWriter({ cortex: s.cortex, log: extra.log || (() => {}), batchSize: extra.batchSize, request: async (op, args) => (op === 'closedTrades' ? s.outbox.api.closedTrades(args) : s.outbox.api.closeCursorOf(args)) });
+}
+
+test('B-5: a lower id that closes after a higher id is written once (the old id cursor never wrote it)', async () => {
+  const s = await make(), w = writerFor(s);
+  const a = openPos(s, 'AAA'), b = openPos(s, 'BBB');           // ids 1 and 2
+  closeRaw(s, b, 1000);                                           // the HIGHER id closes first
+  assert.equal(await w.sync(), 1);
+  closeRaw(s, a, 2000);                                           // the lower id closes later
+  assert.equal(await w.sync(), 1, 'announced and written');
+  assert.equal(await w.sync(), 0, 'and only once');
+  assert.deepEqual(traded(s), [a, b]);
+  assert.equal(s.cortex.meta.get(CURSOR_KEY), `2000:${a}`);
+  await s.app.stop(); s.cortex.close();
+});
+
+test('B-5: positions with the same closed_at are all written, also when the batch boundary falls between them', async () => {
+  const s = await make();
+  const ids = ['A', 'B', 'C', 'D', 'E'].map(x => openPos(s, `T${x}`));
+  ids.forEach(id => closeRaw(s, id, 5000));
+  const w = writerFor(s, { batchSize: 2 });
+  assert.equal(await w.sync(), 5);
+  assert.equal(await w.sync(), 0);
+  assert.deepEqual(traded(s), ids);
+  await s.app.stop(); s.cortex.close();
+});
+
+test('B-5: the cursor migrates from the old position-id key without writing anything twice and without missing a later close', async () => {
+  const s = await make();
+  const ids = [1, 2, 3, 4, 5].map(i => openPos(s, `S${i}`));
+  closeRaw(s, ids[0], 10); closeRaw(s, ids[2], 20); closeRaw(s, ids[3], 30); closeRaw(s, ids[4], 40);   // id 2 is still open
+  s.cortex.meta.set(META_KEY, String(ids[4]));                    // the old build had written everything closed up to id 5
+  const w = writerFor(s);
+  assert.equal(await w.sync(), 0, 'nothing is replayed: the four closed trades were written by the old build');
+  assert.equal(s.cortex.meta.get(CURSOR_KEY), `40:${ids[4]}`, 'the new cursor is the close of the old cursor position');
+  assert.equal(s.cortex.meta.get(META_KEY), String(ids[4]), 'the old key is kept');
+  closeRaw(s, ids[1], 50);                                        // id 2 closes later: the old cursor would never have written it
+  assert.equal(await w.sync(), 1);
+  assert.deepEqual(traded(s), [ids[1]]);
+  await s.app.stop(); s.cortex.close();
+});
+
+test('B-5: an old cursor whose position cannot be found stops the writer loudly instead of replaying (a replay would write every trade twice)', async () => {
+  const s = await make(), logs = [];
+  closeRaw(s, openPos(s, 'AAA'), 10);
+  s.cortex.meta.set(META_KEY, '999');
+  const w = writerFor(s, { log: l => logs.push(l) });
+  assert.equal(await w.sync(), 0);
+  assert.equal(traded(s).length, 0, 'no blind replay');
+  assert.ok(logs.some(l => /cursor/.test(l)), 'said so');
+  assert.equal(s.cortex.meta.get(CURSOR_KEY) ?? null, null);
+  w.stop();
+  await s.app.stop(); s.cortex.close();
+});
+
+test('B-5: both keys absent starts from the beginning; a trade with no benchmark writes its event and nodes but changes no edge', async () => {
+  const s = await make(), w = writerFor(s);
+  const win = openPos(s, 'WIN'), unk = openPos(s, 'UNK');
+  closeRaw(s, win, 100, 0.01); closeRaw(s, unk, 200, null);
+  assert.equal(await w.sync(), 2);
+  const ev = s.cortex.event.query({ kind: 'trade' }), u = ev.find(e => e.payload.symbol === 'UNK'), wn = ev.find(e => e.payload.symbol === 'WIN');
+  assert.equal(u.payload.win, null); assert.equal(u.payload.excessReturn, null);
+  assert.equal((s.cortex.neighbors(u.node_id ?? u.nodeId, { types: ['traded'] }) || []).length, 0, 'an unknown result grows no edge');
+  assert.equal((s.cortex.neighbors(wn.node_id ?? wn.nodeId, { types: ['traded'] }) || []).length, 1, 'a win still does');
+  await s.app.stop(); s.cortex.close();
+});

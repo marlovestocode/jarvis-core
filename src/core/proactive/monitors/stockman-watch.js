@@ -37,6 +37,7 @@ function createStockmanWatchMonitor({ getInfo }) {
         } else if (due) {
           if (planned === 0 && lp.holdings === 0) return once('idle', "StockMan: the sandbox holds nothing and planned no orders for today, so nothing was bought. The plan made after tonight's close decides tomorrow.", true);
           if (sandbox.killed) return once('killed', `StockMan: the kill switch is on, so none of today's ${planned} planned paper orders went out.`, true);
+          if (!lp.executedAt && lp.lateExitsAt) { const n = Number(lp.lateExits?.sent) || 0, e = (lp.orders || []).filter(x => x.leg === 'entry').length; return once('late', `StockMan: the entry window was missed: ${n} planned exit order${n === 1 ? '' : 's'} went out late, none of the ${e} entries.`, true); }
           if (!lp.executedAt) return once('none', `StockMan: none of today's ${planned} planned paper orders went out.${running ? '' : ' The engine is not running.'}`, true);
           const x = lp.executed || {}, sent = Number(x.sent) || 0, failed = Number(x.failed) || 0, refused = Array.isArray(lp.refused) ? lp.refused.length : 0;
           return once('sent', `StockMan: ${sent} of ${planned} planned paper orders went out today${failed ? `, ${failed} failed` : ''}${refused ? `, ${refused} were refused by the limits` : ''}.`, failed > 0);

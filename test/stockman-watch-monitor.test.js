@@ -105,3 +105,11 @@ test('stockmanWatch: checks at most once a minute', async () => {
   st.nextAt = 5e8 + 60000;
   assert.equal(await mon.check({}, {}, st, 5e8 + 1000), null);
 });
+
+test('B-1: stockmanWatch: a missed entry window with exits sent late is told as that, not as "none went out"', async () => {
+  const clock = { day: DAY, minSinceOpen: 60, minSinceClose: -300 };
+  const orders = [{ leg: 'exit' }, { leg: 'exit' }, { leg: 'entry' }, { leg: 'entry' }, { leg: 'entry' }];
+  const r = rig({ engine: running, sandbox: { lastPlan: plan({ orders, lateExitsAt: 1, lateExits: { sent: 2, failed: 0 } }) }, clock });
+  assert.equal((await r.run()).text, 'StockMan: the entry window was missed: 2 planned exit orders went out late, none of the 3 entries.');
+  assert.equal(await r.run(), null, 'once');
+});

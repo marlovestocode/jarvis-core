@@ -135,3 +135,29 @@ test('ledger: insertClosedBatch is one transaction (a bad row stores nothing); o
   assert.equal(ledger.getPosition(keep).status, 'open');
   await app.stop();
 });
+
+// ---- B-3 (foundation plan, CL-0149): cancel keeps the note; a re-delivered old fill is a silent duplicate ----
+test('B-3: cancel() appends its reason to the note and keeps the candidate link readable', async () => {
+  const { app, ledger } = await ledgerApp();
+  const id = ledger.open({ ...POS, source: 'broker-paper', note: 'candidate=run-2026-02-27/AAA/rev-v1.0 order=ord-1' });
+  ledger.cancel(id, 'entry order rejected');
+  const p = ledger.getPosition(id);
+  assert.equal(p.status, 'cancelled');
+  assert.equal(p.note, 'candidate=run-2026-02-27/AAA/rev-v1.0 order=ord-1 cancelled: entry order rejected');
+  assert.equal(/candidate=([^\s;]+)/.exec(p.note)[1], 'run-2026-02-27/AAA/rev-v1.0');
+  const bare = ledger.open({ ...POS, source: 'broker-paper' });                  // no note yet: just the reason
+  ledger.cancel(bare, 'why');
+  assert.equal(ledger.getPosition(bare).note, 'cancelled: why');
+  await app.stop();
+});
+
+test('B-3: recordFill: a fill delivered again for a position that has since closed is a silent duplicate, not an error; a NEW fill for it still is', async () => {
+  const { app, ledger } = await ledgerApp();
+  const id = ledger.open({ ...POS, source: 'broker-paper' });
+  ledger.recordFill({ positionId: id, leg: 'entry', price: 100, day: '2026-03-02', quantity: 2, source: 'broker-paper', externalId: 'e1' });
+  ledger.recordFill({ positionId: id, leg: 'exit', price: 101, day: '2026-03-06', quantity: 2, source: 'broker-paper', externalId: 'x1' });
+  ledger.close(id, { costBps: 0, benchmarkReturn: 0 });
+  assert.deepEqual(ledger.recordFill({ positionId: id, leg: 'entry', price: 100, day: '2026-03-02', quantity: 2, source: 'broker-paper', externalId: 'e1' }).duplicate, true);
+  assert.throws(() => ledger.recordFill({ positionId: id, leg: 'entry', price: 100, day: '2026-03-02', quantity: 1, source: 'broker-paper', externalId: 'e2' }), /is closed, fills go to open positions only/);
+  await app.stop();
+});

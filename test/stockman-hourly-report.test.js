@@ -87,3 +87,48 @@ test('reporter: a refused send is logged, never thrown; start and stop arm and c
   await rep.runOnce(); assert.match(logs[0], /hourly report not sent \(alerts are off\)/);
   rep.start(); rep.start(); assert.equal(timers.length, 1); rep.stop(); assert.equal(cleared, 1);
 });
+
+// ---- the daily self-check in the report (foundation plan phase A) ----
+const sc = (checks, over = {}) => ({ day: '2026-11-19', checks, failing: checks.filter(c => c.severity === 'error' && c.count > 0).length, warnings: checks.filter(c => c.severity === 'warn' && c.count > 0).length, closedLive: 0, ...over });
+const chk = (id, severity, count, sample = [], title = `title of ${id}`) => ({ id, severity, title, count, sample });
+
+test('report: every failing error check is one issue with its count and first two samples; warnings are counted on the self-check line only', () => {
+  const s = sc([chk('exit_overdue', 'error', 40, ['AAA exit 2026-11-25', 'BBB exit 2026-11-25', 'CCC exit 2026-11-25']), chk('shadow_late', 'warn', 1, ['2026-11-24']), chk('history_stuck', 'error', 0)]);
+  const r = buildReport({ state: state({ top: { selfcheck: s } }), proc, now: OPEN_T });
+  assert.equal(r.issues.length, 1);
+  assert.equal(r.issues[0], 'self-check: title of exit_overdue (40; AAA exit 2026-11-25, BBB exit 2026-11-25)');
+  assert.match(r.text, /^\*\*🔴/); assert.match(r.text, /\*\*🩺 Self-check\*\* · 1 error, 1 warning/);
+  assert.ok(!/shadow_late|title of shadow_late/.test(r.text), 'a warning never becomes an issue');
+});
+
+test('report: a clean self-check says all clear and keeps the report green; no self-check part adds no line', () => {
+  const clean = buildReport({ state: state({ top: { selfcheck: sc([chk('exit_overdue', 'error', 0)]) } }), proc, now: OPEN_T });
+  assert.equal(clean.issues.length, 0); assert.match(clean.text, /\*\*🩺 Self-check\*\* · all clear/);
+  const none = buildReport({ state: state(), proc, now: OPEN_T });
+  assert.ok(!/Self-check/.test(none.text));
+  const broken = buildReport({ state: state({ top: { selfcheck: { error: 'x' } } }), proc, now: OPEN_T });
+  assert.ok(!/Self-check/.test(broken.text) && broken.issues.length === 0);
+});
+
+test('report: many failing checks keep the 1,900 character cap', () => {
+  const many = Array.from({ length: 12 }, (_, i) => chk(`c${i}`, 'error', 9, ['x'.repeat(70), 'y'.repeat(70)], 't'.repeat(80)));
+  const r = buildReport({ state: state({ top: { selfcheck: sc(many) } }), proc, now: OPEN_T });
+  assert.equal(r.issues.length, 12); assert.ok(r.text.length <= 1900);
+});
+
+test('report: the cortex is behind the ledger when closed live trades outnumber the trade events there (B4); equal or unknown is fine', () => {
+  const s = sc([chk('exit_overdue', 'error', 0)], { closedLive: 97 });
+  const behind = buildReport({ state: state({ top: { selfcheck: s } }), proc, now: OPEN_T, cortexTrades: 90 });
+  assert.equal(behind.issues.length, 1); assert.match(behind.issues[0], /cortex is behind the ledger: 97 closed live trades, 90 in the cortex/);
+  assert.equal(buildReport({ state: state({ top: { selfcheck: s } }), proc, now: OPEN_T, cortexTrades: 97 }).issues.length, 0);
+  assert.equal(buildReport({ state: state({ top: { selfcheck: s } }), proc, now: OPEN_T }).issues.length, 0, 'cortexTrades unknown: no claim');
+});
+
+test('B-1: report: a plan whose entry window was missed but whose exits went out late is not reported as "none of the planned orders went out"', () => {
+  const orders = [{ leg: 'exit' }, { leg: 'exit' }, { leg: 'entry' }, { leg: 'entry' }, { leg: 'entry' }];
+  const late = state({ sandbox: { lastPlan: { entryDay: '2026-11-19', dryRun: false, targets, orders, refused: [], executedAt: null, lateExitsAt: 5, lateExits: { sent: 2, failed: 0 } } } });
+  const r = buildReport({ state: late, proc, now: OPEN_T });
+  assert.equal(r.issues.length, 1);
+  assert.match(r.issues[0], /the entry window was missed: 2 planned exit orders went out late, none of the 3 entries/);
+  assert.ok(!/none of today's/.test(r.text)); assert.match(r.text, /entries missed, 2 exits sent late/);
+});
