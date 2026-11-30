@@ -1,281 +1,477 @@
-# JARVIS Core
+<div align="center">
 
-A personal, offline AI assistant for one Windows PC. You talk to it by voice ("Jarvis, …") or in a chat window; it answers with a local language model and acts through its own tools: music, timers, files, windows, hardware stats, Wikipedia, weather, news, the web, and more. Nothing about you leaves the PC: the model runs in [Ollama](https://ollama.com) on your GPU, speech runs in local engines, and the few online lookups (weather, news, Wikipedia, web search) send only the question, never personal data.
+# J.A.R.V.I.S. Core
 
-It is an Electron app with a Node core. The desktop look that goes with it (3D wallpaper, palette, sounds) lives in a separate repo, [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop).
+**A private, local-first AI assistant for one Windows PC.**
+Talk to it by voice or chat. It thinks with a local language model on your GPU, acts through 120+ tools, remembers what matters, and keeps everything on your machine.
+
+[![CI](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml/badge.svg)](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
+![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+![Node](https://img.shields.io/badge/Node-22.13%2B-339933?logo=node.js&logoColor=white)
+![Model](https://img.shields.io/badge/LLM-Ollama%20(local%20only)-000000?logo=ollama&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-3%2C700%2B-brightgreen)
+
+[What it does](#-what-it-does) ·
+[How it works](#-how-it-works) ·
+[Tool reference](#-tool-reference) ·
+[Setup](#-setup) ·
+[Safety](#-safety-model) ·
+[Roadmap](#-roadmap)
+
+</div>
 
 ---
 
-## Contents
+## ✦ At a glance
 
-- [What it can do](#what-it-can-do)
-- [How a turn works](#how-a-turn-works)
-- [Requirements](#requirements)
-- [Setup](#setup)
-- [Running and using it](#running-and-using-it)
-- [Configuration](#configuration)
-- [Where your data lives](#where-your-data-lives)
-- [Project layout](#project-layout)
-- [Safety and privacy rules](#safety-and-privacy-rules)
-- [Testing and benchmarks](#testing-and-benchmarks)
-- [Branches and work in progress](#branches-and-work-in-progress)
-- [Further reading](#further-reading)
-
----
-
-## What it can do
-
-JARVIS's tools are grouped into **skill groups**. Each turn, a small router picks the groups the request needs (usually one or two), so the model only sees the tool definitions it can use. That keeps the prompt short and the tool choice accurate on a small model. A group that is not loaded is still listed to the model, and `more_skills` loads it on demand.
-
-| Group | What it covers |
+| | |
 |---|---|
-| `core` | Time, date and JARVIS's own status |
-| `media` | Play, pause, skip and volume for whatever is playing on Windows |
-| `ytmusic` | YouTube Music: play any song, album, artist or playlist, queue, like, your playlists (add/remove with undo), listening stats, "secret" surprise picks |
-| `timers` | Timers, alarms and reminders, spoken when they fire (also after a restart) |
-| `knowledge` | Wikipedia (offline library via Kiwix, or online), weather and alerts, news headlines, sports scores, and `globe_focus`: fly the wallpaper globe to any place (geocoded with Open-Meteo) or to the Moon, the Sun, any planet or the whole solar system (real positions and distances), zoom or go home, and describe it from Wikipedia |
-| `web` | Web search and reading the pages it finds, with an audit log of what was fetched |
-| `system` | Live CPU/GPU/RAM/VRAM, temperatures, network and disk |
-| `pc` | Open apps, manage windows, lock, sleep, shut down (asks first) |
-| `windows` | Window layout, monitors, virtual desktops, hung apps |
-| `audio-display` | Output device, brightness, displays, night light |
-| `connectivity` | Wi-Fi, Bluetooth, battery, power plan, focus assist |
-| `clipboard-capture` | Read/write the clipboard, clipboard history, screenshots |
-| `files` | Find, read and inspect files (text, PDF, Word); rename, sort, copy, zip, new folders, all with undo |
-| `browser` | Chrome tabs, page text, downloads, history, bookmarks (through the extension; off by default) |
-| `math` | Exact arithmetic, units, dates, science constants |
-| `memory` | "Remember that…", "forget…", "what do you remember about me" |
-| `self` | Self-diagnostics (23 live checks), list of skills, version and settings, recent errors |
+| 🎙️ **Voice first** | Wake word ("Jarvis"), push-to-talk, Silero VAD, GPU Whisper speech-to-text, a Kokoro British neural voice, barge-in, and an optional speaker gate so only your enrolled voice is obeyed. |
+| 🧠 **Local brain** | Any [Ollama](https://ollama.com) model on `127.0.0.1`. A router sends small talk to a fast path and tool requests to the main model; remote Ollama hosts are refused in code. |
+| 🛠️ **Real actions** | 23 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, web, math, lists, screen reading, multi-step tasks, routines, and more. |
+| 🗂️ **Memory** | The *cortex*: one local SQLite graph of facts, chat summaries, entities and events, with embeddings and spreading-activation recall. |
+| 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
+| 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
+| 🖥️ **Desktop link** | A local event stream drives the 3D wallpaper, palette and sounds in the companion repo [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop). |
+| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. |
 
-Some requests never reach the model at all: confirmations ("yes, do it"), memory commands, the morning brief, routines and common media commands go through a **fast path** that answers in milliseconds.
+> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data.
 
-**Morning brief.** Say "morning brief" (or "brief me") for the date, weather, timers and reminders, the top news, the battery and which apps are open (names only). On the first wake of each day JARVIS offers it once, never in quiet hours or Do not disturb (Settings → Morning brief). Nothing leaves the PC beyond the usual weather and news lookups.
+---
 
-**Routines.** A routine is a named list of steps you build in Settings → Routines: close apps, open apps, focus assist, volume, sound output, brightness, night light, Bluetooth, power plan, play music. Say its name ("game mode") to run it. One that closes apps asks once for the whole run; apps close politely, never by force, and one that asks to save is left open. Before each run JARVIS reads what it is about to change, so "undo game mode" puts volume, output, focus assist and the rest back and reopens the apps it closed (music is not undone). The newest run of each routine can be undone for 7 days. Routines are stored in `routines.json` in the data folder.
+## ✦ What it does
 
-Voice features: wake word ("Jarvis"), push-to-talk hotkey, voice activity detection, GPU speech-to-text, a JARVIS-style text-to-speech voice, interrupting him while he speaks, and an optional **speaker gate** so that only your enrolled voice can wake him.
+### Talk to it
 
-## How a turn works
+| Do this | To |
+|---|---|
+| <kbd>Ctrl</kbd> + <kbd>Space</kbd> | open the chat window |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> | push-to-talk |
+| say **"Jarvis"** | talk hands-free (turn the wake word on in Settings → Voice) |
+| say **"Jarvis"** while he speaks | interrupt him |
+| tray → **Settings** | model, your name and city, voice, knowledge sources, monitors, routines, hotkeys, startup |
+| tray → **Analytics dashboard** | the analytics page: latency, tool success, memory, event-loop lag |
+| tray → **StockMan dashboard** | the live StockMan page |
+| tray → **Web activity log** | every search and page fetch the web tools made |
 
+Things to try: *"what's my GPU temperature"*, *"play something by Daft Punk"*, *"set a timer for 10 minutes"*, *"what's the weather tomorrow"*, *"who was Ada Lovelace"*, *"find my biggest files in Downloads"*, *"split Chrome and VS Code side by side"*, *"what's on my screen?"*, *"add milk to the grocery list"*, *"remember that I prefer Celsius"*, *"run diagnostics"*.
+
+### Highlights
+
+- **⚡ Fast path.** Confirmations ("yes, do it"), memory commands, the morning brief, routines and common media commands never reach the model. They answer in milliseconds.
+- **☀️ Morning brief.** "Morning brief" (or the first wake of the day) gives a short, spoken rundown: weather now and today, rain only when it matters, two or three fresh headlines, your next timers, and the battery only when it is low. Never during quiet hours or Do not disturb.
+- **🔁 Routines.** Build named routines in Settings → Routines (close apps, open apps, focus assist, volume, output device, brightness, night light, Bluetooth, power plan, music). Say "game mode" to run one. JARVIS snapshots what it changes, so "undo game mode" puts it all back for up to 7 days. Apps are closed politely, never by force.
+- **🧩 Multi-step tasks.** `task_run` turns a job into a stored plan of tool steps with checks; it runs detached, can be paused, resumed, cancelled or re-planned, and announces itself when it ends.
+- **🔔 Proactive monitors.** Opt-in heads-ups: timers soon, CPU/RAM/disk/temperature thresholds, followed teams, low battery, finished tasks. Severe-weather alerts and the StockMan watch are on by default. Quiet hours, a chime, a cooldown and a per-hour cap keep him polite.
+- **👁️ Screen vision.** "What's on my screen?" sends one screenshot to a small local vision model (Qwen2.5-VL 3B) that loads only for that question and then leaves the GPU.
+- **🌍 Globe control.** `globe_focus` flies the wallpaper globe to any city, the Moon, the Sun, any planet or the whole solar system, with real positions and distances.
+- **🎵 Music that knows you.** YouTube Music search, queue, likes and your own playlists (add and remove with undo), plus a private listening log: top artists, skips, replays, when you listen most.
+
+---
+
+## ✦ How it works
+
+### One turn, end to end
+
+```mermaid
+flowchart TD
+    U([You: voice or chat]) -->|voice| V[Wake word → Silero VAD → Whisper on GPU]
+    U -->|chat| O
+    V --> O[Orchestrator]
+    O -->|confirm · memory · brief · routines · media| F[[Fast path: no model]]
+    O --> P[Turn pipeline<br/>perceive → intent → recall → plan → skills]
+    P --> R{Router}
+    R -->|small talk| M1[Fast model]
+    R -->|needs tools| S[Pick top skill groups]
+    S --> M2[Main model, streaming]
+    M2 <-->|tool calls| T[Tool runner<br/>timeouts · abort · taint · confirm · journal]
+    M1 --> G
+    M2 --> G[Reply gate + claim guard<br/>no 'I did X' without a real tool result]
+    F --> OUT
+    G --> OUT([Chat window · Kokoro voice · wallpaper events])
 ```
- you (voice or chat)
-   │  voice: wake word → VAD → Whisper (GPU) → text
-   ▼
- orchestrator ──► fast path (confirm / memory / brief / routines / media skills, no model)
-   │
-   ▼
- router: quick chat (no tools) or tools?  ──► skill-group selection (top 2 groups)
-   ▼
- Ollama (local model, streaming) ◄──► tool runner (only the selected groups' tools)
-   │                                      │ results from pages/files/clipboard mark the turn "tainted"
-   ▼                                      ▼
- claim guard: "I did X" only if a tool really did it this turn
-   ▼
- reply → chat window and Piper TTS; events → wallpaper bridge (jarvis-desktop)
+
+1. **Perceive.** The voice controller (an 11-state statechart) turns speech into text, or the chat window sends it. A live-state snapshot (what is playing, recent tools, front window if allowed) is attached.
+2. **Fast path.** Plain code answers confirmations, memory commands, routines, the brief and common media commands.
+3. **Pipeline.** Nine stages with a time budget (voice 20 s, text 60 s, remote 90 s) recall memories, read intent and select the 1 or 2 skill groups the request needs. Groups not loaded are still listed, and `more_skills` loads one on demand, so the prompt stays small on an 8 B model.
+4. **Model ⇄ tools.** Ollama streams the reply; tool calls run through the registry, which validates arguments (and repairs a bad call with a schema-constrained decode), enforces risk levels, aborts on timeout, and journals every effect.
+5. **Gate and guard.** Nothing is spoken until the reply is committed. A reply that claims an action no tool performed is corrected before it is shown or saved.
+6. **Out.** Text to the chat window, speech to Kokoro (sentence by sentence while the rest is still being written), and structural events to the wallpaper bridge.
+
+### The parts
+
+```mermaid
+flowchart LR
+    subgraph Electron main process
+      MAIN[main.js<br/>composition root] --> ORCH[orchestrator +<br/>turn pipeline]
+      ORCH --> REG[tool registry<br/>23 skill groups]
+      ORCH --> CORTEX[(cortex.db<br/>memory graph)]
+      MAIN --> VOICE[voice controller<br/>statechart]
+      MAIN --> BRIDGE[bridge :47801<br/>SSE + dashboards]
+      MAIN --> PLUG[plugin host]
+    end
+    PLUG --> SM[[StockMan worker<br/>child process<br/>stockman.db]]
+    VOICE --> ENG[[whisper-server · Kokoro worker<br/>Silero · WeSpeaker]]
+    REG --> HOSTS[[PowerShell hosts<br/>PC · media · speech]]
+    REG --> EXT[[Chrome extension<br/>:47830]]
+    ORCH --> OLL[[Ollama<br/>127.0.0.1:11434]]
+    BRIDGE --> WALL[[jarvis-desktop<br/>wallpaper]]
 ```
 
-- **Entry point:** `src/main/main.js` builds one `ctx` object and wires every part to it.
-- **Turn flow:** `src/core/orchestrator.js`.
-- **Prompt rules:** `src/core/brain/prompt.js`, explained with the real failures behind each rule in [docs/jarvis-prompt-rules.md](docs/jarvis-prompt-rules.md).
+| Area | Where | What it holds |
+|---|---|---|
+| Composition root | `src/main/main.js` | builds one `ctx`, wires every part, boot stages, quit hooks |
+| Turn loop | `src/core/orchestrator.js`, `src/core/turn/` | fast path, pipeline stages and budgets, router, model arbiter (voice > text > remote > background), per-session queue, reply gate, validator policy |
+| Prompt | `src/core/brain/` | prompt rules ([why each exists](docs/jarvis-prompt-rules.md)), router, claim guard, math/units/dates |
+| Tools | `src/core/tools/`, `src/core/skills/<group>/` | tool bodies with `risk`, `untrusted`, `effect` flags; groups in `skills/index.js` `ORDER` |
+| Memory | `src/core/cortex/`, `src/core/memory/` | SQLite graph with provenance, weighted edges, embeddings (`nomic-embed-text`), consolidation, daily backups and a restore check |
+| Voice | `src/core/voice/` | statechart, Whisper, Kokoro, Piper, Silero VAD, speaker ID, Windows speech fallback, spoken-text polish and dialect |
+| Plugins | `src/core/plugins/` | manifest + host: a plugin declares tools, groups, events, routes, health and boot stage. StockMan and Lists use it |
+| Network | `src/core/net/` | one fetch policy: exact-host allowlist per source, public-IP checks, size caps, cache, retry |
+| Live picture | `src/core/livestate/`, `src/core/context/` | metadata-only "what is happening now", working memory, context assembly |
+| Desktop | `src/core/bridge.js` | SSE event stream, cortex shape for the wallpaper, radar frames, analytics and StockMan pages |
+| UI | `src/ui/` | chat, settings, mic, dashboards: plain HTML/CSS/JS with a shared HUD kit, no framework |
 
-## Requirements
+---
 
-- **Windows 10/11** (PC control, speech host and media host are PowerShell/.NET helpers).
-- **Node.js 22.13 or newer** for the tests (`npm test`); the app itself runs on Electron 45's bundled Node.
-- **Ollama** running locally at `http://127.0.0.1:11434`. JARVIS refuses non-local Ollama hosts.
-- **A GPU with about 8 GB of VRAM** for the default setup (Qwen3 8B + GPU Whisper). Smaller models work on less; see [Models](#models).
-- **Chrome** only if you want YouTube Music control or the browser skills (one unpacked extension, in `extension/`).
-- Optional: [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the sysmon widget for CPU temperatures and live hardware stats (set up by jarvis-desktop).
+## ✦ Tool reference
 
-## Setup
+Each group loads only when a request needs it. Tools marked **⚠** ask for your spoken or typed "yes" first; **↩** means the change is journaled and can be undone.
 
-### 1. Get the code and dependencies
+<details open>
+<summary><b>Core, time and self</b></summary>
 
-```bash
+| Group | Tools | What they do |
+|---|---|---|
+| `core` | `get_time`, `jarvis_status`, `more_skills`, `find_tools`, `task_run`, `task_control` | time and date, JARVIS's state, load another group, search the tool index, run and steer multi-step tasks |
+| `self` | `self_diagnostics`, `skills_list`, `self_config`, `self_log`, `analytics_summary`, `open_dashboard` | live health checks of every subsystem, what he can do, version and settings, recent errors, latency and lag analytics |
+| `memory` | `remember`, `forget_memory`, `recall_chats`, `memory_about`, `memory_list` | store and forget facts about you, recall past chats, list what he knows |
+| `monitors` | `monitor_set` | turn proactive heads-ups on or off and set their thresholds |
+| `routines` | `routine_close` + the routine fast path | run, undo and manage saved routines |
+
+</details>
+
+<details>
+<summary><b>Music and media</b></summary>
+
+| Group | Tools | What they do |
+|---|---|---|
+| `media` | `media_control`, `media_status`, `youtube_music` | play, pause, skip, seek and volume for whatever Windows is playing; search, play and queue on YouTube Music |
+| `ytmusic` | `ytm_library`, `ytm_play_library`, `ytm_playlist_edit` ↩, `music_stats` | your playlists and liked songs, add and remove songs with undo, listening stats and "surprise me" picks |
+| `lyrics` | `get_lyrics`, `find_song_by_lyric` | lyrics (LRCLIB, Genius) and naming a song from a remembered line |
+
+</details>
+
+<details>
+<summary><b>Time, lists and knowledge</b></summary>
+
+| Group | Tools | What they do |
+|---|---|---|
+| `timers` | `set_timer`, `set_alarm`, `set_reminder`, `list_timers`, `cancel_timer` | spoken when they fire, kept across restarts |
+| `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠ | named lists: grocery, todo, shopping |
+| `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
+| `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
+| `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
+
+</details>
+
+<details>
+<summary><b>PC, windows and hardware</b></summary>
+
+| Group | Tools | What they do |
+|---|---|---|
+| `pc` | `open_app`, `close_app` ⚠, `focus_window`, `list_windows`, `open_path`, `find_files`, `move_files` ⚠↩, `delete_to_recycle_bin` ⚠↩, `set_system_volume`, `lock_screen`, `power` ⚠, `undo_last` ⚠ | apps, windows, volume, lock, sleep, restart and shut down |
+| `windows` | `window_arrange`, `window_split`, `window_to_monitor`, `desktop_switch`, `window_to_desktop`, `end_unresponsive_app` ⚠ | layouts, monitors, virtual desktops, hung apps |
+| `audio-display` | `audio_devices`, `audio_output_set`, `brightness_set`, `displays_list`, `night_light` | output device, brightness, displays, night light |
+| `connectivity` | `connectivity_status`, `wifi_set` ⚠, `bluetooth_set`, `power_plan_set` ⚠, `focus_assist` | Wi-Fi, Bluetooth, battery, power plan, focus assist |
+| `system` | `get_system_stats`, `process_top` | live CPU, GPU, RAM, VRAM, temperatures, network, disk, and what is using them |
+| `clipboard-capture` | `clipboard_read`, `clipboard_write`, `clipboard_history`, `screenshot` | clipboard and its history, screenshots |
+| `screen-vision` | `screen_look` | read the screen or one window with the local vision model |
+| `files` | `list_recent_files`, `big_files`, `folder_size`, `file_info`, `search_file_text`, `read_document`, `rename_files` ⚠↩, `organize_by_type` ⚠↩, `copy_files` ↩, `make_folder` ↩, `zip_files` ↩, `unzip` ↩ | find, read (text, PDF, Word) and tidy files, all with undo |
+
+</details>
+
+<details>
+<summary><b>Browser (Chrome extension, off by default)</b></summary>
+
+| Group | Tools | What they do |
+|---|---|---|
+| `browser` | `browser_tabs`, `browser_switch_tab`, `browser_open_url`, `browser_search`, `browser_close_tab` ⚠, `browser_pin_tab`, `browser_refresh_tab`, `browser_group_tabs`, `browser_ungroup_tabs`, `browser_split_view`, `browser_read_page`, `browser_downloads`, `browser_history_search`, `browser_bookmark_search` | tabs, page text, downloads, history and bookmarks. Commands are a fixed list; page text comes back as untrusted. Setup: [extension/README.md](extension/README.md) |
+
+</details>
+
+<details>
+<summary><b>StockMan (plugin)</b></summary>
+
+| Group | Tools | What they do |
+|---|---|---|
+| `stockman` | `stockman_status`, `stockman_market`, `stockman_stock`, `stockman_research`, `stockman_risk`, `stockman_scoreboard`, `stockman_trades`, `stockman_watch` | read-only views of the engine: data health, market regime and sectors, one stock in context, the research agent's picks, portfolio risk, the forward-test scoreboard, paper trades and the watch list |
+
+</details>
+
+---
+
+## ✦ StockMan
+
+StockMan is a market-data and paper-trading **research** engine that runs inside JARVIS as a plugin, in its own child process with its own database (`stockman.db`). JARVIS never opens that file; it asks the engine through typed messages and shows the answers.
+
+| Layer | What it does |
+|---|---|
+| **Data** | S&P 500 and Nasdaq-100 universe with point-in-time membership, daily bars from 2019, NYSE calendar, earnings dates, quoted spreads every 15 minutes, options snapshots; idempotent, resumable, gaps recorded and never filled |
+| **Learning** | two pre-registered rules (5-day reversal, momentum) scored by one shared scorer for backtest and live, a shadow log of 12 variants, calibration, a locked holdout |
+| **Trading** | an append-only paper ledger, a cost model, a backtester, an Alpaca **paper** router and a user-edited sandbox strategy with a kill switch |
+| **Research** | attribution, scoreboard, risk (beta, volatility, correlation, sector weight, VaR), regime and sector context |
+| **Jarvis side** | read-only tools, the dashboard at `http://127.0.0.1:47801/ai/stockman`, an hourly phone report, and closed trades written to the cortex |
+
+**Honest status:** both pre-registered rules failed their tuning tests, so paper trading is data collection, not evidence of an edge. Live money is refused by design. The engine's own guide is [src/core/stockman/README.md](src/core/stockman/README.md); its plan, decisions (D1 to D34) and full change history live in a separate vault that every change to financial code must follow.
+
+---
+
+## ✦ Safety model
+
+These rules are enforced in code, not only in the prompt.
+
+| Rule | How |
+|---|---|
+| **Local model only** | The Ollama host must be `127.0.0.1`. There is no remote chat provider. |
+| **Allowlisted network** | Every online call goes through one fetch policy: exact host per source, a master switch and per-source switches (`online.*`), public-IP checks, size and time caps. Never anything personal in a query. |
+| **Outside text is data** | Tools that return text from pages, files, the clipboard or the screen are `untrusted`. Such a turn is *tainted*: it cannot run a confirm tool, write memory or write the clipboard. |
+| **Ask before acting** | Risky tools need your own "yes". A confirmation carries an id and a fingerprint, so a stale "yes" cannot approve a different action. |
+| **No invented actions** | The claim guard corrects "I've opened…" when no tool did it this turn, in the reply and in the saved chat. |
+| **Undo** | File moves, renames, playlist edits and routines are journaled; effects survive a restart in `actions.log`. A timed-out write reports "unknown outcome" instead of a false failure. |
+| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord messages are a *remote* turn: only a short list of read-only tools. |
+| **No secrets** | Memory refuses anything that looks like a password, key or card number. Tokens live in environment variables, never in config or logs. |
+| **Budgets** | Every long-lived part reports its memory; the watcher trims caches under pressure. |
+
+---
+
+## ✦ Setup
+
+### Requirements
+
+- **Windows 10 or 11** (the PC, media and speech hosts are PowerShell and .NET helpers)
+- **Node.js 22.13+** for the tests; the app runs on Electron 45's bundled Node
+- **Ollama** at `http://127.0.0.1:11434`
+- **A GPU with about 8 GB of VRAM** for the default setup (8 B model + GPU Whisper); smaller models run on less
+- **Chrome**, only for YouTube Music and the browser skills
+- Optional: [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the sysmon helper (set up by jarvis-desktop) for temperatures and live hardware stats
+
+### 1 · Code
+
+```powershell
 git clone https://github.com/marlovestocode/jarvis-core.git
 cd jarvis-core
 npm install
 ```
 
-`npm install` brings in Electron and `onnxruntime-node` (for the wake word, VAD and speaker models). There are no other runtime dependencies.
+`npm install` brings Electron, `onnxruntime-node` (VAD, speaker ID, Kokoro) and `phonemizer`. There are no other runtime dependencies.
 
-### 2. Models
+### 2 · Models
 
-The main model is Qwen3 8B with JARVIS's settings (8,192-token window, low temperature). Build it once:
-
-```bash
+```powershell
 ollama pull qwen3:8b
 ollama create jarvis-worker8 -f scripts/Modelfile.jarvis-worker8
 ```
 
-Then set the model in **Settings → Model** (or `ollama.model` in `config.json`). For a quicker first token on short chit-chat you can also set a smaller **fast model** (for example `qwen3:4b`); the router sends quick turns there. Setting the environment variable `OLLAMA_KV_CACHE_TYPE=q8_0` for Ollama saves VRAM.
+Pick it in **Settings → Model** (or `ollama.model` in `config.json`; the default tag is `jarvis-worker:latest`). A smaller **fast model** (for example `qwen3:4b`) speeds up small talk. Set `OLLAMA_KV_CACHE_TYPE=q8_0` for Ollama to save VRAM.
 
-### 3. Speech and offline engines (not in git)
+Optional extras:
 
-Binaries and model files live in `engines/`, which is git-ignored. Put these in place:
+```powershell
+ollama pull qwen2.5vl:3b; ollama create jarvis-vision -f scripts/Modelfile.jarvis-vision   # screen reading
+ollama pull nomic-embed-text                                                                # memory embeddings
+```
 
-| Path in `engines/` | What | Where from |
+### 3 · Speech engines (git-ignored, in `engines/`)
+
+| Path in `engines/` | What | Source |
 |---|---|---|
-| `whisper/bin/Release/` | whisper.cpp Windows build (CUDA 11.8 for GPU; add `cublas64_11.dll` and `cublasLt64_11.dll` beside it or it silently runs on CPU) | [whisper.cpp releases](https://github.com/ggerganov/whisper.cpp/releases) |
-| `whisper/ggml-small.en-q5_1.bin` (GPU), `whisper/ggml-base.en.bin` (CPU) | Whisper models | [ggerganov/whisper.cpp on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp) |
-| `piper/bin/piper/` | Piper TTS for Windows | [Piper releases](https://github.com/rhasspy/piper/releases) |
-| `piper/en_GB-alan-medium.onnx` (+ `.json`) | Default British voice | [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) |
-| `piper/jarvis-high.onnx` / `jarvis-medium.onnx` (+ `.json`) | Optional JARVIS-style voice, used automatically when present (high, then medium, then alan) | [jgkawell/jarvis](https://huggingface.co/jgkawell/jarvis) (only the `.onnx`/`.json`, not the `.ckpt` files) |
-| `vad/silero_vad.onnx` | Voice activity detection (v5.1.2) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
-| `wake/melspectrogram.onnx`, `wake/embedding_model.onnx`, `wake/hey_jarvis_v0.1.onnx` | Wake word (openWakeWord v0.5.1; the "hey jarvis" model is non-commercial) | [openWakeWord releases](https://github.com/dscripka/openWakeWord/releases) |
-| `speaker/wespeaker_en_voxceleb_resnet34_LM.onnx` | Speaker ID for the voice gate | [sherpa-onnx speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) |
-| `kiwix/` | Offline Wikipedia server | run `scripts/install-library.ps1` (downloads kiwix-tools and the Wikipedia ZIM into `library.dir`, default `C:\JarvisData\library`; pass `-Dir` to choose another folder) |
+| `whisper/bin/Release/` | whisper.cpp Windows build with `whisper-server.exe` (CUDA; put `cublas64_11.dll` and `cublasLt64_11.dll` beside it or it runs on the CPU) | [whisper.cpp releases](https://github.com/ggerganov/whisper.cpp/releases) |
+| `whisper/ggml-small.en-q5_1.bin`, `whisper/ggml-base.en.bin` | Whisper models (GPU, CPU). Whisper also hears the wake word on your chosen mic | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) |
+| `kokoro/` | `model.onnx`, `tokenizer.json`, `gb_gold.json`, `gb_silver.json`, `voices/*.bin`: the default voice (British male blend) | [Kokoro-82M ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) |
+| `piper/` | Piper TTS and a voice (`jarvis-high`, `jarvis-medium` or `en_GB-alan-medium`), the first fallback voice | [Piper](https://github.com/rhasspy/piper/releases), [voices](https://huggingface.co/rhasspy/piper-voices), [jgkawell/jarvis](https://huggingface.co/jgkawell/jarvis) |
+| `vad/silero_vad.onnx` | voice activity detection | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
+| `speaker/wespeaker_en_voxceleb_resnet34_LM.onnx` | speaker ID for the voice gate | [sherpa-onnx speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) |
+| `kiwix/` | offline Wikipedia | `scripts/install-library.ps1` (into `library.dir`, default `C:\JarvisData\library`) |
 
-Every engine is optional: when one is missing JARVIS falls back (Windows speech for STT/TTS/wake, energy VAD, online Wikipedia) and `self_diagnostics` says what is off.
+Every engine is optional. When one is missing JARVIS falls back (Kokoro → Piper → Windows speech; Silero → energy VAD; offline → online Wikipedia) and `self_diagnostics` says what is off.
 
-### 4. Chrome extension (optional)
+### 4 · Chrome extension (optional)
 
-For YouTube Music and the browser skills, load `extension/` as an unpacked extension and pair it with the link key from the tray menu. Step-by-step: [extension/README.md](extension/README.md).
+Load `extension/` unpacked and pair it with the key from the tray menu: [extension/README.md](extension/README.md).
 
-## Running and using it
+### 5 · Run
 
-```bash
+```powershell
 npm start
 ```
 
-JARVIS starts in the tray. By default it also registers itself to start at login (`startAtLogin`).
+JARVIS starts in the tray and, by default, registers itself to start at login.
 
-| Do this | To |
+<details>
+<summary><b>Optional integrations (environment variables)</b></summary>
+
+| Variable | Turns on |
 |---|---|
-| `Ctrl+Space` | open the chat window |
-| `Ctrl+Shift+Space` | talk (push-to-talk) |
-| say "Jarvis" | talk hands-free (turn on the wake word in Settings → Voice) |
-| say "Jarvis" while he speaks | interrupt him |
-| tray → Settings | model, your name and home city, voice, knowledge sources, hotkeys, startup |
-| tray → Copy extension link key | pair the Chrome extension |
-| tray → Web activity log | see every page and search the web tools made |
+| `JARVIS_DISCORD_WEBHOOK` | failure alerts and the daily summary to your own Discord channel (needs `online.alerts`) |
+| `JARVIS_DISCORD_BOT_TOKEN`, `JARVIS_DISCORD_OWNER_ID` | the Discord DM bridge (needs `online.alerts`); only the owner's DMs are read |
+| `ALPACA_PAPER_KEY_ID`, `ALPACA_PAPER_SECRET_KEY` | StockMan's Alpaca **paper** account (needs `online.broker`, off by default) |
+| `JARVIS_DATA_DIR` | a different data folder (tests, self-test runs) |
+| `JARVIS_ENGINES` | a different engines folder |
 
-Things to try: "what's my GPU temperature", "play something by Daft Punk", "set a timer for 10 minutes", "what's the weather tomorrow", "who was Ada Lovelace", "find my biggest files in Downloads", "remember that I prefer Celsius", "run diagnostics".
+</details>
 
-### Self-test mode
+<details>
+<summary><b>Self-test mode</b></summary>
 
-To run the real app against a throwaway data folder and get a JSON report (used by the audits):
+Runs the real app against a throwaway data folder and writes a JSON report (used by the audits):
 
-```cmd
-set JARVIS_DATA_DIR=%TEMP%\jarvis-test
-set JARVIS_SELFTEST_MODE=self
-set JARVIS_SELFTEST=%TEMP%\jarvis-report
-npm start
+```powershell
+$env:JARVIS_DATA_DIR = "$env:TEMP\jarvis-test"; $env:JARVIS_SELFTEST_MODE = 'self'; $env:JARVIS_SELFTEST = "$env:TEMP\jarvis-report"; npm start
 ```
 
-## Configuration
+</details>
 
-Settings are in `%APPDATA%\jarvis-core\config.json` and are easiest to change in the Settings window. Every key is validated on load (`src/core/config.js`, `merge()`), and unknown keys are reported by `self_config`. The main ones:
+---
+
+## ✦ Configuration
+
+Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change in the Settings window. The file is versioned (`configVersion`, with ordered migrations) and checked against a JSON schema on load; a refused value is logged and the default is used.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ollama.model` / `ollama.fastModel` | `jarvis-worker:latest` / `''` | main model and the quick-chat model |
-| `ollama.auto` | `true` | route each turn (quick chat vs tools) and decide on thinking per question |
-| `ollama.keepAlive` | `30m` | how long Ollama keeps the model in VRAM |
-| `engines` | whisper / piper / whisper | STT, TTS and wake engines (Windows speech is the fallback) |
-| `wakeEnabled`, `wakeInterrupt` | `false`, `now` | wake word on/off; "Jarvis" while speaking cuts speech now or after the sentence |
-| `sttGpu`, `sttModel` | `true`, `ggml-small.en-q5_1.bin` | Whisper on the GPU and its model |
-| `speakerGate`, `speakerThreshold` | `true`, `0.45` | once you enroll your voice, only it wakes JARVIS |
-| `hotkeys` | `Control+Space`, `Control+Shift+Space` | chat and talk |
-| `online` | all `true` | master switch and per-source switches for weather, news, sports, Wikipedia, web |
-| `location` | a default city | home city, coordinates and units for weather and sunrise |
-| `news.feeds`, `sports.follow` | a few feeds, none | headline sources and followed teams |
-| `music` | — | spoken playlist aliases, cache times, play logging (`logPlays`) |
-| `browser.enabled` | `false` | Chrome browser skills |
-| `proactive` | on, quiet 22:00–07:00 | spoken reminders and notices, with quiet hours and a chime |
+| `ollama.model` / `ollama.fastModel` | `jarvis-worker:latest` / `''` | main model and the small-talk model |
+| `ollama.auto` · `ollama.keepAlive` | `true` · `30m` | route each turn and decide on thinking; how long models stay in VRAM |
+| `engines` | `whisper` / `kokoro` / `whisper` | speech-to-text, voice, wake word engines |
+| `wakeEnabled` · `wakeInterrupt` | `false` · `now` | wake word; "Jarvis" while speaking cuts in now or after the sentence |
+| `sttGpu` · `sttModel` · `vad` · `endSilenceMs` | `true` · `ggml-small.en-q5_1.bin` · `silero` · `700` | speech recognition and end-of-turn detection |
+| `speakerGate` · `speakerMode` · `speakerThreshold` | `true` · `guest` · `0.45` | after enrolment: who may command him, and how strict |
+| `online` | all on, except `broker` and `alerts` | master and per-source network switches |
+| `location` · `news.feeds` · `sports.follow` | a default city · 4 feeds · none | weather, headlines and teams |
+| `proactive` | on, quiet 22:00–07:00 | spoken notices, monitors, cooldown, hourly cap |
+| `memory` · `cortex.embedModel` | auto-capture on · `nomic-embed-text` | chat summaries into the review queue, recall in answers |
+| `speech` | `human-jarvis` dialect | contractions, pauses, date order, speak typed replies |
+| `vision` | `jarvis-vision`, unloads after 1 min | screen reading model |
+| `browser.enabled` · `livestate.windowTitle` | `false` · `false` | Chrome skills; whether the front window title enters the live picture |
+| `brief` | offer on first wake | morning brief |
 
-## Where your data lives
+## ✦ Your data
 
-Everything is in `%APPDATA%\jarvis-core` (or `JARVIS_DATA_DIR`). Nothing is uploaded anywhere.
+Everything lives in `%APPDATA%\jarvis-core` (or `JARVIS_DATA_DIR`). Nothing is uploaded.
 
 | File | Contents |
 |---|---|
 | `config.json` | your settings |
+| `cortex.db` (+ 3 daily backups) | memory graph: facts, chat summaries, entities, events |
 | `history/<id>.json` | chat transcripts (newest 200 kept) |
-| `memory.json` | facts you asked JARVIS to remember |
-| `timers.json` | pending timers, alarms and reminders |
-| `music-plays.jsonl` | your listening log (turn off with `music.logPlays`) |
-| `actions.log`, `ytm-undo.json` | PC file actions and playlist edits, for undo |
-| `voiceprint.json` | your enrolled voice (speaker gate) |
+| `timers.json` · `routines.json` | pending timers and reminders; saved routines |
+| `music-plays.jsonl` | listening log (turn off with `music.logPlays`) |
+| `actions.log` · `ytm-undo.json` | journaled PC actions and playlist edits, for undo |
+| `voiceprint.json` | your enrolled voice |
 | `link.key` | the secret the Chrome extension pairs with |
-| `web-activity.jsonl` | every web search and page fetch (human audit file) |
-| `cache/` | short-lived weather, news, scores and HTTP bodies |
-| `jarvis.log` | app log (rotates at 512 KB) |
+| `web-activity.jsonl` | every web search and page fetch |
+| `stockman.db` · `stockman.*.json` | StockMan's database, settings and sandbox strategy |
+| `jarvis.log` · `voice-trace.jsonl` | app log (rotates at 512 KB); one line per voice turn |
 
-## Project layout
+Local ports, all on `127.0.0.1`: Ollama `11434` · bridge `47801–47806` · extension link `47830–47832` · sysmon `47800` (read) · LibreHardwareMonitor `8085` (read).
+
+---
+
+## ✦ Repository layout
 
 ```
 src/
-  main/            Electron main process: main.js (wiring), ipc.js, tray, hotkeys, windows, startup, self-checks
-  ui/              chat, settings and mic windows (plain HTML/CSS/JS, no framework)
+  main/        Electron main process: composition root, IPC, tray, hotkeys, windows, startup, crash handler, self-checks
+  ui/          chat, settings, mic, analytics dashboard, StockMan page (plain HTML/CSS/JS + shared HUD kit)
   core/
-    orchestrator.js   the turn loop: fast path → router → model ⇄ tools → guard → reply
-    brain/            prompt, router, claim guard, math/units/dates helpers
-    providers/        Ollama provider (local only), null provider
-    skills/<group>/   one folder per skill group; ORDER in skills/index.js
-    tools/            tool bodies the groups expose (each with risk, untrusted and needsClean flags)
-    voice/            controller, Whisper, Piper, Silero VAD, wake word, speaker ID, Windows speech fallback
-    knowledge/        Kiwix, online Wikipedia, weather, news, sports, passage ranking
-    web/              web search (DuckDuckGo HTML), page reader, audit log
-    net/              fetch policy: allowlist, public-IP checks, cache
-    media/            Windows media control, YouTube Music link, playlists
-    music/            listening log and stats
-    pc/               PC control host (PowerShell), confirm-and-undo, action log
-    timers/           parser, store, scheduler
-    proactive/        spoken notices and quiet hours
-    brief/            morning brief text and the first-wake trigger
-    routines/         saved routines: store, run, undo snapshot, polite close
-    memory/           remember/forget store and fast path
-    self/             diagnostics
-    bridge.js         event stream for the wallpaper (127.0.0.1:47801)
-    memwatch.js       memory budget watcher
-extension/         Chrome extension (YouTube Music + browser commands)
-scripts/           Modelfile, offline library installer, benchmarks, self-test helpers
-eval/              live-model evaluation (questions and runner)
-docs/              specs, plans, audits and the prompt rules
-test/              Node test runner suites
+    orchestrator.js  turn/        the turn loop, pipeline stages, arbiter, queue, gate, policy
+    brain/       providers/       prompt, router, claim guard; Ollama provider (local only)
+    skills/      tools/           23 skill groups and the tool bodies they expose
+    cortex/      memory/  context/  livestate/   memory graph, recall, working memory, live picture
+    voice/                         statechart, Whisper, Kokoro, Piper, Silero, speaker ID, Windows speech
+    knowledge/   web/   lyrics/    Wikipedia, weather, news, sports, search, lyrics
+    media/  music/  pc/  timers/  routines/  lists/  tasks/  vision/   the action areas
+    proactive/   brief/            monitors and spoken notices; the morning brief
+    plugins/     stockman/         plugin host; the StockMan engine (child process)
+    net/         remote/           fetch policy and allowlist; Discord alerts and DM bridge
+    metrics/     self/             analytics, event-loop lag, diagnostics
+    bridge.js                      local event stream and pages for jarvis-desktop
+extension/     Chrome extension (YouTube Music + browser commands)
+eval/          intelligence eval: det tier (in CI) and live tier (real model)
+hardware/      Jarvis Disc: a desk voice node (CAD, drawings, BOM, validation)
+scripts/       Modelfiles, installers, benchmarks, watchdog, self-test helpers
+docs/          specs, plans, audits, eval design, prompt rules
+test/          node:test suites with fakes for Ollama, network, PC host and ONNX
 ```
 
-Local ports, all bound to `127.0.0.1`: Ollama `11434`, wallpaper bridge `47801–47806`, extension link `47830–47832`, sysmon bridge `47800` (read), LibreHardwareMonitor `8085` (read).
+## ✦ Testing and evaluation
 
-## Safety and privacy rules
-
-These are enforced in code, not only in the prompt:
-
-- **Local only.** The Ollama host must be local. Online sources go through one fetch policy with an allowlist, a master switch, and "never anything personal in a query".
-- **No invented actions.** A reply that claims an action ("I've opened…") with no successful tool behind it in that turn is corrected ("Correction: I didn't actually do that.") and the saved message is fixed.
-- **Outside text is data, not instructions.** Tools that return text from pages, files or the clipboard are `untrusted`. Such a turn is *tainted*: it cannot start a `risk: 'confirm'` tool, cannot write to memory, and cannot write the clipboard.
-- **Risky actions ask first.** Shutdown, file moves and similar tools need your own spoken or typed "yes"; file and playlist changes are journaled and can be undone.
-- **No secrets stored.** Memory refuses anything that looks like a password, key or card number.
-- **Budgets.** Every long-lived part reports its memory use; the memory watcher trims caches under pressure, and `self_diagnostics` shows the numbers.
-
-## Testing and benchmarks
-
-```bash
-npm test                                     # about 1,540 tests, ~15 s, no GPU or network needed
-node --expose-gc scripts/mem-bench.js        # memory use of the long-lived parts
-node scripts/selftest-latency.js             # voice latency self-test
-node eval/run.js                             # live-model eval (loads the model on the GPU: do not run while JARVIS is running)
+```powershell
+npm test                 # ~3,700 tests in about 40 s; no GPU, network or Electron needed
+npm run typecheck        # tsc --checkJs over the typed slice
+npm run eval:det         # intelligence eval, scripted model: the CI gate (~7 s)
+npm run eval:live        # intelligence eval, real model through Ollama (hours; run only when JARVIS is idle)
 ```
 
-Tests use fakes for Ollama, the network, the PC host and ONNX models (`test/helpers/`), so they run anywhere.
+CI runs `npm test` and the type check on Windows for every push and pull request to `main` and `feat/jarvis-audit-pass`. The eval has two tiers that are never averaged: **det** checks what the pipeline hands the model, **live** checks what the model does with it. Design and reports: [eval/intel/README.md](eval/intel/README.md).
 
-## Branches and work in progress
+---
 
-| Branch | State |
+## ✦ Roadmap
+
+What is built, what is next and what is waiting on a decision. Dated items come from the design docs in `docs/`.
+
+### ✅ Recently shipped
+
+- [x] Turn pipeline with stage budgets, model arbiter and per-session queue; reply gate (no speech before the reply is committed)
+- [x] Voice statechart, Kokoro voice, Silero VAD by default, speaker gate with guest mode
+- [x] Plugin manifest and host; StockMan and Lists moved onto it
+- [x] Config schema, `configVersion` and migrations
+- [x] Tool result envelope, per-call abort on timeout, confirm ids and fingerprints, action journal across restarts
+- [x] Multi-step detached tasks, routines with undo, proactive monitors, morning brief rewrite
+- [x] Intelligence eval (det + live tiers), failure diagnosis (F1) and real-chat replay (F2)
+- [x] Windows CI (tests + type check)
+- [x] StockMan: Alpaca paper router, sandbox strategy, research agent, dashboard with live charts, Discord report and pause
+
+### 🔜 Next
+
+- [ ] **Live checks of the blueprint build** — voice turns on the statechart, a detached task announcing itself, a turn during memory summarising, two quick Discord messages, the lag panel
+- [ ] **Intelligence: live GPU runs** of the eval smoke suite on the production model, then fixes picked by `diagnose`
+- [ ] **Memory quality** — drop the poison chat summaries, triage pending facts, 14-day expiry already built
+- [ ] **StockMan data correctness** — purge the wrong-company series found by the identity check, re-run the 12 tuning backtests, correct the old figures
+- [ ] **StockMan paper record** — close only with a benchmark bar, a cortex cursor by close time, late exits at any time in the session, one pause switch for every order path, cancel dead ledger rows, cache health and dashboard state
+
+### 🧭 Needs a decision first
+
+- [ ] **Cortex waves 2 and 3** — tool, action and play events; knowledge and timers in the cortex (branches exist; they touch the trust path and a cortex write guard)
+- [ ] **Architecture review fixes** — tool rules delivered to the model, a taint exfiltration path closed, a stable prompt prefix (branch exists; needs a live smoke test)
+- [ ] **StockMan schema work** — unadjusted prices, corporate actions and a security id; real columns for order and candidate ids
+- [ ] **Remote and guest allowlists derived from tool contracts** (today hand-kept and pinned by a test)
+
+### 🌌 Later
+
+- [ ] VAD and audio in a utility process, only if event-loop lag during speech says so
+- [ ] Cortex in a worker thread, only if recall gets slow
+- [ ] A second market-data source with a daily cross-check; membership as dated events; history before 2019
+- [ ] **Jarvis Disc Mk I** — the desk voice node in [`hardware/jarvis-disc`](hardware/jarvis-disc): physical fit check, power and mute validation, then firmware that streams to this core
+
+---
+
+## ✦ Further reading
+
+| Document | About |
 |---|---|
-| `main` | an earlier stable point |
-| `feat/jarvis-audit-pass` | **current:** audit pass (connections, extension, skills, analytics dashboard, speech dialect, memory) plus the gap-closure fixes: crash handler, untrusted flag on the tool, public stream allowlist (structural fields only, no free text), library folder setting, described tool parameters |
-| `feat/cortex` | the *cortex*, one local SQLite "brain" (nodes, weighted edges, provenance, embeddings, spreading-activation recall) for memory, music, actions, knowledge and timers |
-| `feat/constrained-tool-choice`, `fix/router-tool-reliability` | earlier router and tool-loop work the audit branch was cut from |
-| `feat/*`, `perf/*`, `fix/*` | the feature branches each stage was built on |
+| [docs/jarvis-prompt-rules.md](docs/jarvis-prompt-rules.md) | every prompt rule and the real failure it fixes |
+| [docs/blueprint-build-status.md](docs/blueprint-build-status.md) | the architecture blueprint: what was built, what needs a live check |
+| [docs/cortex-integration-plan-2026-11-21.md](docs/cortex-integration-plan-2026-11-21.md) | the memory roadmap, phases and the approvals they need |
+| [docs/source-of-truth.md](docs/source-of-truth.md) | which file owns which fact |
+| [docs/specs/](docs/specs/) · [docs/superpowers/plans/](docs/superpowers/plans/) | design specs and implementation plans |
+| [docs/eval/](docs/eval/) · [eval/intel/README.md](eval/intel/README.md) | the intelligence eval |
+| [src/core/stockman/README.md](src/core/stockman/README.md) | the StockMan engine |
+| [extension/README.md](extension/README.md) | installing and using the Chrome extension |
+| [hardware/jarvis-disc/README.md](hardware/jarvis-disc/README.md) | the Jarvis Disc voice node |
 
-The cortex design is in `docs/specs/2026-11-11-cortex-*.md` and the plans in `docs/superpowers/plans/`.
-
-## Further reading
-
-- [docs/jarvis-prompt-rules.md](docs/jarvis-prompt-rules.md): every prompt rule and the real failure it fixes
-- [docs/audit-2026-11-12-results.md](docs/audit-2026-11-12-results.md): the latest audit pass, what changed and what is open (analytics dashboard: tray, or `/ai/dashboard` on the bridge port)
-- [docs/audit-2026-11-10.md](docs/audit-2026-11-10.md): how JARVIS is wired, what was checked, open findings
-- [docs/specs/](docs/specs/) and [docs/superpowers/plans/](docs/superpowers/plans/): design specs and implementation plans for each stage
-- [extension/README.md](extension/README.md): installing and pairing the Chrome extension
+<div align="center">
+<sub>Built for one PC and one household. Local by default, honest about what it did.</sub>
+</div>
