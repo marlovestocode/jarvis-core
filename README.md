@@ -5,7 +5,7 @@
 **A private, local-first AI assistant for one Windows PC.**
 Talk to it by voice or chat. It thinks with a local language model on your GPU, acts through 120+ tools, remembers what matters, and keeps everything on your machine.
 
-[![CI](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml/badge.svg)](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml)
+[![CI](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/marlovestocode/jarvis-core/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-22.13%2B-339933?logo=node.js&logoColor=white)
