@@ -19,7 +19,8 @@ const { systemPrompt } = require('../src/core/brain/prompt');
 const { instant } = require('../src/core/brain/instant');
 const { createFakeProvider } = require('./helpers/fake-provider');
 
-const TOKEN = 'MTExMjIyMzMzNDQ0NTU1NjY2.GabcDE.abcdefghijklmnopqrstuvwxyz0123456789', OWNER = '123456789012345678', OTHER = '999999999999999999';
+// a plain fake that passes TOKEN_RE (50-120 chars) but is not shaped like a real Discord token, so secret scanners leave it alone
+const TOKEN = 'fake-discord-bot-token-for-tests-only-not-a-real-secret', OWNER = '123456789012345678', OTHER = '999999999999999999';
 const ENV = { [TOKEN_ENV]: TOKEN, [OWNER_ENV]: OWNER };
 const policyFor = alerts => createPolicy(() => ({ online: { enabled: true, alerts } }));
 
