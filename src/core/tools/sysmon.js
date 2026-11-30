@@ -13,7 +13,8 @@ function rate(b) {
 function summarize(s) {
   const parts = [];
   if (s.cpu) parts.push(['CPU', pct(s.cpu.load), deg(s.cpu.temp) && `(${deg(s.cpu.temp)})`].filter(Boolean).join(' '));
-  if (s.gpu) parts.push(['GPU', pct(s.gpu.load), deg(s.gpu.temp) && `(${deg(s.gpu.temp)})`].filter(Boolean).join(' '));
+  // jarvis-sysmon sends gpu: { reason } when it has no live GPU stats: skip GPU then rather than print a bare "GPU"
+  if (s.gpu && (s.gpu.load != null || s.gpu.temp != null)) parts.push(['GPU', pct(s.gpu.load), deg(s.gpu.temp) && `(${deg(s.gpu.temp)})`].filter(Boolean).join(' '));
   if (s.mem) parts.push(`RAM ${pct(s.mem.pct)}`);
   if (s.net) parts.push(`network down ${rate(s.net.rx)} up ${rate(s.net.tx)}`);
   if (s.disk) {

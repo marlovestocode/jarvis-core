@@ -9,6 +9,7 @@
 //   node src/core/stockman/cli.js data history [steps]        history steps until nothing is pending or `steps` ran (default 200) (LIVE, slow)
 //   node src/core/stockman/cli.js data status                 the data_quality object as JSON (no network)
 //   node src/core/stockman/cli.js data flags SYMBOL ENTRY EXIT    earnings flags for one paper trade window (no network)
+//   node src/core/stockman/cli.js data identity-audit [--apply]   stored former-member series that are another company or miss their membership (no network); --apply deletes their bars and makes them not_found
 //   node src/core/stockman/cli.js backtest run [variant|all|all-momentum] [--holdout]   run the backtest (reversal or momentum variants) on the TUNING period (the holdout is locked: --holdout, once per variant)
 //   node src/core/stockman/cli.js backtest status | show [variant]         what has run, the variant count; the last stored result
 // The data commands use the same fetcher setup as the worker (allowlist, switches, size cap) and never start the automatic cycles.
@@ -99,7 +100,7 @@ async function broker(args, out) {
       return 0;
     }
     case 'quote': out(JSON.stringify(await alpaca.latestQuote(arg), null, 2)); return 0;
-    case 'orders': out(JSON.stringify(await alpaca.listOrders({ status: 'all', limit: 20 }), null, 2)); return 0;
+    case 'orders': out(JSON.stringify(await alpaca.listOrders({ status: 'all', limit: 20, maxPages: 1 }), null, 2)); return 0;
     case 'options': {
       // broker options round [UNDERLYING...] [--force] | broker options report [from] [to]: the options market sampler (read-only)
       const { createOptions } = require('./features/options');
@@ -235,7 +236,15 @@ async function data(args, out) {
       }
       case 'status': out(JSON.stringify(runs.health(), null, 2)); break;
       case 'flags': out(JSON.stringify(earnings.flags({ symbol: rest[0], entryDay: rest[1], exitDay: rest[2] }), null, 2)); break;
-      default: out('usage: stockman data <cycle | history [steps] | status | flags SYMBOL ENTRY EXIT>'); return 2;
+      case 'identity-audit': {
+        // audit B2: report only, unless --apply (then each failing symbol's direct-provider bars are deleted and its bar_history row becomes not_found)
+        const apply = rest.includes('--apply');
+        const list = layer.api.bars.identityAudit({ identity: s => layer.api.universe.identityOf(s), apply });
+        for (const r of list) out(`${r.symbol}: ${r.rule}; provider "${r.providerName}", list "${r.names.join(' | ')}", membership ${r.membership}, series ${r.series} (${r.n} bars)${apply ? `; ${r.deleted} bars deleted, now not_found` : ''}`);
+        out(`${list.length} stored series fail the identity check${apply ? ' and were reset for recovery' : '; nothing changed (run with --apply to delete their bars)'}`);
+        break;
+      }
+      default: out('usage: stockman data <cycle | history [steps] | status | flags SYMBOL ENTRY EXIT | identity-audit [--apply]>'); return 2;
     }
     return 0;
   } finally { await app.stop(); }

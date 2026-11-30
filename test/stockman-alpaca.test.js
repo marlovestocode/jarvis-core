@@ -177,3 +177,107 @@ test('config: broker orders are off by default, an env switch and file keys are 
   assert.throws(() => loadConfig({ dataDir: os.tmpdir(), env: {}, readFile: () => JSON.stringify({ broker: { apiKey: 'x' } }) }), /looks like a secret/);
   assert.throws(() => loadConfig({ dataDir: os.tmpdir(), env: {}, readFile: () => JSON.stringify({ broker: { maxNotionalUsd: -5 } }) }), /maxNotionalUsd/);
 });
+
+// ---- B5 (audit 2026-11-30, note 11): listOrders pages through the whole window instead of returning the oldest 100 ----------------------------
+// Alpaca's documented limits (docs.alpaca.markets, Get All Orders, checked 2026-11-30): limit up to 500, `after` is exclusive, direction asc or desc.
+const { ProviderDataError } = require('../src/core/stockman/errors');
+const T0 = Date.parse('2026-11-20T14:00:00Z');
+const rawOrder = (i, at = T0 + i * 1000) => ORDER({ id: `o-${String(i).padStart(5, '0')}`, client_order_id: `x-${i}`, submitted_at: new Date(at).toISOString() });
+// a fake Alpaca order list: honours status, after (exclusive), direction asc and limit, like the documented API
+const ordersServer = list => ({ 'GET paper-api.alpaca.markets/v2/orders': u => {
+  const after = u.searchParams.get('after'), limit = Number(u.searchParams.get('limit'));
+  assert.equal(u.searchParams.get('direction'), 'asc');
+  const rows = list.filter(o => !after || Date.parse(o.submitted_at) > Date.parse(after)).sort((x, y) => Date.parse(x.submitted_at) - Date.parse(y.submitted_at));
+  return { body: rows.slice(0, limit) };
+} });
+
+test('listOrders B5: 1,250 orders in the window come back complete and in order, in 3 requests of 500', async () => {
+  const all = Array.from({ length: 1250 }, (_, i) => rawOrder(i));
+  const { a, n } = adapter({ routes: ordersServer(all) });
+  const got = await a.listOrders({ after: '2026-11-01T00:00:00Z' });
+  assert.equal(got.length, 1250);
+  assert.deepEqual(got.map(o => o.id), all.map(o => o.id));
+  assert.equal(n.calls.length, 3);
+  assert.ok(n.calls.every(c => new URL(c.url).searchParams.get('limit') === '500'));
+  assert.equal(new URL(n.calls[0].url).searchParams.get('status'), 'all');
+});
+
+test('listOrders B5: orders that share a submitted_at at a page border are each returned exactly once', async () => {
+  const all = Array.from({ length: 1100 }, (_, i) => rawOrder(i));
+  all[500] = rawOrder(500, Date.parse(all[499].submitted_at));      // the last order of page one and the first of page two have the same timestamp
+  all[501] = rawOrder(501, Date.parse(all[499].submitted_at));      // and a third one, to be sure
+  all.sort((x, y) => Date.parse(x.submitted_at) - Date.parse(y.submitted_at));
+  const { a } = adapter({ routes: ordersServer(all) });
+  const got = await a.listOrders({ after: '2026-11-01T00:00:00Z' });
+  assert.equal(got.length, 1100);
+  assert.equal(new Set(got.map(o => o.id)).size, 1100);
+  assert.ok(['o-00499', 'o-00500', 'o-00501'].every(id => got.some(o => o.id === id)));
+});
+
+test('listOrders B5: a window with more orders than the page cap throws instead of returning a partial list', async () => {
+  let k = 0;
+  const routes = { 'GET paper-api.alpaca.markets/v2/orders': () => ({ body: Array.from({ length: 500 }, () => { k++; return rawOrder(k); }) }) };   // always a full page of new orders
+  const { a, n } = adapter({ routes });
+  await assert.rejects(() => a.listOrders({ after: '2026-11-01T00:00:00Z' }), ProviderDataError);
+  assert.equal(n.calls.length, 20);
+});
+
+test('listOrders B5: a full page that adds no new order cannot move on and throws', async () => {
+  const page = Array.from({ length: 500 }, (_, i) => rawOrder(i, T0));   // 500 orders with one timestamp: the next request returns them again
+  const { a } = adapter({ routes: { 'GET paper-api.alpaca.markets/v2/orders': () => ({ body: page }) } });
+  await assert.rejects(() => a.listOrders({ after: '2026-11-01T00:00:00Z' }), ProviderDataError);
+});
+
+test('listOrders B5: an explicit single page (the CLI) makes exactly one request, even when the page is full', async () => {
+  const all = Array.from({ length: 1250 }, (_, i) => rawOrder(i));
+  const { a, n } = adapter({ routes: ordersServer(all) });
+  const got = await a.listOrders({ status: 'all', limit: 20, maxPages: 1 });
+  assert.equal(got.length, 20);
+  assert.equal(n.calls.length, 1);
+  assert.equal(new URL(n.calls[0].url).searchParams.get('limit'), '20');
+});
+
+test('listOrders B5: the helper reconcile sees the newest fill when more than 100 orders are in the window', async () => {
+  const all = Array.from({ length: 160 }, (_, i) => rawOrder(i));
+  all[159] = rawOrder(159, T0 + 159 * 1000);
+  Object.assign(all[159], { client_order_id: 'sm-7-entry', status: 'filled', filled_qty: '2', filled_avg_price: '101.5', filled_at: '2026-11-20T14:03:00Z' });
+  const { a } = adapter({ routes: ordersServer(all) });
+  const port = createAlpacaFillPort(), seen = [];
+  port.subscribe(f => seen.push(f));
+  const r = await reconcile({ alpaca: a, port, afterIso: '2026-11-01T00:00:00Z' });
+  assert.equal(r.seen, 160);
+  assert.deepEqual(seen.map(f => [f.positionId, f.leg, f.price]), [[7, 'entry', 101.5]]);
+});
+
+// ---- B-3 (foundation plan, CL-0149): a retry gets a new client id; terminal orders ----
+const { parseClientOrderId } = require('../src/core/stockman/trading/alpaca');
+
+test('B-3: client order id: attempt 1 is the old sm-<id>-<leg> (every existing order still matches); later attempts add -r<n>; it parses back', async () => {
+  const { a, n } = adapter({ routes: { 'POST paper-api.alpaca.markets/v2/orders': { body: ORDER({ client_order_id: 'sm-7-exit-r2' }) } } });
+  assert.equal(a.clientOrderId(7, 'exit'), 'sm-7-exit'); assert.equal(a.clientOrderId(7, 'exit', 1), 'sm-7-exit');
+  assert.equal(a.clientOrderId(7, 'exit', 2), 'sm-7-exit-r2'); assert.equal(a.clientOrderId(7, 'entry', 5), 'sm-7-entry-r5');
+  await a.placeOrder({ positionId: 7, leg: 'exit', symbol: 'AAPL', qty: 3, attempt: 2 });
+  assert.equal(n.calls[0].body.client_order_id, 'sm-7-exit-r2');
+  assert.deepEqual(parseClientOrderId('sm-7-exit'), { positionId: 7, leg: 'exit', attempt: 1 });
+  assert.deepEqual(parseClientOrderId('sm-12-entry-r3'), { positionId: 12, leg: 'entry', attempt: 3 });
+  for (const bad of ['sm-sbx-2026-11-16-AAA-entry', 'sm-7-exit-r', 'sm-7-hold', 'x-7-exit', null, '']) assert.equal(parseClientOrderId(bad), null);
+});
+
+test('B-3: the fill port delivers a terminal order with a partial fill at its real quantity and price; a working partial order and a zero fill are not delivered', async () => {
+  const layer = createTradingLayer({});
+  const app = createStockman({ env: {}, dataDir: os.tmpdir(), dbFile: ':memory:', log: () => {}, provider: createMockProvider({}) });
+  for (const f of layer.features) app.use(f);
+  await app.start();
+  const ledger = layer.api.ledger;
+  const id = ledger.open({ source: 'broker-paper', scoringBuild: 'rev-v1.0/L5/vol', symbol: 'AAPL', weight: 0.05, signalDay: '2026-11-17', entryDay: '2026-11-18', exitDay: '2026-11-24', expectedEntryPrice: 100 });
+  const port = createAlpacaFillPort(), errors = [];
+  ledger.attachFillSource(port, { onError: e => errors.push(e.message) });
+  const base = { symbol: 'AAPL', filledAt: '2026-11-18T14:31:00Z', submittedAt: '2026-11-18T14:30:00Z' };
+  assert.equal(port.deliverFilled([{ ...base, clientOrderId: `sm-${id}-entry`, id: 'w1', status: 'partially_filled', filledQty: 0.2, filledAvgPrice: 99 }]), 0, 'still working: the rest may fill, and the ledger stores one fill per order id');
+  assert.equal(port.deliverFilled([{ ...base, clientOrderId: `sm-${id}-entry`, id: 'z1', status: 'rejected', filledQty: 0, filledAvgPrice: null, filledAt: null }]), 0);
+  assert.equal(port.deliverFilled([{ ...base, clientOrderId: `sm-${id}-entry`, id: 'p1', status: 'canceled', filledQty: 0.4, filledAvgPrice: 100.5, filledAt: null }]), 1, 'a canceled partial fill is real: delivered (no filled_at: the submission day is used)');
+  const f = app.db.stmt('SELECT quantity, price, day, external_id FROM paper_fill WHERE position_id = ?').all(id);
+  assert.deepEqual(f.map(x => [x.quantity, x.price, x.day, x.external_id]), [[0.4, 100.5, '2026-11-18', 'p1']]);
+  assert.deepEqual(errors, []);
+  await app.stop();
+});

@@ -3,7 +3,7 @@
 //
 // Messages from jarvis:   { type: 'init', dataDir, online }   first message; builds and starts the framework
 //                         { type: 'online', online }           jarvis's config.online (the finance switch), pushed when it changes
-//                         { type: 'request', id, op, args }    op: health | quote | quotes | history | events | dashboard | closedTrades | research | stock | market | trades | scoreboard | risk | watch
+//                         { type: 'request', id, op, args }    op: health | quote | quotes | history | events | dashboard | closedTrades | closeCursor | research | stock | market | trades | scoreboard | risk | watch | selfcheck
 //                         { type: 'stop' }                     orderly shutdown (also on IPC disconnect: jarvis quit or crashed)
 // Messages to jarvis:     { type: 'ready', health } | { type: 'fatal', error }  (fatal exits with code 2: do not restart)
 //                         { type: 'reply', id, ok, result | error: { code, message, retryable } }
@@ -34,12 +34,13 @@ const { createScoreboard } = require('./research/scoreboard');
 const { createRisk } = require('./research/risk');
 const { createSectors } = require('./research/sectors');
 const { createWatch } = require('./research/watch');
+const { createSelfcheck } = require('./selfcheck');
 
 const HEALTH_EVERY_MS = 5000;
 const FATAL_EXIT = 2;
 
 function run() {
-  let app = null, online = { enabled: true, finance: true }, stopping = false, dash = null, outbox = null, research = null, insight = null, review = null;
+  let app = null, online = { enabled: true, finance: true }, stopping = false, dash = null, outbox = null, research = null, insight = null, review = null, selfcheck = null;
   const send = m => { try { if (process.connected) process.send(m); } catch { /* the parent is gone */ } };
   const fail = err => ({ code: err?.code || 'UNKNOWN', message: String(err?.message || err).slice(0, 500), retryable: err?.retryable === true });
 
@@ -53,6 +54,8 @@ function run() {
     // closed live paper trades after a ledger id, for jarvis's cortex writer (vault D30); read-only
     closedTrades: args => { if (!outbox) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return outbox.api.closedTrades(args); },
     // switch paper orders off / on by hand (remote chat, vault D34): the sandbox's kill switch; resume needs the one-time code the chat handler checks first
+    // where the writer's cursor (closed_at, id) stands after one position: its one-time move from the old id cursor (CL-0147)
+    closeCursor: args => { if (!outbox) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return outbox.api.closeCursorOf(args || {}); },
     pauseOrders: () => { if (!dash?.api.sandbox) throw Object.assign(new Error('the sandbox is not running'), { code: 'TRANSIENT', retryable: true }); return dash.api.sandbox.pause('paused by the owner over chat'); },
     resumeOrders: () => { if (!dash?.api.sandbox) throw Object.assign(new Error('the sandbox is not running'), { code: 'TRANSIENT', retryable: true }); dash.api.sandbox.clearKill(); return { killed: null }; },
     // the nightly research report with its forward test (research/index.js, vault D33); read-only
@@ -66,6 +69,8 @@ function run() {
     risk: args => { if (!review) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return review.risk.api.portfolio(args || {}); },
     // held names worth a look (earnings soon, a big day, a drawdown from entry): research/watch.js, CL-0119; read-only
     watch: () => { if (!review) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return review.watch.api.watch(); },
+    // the daily cross-module self-check (selfcheck.js, CL-0146): runs the read-only checks now and returns the result; no network, writes nothing
+    selfcheck: () => { if (!selfcheck) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return selfcheck.api.run(); },
     dashboard: () => { if (!dash) throw Object.assign(new Error('the engine is still starting'), { code: 'TRANSIENT', retryable: true }); return buildState({ app, api: dash.api, config: dash.config }); },
   };
 
@@ -104,8 +109,10 @@ function run() {
       const recover = createRecover({ alpaca, opts: { autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
       app.use(recover.feature);
       // paper orders to Alpaca: only with paperTrading.enabled AND broker.enabled (both default off); needs the shadow candidates the learning layer logs
+      // ONE pause switch (B-7, CL-0151): the router reads the sandbox's kill switch before every order, so `pauseOrders`, the daily-loss kill switch and the chat pause stop it too
+      let sandboxApi = null;
       const router = createBrokerRouter({ ledger: trading.api.ledger, shadow: layer.api.shadow, scoring: layer.api.scoring, alpaca,
-        opts: { enabled: config.paperTrading.enabled && config.broker.enabled, capitalUsd: config.broker.capitalUsd, autoRun: config.provider.name === 'yahoo' } });
+        opts: { enabled: config.paperTrading.enabled && config.broker.enabled, capitalUsd: config.broker.capitalUsd, autoRun: config.provider.name === 'yahoo', paused: () => Boolean(sandboxApi?.readState().killed) } });
       app.use(router.feature);
       // the sandbox strategy track (vault D28): the user-edited stockman.strategy.json run against the Alpaca PAPER account. Orders need all three
       // switches: online.broker (the policy), broker.enabled and sandbox.enabled (stockman.config.json, re-read every 30 s so `strategy enable` needs no restart).
@@ -115,6 +122,7 @@ function run() {
       const sbEvents = { append: e => app.events?.append(e) };
       const sandbox = createSandbox({ ledger: trading.api.ledger, alpaca, data: layer.api, store: strategyStore, stateFile: path.join(config.dataDir, 'stockman.sandbox-state.json'), events: sbEvents,
         opts: { enabled: sandboxOn, autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
+      sandboxApi = sandbox.api;
       sandbox.api.options.tuner = createTuner({ store: strategyStore, data: layer.api, getDb: () => app.db, sandbox: sandbox.api, dataDir: config.dataDir, events: sbEvents });
       app.use(sandbox.feature);
       // trade outbox (vault D30): announces closed paper trades to jarvis's cortex writer and recalculates calibration at once
@@ -126,6 +134,9 @@ function run() {
       // the sector of every member, from the Wikipedia list pages the universe already reads (research/sectors.js, CL-0119); a JSON file, no table
       const sectors = createSectors({ fetcher, file: path.join(config.dataDir, 'stockman.sectors.json'), opts: { autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
       app.use(sectors.feature);
+      // the daily self-check: read-only invariants across modules (D1, B1 to B8 of note 11); runs 90 s after start and every 10 minutes, health() is a cached line
+      selfcheck = createSelfcheck({ getDb: () => app.db, data: layer.api, router: router.api, opts: { autoRun: config.provider.name === 'yahoo' && !/^(off|false|0|no)$/i.test(process.env.STOCKMAN_AUTORUN || '') } });
+      app.use(selfcheck.feature);
       insight = createInsight({ data: layer.api, getDb: () => app.db, research: research.api, sectors: sectors.api });
       review = {
         attribution: createAttribution({ getDb: () => app.db, sectors: sectors.api }),
@@ -134,7 +145,7 @@ function run() {
         watch: createWatch({ getDb: () => app.db }),
       };
       dash = { api: { ...layer.api, ...trading.api, options: options.api, recover: recover.api, router: router.api, sandbox: sandbox.api, alpaca, research: research.api, insight: insight.api,
-        attribution: review.attribution.api, scoreboard: review.scoreboard.api, risk: review.risk.api, watch: review.watch.api, sectors: sectors.api }, config };
+        attribution: review.attribution.api, scoreboard: review.scoreboard.api, risk: review.risk.api, watch: review.watch.api, sectors: sectors.api, selfcheck: selfcheck.api }, config };
       await app.start();
     } catch (err) {
       send({ type: 'fatal', error: String(err?.message || err) });

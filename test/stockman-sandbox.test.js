@@ -162,7 +162,7 @@ async function make({ strategy = small(), sandboxOn = true, equity = 100000 } = 
       const o = { id: `ord-${a.clientId}`, clientOrderId: a.clientId, symbol: a.symbol, side: a.leg === 'entry' ? 'buy' : 'sell', status: 'new', filledQty: null, filledAvgPrice: null, filledAt: null };
       orders.push(o); return { ...o, duplicate: false };
     },
-    async listOrders() { return orders.map(o => (filled.has(o.clientOrderId) ? { ...o, ...filled.get(o.clientOrderId), status: 'filled' } : o)); },
+    async listOrders() { return orders.map(o => (filled.has(o.clientOrderId) ? { ...o, status: 'filled', ...filled.get(o.clientOrderId) } : o)); },
   };
   const file = path.join(dir, 'stockman.strategy.json');
   fs.writeFileSync(file, JSON.stringify(strategy));
@@ -499,5 +499,155 @@ test('R6: the re-score exit leaves a held name whose rank falls below exits.resc
   const exits = r.plan.orders.filter(o => o.leg === 'exit');
   assert.ok(exits.length >= 6, `most of the 8 held names rank below 2 (${exits.length})`);
   assert.ok(exits.every(o => /^re-score: (rank \d+ is below 2|no longer eligible)$/.test(o.reason)));
+  await X.app.stop();
+});
+
+// ---- B-4 (foundation plan, CL-0148): the sandbox also closes only when the benchmark's bars exist ----
+test('B-4: sandbox: both fills but no SPY bar for the exit day yet: the position stays open; when the bar arrives it closes with a number', async () => {
+  const st = small(); st.exits.timeExitSessions = 3; st.portfolio.rebalance = 'monthly:last';
+  const X = await make({ strategy: st });
+  await X.sandbox.step(); X.at('2026-11-16T14:35:00Z'); await X.sandbox.step();
+  fillAll(X, 'entry', 100, 4.25, '2026-11-16T14:31:00Z');
+  await X.sandbox.step();
+  X.at('2026-11-18T22:30:00Z'); X.data.bars.lastBarDay = () => '2026-11-18'; await X.sandbox.step();
+  X.at('2026-11-19T14:35:00Z'); await X.sandbox.step();
+  fillAll(X, 'exit', 103, 4.25, '2026-11-19T14:36:00Z');
+  X.app.db.stmt("DELETE FROM bar WHERE day > '2026-11-19'").run();                // the stored bars end at the exit day ...
+  X.app.db.stmt("DELETE FROM bar WHERE symbol = 'SPY' AND day = '2026-11-19'").run();   // ... and SPY's own bar for it is not there yet
+  let r = await X.sandbox.step();
+  assert.equal(r.reconcile.closed, 0);
+  assert.ok(X.list().every(p => p.status === 'open' && p.fill_exit_price === 103));
+  putBars(X.app, 'SPY', ['2026-11-19'], { price: priceOf.get('SPY'), factor: () => 1 });
+  r = await X.sandbox.step();
+  assert.equal(r.reconcile.closed, 8);
+  assert.ok(X.list().every(p => p.status === 'closed' && typeof p.benchmark_return === 'number'));
+  await X.app.stop();
+});
+
+// ---- B-3 (foundation plan, CL-0149): terminal order states in the sandbox ----
+const cidOf = (p, key) => new RegExp(`${key}=(\\S+)`).exec(p.note || '')?.[1];
+const endOrder = (X, cid, status, qty = 0, price = null, iso = null) => X.filled.set(cid, { status, filledQty: qty, filledAvgPrice: price, filledAt: iso });
+
+test('B-3: sandbox: a rejected entry cancels its ledger row (slot, gross and symbol are free again) and a partial fill is recorded at its real quantity', async () => {
+  const st = small(); st.exits.timeExitSessions = 3; st.portfolio.rebalance = 'monthly:last';
+  const X = await make({ strategy: st });
+  await X.sandbox.step(); X.at('2026-11-16T14:35:00Z'); await X.sandbox.step();
+  const [p0, p1, p2] = X.list();
+  assert.equal(X.list().length, 8);
+  endOrder(X, cidOf(p0, 'sbx'), 'rejected');
+  endOrder(X, cidOf(p1, 'sbx'), 'canceled', 1.5, 100, '2026-11-16T14:31:00Z');
+  await X.sandbox.step(); await X.sandbox.step();
+  const rows = X.list();
+  assert.equal(rows.find(p => p.id === p0.id).status, 'cancelled'); assert.match(rows.find(p => p.id === p0.id).note, /sbx=sm-sbx-.* strategy=.* json=.*cancelled: entry order rejected/);
+  assert.equal(X.sandbox.status().openPositions.length, 7, 'the cancelled row no longer counts as held');
+  const q = X.app.db.stmt('SELECT quantity, price FROM paper_fill WHERE position_id = ?').all(p1.id);
+  assert.deepEqual(q.map(x => [x.quantity, x.price]), [[1.5, 100]]);
+  assert.equal(rows.find(p => p.id === p2.id).status, 'open');
+  await X.app.stop();
+});
+
+test('B-3: sandbox: a terminal exit with no fill drops its xit token so the next plan can exit the name again', async () => {
+  const st = small(); st.exits.timeExitSessions = 3; st.portfolio.rebalance = 'monthly:last';
+  const X = await make({ strategy: st });
+  await X.sandbox.step(); X.at('2026-11-16T14:35:00Z'); await X.sandbox.step();
+  fillAll(X, 'entry', 100, 4.25, '2026-11-16T14:31:00Z'); await X.sandbox.step();
+  X.at('2026-11-18T22:30:00Z'); X.data.bars.lastBarDay = () => '2026-11-18'; await X.sandbox.step();
+  X.at('2026-11-19T14:35:00Z'); const e = await X.sandbox.step();
+  assert.equal(e.exec.sent, 8);
+  const p0 = X.list()[0], cid = cidOf(p0, 'xit');
+  assert.ok(cid, 'the exit order is recorded in the note');
+  endOrder(X, cid, 'expired');
+  await X.sandbox.step();
+  const after = X.list().find(p => p.id === p0.id);
+  assert.equal(cidOf(after, 'xit'), undefined); assert.match(after.note, /sbx=/);
+  const again = X.sandbox.plan('2026-11-19').orders.filter(o => o.leg === 'exit');
+  assert.deepEqual(again.map(o => o.positionId), [p0.id], 'only the name whose exit died is planned again');
+  assert.equal(again[0].qty, 4.25);
+  await X.app.stop();
+});
+
+// ---- B-1 (foundation plan, CL-0150): a plan whose window was missed still sends its EXIT orders ----
+async function planWithMissedWindow({ dryRun = false } = {}) {
+  const X = await make({ strategy: small() });
+  const buildId = X.store.check().buildId;
+  const hold = sym => {
+    const id = X.ledger.open({ source: 'broker-paper', runId: 'sbx-x', basketId: 'b', scoringBuild: buildId, symbol: sym, weight: 0.1, signalDay: '2026-11-12', entryDay: '2026-11-13', exitDay: '2026-11-18', expectedEntryPrice: 100, note: `sbx=sm-sbx-2026-11-12-${sym}-entry strategy=x json={}` });
+    X.ledger.recordFill({ positionId: id, leg: 'entry', price: 100, day: '2026-11-13', quantity: 4, source: 'broker-paper', externalId: `e-${sym}` });
+    return id;
+  };
+  const ids = [hold('S00'), hold('S01')];
+  const exit = (sym, id) => ({ leg: 'exit', symbol: sym, positionId: id, qty: 4, price: 100, reason: 'time exit', cid: `sm-sbx-2026-11-18-${sym}-exit` });
+  const entry = sym => ({ leg: 'entry', symbol: sym, notionalUsd: 300, price: 100, weight: 0.03, score: 1, reason: 'new target', cid: `sm-sbx-2026-11-18-${sym}-entry` });
+  X.sandbox.patchState(s => { s.lastPlanDay = '2026-11-18'; s.lastPlan = { scheduled: true, dryRun, day: '2026-11-18', entryDay: '2026-11-19', buildId, rebalance: true, targets: [], refused: [], orders: [exit('S00', ids[0]), exit('S01', ids[1]), entry('S02'), entry('S03'), entry('S04')] }; });
+  X.data.bars.lastBarDay = () => '2026-11-18';
+  return { X, ids };
+}
+
+test('B-1: sandbox: a plan whose window was missed sends its 2 exits (not its 3 entries) later in the same session, once, and records it', async () => {
+  const { X } = await planWithMissedWindow();
+  X.at('2026-11-19T17:00:00Z');                                       // 12:00 New York on the entry day: the first tick of a jarvis that was not up at the open
+  const r = await X.sandbox.step();
+  assert.deepEqual([r.exec.status, r.exec.sent, r.exec.failed], ['late-exits', 2, 0]);
+  assert.deepEqual(X.sent.map(s => `${s.leg}:${s.symbol}`), ['exit:S00', 'exit:S01']);
+  const lp = X.sandbox.readState().lastPlan;
+  assert.ok(lp.lateExitsAt > 0); assert.deepEqual(lp.lateExits, { sent: 2, failed: 0, skipped: 0, ids: lp.lateExits.ids });
+  assert.equal(lp.executedAt, undefined, 'the entries were never sent');
+  assert.equal(X.sandbox.readState().ordersByDay['2026-11-19'], 2);
+  assert.ok(X.list().every(p => /xit=sm-sbx-2026-11-18-S0[01]-exit/.test(p.note)), 'the exits are recorded in the notes like any exit');
+  const again = await X.sandbox.step();
+  assert.equal(again.exec, undefined); assert.equal(X.sent.length, 2, 'nothing more on the second tick');
+  const st = X.sandbox.status().lastPlan;
+  assert.ok(st.lateExitsAt > 0 && st.lateExits.sent === 2, 'status shows it for the report and the monitor');
+  await X.app.stop();
+});
+
+test('B-1: sandbox: late exits respect the kill switch, a dry run, and the 2 minutes before the close', async () => {
+  const k = await planWithMissedWindow();
+  k.X.sandbox.pause('test');
+  k.X.at('2026-11-19T17:00:00Z');
+  assert.equal((await k.X.sandbox.step()).exec.status, 'killed'); assert.equal(k.X.sent.length, 0);
+  k.X.sandbox.clearKill();
+  k.X.at('2026-11-19T20:59:00Z');                                     // 15:59: too close to the bell
+  assert.equal((await k.X.sandbox.step()).exec, undefined); assert.equal(k.X.sent.length, 0);
+  k.X.at('2026-11-19T20:30:00Z');                                     // 15:30: allowed
+  assert.equal((await k.X.sandbox.step()).exec.sent, 2);
+  await k.X.app.stop();
+  const d = await planWithMissedWindow({ dryRun: true });
+  d.X.at('2026-11-19T17:00:00Z');
+  assert.equal((await d.X.sandbox.step()).exec, undefined); assert.equal(d.X.sent.length, 0);
+  await d.X.app.stop();
+});
+
+// ---- B-7 (foundation plan, CL-0151): the sandbox stops mid-send, and a pause is never lost to a read-await-write ----
+test('B-7: sandbox: a pause between the 3rd and 4th order of a 10-order send stops it: exactly 3 sent, the pause is still set, and the rest can go out after resume', async () => {
+  const X = await make({ strategy: small() });
+  const buildId = X.store.check().buildId;
+  const entry = i => ({ leg: 'entry', symbol: `Z${String(i).padStart(2, '0')}`, notionalUsd: 300, price: 100, weight: 0.03, score: 1, reason: 'new target', cid: `sm-sbx-2026-11-18-Z${String(i).padStart(2, '0')}-entry` });
+  X.sandbox.patchState(s => { s.lastPlanDay = '2026-11-18'; s.lastPlan = { scheduled: true, dryRun: false, day: '2026-11-18', entryDay: '2026-11-19', buildId, rebalance: true, targets: [], refused: [], orders: Array.from({ length: 10 }, (_, i) => entry(i)) }; });
+  X.data.bars.lastBarDay = () => '2026-11-18';
+  const orig = X.alpaca.placeOrder;
+  X.alpaca.placeOrder = async a => { const o = await orig(a); if (X.sent.length === 3) X.sandbox.pause('paused in the middle'); return o; };
+  X.at('2026-11-19T14:35:00Z');                                       // 09:35 New York on the entry day
+  const r = await X.sandbox.step();
+  assert.equal(r.exec.sent, 3); assert.equal(X.sent.length, 3);
+  const st = X.sandbox.readState();
+  assert.ok(st.killed, 'the pause survived the write that followed the send'); assert.equal(st.killed.reason, 'paused in the middle');
+  assert.equal(st.lastPlan.executedAt, undefined, 'the plan is not marked executed: the rest may still go out in the window after a resume');
+  assert.equal(st.ordersByDay['2026-11-19'], 3);
+  X.alpaca.placeOrder = orig; X.sandbox.clearKill();
+  X.at('2026-11-19T14:40:00Z');
+  const again = await X.sandbox.step();
+  assert.equal(again.exec.status, 'sent'); assert.equal(X.sent.filter(s => !s.dup).length, 10, 'all 10 went out once in the end (the first 3 repeat their client ids: Alpaca returns them, no second order)');
+  await X.app.stop();
+});
+
+test('B-7: sandbox: runPlan with a pause arriving during its awaited account call keeps the pause', async () => {
+  const X = await make({ strategy: small() });
+  X.alpaca.account = async () => { X.sandbox.pause('during the account call'); return { equity: 100000 }; };
+  const p = await X.sandbox.runPlan({ day: D, scheduled: true });
+  assert.ok(p.orders.length > 0);
+  const st = X.sandbox.readState();
+  assert.ok(st.killed && st.killed.reason === 'during the account call', 'the plan write did not overwrite the pause');
+  assert.equal(st.lastPlanDay, D); assert.ok(st.equityHistory.length >= 1, 'and the plan and the equity record were still stored');
   await X.app.stop();
 });

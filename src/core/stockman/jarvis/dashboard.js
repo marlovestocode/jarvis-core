@@ -94,6 +94,8 @@ function buildState({ app, api, config = {}, now = Date.now }) {
     options: part(() => (api.options ? api.options.summary({ from: day, to: day }) : null)),
     router: part(() => (api.router ? api.router.status() : null)),
     sandbox: part(() => (api.sandbox ? api.sandbox.status() : null)),
+    // the daily self-check's last result (selfcheck.js, CL-0146): cached, never run from here
+    selfcheck: part(() => (api.selfcheck ? api.selfcheck.last() : null)),
     equity: part(() => equityCurve(api.sandbox)),
     research: part(() => (api.research ? { latest: api.research.latest()?.latest ?? null, summary: api.research.summary() } : null)),
     market: part(() => (api.insight ? api.insight.market() : null)),

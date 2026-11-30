@@ -148,19 +148,39 @@ function createAlpaca({ http, opts = {} } = {}) {
   async function getOrderByClientId(clientOrderId) {
     return mapOrder(await http.request('GET', PAPER_BASE, '/v2/orders:by_client_order_id', { query: { client_order_id: clientOrderId } }));
   }
-  async function listOrders({ status = 'all', after = null, limit = 100 } = {}) {
-    const list = await http.request('GET', PAPER_BASE, '/v2/orders', { query: { status, after, limit, direction: 'asc' } });
-    if (!Array.isArray(list)) throw new ProviderDataError('alpaca: the order list is not an array');
-    return list.map(mapOrder);
+  // Every order submitted after `after`, oldest first (audit B5). Alpaca's Get All Orders takes limit up to 500 and an EXCLUSIVE `after`
+  // (docs checked 2026-11-30); one request with direction asc returns only the oldest page, so a busy window lost its newest orders.
+  // Default (maxPages 20, limit 500): pages until a short page; the next `after` is the last submitted_at minus 1 s, so orders that share a
+  // timestamp with the last one are not skipped (they come twice and are de-duplicated by id). A window of more than 20 full pages, or a full
+  // page with no new order, THROWS: a silently truncated list is never returned. `maxPages: 1` is one plain request (the CLI listing).
+  async function listOrders({ status = 'all', after = null, limit = 500, maxPages = 20 } = {}) {
+    const seen = new Map();
+    let cursor = after;
+    for (let page = 1; ; page++) {
+      const list = await http.request('GET', PAPER_BASE, '/v2/orders', { query: { status, after: cursor, limit, direction: 'asc' } });
+      if (!Array.isArray(list)) throw new ProviderDataError('alpaca: the order list is not an array');
+      const rows = list.map(mapOrder);
+      const before = seen.size;
+      for (const r of rows) seen.set(r.id, r);
+      if (maxPages === 1 || rows.length < limit) break;
+      if (seen.size === before) throw new ProviderDataError(`alpaca: a full page of ${limit} orders added no new order; cannot page further`);
+      if (page >= maxPages) throw new ProviderDataError(`alpaca: more than ${maxPages} pages of ${limit} orders in the window; narrow it`);
+      const last = Date.parse(rows[rows.length - 1].submittedAt || '');
+      if (!Number.isFinite(last)) throw new ProviderDataError('alpaca: an order has no submitted_at, so the list cannot be paged');
+      cursor = new Date(last - 1000).toISOString();
+    }
+    return [...seen.values()];
   }
 
   // ---- orders (paper only; need config.broker.enabled) -------------------------------------------------------------------------------
-  const clientOrderId = (positionId, leg) => `sm-${positionId}-${leg}`;
+  // attempt 1 is sm-<positionId>-<leg> (every order placed so far); a retry of a dead order needs a NEW id, because Alpaca returns the old order for a
+  // repeated one: attempt 2 is sm-<positionId>-<leg>-r2, and so on (B-3)
+  const clientOrderId = (positionId, leg, attempt = 1) => `sm-${positionId}-${leg}${attempt > 1 ? `-r${attempt}` : ''}`;
   // a ledger position (source broker-paper, open) and its leg → one paper order. buy for the entry, sell for the exit; market orders only.
   //   notionalUsd (fractional) or qty (whole shares), one of them; timeInForce: day (default), opg (market on open: must be sent before 9:28 NY) or cls.
   //   clientId (optional): the sandbox strategy's own id (sm-sbx-<day>-<symbol>-<leg>) instead of sm-<positionId>-<leg>.
   //   limitPrice (optional): a limit order at that price; it needs a whole-share qty (a limit order cannot be placed by notional).
-  async function placeOrder({ positionId = null, clientId = null, leg, symbol, notionalUsd = null, qty = null, timeInForce = 'day', limitPrice = null }) {
+  async function placeOrder({ positionId = null, clientId = null, attempt = 1, leg, symbol, notionalUsd = null, qty = null, timeInForce = 'day', limitPrice = null }) {
     if (!o.enabled) throw new PolicyError('alpaca: orders are switched off (config.broker.enabled is false)');
     if (clientId !== null) { if (typeof clientId !== 'string' || !/^[A-Za-z0-9._:-]{1,120}$/.test(clientId)) throw new InvalidRequestError('alpaca: the client order id has characters or a length Alpaca does not take'); }
     else if (!Number.isInteger(positionId) || positionId < 1) throw new InvalidRequestError('alpaca: a ledger position id is required');
@@ -173,7 +193,7 @@ function createAlpaca({ http, opts = {} } = {}) {
     if (qty !== null && !(typeof qty === 'number' && Number.isFinite(qty) && qty > 0 && qty < 1e7)) throw new InvalidRequestError('alpaca: qty must be a number above 0');
     if (qty !== null && !Number.isInteger(qty) && timeInForce !== 'day') throw new InvalidRequestError('alpaca: a fractional quantity needs time in force day');
     const s = normalizeSymbol(symbol);
-    const cid = clientId !== null ? clientId : clientOrderId(positionId, leg);
+    const cid = clientId !== null ? clientId : clientOrderId(positionId, leg, attempt);
     const body = { symbol: s, side: leg === 'entry' ? 'buy' : 'sell', type: limitPrice !== null ? 'limit' : 'market', time_in_force: timeInForce, client_order_id: cid, ...(limitPrice !== null ? { limit_price: String(Number(limitPrice.toFixed(2))) } : {}), ...(notionalUsd !== null ? { notional: String(notionalUsd) } : { qty: String(Number(qty.toFixed(9))) }) };
     try {
       return { ...mapOrder(await http.request('POST', PAPER_BASE, '/v2/orders', { body })), duplicate: false };
@@ -201,20 +221,29 @@ function createAlpaca({ http, opts = {} } = {}) {
 }
 
 // ---- fills into the ledger (subscribe-only port: it has no order method, as ledger.attachFillSource requires) ------------------------
-const CID = /^sm-(\d+)-(entry|exit)$/;
+const CID = /^sm-(\d+)-(entry|exit)(?:-r(\d+))?$/;
+// sm-<positionId>-<leg> or sm-<positionId>-<leg>-r<attempt> → { positionId, leg, attempt }, else null (not ours, or the sandbox's own scheme)
+function parseClientOrderId(cid) {
+  const m = CID.exec(cid || '');
+  return m ? { positionId: Number(m[1]), leg: m[2], attempt: m[3] ? Number(m[3]) : 1 } : null;
+}
+// an order that can no longer change: its filled quantity is final. A partly filled order that is still working is NOT final (the rest may fill).
+const TERMINAL = Object.freeze(['filled', 'canceled', 'cancelled', 'expired', 'rejected', 'done_for_day']);
 function createAlpacaFillPort() {
   const handlers = new Set();
   return {
     name: 'alpaca-paper', source: 'broker-paper',
     subscribe(h) { handlers.add(h); return () => handlers.delete(h); },
     // deliver the filled orders of `orders` (mapOrder results); returns how many were delivered. The ledger stores each externalId once.
+    // A terminal order that ended with a PARTIAL fill (canceled, expired, ...) is delivered with its real quantity and average price (B-3); a zero fill never is.
     deliverFilled(orders) {
       let n = 0;
       for (const ord of orders) {
-        const m = CID.exec(ord.clientOrderId || '');
-        if (!m || ord.status !== 'filled' || !ord.filledAvgPrice || !ord.filledAt) continue;
-        const day = nyDate(Date.parse(ord.filledAt));
-        for (const h of [...handlers]) h({ positionId: Number(m[1]), leg: m[2], price: ord.filledAvgPrice, day, quantity: ord.filledQty && ord.filledQty > 0 ? ord.filledQty : null, externalId: ord.id });
+        const m = parseClientOrderId(ord.clientOrderId);
+        const at = ord.filledAt || ord.submittedAt;
+        if (!m || !TERMINAL.includes(ord.status) || !ord.filledAvgPrice || !(ord.filledQty > 0 || ord.status === 'filled') || !at) continue;
+        const day = nyDate(Date.parse(at));
+        for (const h of [...handlers]) h({ positionId: m.positionId, leg: m.leg, price: ord.filledAvgPrice, day, quantity: ord.filledQty && ord.filledQty > 0 ? ord.filledQty : null, externalId: ord.id });
         n++;
       }
       return n;
@@ -228,4 +257,4 @@ async function reconcile({ alpaca, port, afterIso = null }) {
   return { seen: orders.length, delivered: port.deliverFilled(orders) };
 }
 
-module.exports = { createAlpacaHttp, createAlpaca, createAlpacaFillPort, reconcile, PAPER_BASE, DATA_BASE, KEY_ENV, SECRET_ENV, TIFS };
+module.exports = { createAlpacaHttp, createAlpaca, createAlpacaFillPort, parseClientOrderId, TERMINAL, reconcile, PAPER_BASE, DATA_BASE, KEY_ENV, SECRET_ENV, TIFS };

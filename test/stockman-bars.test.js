@@ -177,3 +177,68 @@ test('bars: the real Yahoo response shape (captured 2026-11-17) goes through the
   assert.equal(b.gapCount(), 0, 'the captured month has every session: no invented gap');
   await app.stop();
 });
+
+// ---- B1 (audit 2026-11-30, note 11): a stored day that a later fetch leaves out must not abort the sweep --------------------------------
+// The Yahoo adapter skips a bar with a null or non-positive price, so a day that was good yesterday can be absent today.
+test('bars B1: a stored day the next fetch omits does not throw; it stays stored and is no evidence of a re-adjustment', async () => {
+  const bars = { AAPL: days('2026-11-02', '2026-11-13').map(d => bar(d)) };
+  const { app, b } = await make({ bars });
+  await b.sweep({ symbols: ['AAPL'], target: '2026-11-13', range: '1mo' });
+  const before = app.db.stmt("SELECT * FROM bar WHERE symbol = 'AAPL' AND day = '2026-11-11'").get();
+  assert.ok(before, 'the day is stored by the first sweep');
+  // the next answer starts on 11-09 (older days 11-02..11-06 stay stored), leaves out 11-11 and adds 11-16
+  bars.AAPL = ['2026-11-09', '2026-11-10', '2026-11-12', '2026-11-13', '2026-11-16'].map(d => bar(d));
+  const r = await b.sweep({ symbols: ['AAPL'], target: '2026-11-16', range: '1mo' });
+  assert.equal(r.failed, 0);
+  assert.equal(r.readjust, 0, 'an omitted day is not a re-adjustment');
+  assert.deepEqual(app.db.stmt("SELECT * FROM bar WHERE symbol = 'AAPL' AND day = '2026-11-11'").get(), before, 'the omitted day is untouched');
+  assert.equal(count(app, "SELECT COUNT(*) AS n FROM bar WHERE symbol = 'AAPL' AND day = '2026-11-16'"), 1);
+  assert.equal(count(app, "SELECT COUNT(*) AS n FROM bar_history WHERE status = 'readjust'"), 0);
+  await app.stop();
+});
+
+// the database refuses every write for symbol B (a trigger stands in for a full disk or a locked file), so store() throws for real
+const failWritesFor = (app, symbol) => app.db.raw.exec(`CREATE TRIGGER refuse_${symbol} BEFORE INSERT ON bar WHEN NEW.symbol = '${symbol}' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+
+test('bars B1: one symbol that fails to store does not stop the sweep; it is a counted failure and a gap', async () => {
+  const bars = Object.fromEntries(['A', 'B', 'C'].map(s => [s, days('2026-11-09', '2026-11-16').map(d => bar(d))]));
+  const { app, b } = await make({ bars });
+  failWritesFor(app, 'B');
+  const r = await b.sweep({ symbols: ['A', 'B', 'C'], target: TARGET, range: '1mo' });
+  assert.equal(r.aborted, null);
+  assert.equal(r.failed, 1);
+  assert.equal(r.symbolsStored, 2);
+  assert.equal(r.failures[0].symbol, 'B');
+  assert.equal(r.failures[0].code, 'STORE');
+  assert.equal(count(app, "SELECT COUNT(*) AS n FROM bar WHERE symbol IN ('A','C')"), 12);
+  assert.equal(count(app, "SELECT COUNT(*) AS n FROM bar WHERE symbol = 'B'"), 0, 'the failed symbol wrote nothing');
+  assert.equal(app.db.stmt("SELECT reason FROM bar_gap WHERE symbol = 'B'").get().reason, 'fetch_failed:STORE');
+  await app.stop();
+});
+
+test('bars B1: a real re-adjustment is still detected when another overlapping day is omitted', async () => {
+  const bars = { AAPL: days('2026-11-02', '2026-11-13').map(d => bar(d)) };
+  const { app, b } = await make({ bars });
+  await b.sweep({ symbols: ['AAPL'], target: '2026-11-13', range: '1mo' });
+  // the closes after the omitted day changed (the first differing day comes after 11-11 in stored order), and 11-11 is left out
+  bars.AAPL = ['2026-11-09', '2026-11-10', '2026-11-12', '2026-11-13', '2026-11-16'].map(d => bar(d, d < '2026-11-11' ? 100 : 50));
+  const r = await b.sweep({ symbols: ['AAPL'], target: '2026-11-16', range: '1mo' });
+  assert.equal(r.failed, 0);
+  assert.equal(r.readjust, 1);
+  assert.equal(app.db.stmt("SELECT status FROM bar_history WHERE symbol = 'AAPL'").get().status, 'readjust');
+  await app.stop();
+});
+
+test('bars B1: deepen keeps going when one symbol fails to store', async () => {
+  const bars = Object.fromEntries(['A', 'B', 'C'].map(s => [s, days('2026-11-02', '2026-11-16').map(d => bar(d))]));
+  const { app, b } = await make({ bars });
+  failWritesFor(app, 'B');
+  const r = await b.deepen({ symbols: ['A', 'B', 'C'], from: '2026-11-02', target: TARGET });
+  assert.equal(r.aborted, null);
+  assert.equal(r.ok, 2);
+  assert.equal(r.failed, 1);
+  const row = app.db.stmt("SELECT status, note FROM bar_history WHERE symbol = 'B'").get();
+  assert.equal(row.status, 'failed');
+  assert.match(row.note, /^STORE: /);
+  await app.stop();
+});

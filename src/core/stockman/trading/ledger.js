@@ -132,11 +132,12 @@ function createLedger({ now = Date.now } = {}) {
     const pos = getPosition(positionId);
     if (!pos) throw new StockmanError(`ledger: no position ${positionId}`);
     if (pos.source !== source) throw new StockmanError(`ledger: a ${source} fill cannot go to a ${pos.source} position`);
-    if (pos.status !== 'open') throw new StockmanError(`ledger: position ${positionId} is ${pos.status}, fills go to open positions only`);
+    // the duplicate check comes BEFORE the status check: every reconcile re-delivers the old fills of positions that have since closed, and that is not an error
     if (externalId !== null) {
       const dup = d.stmt('SELECT id FROM paper_fill WHERE source = ? AND external_id = ?').get(source, String(externalId));
       if (dup) return { id: Number(dup.id), duplicate: true };
     }
+    if (pos.status !== 'open') throw new StockmanError(`ledger: position ${positionId} is ${pos.status}, fills go to open positions only`);
     return d.tx(() => {
       const id = Number(d.stmt('INSERT INTO paper_fill(position_id, leg, source, price, quantity, day, external_id, at) VALUES (?,?,?,?,?,?,?,?)')
         .run(positionId, leg, source, price, quantity, day, externalId === null ? null : String(externalId), now()).lastInsertRowid);
@@ -163,7 +164,9 @@ function createLedger({ now = Date.now } = {}) {
   function cancel(id, reason) {
     const pos = getPosition(id);
     if (!pos || pos.status !== 'open') throw new StockmanError(`ledger: position ${id} is not open`);
-    need().stmt("UPDATE paper_position SET status = 'cancelled', note = ?, closed_at = ? WHERE id = ?").run(reason ?? null, now(), id);
+    // the reason is APPENDED: the note holds the candidate link and the order ids that the other modules parse (audit B15)
+    const note = [pos.note, reason ? `cancelled: ${reason}` : 'cancelled'].filter(x => x && String(x).trim()).map(x => String(x).trim()).join(' ');
+    need().stmt("UPDATE paper_position SET status = 'cancelled', note = ?, closed_at = ? WHERE id = ?").run(note, now(), id);
   }
 
   // change the note of a position that is still open (the paper opener records a gap here; a closed row is never edited)
