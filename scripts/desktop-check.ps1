@@ -29,7 +29,7 @@ $r.Add("--- wallpaper installed vs source: $($n - $bad)/$n identical")
 $r.Add('--- processes')
 Get-CimInstance Win32_Process | Where-Object {
   ($_.Name -eq 'electron.exe' -and $_.CommandLine -match 'jarvis-core' -and $_.CommandLine -notmatch '--type=') -or
-  $_.Name -in 'wallpaper64.exe', 'SysMon Widget.exe', 'ollama app.exe', 'whisper-server.exe', 'piper.exe'
+  $_.Name -in 'wallpaper64.exe', 'jarvis-sysmon.exe', 'ollama app.exe', 'whisper-server.exe', 'piper.exe'
 } | ForEach-Object {
   $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ea 0
   $r.Add("$($_.Name) pid $($_.ProcessId) started by $(if ($p) { $p.Name } else { '(exited)' })")

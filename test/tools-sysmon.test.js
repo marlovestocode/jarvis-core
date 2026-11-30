@@ -74,3 +74,12 @@ test('tools only talk to 127.0.0.1:47800', async () => {
   for (const a of ACTIONS) await runner.run('media_control', { action: a }, {});
   assert.ok(urls.every(u => u.startsWith('http://127.0.0.1:47800/')));
 });
+
+test('gpu: { reason } (no live GPU stats) prints no bare "GPU"', async () => {
+  const snap = { ...snapshot, gpu: { reason: 'Live GPU stats need an NVIDIA driver (NVML) or LibreHardwareMonitor.' } };
+  const runner = createToolRunner([createSysmonTool({ fetch: fakeFetch(() => json(snap)) })]);
+  const res = await runner.run('get_system_stats', {}, {});
+  assert.equal(res.ok, true);
+  assert.doesNotMatch(res.text, /GPU/);
+  assert.match(res.text, /CPU 12%.*RAM 77%/);
+});
