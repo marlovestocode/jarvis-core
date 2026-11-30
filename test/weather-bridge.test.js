@@ -106,6 +106,9 @@ test('radar conus routes: box and times, PNG per frame, 404 out of range, same o
   assert.equal(f.status, 200); assert.equal(f.headers['content-type'], 'image/png'); assert.deepEqual(f.body, PNGB);
   assert.equal((await get(br.port, '/ai/radar/conus/5.png')).status, 404);
   assert.equal((await get(br.port, '/ai/radar/conus', { Origin: 'http://localhost:3000' })).status, 403);
+  assert.equal((await get(br.port, '/ai/radar/conus', { Origin: 'null' })).status, 200, 'the wallpaper (a file:// page sends Origin "null") gets the public composite');
+  assert.equal((await get(br.port, '/ai/radar/conus/1.png', { Origin: 'null' })).status, 200);
+  assert.equal((await get(br.port, '/ai/radar/1.png', { Origin: 'null' })).status, 403, 'the home loop keeps the strict rule');
   assert.equal((await get(br.port, '/ai/radar/1.png')).status, 200, 'the home loop is unchanged');
   await br.close();
   const p2 = await freePort();

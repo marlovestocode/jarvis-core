@@ -161,7 +161,10 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       return res.end(JSON.stringify({ ...body, labels: !!brain.labelsOn?.(), skills }));
     }
     if (radar && radar.conus && (url === '/ai/radar/conus' || /^\/ai\/radar\/conus\/\d{1,2}\.png$/.test(url))) {
-      if (!okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }
+      // the wallpaper is a file:// page, and Chromium (Wallpaper Engine's CEF too) sends a file page's Origin as "null", not "file://".
+      // The composite is NOAA's public picture of a fixed US box with nothing of home in it, so "null" is let in here. The home loop and
+      // the memory labels keep the strict rule: a sandboxed iframe on any site also sends "null".
+      if (!okLabelOrigin(origin) && origin !== 'null') { res.writeHead(403, cors); return res.end(); }
       const m = /^\/ai\/radar\/conus\/(\d+)\.png$/.exec(url);
       Promise.resolve(m ? radar.conusFrame(Number(m[1])) : radar.conus()).then(out => {
         if (!out) { res.writeHead(404, cors); return res.end(); }
