@@ -97,9 +97,9 @@ test('turn: auto-load by alias works too', async () => {
 
 test('turn: truly unknown tool still lists what exists', async () => {
   const { runner, ctx } = setup();
-  const r = await runner.turn(['core']).run('get_stock_data', {}, ctx);
+  const r = await runner.turn(['core']).run('get_qzx_widget', {}, ctx);
   assert.equal(r.ok, false);
-  assert.match(r.text, /unknown tool get_stock_data\. Tools that exist: .*get_time/);
+  assert.match(r.text, /unknown tool get_qzx_widget\. Tools that exist: .*get_time/);
 });
 
 test('turn: auto-load of a confirm tool in a tainted turn is refused', async () => {

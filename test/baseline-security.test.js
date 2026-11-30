@@ -56,13 +56,25 @@ test('BOUNDARY: a confirm proposal is consumed once, by the next turn only, and 
   assert.equal(ran, 1);
 });
 
-test('GAP: a confirm holds ONE slot and a second proposal silently replaces the first (no approval ID or fingerprint)', async () => {
-  const c = createConfirm({});
+// G8 closed (A-007): was "GAP: a confirm holds ONE slot and a second proposal silently replaces the first".
+test('BOUNDARY: a second proposal drops the first out loud; the yes is bound to the shown action by id + fingerprint', async () => {
+  const seen = [];
+  const c = createConfirm({ onResolved: r => { seen.push(r); } });
   const ran = [];
   c.propose({ tool: 'a', summary: 'first', args: { n: 1 }, run: async () => { ran.push('first'); return 'ok'; } });
-  c.propose({ tool: 'b', summary: 'second', args: { n: 2 }, run: async () => { ran.push('second'); return 'ok'; } });
-  await c.handle('yes');
-  assert.deepEqual(ran, ['second']);   // approval is "the pending slot", not bound to an action the user was shown
+  const first = c.pendingInfo();
+  assert.ok(first.id && first.fingerprint);
+  const q = c.propose({ tool: 'b', summary: 'second', args: { n: 2 }, run: async () => { ran.push('second'); return 'ok'; } });
+  assert.match(q, /earlier question is dropped: first/);              // the user hears the first one is gone
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].dropped, true);                               // and a task step waiting on it is told
+  assert.equal(seen[0].id, first.id);
+  assert.notEqual(c.pendingInfo().fingerprint, first.fingerprint);
+  const action = c.pending();
+  action.args.n = 3;                                                 // changed after the user was asked: never runs
+  const out = await c.handle('yes');
+  assert.equal(out.ok, false);
+  assert.deepEqual(ran, []);
 });
 
 // ---- argument validation ----------------------------------------------------------------------------------------------------
@@ -88,17 +100,19 @@ test('BOUNDARY: a wrong-typed or missing required argument does not run the tool
 
 // ---- timeouts, cancellation ---------------------------------------------------------------------------------------------------
 
-test('GAP: a tool timeout is a Promise.race: the caller is told "timed out" but the tool keeps running to completion', async () => {
-  let finished = false, sawSignal = 'none';
+// G7 closed (A-007): was "GAP: a tool timeout is a Promise.race: the caller is told "timed out" but the tool keeps running".
+test('BOUNDARY: a tool timeout aborts the call\'s own signal, and a tool with effects that ignores it reports an unknown outcome', async () => {
+  let finished = false, sawSignal = null;
   const slow = { name: 'slow', timeoutMs: 20, params: { type: 'object', properties: {} }, run: async (_a, ctx) => { sawSignal = ctx.signal; await new Promise(r => setTimeout(r, 120)); finished = true; return 'late'; } };
   const r = createToolRunner([slow]);
   const res = await r.run('slow', {}, { turn: {}, signal: undefined });
   assert.equal(res.ok, false);
   assert.match(res.text, /timed out/);
-  assert.equal(finished, false);
+  assert.ok(sawSignal instanceof AbortSignal);
+  assert.equal(sawSignal.aborted, true);   // the tool was told to stop
+  assert.equal(res.unknown, true);         // it ignored the signal and declares no read effect: may already have run
   await new Promise(r => setTimeout(r, 200));
-  assert.equal(finished, true);          // the side effect completed after the "failure" was reported
-  assert.equal(sawSignal, undefined);    // and the tool was never given a signal that the timeout would abort
+  assert.equal(finished, true);            // a tool that ignores the signal still finishes; the caller was not told "failed"
 });
 
 // ---- tasks: taint and recovery -------------------------------------------------------------------------------------------------

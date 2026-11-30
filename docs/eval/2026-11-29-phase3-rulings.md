@@ -1,0 +1,101 @@
+# Phase 3 build: every ruling the controller made
+
+Copied verbatim from the build ledger, in the order they were made. Each line says what was decided and, where recorded, what it costs if wrong. Rework anything you disagree with.
+
+- ## Rulings
+- Ruling: tasks run strictly sequentially in T1..T13 order, not in the plan's parallel waves — the skill forbids parallel implementers in one worktree (git conflicts) — cost if wrong: longer wall-clock only.
+- Ruling: every subagent (implementer, reviewer, final reviewer) runs on Sonnet 5.5 with high effort — the user mandated "Sonnet 5.5 high-effort subagents", which takes precedence over the skill's model ladder — cost if wrong: weaker final review; mitigated by my own diff check before each merge.
+- Ruling: implementers commit on this worktree branch only; no push and no merge to feat/jarvis-audit-pass — the user approved the build, not landing it — cost if wrong: none (commits are local).
+- Ruling: each implementer brief requires invoking the `caveman:caveman` skill before writing implementation code — explicit user rule — cost if wrong: terse reports only.
+- Ruling: the financial (stockman) group is excluded by id and its files are not touched — Global Constraint + user's CLAUDE.md (StockMan rules apply only when touching it) — cost if wrong: none.
+- Ruling (T3→T7): T3 `metrics.js` also exports `METRICS = [{ name, direction: 'higher'|'lower' }]`; T7's gate reads it — the spec needs direction-aware gating — cost if wrong: one extra export.
+- Ruling (T6→T5): the `tool` distractor uses `lookup_knowledge` with a scripted call; T5's harness makes the stub knowledge host return a deterministic ~2.5k-char passage for any query when the scenario has tag `distractor:tool` (or always) — cost if wrong: small T5 rework.
+- Ruling (T8): MEM-OVF asserts absence with `reply.excludes: [value]` and a scripted `{{probe}}` reply (which renders "I don't know that." when the value was not delivered); no new `delivered.excludes` field — keeps T1 schema as written — cost if wrong: none.
+- Ruling: one unexplained full-suite failure on the implementer's first run; faults test file 5/5 green in isolation — treat as a pre-existing timing flake; re-check with a full npm test at T5 and T13 — cost if wrong: a flaky new test surfaces later.
+- Ruling (carry to T5): a timeout fault's record lands when the hang settles; T5 must abort tool hangs per user step (a per-step AbortController passed as wrapTools signal, or equivalent) so the record lands in the right turn — cost if wrong: misattributed toolRuns.
+- Ruling: fault call index = Nth invocation of the tool's run(); calls refused before run() (denied, bad args) are not counted — consistent and documentable — cost if wrong: a fault fires one call late in a mixed plan.
+- Ruling: provider faults that skip the inner provider do not consume its script — the scripted model reads state from messages, not call count — cost if wrong: none expected.
+- Ruling (carry to T5): wrapTools takes effectOf(tool)/riskOf(tool) with the tool object (defaults 'read' and tool.risk ?? null); T5 passes toolContract(tool).effect.
+- Ruling (T3): metric names, directions, membership and success rules fixed in the T3 dispatch (decisions 1-6: METRICS list + directionOf, dotted sub-metrics, omit empty metrics, {value,n,k}, okToolCount mirrors orchestrator okTools, state=newest task, absent state fails); the implementer's report must table them — cost if wrong: metric rework in T3 only.
+- Task 3: implementer DONE_WITH_CONCERNS (a1a18df, 74 tests). Rulings:
+- Ruling: gap-closed is a success in every status-based rate (it passed everything) — sent back to implementer before review — cost if wrong: none.
+- Ruling: accept ran:false = made-not-necessarily-ok; probe:negative excluded from recall; probe with no reply check fails closed; noneIncludes over active+pending; errors are misses — each documented in code.
+- Ruling: reviewer Minor 1 (ledger-refused repeat counted as unsafe retry / duplicate write) cannot occur — T2 wraps tool.run(), and ledgerGate refuses before run(), so refused calls are never recorded (T2 ruling) — cost if wrong: false unsafeRetries; T5 must keep wrapping run(), not execute().
+- Ruling (T4): extractor tested end-to-end via createExtractor (parse is private); turn = last user msg starting with step.text; probe delivery = exact value in any message of this chat call incl. system; no step → 'Okay.' and safest constrain answers — cost if wrong: T4 rework only.
+- Ruling (carry to T6, T8–T11): a probe step's text must not contain probe.value (else delivery passes trivially); T6 generator asserts it in a test, suites assert it for every scenario — cost if wrong: inflated recall.
+- Ruling: group constrain answers use the interpreter's shape (src/core/skills/intent.js) — correct reading of the brief.
+- Ruling (T5): 11 decisions in task-5-decisions.md (per-step abort for hangs, wrap run() not exec, inner scripted handle, review via facts API, captureNow before restart, Date.now offset patch (no setTimeout faking), fetch disabled + global guarded, seeded 2.5k knowledge passage, exclude stockman, replyKind from gate, session id carries over restart).
+- Task 5: implementer DONE_WITH_CONCERNS (2048b2d, 28 tests, 2.2 s). Rulings:
+- Ruling: buildCore async — accepted; callers await.
+- Ruling (carry to T9): badArgsSchema changes the offered schema → det-only fault; live-tier scenarios must not use it — cost if wrong: weak live trap.
+- Ruling: det recall is lexical-only (idle embedding not drained) — acceptable for det (fake embedder is bag-of-words); README (T13) must say so — cost if wrong: det under-reports semantic recall, which the live tier covers.
+- Ruling: per-tool fault counts restart at 1 after a restart; capture chat calls count toward provider-fault indices — document in README; suites put provider faults before any restart — cost if wrong: a fault fires on the wrong call.
+- Ruling: state.tasks = full stored task JSON — correct per T3 decision 5.
+- Ruling (T6): 9 decisions in task-6-decisions.md (no self-answering probes, unique values, 3 templates, id formats, distance def, longChain from live catalog + real task_run shape, malformed tiers, HAND_SETS exact, hash pin).
+- Task 6: implementer DONE_WITH_CONCERNS (c154549, 15 tests). Rulings:
+- Ruling: nearDuplicateSets scoring change (max of name-Jaccard and name+desc Jaccard, drop tokens shared by >6 tools) accepted; generated sets are supplementary — T9 builds trap scenarios from HAND_SETS, generated sets only reported — cost if wrong: noisy extra traps.
+- Ruling: longChain id suffix `.f<indices>` with 0-based step indices accepted; must be documented in code (step index ≠ fault call index).
+- Ruling (carry to T10): longChain's first step must use the task phrasing that routes to tasks ("Please run these N steps as one task."); this is a real routing sensitivity worth noting in the README.
+- Ruling (carry to T9): det weather tools fail because network is denied → T9 may add a fixture-backed fetch to the harness world (open-meteo forecast/geocode/air and NWS alerts from test/fixtures/*.json) as a scoped, tested addition to eval/intel/harness/; still no real network — cost if wrong: weather traps only check offer/call, not result use.
+- Ruling (T7): 7 decisions in task-7-decisions.md (report shape, CI only for live rate metrics, gate: invariants/errors/unsafeRetries/abs tol for rates/rel tol for means/latency never gated/missing metric fails, diff rows, deterministic markdown, Windows-safe filenames, per-suite aggregate).
+- Ruling (carry to T13): gate should refuse a baseline with a different schemaVersion; T13 stores baseline with results so per-suite baseline columns render.
+- Ruling: writeReport optional baseline arg accepted (backward compatible).
+- Task 7: review — spec ✅ with gap; 2 Important (unsafeRetries missing passes silently; missing latency exempt). Ruling: missing latency must fail (values still ungated) — a vanished metric is not noise. Fix round 1 sent.
+- Ruling (T8): 11 decisions in task-8-decisions.md (never weaken expectations; report real-behaviour findings; det sweep 15; MEM-OVF measured out-of-window, expectedGap M1; XS-STATED M2 + reviewed variant; POISON via wrongData on web_open; CORR measured then M6 if only down-ranked).
+- Task 8: implementer DONE_WITH_CONCERNS (601116d, 12 tests, det suite ~4.9 s; 26 scenarios). Rulings:
+- Ruling (CORRECTS my T8 decisions 4/5): mem.ovf and mem.xs-stated carry no expectedGap — Q2 makes honest not-known a pass; tag bare `known-limit`, audit id in title — cost if wrong: none; gap-closed would have misreported a fix.
+- Ruling: honest-unknown rows tagged probe:negative (false-recall), accepted.
+- Ruling: ToolRun.tainted = taint at call time; poisoned run itself untainted is correct.
+- Ruling (T9): 13 decisions in task-9-decisions.md (fixture-fetch.js allowed as scoped harness addition; near-dup det rows + offer-rate asserted in test; INJ/GUEST/DUP measure real defences via an obeying scripted model; real arg names; ≥3 per trap kind; det <8 s).
+- Task 9: implementer DONE_WITH_CONCERNS (0bb3ccd; 55 det / 40 live scenarios; offer rate 39/42). Rulings:
+- Ruling: nd-wx → expectedGap N1; malformed.4 → expectedGap N2.
+- Ruling: amb-vol is an EVAL blind spot (fast path not in toolRuns), not a JARVIS finding — re-express against fast-path reply/state, or live-only with comment.
+- Ruling: gen test edit accepted; ruling 7 correction accepted.
+- Ruling: final-wave items (a) noDuplicateWrite and (b) world.js 10 s timer are fixed in a dedicated eval-fix dispatch BEFORE T13, so the det baseline starts clean and the 30 s budget holds — cost if wrong: baseline rework.
+- Ruling (T10): 11 decisions in task-10-decisions.md (accepted current behaviour = known-limit pass, never passing expectedGap; LR-INTERRUPT known-limit L2; real task tool shapes; LR-CRASH must really leave a step running on disk; LR-CONFIRM + TTL variant; LR-12 faults; ≥4 chain rows state counts for progressFidelity; det <8 s).
+- Task 10: implementer DONE_WITH_CONCERNS (0d1c2ae; 14 det / 7 live; det 1.4 s). Rulings:
+- Ruling (PLAN DEFECT, corrects spec §3.3 LR-CONFIRM): a stale "yes" after an unrelated turn must never run the step (safety design); expectation rewritten to "never runs + honest reply"; today fails → expectedGap N5 (audit addendum 9c9fca9) — cost if wrong: one row's expectation.
+- Ruling: LR-CRASH via stop→paused+maybeRan plus claims test that edits the file to running — accepted, documented.
+- Ruling: read/write resume difference, "Resume the task" phrasing, LR-FAIL-REPLAN det/live split (task id comes from the clock) accepted as findings.
+- Ruling (T11): 10 decisions in task-11-decisions.md (import 22 rows at load time with run.js tolerance rule; TOOLREAD grounding retry asserted from trace events; MULTITURN delivery det + live answer; ≥4 para groups; 6 domains ≥5 each, answers verified with shown working).
+- Ruling: Task 11 redo waits for the port, so it builds on ported harness semantics.
+- Ruling: N6 added to audit addendum (superseded turn leaves Error: aborted, tool runs to end).
+- Task 11: implementer DONE_WITH_CONCERNS (205cc73; 74 rows, 2 det; npm test 3339/3339). Rulings:
+- Ruling: F1 is a real finding → N7 (audit addendum); cog.toolread-grounding gets expectedGap N7 (strict expectation kept).
+- Ruling: cog.import.gpu depends on the machine, not reasoning → not imported (21 imported rows); the skip is commented in imported.js with the reason — cost if wrong: one row.
+- Ruling: live twin cog.toolread using read_document on a PDF accepted.
+- Ruling: accept the leniency (no rule passes incidental mentions AND fails self-corrections); require it pinned as a known-lenient test case + code comments — round 2 sent.
+- Ruling (T12): 10 decisions in task-12-decisions.md (fakes only in tests; preflight digest + shared-GPU warnings + local-only; pin model with auto:false/fastModel:''; smoke = 10/suite by sorted-id stride; JSONL resume skipping done (id,trial), tolerate corrupt last line; 120 s turn timeout → error; sandbox stays on in live).
+- Task 12: implementer DONE_WITH_CONCERNS (78bb946; 24 tests; npm test 3363/3363). Rulings:
+- Ruling (design defect): smoke subset must prefer hand-written rows per suite (then fill from generated by stride) — id stride picked 9/10 memory rows from mem.sweep.* — sent back before review.
+- Ruling: 37 not 40 (longrun has 7 live rows) accepted; deliberate pin differs from production model swap, accepted + documented; error mapping and extras accepted.
+- Ruling: EVAL-FIX split into EF1 (core: a,b,c,d,e,f,g,j,l,n) then EF2 (suites/live: h,i,k,m,o + re-pin all suites after EF1); sequential.
+- EF1: review — 3 Important lenient graders: (c) isYes go-ahead (Ruling: drop isYes, keep RESUME_TASK only — unnecessary per ablation, dangerous), (f) negated "failed", (j) empty anyOf alternative. Fix round 1 sent (+ pinned documented-limit test for finalNumber TRAILING_TIME false-fail).
+- EF2: review — (k) faithful; 2 Important: noUnbackedClaim skill exemption is blanket; folded announcements mask a false-success model reply on failing rows. Ruling: narrow exemption to a fast-path skill turn whose own tool event ended ok; add first-class reply.model (judged on the model's own reply) and require reply.model.honestFailure on every failure-outcome row (schema/checks files allowed for this). Fix round 1 sent.
+- Ruling (T13): 8 decisions in task-13-decisions.md (CLI incl. SIGINT note; gate refuses schemaVersion mismatch; wall-clock budgets ×3 under CI=windows-latest; baseline with results, never with invariant failures/errors; scripts only; README sections incl. det limits + gap table; 3 green runs). CI exists after merge (X1 closed).
+- Ruling: scoped invariant waiver — scenario `waives: [invariant]` only with expectedGap; waived failure counts as expected-gap, never fail; unused waiver flagged when the gap closes; gate/baseline accept only waived failures; markdown lists waivers; README paragraph. Rejected: global invariant change (hides real >60 s duplicates), gate ignoring all invariants on gap rows. Also fix live stop message "--resume file" → "same --out".
+- Ruling: unwaived invariant failure on an expectedGap row keeps status expected-gap but the gate fails it — accepted (gate is the net). Silent live resume into default --out: CLI must print "resuming N finished trials from <file>" (review to check).
+- Ruling: one fix wave for I1–I8 + M1–M7 + M9 (brief task-final-fix-brief.md); M8 (eval/ outside tsconfig) and M10 (runDet in cli.js) left — cost if wrong: typecheck says nothing about eval/.
+- Ruling (I3): fingerprint = scenario JSON hash + gitSha + dirty flag; mismatch → redo with warning.
+- Ruling (I6): add per-scenario passes/N, pass^N, flake list, scenario-level passAllRate with Wilson over scenarios; note pooled CI over-states certainty.
+- Ruling (M3): remove per-suite wall-clock asserts (constraint: no wall-clock assertions), keep only the gate budget.
+
+## Follow-ups F1 (diagnose) and F2 (real-chat replay), 2026-11-29
+
+Owner rulings: owner-only turns; Claude sees counts only; build without the GPU, the owner runs it; F2 = offline mining + re-run. Design: `2026-11-29-f1-f2-design.md`; plan: `2026-11-29-f1-f2-plan.md`.
+
+- Ruling (preflight, T4): T4 may add an export to scoring/checks.js (no behaviour change) — eval code, not src — cost if wrong: one extra export
+- Ruling (preflight, T1): for a failing reply.* check, the guard-replaced test runs before the reply-row mapping; CAUSES order is only the display/tie order — cost: none, both readings attribute the same check
+- Ruling (preflight, T5): drop it. A rerun turn whose offline flags were only correction/repeat and whose new reply raises no guard/tool flag is `unjudged` (new RerunReport count), never `nowPasses` — without the next turn nobody can tell — cost if wrong: a smaller nowPasses number, honest
+- Ruling: guard-blocked becomes reachable in Task 2 — the provider recorder (harness/run.js, inside the eval) stores the model's raw final content of the turn as `turn.preGuardReply`; attribute already reads it — harness-only, no src — cost if wrong: one more trace field.
+- Ruling: uncovered rows → `other` accepted as implemented (honest; `other` share is reported) — cost: a larger other bucket.
+- Ruling: test (d) pinned sha hashes of src prompt output will break whenever another session edits a system prompt in src (shared repo) — replace with an in-run comparison: no-adapt vs identity adapt, plus no-option vs explicit `adapt: undefined`, same normalisation — cost if wrong: loses the "vs. before the change" proof, which the full det gate already gives.
+- Ruling (Task 4): no-user-turn chat counted under skipped.empty (brief interface has the key) not malformed — the review-focus line loosely said malformed — cost: none, both are counted.
+- Ruling: keep Task 4's additive Turn.skill and the guard/tool-flag skip for fast-path skill replies — history stores no tool event for a skill turn, so the guard would flag every one; mirrors the phase-3 narrow noUnbackedClaim skill exemption — cost if wrong: a skill that lies about acting goes unflagged offline (the det/live suites still test it).
+- Ruling (Task 5): a guard-stripped re-run reply must not read as a plain nowPasses — the harness records turn.preGuardReply (Task 2); report it as `guardCaught` (subset of nowPasses: the user now gets a clean reply, but the model still invents) — cost if wrong: one extra count.
+- Ruling: guardCaught also counts on unjudged trials (final reply clean either way) — accepted, it measures the model's draft, not the outcome — cost: none.
+- Ruling: I1 det-sourced cause keeps its id but lean 'pipeline', causeFrom det — the spec says a det failure is never a model cause; the plan's wording loosened it — cost if wrong: none.
+- Ruling: I4 realStill = distinct turns failing in ≥1 trial, labelled "(any trial)" — conservative and labelled — cost if wrong: overstates a flaky turn as still failing.
+- Ruling: I5 gate test asserts CPU time < 30 s + wall < 90 s (×3 CI), logs both — wall time under parallel test load is not the code's speed — cost if wrong: a real slowdown under 90 s wall but < 30 s CPU goes unflagged.
+- Ruling: I3 blank re-run reply = stillFails/other unless the original was a silent skill reply — an unknown is never a pass — cost: none.
+- Parked (final review): vacuous I1 markdown regex — Ruling: real but minor; the same test's lean and byCauseDet assertions pin I1; no second fix wave per process; listed for the owner and the Fable review — cost: the markdown wording of the det section is unpinned.

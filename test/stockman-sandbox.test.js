@@ -194,6 +194,69 @@ test('scheduler: after the close it plans, the first build is a rebalance, and w
   await X.app.stop();
 });
 
+test('scheduler: a first plan that never went out does not leave the sandbox idle: the next plan builds the portfolio again (CL-0102)', async () => {
+  const X = await make();
+  let r = await X.sandbox.step();                                           // plans D; the entry session passes with nothing sent (jarvis was off)
+  assert.equal(r.plan.firstBuild, true); assert.equal(X.sandbox.readState().lastRebalanceDay, D);
+  const next = X.sandbox.plan('2026-11-16');                                // a day that is not a monthly rebalance day
+  assert.equal(next.firstBuild, true, 'nothing was ever bought, so it still builds'); assert.ok(next.orders.length > 0);
+  await X.app.stop();
+});
+
+test('scheduler: pause() switches orders off by hand like the kill switch (idempotent) and clearKill() switches them on again (CL-0104)', async () => {
+  const X = await make();
+  const k = X.sandbox.pause('paused by the owner over chat');
+  assert.equal(k.reason, 'paused by the owner over chat'); assert.equal(X.sandbox.status().killed.reason, 'paused by the owner over chat');
+  assert.equal(X.sandbox.pause('again').reason, 'paused by the owner over chat', 'a second pause keeps the first reason');
+  assert.equal(X.events.filter(e => /SANDBOX PAUSED/.test(e.message)).length, 1);
+  const r = await X.sandbox.step(); assert.equal(r.killed.reason, 'paused by the owner over chat'); assert.equal(X.sent.length, 0);
+  X.sandbox.clearKill(); assert.equal(X.sandbox.status().killed, null);
+  await X.app.stop();
+});
+
+test('scheduler: STALE-DATA HALT: with too few stocks on today\'s bar no plan is made (told once), and the plan comes when the data catches up', async () => {
+  const X = await make();
+  const lines = () => X.events.filter(e => /DATA HALT/.test(e.message)).length;
+  X.app.db.stmt("DELETE FROM bar WHERE day = ? AND symbol IN (SELECT symbol FROM bar WHERE day = ? AND symbol != 'SPY' ORDER BY symbol LIMIT 12)").run(D, D);   // 12 of 40 stocks lose today's bar: 28/41 fresh < 90%
+  let r = await X.sandbox.step();
+  assert.equal(r.dataHalt.day, D); assert.equal(r.plan, undefined); assert.equal(X.sandbox.readState().lastPlanDay, null);
+  assert.equal(X.sandbox.status().dataHalt.day, D);
+  await X.sandbox.step();
+  assert.equal(lines(), 1, 'told once a day, though it retries every tick');
+  assert.equal(X.sent.length, 0);
+  putBars(X.app, 'S00', [D], { price: priceOf.get('S00'), factor: () => 1 });
+  for (let i = 1; i < 12; i++) putBars(X.app, `S${String(i).padStart(2, '0')}`, [D], { price: priceOf.get(`S${String(i).padStart(2, '0')}`), factor: () => 1 });
+  r = await X.sandbox.step();
+  assert.ok(r.plan, 'planned once the data caught up'); assert.equal(X.sandbox.readState().dataHalt, null);
+  await X.app.stop();
+});
+
+test('scheduler: STALE-DATA HALT counts only the stocks the plan ranks: former index members with older bars do not trip it (2026-11-19 false halt)', async () => {
+  const X = await make();
+  const before = '2026-11-12';
+  for (let i = 0; i < 15; i++) putBars(X.app, `OLD${i}`, [before], { price: () => 50, factor: () => 1 });   // 15 delisted or dropped names: bars up to the day before, none today
+  const r = await X.sandbox.step();
+  assert.equal(r.dataHalt, undefined, 'every current member has today\'s bar, so there is no halt');
+  assert.ok(r.plan, 'the plan is made'); assert.equal(X.sandbox.readState().dataHalt, null);
+  await X.app.stop();
+});
+
+test('scheduler: CATCH-UP: a plan missed at the close (past New York midnight) is made before the next open and still executed in that day\'s window (CL-0110)', async () => {
+  const X = await make();
+  X.at('2026-11-16T13:00:00Z');                                              // Monday 08:00 New York: D (Friday) was never planned, its bar is the last one
+  let r = await X.sandbox.step();
+  assert.ok(r.plan, 'the missed plan is made'); assert.equal(r.plan.entryDay, ENTRY); assert.equal(X.sandbox.readState().lastPlanDay, D);
+  assert.equal(X.sent.length, 0, 'nothing is sent before the open');
+  X.at('2026-11-16T14:35:00Z');                                              // 09:35 New York, inside the entry window
+  r = await X.sandbox.step();
+  assert.ok(X.sent.length > 0, 'the orders go out at the open'); assert.equal(r.exec.status, 'sent');
+  await X.sandbox.step(); const n = X.sent.length; assert.equal((await X.sandbox.step(), X.sent.length), n, 'once only');
+  X.at('2026-11-16T16:00:00Z');                                              // after the window: a never-planned day is not caught up late
+  const Y = await make(); Y.at('2026-11-16T15:30:00Z');
+  r = await Y.sandbox.step(); assert.equal(r.plan, undefined, 'past the entry window there is no catch-up');
+  await X.app.stop(); await Y.app.stop();
+});
+
 test('scheduler: live paper: orders go out once each in the first half hour, with client ids, a ledger position with the strategy hash and a JSON copy; a second step sends nothing', async () => {
   const X = await make();
   await X.sandbox.step();

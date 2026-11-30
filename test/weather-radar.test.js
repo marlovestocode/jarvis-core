@@ -109,3 +109,31 @@ test('createRadarProvider: stable frame times between the list and the frames, h
   const nonUs = R.createRadarProvider({ fetcher: net.fetcher, getConfig: () => ({ location: { lat: 48.8, lon: 2.3, country: 'FR' } }), now: () => t });
   assert.equal(await nonUs.frames(), null, 'NEXRAD covers the US');
 });
+
+test('conusUrl: the fixed US box in EPSG:4326, nothing about home', () => {
+  const u = R.conusUrl(1794959578000);
+  assert.match(u, /bbox=-126,24,-66,50&bboxSR=4326&imageSR=4326&size=1600,694/);
+  assert.match(u, /^https:\/\/mapservices\.weather\.noaa\.gov\//);
+  assert.match(u, /time=1794959578000/);
+});
+
+test('conusTimes: 12 frames 10 min apart on a fixed grid, lagging now; stable inside a 10-minute window', () => {
+  const now = Date.UTC(2026, 10, 29, 12, 37, 10), t = R.conusTimes(now);
+  assert.equal(t.length, 12);
+  assert.equal(t[11], Date.UTC(2026, 10, 29, 12, 20));
+  assert.equal(t[1] - t[0], 600000);
+  assert.deepEqual(R.conusTimes(now + 120000), t, 'same frames two minutes later: the cache serves them');
+  assert.equal(R.conusTimes(now + 600000)[10], t[11], 'ten minutes later the window slides by one frame');
+});
+
+test('createRadarProvider: the composite works without a home and asks only for the US box', async () => {
+  const urls = [], fetcher = { getBytes: async (src, url) => { urls.push([src, url]); return { data: Buffer.from('png') }; } };
+  const t = Date.UTC(2026, 10, 29, 12, 37);
+  const prov = R.createRadarProvider({ fetcher, getConfig: () => ({ location: {} }), now: () => t });
+  assert.equal(await prov.frames(), null, 'no home: no home loop');
+  const c = await prov.conus();
+  assert.deepEqual(c.bbox, [-126, 24, -66, 50]); assert.equal(c.times.length, 12);
+  assert.deepEqual(await prov.conusFrame(11), Buffer.from('png'));
+  assert.equal(await prov.conusFrame(12), null);
+  assert.equal(urls.length, 1); assert.equal(urls[0][0], 'weather'); assert.ok(urls[0][1].includes('time=' + c.times[11]));
+});

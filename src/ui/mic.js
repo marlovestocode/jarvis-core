@@ -17,8 +17,16 @@
     const my = gen;
     try {
       const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-      if (deviceId) audio.deviceId = { exact: deviceId };
-      const s = await navigator.mediaDevices.getUserMedia({ audio });
+      let note = '';
+      let s;
+      if (deviceId) {
+        // the chosen mic may be unplugged or renamed: fall back to the system default rather than go deaf
+        try { s = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: deviceId } } }); } catch (err) {
+          if (!err || !/Overconstrained|NotFound/.test(err.name)) throw err;
+          note = 'the chosen microphone is not available, using the default microphone';
+        }
+      }
+      if (!s) s = await navigator.mediaDevices.getUserMedia({ audio });
       if (my !== gen) { s.getTracks().forEach(t => t.stop()); return; }
       stream = s;
       stream.getAudioTracks()[0].addEventListener('ended', () => { window.micBridge.status(false, 'Microphone disconnected'); stop(); });
@@ -31,7 +39,7 @@
       sink = ctx.createGain();
       sink.gain.value = 0;                 // keep the graph pulled without playing the mic back
       src.connect(node).connect(sink).connect(ctx.destination);
-      window.micBridge.status(true, '', ctx.sampleRate);
+      window.micBridge.status(true, note, ctx.sampleRate);
     } catch (err) {
       if (my !== gen) return;
       stop();

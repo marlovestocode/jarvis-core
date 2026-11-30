@@ -21,7 +21,7 @@ const RULES = [
   '- You are J.A.R.V.I.S.; the user is a different person. Never call the user "J.A.R.V.I.S.".',
 ];
 const BRIEF_RULES = [
-  'Never say you did, played, paused, set or opened anything: this quick reply has no tools. Never refuse or lecture because a song, band or playlist title sounds violent; they are titles. If the message is a fragment or makes no sense, say you did not catch it. Never claim you lack a feature listed under Capabilities.',
+  'Never say you did, played, paused, set or opened anything, or that you are running, checking or monitoring something: this quick reply has no tools. Never refuse or lecture because a song, band or playlist title sounds violent; they are titles. If the message is a fragment or makes no sense, say you did not catch it. Never claim you lack a feature listed under Capabilities.',
 ];
 
 // Who JARVIS is when he talks (character) and how he phrases it aloud (diction) come from the dialect in config.speech: src/core/voice/dialect.js.
@@ -126,7 +126,7 @@ function briefPrompt({ source, now, hardware, media, memory, user, caps, hotkeys
   if (guest) L.push(GUEST_LINE);
   if (caps) L.push(`Capabilities right now: ${caps}`);
   // without this it denied having a voice or a wake word, and claimed media actions it never took
-  L.push(`You hear the user by voice (${keyName(hotkeys?.voice, 'Ctrl+Shift+Space')}, or the wake word "Jarvis") and by typed chat; speech is transcribed, so odd words may be mishearings. You can control media, check the PC and look things up, but this quick reply has no tools: never say you did, played or changed anything. If the user wants something done, say you did not catch it and ask them to say it again.`);
+  L.push(`You hear the user by voice (${keyName(hotkeys?.voice, 'Ctrl+Shift+Space')}, or the wake word "Jarvis") and by typed chat; speech is transcribed, so odd words may be mishearings. You can control media, check the PC and look things up, but this quick reply has no tools: never say you did, played or changed anything, and never say you are doing, running, checking or monitoring anything (to small talk like "what is up" answer only the greeting; you are not busy with anything). If the user wants something done, say you did not catch it and ask them to say it again.`);
   L.push(source === 'voice' ? 'Reply in one or two short spoken sentences, no markdown, symbols or emoji. ' + D.diction : 'Reply briefly and naturally, the way you would say it. No LaTeX.');
   L.push('Answer first. No filler, no restating the question, no follow-up offers.');
   L.push(...BRIEF_RULES);

@@ -1,4 +1,7 @@
 // Turn flow (spec §4): input → provider → tools → reply. Speaking is the caller's job.
+// A turn is: prep stages (turn/stages/*, run by turn/pipeline.js with deadlines inside the turn's time budget, turn/budget.js), then the compose
+// loop (rounds of model + tools) whose draft checks are the ordered rules in turn/policy.js. The turn machine moves with to(); its trace and
+// the stages' ok/degraded/skipped ride on the 'turn' event.
 const ABORTED = Symbol('aborted');
 const CHARS_PER_TOKEN = 4;
 const MSG_OVERHEAD_CHARS = 32;  // about 8 tokens of chat template per message (measured on the local model)
@@ -10,6 +13,9 @@ const ASK_ANSWER_WORDS = 6;     // an answer to JARVIS's own question is at most
 const ASK_DROPPED = /\b(?:never ?mind|forget it|cancel|nothing|no thanks?|stop)\b/i;
 const { NO_RETRY } = require('./tools/recover');   // errors a second try cannot fix
 const NOT_MODEL = /not running|must be local|not allowed/i;   // errors that are not the model's fault (daemon down, config): no modelfail
+const CANCEL = /^s*(?:never ?mind|forget it|cancel(?: that| it)?)s*[.!]?s*$/i;   // said while a turn that has not acted yet runs: stop it, answer nothing (gated-reply spec §5)
+const EXTERNAL_FREE = new Set(['find_tools', 'more_skills']);   // loading tools is not an action
+const BUDGET_ERROR = 'Turn timed out';   // the turn's time budget ran out (turn/budget.js)
 const GROUPS_TTL_MS = 15 * 60 * 1000;   // how long the last turn's skill areas count for follow-ups
 const LAST_GROUPS_MAX = 64;     // sessions whose last skill groups are remembered (follow-up bonus only)
 
@@ -51,10 +57,24 @@ function forProvider(m) {
 // fastPath(text, { source }) → null | { reply, record?, tool, ok }: a skill that answers without the model
 // (media commands). An empty reply is silent; record is what the chat history keeps.
 const { repairCall } = require('./tools/constrain');
-const { unbackedClaim, stripClaims, softFail, ungroundedFigures, UNBACKED_FIX, NEEDS_OK } = require('./brain/guard');
-const { resolveFollowUp } = require('./livestate/followup');
+const { unbackedClaim, stripClaims, softFail, NEEDS_OK } = require('./brain/guard');
+const { createTurnMachine } = require('./turn/machine');
+const { createGate } = require('./turn/gate');
+const { createPipeline, createWarner } = require('./turn/pipeline');
+const { createBudget, budgetMsFor } = require('./turn/budget');
+const { createPolicy, NUDGE_CAP, NUDGE_NO_MATCH } = require('./turn/policy');
+const { spoken } = require('./turn/spoken');
+const { createTurnQueue, BUSY_REPLY } = require('./turn/queue');
+const perceiveStage = require('./turn/stages/perceive');
+const skillStage = require('./turn/stages/skill');
+const planStage = require('./turn/stages/plan');
+const workmemStage = require('./turn/stages/workmem');
+const intentStage = require('./turn/stages/intent');
+const discoveryStage = require('./turn/stages/discovery');
+const promptInfoStage = require('./turn/stages/promptInfo');
+const recallStage = require('./turn/stages/recall');
+const { createStatusStage, STATUS_TTL_MS } = require('./turn/stages/status');
 const { isContinue } = require('./context/workmem');
-const { liveContext } = require('./livestate/context');
 const { plan } = require('./brain/plan');
 const { instant } = require('./brain/instant');
 const { resolveSelection: resolveSelectionDefault, looksUnsure, ACT_MIN } = require('./skills/discover');
@@ -63,20 +83,12 @@ const { runRound } = require('./tools/round');
 const { budgetFor, isDeliberateRepeat, createProgress, closeRivals, OFF } = require('./tools/progress');
 const { parallelSafe, toolContract } = require('./skills/toolcards');
 
-// A model-written question or decline is spoken as it is: one line, no control characters, capped (discover.js already
-// cleans it; this is the last fence before speech). It is never passed to a tool.
-const SPOKEN_MAX = 200;
-const spoken = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SPOKEN_MAX).trim() : '');
-// The owner's recent chat the interpreter reads ("do that again" needs the turn before); guest-marked turns and tool chatter stay out.
-const HISTORY_TURNS = 4;
-const historyTail = (messages, end) => messages.slice(0, end)
-  .filter(m => (m.role === 'user' && !m.speaker) || (m.role === 'assistant' && !m.toolCalls && !m.silent && String(m.content || '').trim()))
-  .slice(-HISTORY_TURNS).map(m => ({ role: m.role, content: String(m.content) }));
-
 // speaker (speaker recognition): absent or 'owner' = the owner; 'unsure' and 'guest' taint the turn (no confirm tools, no memory or
 // clipboard writes, no memory recall, no shortcut that acts); 'guest' also loses the owner's personal context in the prompt.
 // Any other value fails closed as 'guest'.
-const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : 'guest');
+// 'remote' (CL-0104) is the owner typing through an authenticated remote chat (Discord): tainted like the others, so no confirm tools and no memory or clipboard writes, and the tool runner
+// allows only its own read-only list (registry.js REMOTE_TOOLS); it keeps the owner's context in the prompt.
+const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : 'guest');
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
 const GUEST_DROP = { user: undefined, memory: undefined, memoryIds: [], library: undefined, media: undefined, live: undefined };
 
@@ -100,25 +112,21 @@ function toolLabel(name, args) {
   }
   return parts.join(' · ');
 }
-// Asked of a model that answered nothing: say it once more, plainly. Never saved to the chat.
-const NUDGE_AFTER_TOOL = 'Answer the user now, in one or two sentences, using the tool results above.';
-// A reply that refuses ("I cannot access the queue") or asks the user to clarify, on a turn where a skill area matched and no tool was called:
-// the small model gave up without trying. It is asked once more, with the names of the tools it has.
-const GAVE_UP = /\b(?:I (?:cannot|can't|can not|am unable|am not able|do not have|don't have)|(?:unable|not able) to|no way to|cannot access|(?:are|do) you (?:referring|mean)|did you mean|could you (?:clarify|specify)|can you (?:clarify|specify))\b/i;
-const nudgeGaveUp = names => `You answered without trying a tool, but these tools are loaded for this request: ${names.join(', ')}. Read-only questions need no confirmation. Pick the one that fits and call it now, then answer from its result. Only say you cannot do it if none of them fits.`;
-const NUDGE_CLAIM = 'Your last reply said something was done, or stated what is playing, without calling a tool. Call the tool that does it or checks it now, then answer only from its result. If no tool fits, say you cannot do that.';
-const nudgeGround = figs => `Your reply gave figures that appear in no tool result or message: ${figs.join(', ')}. Answer again using only the numbers the tools returned, or say you could not confirm them.`;
-const NUDGE_CAP = 'You have used all the tool rounds you are allowed. Answer the user now with what the tool results above gave you, and say plainly what you could not get.';
-const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one; answer from what you know or say you cannot do it.';
-const NUDGE_PLAIN ="Reply to the user's last message in one or two sentences.";
-// Typed text is not a transcript: "I did not catch that" on a typed request is a router miss, not a mishearing.
-const REFUSAL = /\b(?:did ?n[o']?t|didn't) catch\b|\bsay it again\b/i;
-const NUDGE_REDO = 'The user typed this request; it is not a mishearing. If a tool can do what they asked, call it now and answer from its result. If no tool fits, answer plainly.';
 
-function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null }) {
+// turnBudgetMs: { voice, text, remote } overrides of the turn time budget (turn/budget.js), statusTtlMs: how long a provider status is reused,
+// queueWaitMs: { voice, text, remote } overrides of how long a request waits for the running turn (turn/queue.js).
+// A provider from an arbiter (turn/arbiter.js wrapRegistry) is used in the turn's lane (voice, text or remote): the turn's rounds, the interpreter,
+// the repair decodes and the tool-choice question all go through it. A plain provider is used as it always was.
+function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null }) {
   if (intelligence === false) intelligence = OFF;   // the old loop, exactly
   else if (!intelligence) intelligence = {};
+  const warner = createWarner({ bus });   // one per orchestrator: a stage that degrades every turn warns once in a while, not every turn
+  const status = createStatusStage({ ttlMs: statusTtlMs });
+  // what the stages read (they import nothing from skills/ or brain/: the typed turn/** code stays free of their untyped imports)
+  const deps = { live, catalog, route, selectGroups, tools, systemPrompt, promptInfo, fastPath, toolIndex, memoryBlock, workmem, embed, resolveSelection, intelligence,
+    fn: { instant, plan, isContinue, looksUnsure, closeRivals, toolContract, speakerReason } };
   let current = null; // AbortController of the running turn
+  const queue = createTurnQueue({ waitMs: queueWaitMs });   // one turn runs at a time; the others wait here, by lane (voice > text > remote)
   const lastGroupsAt = new Map(); // session id → when lastGroups was last set
   // the areas the last turn used, only while that turn is recent: "make it 10" an hour later does not mean the timer from back then
   const recentGroups = id => (Date.now() - (lastGroupsAt.get(id) || 0) <= GROUPS_TTL_MS ? lastGroups.get(id) || [] : []);
@@ -127,26 +135,27 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
   // memoryBlock (W1 §4): { forTurn, afterTurn, onUserMessage }. lastRecall = what the last turn recalled, so a
   // correction in the next message ("no, that's wrong") can weaken it (E10).
   let lastRecall = null;
-  let flight = null;              // { s, queue } while a turn runs: the session it holds and messages appended meanwhile
+  // while a turn runs: the session it holds, the messages appended meanwhile, and what a follow-up needs to know (turn/queue.js, spec §5):
+  // wrote = a write/external tool (or a skill) has started, so the turn can no longer be cancelled; shield = a skill is running (it may act, so
+  // a supersede waits for it); superseding = a follow-up already asked this turn to give way
+  let flight = null;
 
   function pickProvider() {
     const id = getConfig().provider;
     return providers.get(id) || providers.get('null');
   }
 
-  async function providerStatus(p) {
-    try { return (await p.status()) || {}; } catch (err) { return { ready: false, detail: err?.message || 'status failed' }; }
-  }
-
   async function announce() {
     const p = pickProvider();
-    const st = await providerStatus(p);
+    const { st } = await status.probe(p, { fresh: true });   // a provider change or a refresh asks the server, whatever the cache holds
     bus.emit('provider', { id: p.id, label: p.label, ready: !!st.ready });
     return st;
   }
 
-  // Stream one provider call. Resolves { text, toolCalls, usage }. Throws on abort/timeout/error.
-  async function streamRound(p, messages, toolSpecs, ac, onText, hints) {
+  // Stream one provider call. Resolves { toolCalls, usage }; the text goes to onText only. Throws on abort/timeout/error.
+  // Nothing here reaches the user: a round's text is a draft until the turn commits it through the reply gate (turn/gate.js).
+  async function streamRound(p, messages, toolSpecs, ac, onText, hints, budget) {
+    if (ac.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });   // a stopped, superseded or out-of-time turn does not start another model call
     const abortP = new Promise(res => {
       if (ac.signal.aborted) return res(ABORTED);
       ac.signal.addEventListener('abort', () => res(ABORTED), { once: true });
@@ -163,6 +172,10 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     const toolCalls = [];
     let usage;
     arm();
+    // the turn budget does not run while the round waits for its FIRST chunk (a cold model load, or the arbiter's slot): that wait is bounded by
+    // the per-chunk timeout above, and charging it would cut a voice turn's 20 s on the first question after the model was unloaded
+    budget?.pause();
+    let first = true;
     try {
       it = p.chat(args)[Symbol.asyncIterator]();
       for (;;) {
@@ -172,13 +185,15 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (r === ABORTED) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         if (r.done) break;
         arm();
+        if (first) { first = false; budget?.resume(); }
         const c = r.value || {};
         if (c.type === 'token') {
-          const ev = { text: String(c.text ?? '') };
+          onText(String(c.text ?? ''));
+          // the orb and wallpaper spark per token while JARVIS drafts: a 'draft' event carries the token's weights, never its text
+          const ev = {};
           if (c.prob !== undefined) ev.prob = c.prob;
-          if (c.alts !== undefined) ev.alts = c.alts;
-          onText(ev.text);
-          bus.emit('token', ev);
+          if (Array.isArray(c.alts)) ev.alts = c.alts.map(a => ({ prob: a?.prob }));
+          bus.emit('draft', ev);
         } else if (c.type === 'reasoning') {
           bus.emit('reasoning', { chars: String(c.text ?? '').length });
         } else if (c.type === 'tool_call') {
@@ -190,6 +205,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       }
     } finally {
       clearTimeout(timer);
+      budget?.resume();
       if (it && typeof it.return === 'function') {
         try { Promise.resolve(it.return()).catch(() => {}); } catch { /* ignore */ }
       }
@@ -197,31 +213,82 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     return { toolCalls, usage };
   }
 
-  async function send(sessionId, text, { source = 'text', speaker: speakerIn } = {}) {
-    if (current) throw busyError();
-    const speaker = speakerOf(speakerIn);
-    const owner = speaker === 'owner';
+  const laneOfOrigin = origin => (origin === 'voice' || origin === 'remote' ? origin : 'text');
+
+  // a follow-up may take the running turn's place only while that turn has done nothing that cannot be undone: same session, same kind of
+  // speaker (a guest can never cancel the owner's request), no write/external tool or skill started, and the reply not yet committed
+  const supersedable = (sessionId, speaker) => !!(flight && sessionId && flight.sessionId === sessionId && flight.speaker === speaker && !flight.wrote && !flight.superseding
+    && !flight.ac.signal.aborted && !['COMPOSED', 'EMITTING', 'DONE'].includes(flight.machine?.state));
+
+  // send(): the request waits for its turn in the queue (lane order, with a cap per lane); a follow-up that lands before the running turn of
+  // its session acted replaces it (that turn ends SUPERSEDED, emits nothing, and its message stays in the history); after a write it waits.
+  // The session is resolved once the turn starts, so it has its id (session:index of the user message) before anything is emitted;
+  // the whole turn then runs inside bus.withCorr, so every event it causes (tool, net, log, ...) carries that id as corr
+  async function send(sessionId, text, opts = {}) {
+    const speaker = speakerOf(opts.speaker);
+    const lane = laneOfOrigin(speaker === 'remote' ? 'remote' : opts.source);
+    if (supersedable(sessionId, speaker)) {
+      flight.supersede();
+      // "never mind": the running turn is dropped and nothing replaces it
+      if (speaker === 'owner' && CANCEL.test(String(text))) return { reply: '', stopped: true, sessionId };
+    }
+    const slot = await queue.enter({ sessionId: sessionId || null, lane });
+    if (!slot.ok) {
+      // nobody gave the turn up in time. The remote chat gets an answer it can show; the desktop and the voice keep the BUSY error they handle
+      if (lane === 'remote') return { reply: BUSY_REPLY, stopped: false, sessionId: sessionId || null, busy: true };
+      throw busyError();
+    }
     const ac = new AbortController();
     current = ac;
+    let s;
+    try { s = (sessionId ? sessions.load(sessionId) : null) || sessions.create(); } catch (err) { if (current === ac) current = null; slot.release(); throw err; }
+    const turnId = `${s.id}:${s.messages.length}`;
+    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, opts)); } finally { slot.release(); }
+  }
+
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn } = {}) {
+    const speaker = speakerOf(speakerIn);
+    const owner = speaker === 'owner';
+    // turn.phase is the orchestrator's one channel for "what the turn is doing" (presence.js derives the legacy 'state' from it)
+    const origin = speaker === 'remote' ? 'remote' : source;
+    let phased = null;
+    const phase = (p, detail) => { phased = p; bus.emit('turn.phase', detail ? { turnId, source: origin, phase: p, detail } : { turnId, source: origin, phase: p }); };
+    let machine = null;   // the turn's state machine; the gate releases the reply only when it is COMPOSED
+    let gate = null;
+    // the one way reply text leaves a turn: mark it composed, then release it (kind: answer | question | decline | confirm)
+    const commit = (text, kind = 'answer') => { machine.to('COMPOSED'); return gate.emit(text, kind); };
     const lookups = new Map();
     let inTool = false;
     const offNet = bus.on('net', ev => {
       if (inTool && (ev.ok || ev.cached)) lookups.set(`${ev.source}:${ev.host}`, { source: ev.source, host: ev.host, at: ev.t, ageMs: ev.ageMs || 0, stale: !!ev.stale, offline: !!ev.offline });
     });
+    // the turn's time budget (turn/budget.js): when it runs out the turn's own signal aborts with reason 'budget'; stage deadlines are clamped to what is left
+    const budget = createBudget({ ms: turnBudgetMs[origin] ?? budgetMsFor(origin), ac });
+    const pipe = createPipeline({ bus, signal: ac.signal, budget, warner });
     try {
-      let s = sessionId ? sessions.load(sessionId) : null;
-      if (!s) s = sessions.create();
-      flight = { s, queue: [] };
+      flight = {
+        s, queue: [], sessionId: s.id, speaker, ac, machine: null, wrote: false, shield: false, pending: false, superseding: false,
+        supersede() { this.superseding = true; if (this.shield) this.pending = true; else ac.abort('superseded'); },
+      };
       // a non-owner message is marked, so later owner turns never read it as their own (recall, follow-ups) and a guest window can leave out the rest
       s.messages.push(owner ? { role: 'user', content: String(text), at: Date.now() } : { role: 'user', content: String(text), at: Date.now(), speaker });
       const turnStart = s.messages.length - 1;   // tool results before this message are old
+      // what the turn says when the budget ran out: what the tools did confirm, never the internal wording
+      const outOfTime = () => {
+        const got = s.messages.slice(turnStart).filter(m => m.role === 'tool' && !/^error/i.test(String(m.content))).slice(-2).map(m => capText(String(m.content), 300));
+        return `I ran out of time before finishing that.${got.length ? ` Here is what I confirmed: ${got.join(' ')}` : ' I could not confirm anything yet.'} Ask again and I will continue.`;
+      };
+      machine = createTurnMachine({ turnId });
+      gate = createGate({ bus, machine });
+      flight.machine = machine;
+      machine.to('PERCEIVING');
       sessions.save(s);
       if (memoryBlock && !owner) lastRecall = null;   // not the owner: no correction of the owner's recall, nothing learned
       else if (memoryBlock) {
-        try { memoryBlock.onUserMessage({ text: String(text), lastIds: lastRecall?.sessionId === s.id ? lastRecall.ids : [] }); } catch { /* memory must not break a turn */ }
+        warner.soft('memory', 'Memory could not read the new message', () => memoryBlock.onUserMessage({ text: String(text), lastIds: lastRecall?.sessionId === s.id ? lastRecall.ids : [] }));   // memory must not break a turn
         lastRecall = null;
       }
-      bus.emit('state', { state: 'thinking' });
+      phase('thinking');
 
       // a short answer to JARVIS's own question ("10 minutes") is routed and matched together with the request it answers
       // only the owner's turns read, clear or set it: a guest's request never merges into the owner's next answer, and the reverse
@@ -233,126 +300,108 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const answer = String(text).trim();
       let answerIsCommand = false;
       if (asked0 && selectGroups) {
-        try {
+        answerIsCommand = warner.soft('followup', 'Reading the answer as a command failed, keeping the join', () => {
           const ids = (selectGroups(answer, { source }) || []).filter(id => id !== 'core' && id !== 'knowledge');
           const first = answer.split(/\s+/)[0]?.toLowerCase();
-          answerIsCommand = !!first && ids.some(id => (catalog?.groups || []).find(g => g.id === id)?.triggers?.some(t => (t.words || []).some(w => w.toLowerCase() === first)));
-        } catch { /* keep the join */ }
+          return !!first && ids.some(id => (catalog?.groups || []).find(g => g.id === id)?.triggers?.some(t => (t.words || []).some(w => w.toLowerCase() === first)));
+        }, false);
       }
       const routeText = asked0 && answer.split(/\s+/).length <= ASK_ANSWER_WORDS && !ASK_DROPPED.test(String(text)) && !answerIsCommand ? `${asked0} ${answer}` : String(text);
 
-      // live state: resolve short follow-ups ("do it again", "pause") once; any failure leaves the turn unchanged
-      let fu = null;
-      let snap = null;   // one snapshot per turn: follow-ups and plan() read the same one
-      if (live) {
-        try {
-          snap = live.snapshot();
-          fu = owner ? resolveFollowUp(String(text), snap) || null : null;   // "again", "undo that": only the owner continues the owner's actions
-          if (fu) bus.emit('followup', { kind: fu.kind });
-        } catch (err) { fu = null; bus.emit('log', { level: 'warn', text: `Live state failed, continuing without it: ${err?.message || err}` }); }
-      }
+      // what the stages read: deps (the orchestrator's options) and this turn's values, filled in as the turn learns them
+      const tc = { deps, s, text: String(text), routeText, owner, speaker, source, turnStart, turnId, recentGroups: () => recentGroups(s.id), snap: null, fu: null, provider: null, hints: undefined, picked: null, scope: null, decision: null, wmHint: '', turnContext: null, infoP: null };
 
-      if (fastPath) {
-        let fp = null;
-        // not the owner: none of the skill chain runs (it can resolve a pending confirm, save a name or a note, control media,
-        // tasks or timers); only the pure-read instant answers (time, date, arithmetic, units, days) stay. The rest goes to the model.
-        try { fp = owner ? await fastPath(routeText, { source, lastGroups: recentGroups(s.id), signal: ac.signal }) : instant(routeText, { now: new Date() }); } catch (err) { bus.emit('log', { level: 'warn', text: `Skill failed, asking the model: ${err?.message || err}` }); }
-        if (fp && !ac.signal.aborted) {
-          const id = `skill${Date.now()}`;
-          bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null });
-          if (fp.tool) {
-            bus.emit('tool', { id, name: fp.tool, phase: 'start' });
-            bus.emit('tool', { id, name: fp.tool, phase: 'end', ok: !!fp.ok });
-          }
-          const reply = String(fp.reply || '');
-          if (reply) bus.emit('token', { text: reply });
-          const msg = { role: 'assistant', content: String(fp.record ?? reply) };
-          if (fp.tool) msg.skill = String(fp.tool);   // the chat lists the skill above the reply, like a tool call
-          if (!reply) msg.silent = true;
-          if (fp.ask && owner) pendingAsk.set(s.id, routeText);
-          s.messages.push(msg);
-          sessions.save(s);
-          if (source !== 'voice') bus.emit('state', { state: 'idle' });
-          return { reply, stopped: false, sessionId: s.id, skill: fp.tool || true };
+      // live state: resolve short follow-ups ("do it again", "pause") once; one snapshot per turn, follow-ups and plan() read the same one
+      const { snap, fu } = await pipe.run(perceiveStage, tc);
+      tc.snap = snap;
+      tc.fu = fu;
+      tc.lastGroupsNow = () => (fu?.kind === 'continue' ? fu.groups : recentGroups(s.id));
+      if (fu) bus.emit('followup', { kind: fu.kind });
+
+      flight.shield = true;   // a skill may act: a follow-up that lands now waits until it has answered, then decides
+      const fp = await pipe.run(skillStage, tc);
+      flight.shield = false;
+      if (fp) flight.wrote = true;
+      else if (flight.pending) ac.abort('superseded');
+      if (fp && !ac.signal.aborted) {
+        const id = `skill${Date.now()}`;
+        bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null });
+        if (fp.tool) {
+          bus.emit('tool', { id, name: fp.tool, phase: 'start' });
+          bus.emit('tool', { id, name: fp.tool, phase: 'end', ok: !!fp.ok });
         }
+        const reply = String(fp.reply || '');
+        commit(reply, fp.ask ? 'question' : 'answer');   // an empty reply is silent: the gate emits no text
+        const msg = { role: 'assistant', content: String(fp.record ?? reply) };
+        if (fp.tool) msg.skill = String(fp.tool);   // the chat lists the skill above the reply, like a tool call
+        if (!reply) msg.silent = true;
+        if (fp.ask && owner) pendingAsk.set(s.id, routeText);
+        s.messages.push(msg);
+        sessions.save(s);
+        phase('idle');
+        return { reply, stopped: false, sessionId: s.id, skill: fp.tool || true };
       }
 
-      const p = pickProvider();
-      const st = await providerStatus(p);
-      bus.emit('provider', { id: p.id, label: p.label, ready: !!st.ready });
-      // live state: one plan() call routes the turn (follow-up, pending confirm, voice, cooldown); any failure uses the plain path below
-      let planned = null;
-      if (live) {
-        try {
-          planned = plan(routeText, snap, { source, lastGroups: fu?.kind === 'continue' ? fu.groups : recentGroups(s.id), fu, catalog, route, selectGroups: selectGroups && tools?.turn ? selectGroups : undefined });
-        } catch (err) { planned = null; bus.emit('log', { level: 'warn', text: `Routing plan failed, using the plain route: ${err?.message || err}` }); }
-      }
-      let hints, picked;
-      const avoidTools = planned?.avoid?.tools || null;   // cooling tools: not offered while another tool remains (a call by name still runs)
-      const notes = planned?.notes || [];
-      if (planned) {
-        hints = planned.hints;
-        picked = planned.picked;
-      } else {
-        hints = route ? route(routeText, { source }) : undefined;
-        picked = selectGroups && tools?.turn ? selectGroups(routeText, { lastGroups: fu?.kind === 'continue' ? fu.groups : (recentGroups(s.id)), source }) : null;
-        if (tools?.turn && fu?.kind === 'continue' && fu.groups?.length && !picked?.some(id => id !== 'core')) picked = fu.groups;
-        if (fu?.kind === 'continue' && hints?.tools === false) hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'follow-up' };
-      }
-      // the cross-system assembler runs at most once per turn: selection may read its hint first, memory recall reuses it below
+      // the provider's status starts now and is awaited with the prompt facts and recall: it overlaps with routing, intent and discovery,
+      // and is a cached answer most turns. The 'provider' event goes out once, when the status is in hand (before any early reply, or with the prep group).
+      const base = pickProvider();
+      const p = typeof base.inLane === 'function' ? base.inLane(laneOfOrigin(origin)) : base;   // the arbiter's lane for this turn (turn/arbiter.js)
+      tc.provider = p;
+      const statusP = pipe.run(status.stage, tc);
+      let providerSaid = false;
+      const providerReady = async () => {
+        const st = await statusP;
+        if (!providerSaid) { providerSaid = true; bus.emit('provider', { id: p.id, label: p.label, ready: !!st.ready }); }
+        return st;
+      };
+      // the route: one plan() call with live state (follow-up, pending confirm, voice, cooldown); any failure uses the plain route (turn/stages/plan.js)
+      const routed = await pipe.run(planStage, tc);
+      let { hints, picked } = routed;
+      const avoidTools = routed.avoidTools;   // cooling tools: not offered while another tool remains (a call by name still runs)
+      const notes = routed.notes;
+      // the cross-system assembler runs at most once per turn: selection may read its hint first, memory recall reuses it
       let ctxP = null;
-      const turnContext = () => ctxP || (ctxP = (async () => {
+      tc.turnContext = () => ctxP || (ctxP = (async () => {
         if (!assembler) return '';
         try {
           const pkg = await assembler.assemble({ text: String(text), speaker, brief: false, sessionId: s.id, snap });
           if (pkg) bus.emit('ctxpkg', { items: pkg.items?.length || 0, dropped: pkg.dropped?.length || 0, errors: pkg.errors?.length || 0, ms: Number(pkg.ms) || 0 });   // counts only, never text
           return typeof pkg?.hint === 'string' ? pkg.hint : '';
-        } catch { return ''; }
+        } catch (err) { warner.warn('context', `Context assembler failed: ${err?.message || err}`); return ''; }
       })());
       // working memory (owner only): the block is saved on the user message like the memo (the UI shows it), but only the newest
       // user message renders it to the model — a finished task's results never ride into the next one.
       // the interpreter gets entities only. A guest or unsure turn reads nothing, and nothing from outside becomes an instruction.
-      let wmHint = '';
-      if (workmem && owner) {
-        try {
-          const goOn = isContinue(String(text)) || fu?.kind === 'continue';
-          const b = workmem.block(s.id, { speaker, cont: goOn });
-          if (b) { s.messages[turnStart].wm = b; sessions.save(s); }
-          wmHint = workmem.hint(s.id, { speaker });
-        } catch { /* working memory is a nicety */ }
-      }
-      // intent (ADR A-002): discover.js decides whether the turn needs the interpreter at all (owner only, unsure or risky
-      // matches; simple read-only commands never wait on a model) and may act, ask or decline. It only RECOMMENDS groups:
-      // risk:'confirm', taint and GUEST_TOOLS still decide what runs. Any failure keeps the rule result.
+      const wm = await pipe.run(workmemStage, tc);
+      if (wm.block) { s.messages[turnStart].wm = wm.block; sessions.save(s); }
+      const wmHint = wm.hint;
+      tc.wmHint = wmHint;
+      // intent (ADR A-002): discover.js decides whether the turn needs the interpreter at all and may act, ask or decline (turn/stages/intent.js).
+      // It only RECOMMENDS groups: risk:'confirm', taint and GUEST_TOOLS still decide what runs. Any failure keeps the rule result.
       let decision = null;
       let intentRec = null;   // the interpreter's reading, when it ran (deliberate-repeat check)
-      if (picked && catalog && hints?.tools !== false && tools?.turn && !ac.signal.aborted) {
-        let d = null;
-        try {
-          const lastG = fu?.kind === 'continue' ? fu.groups : recentGroups(s.id);
-          // the hint is only worth its cost when recall would build it anyway (owner turn with a memory block)
-          const hint = owner && memoryBlock ? await turnContext() : '';
-          let liveText = '';
-          if (owner) { try { liveText = liveContext(snap); } catch { liveText = ''; } }
-          d = await resolveSelection({ text: routeText, rule: picked, history: owner ? historyTail(s.messages, turnStart) : [], lastGroups: lastG, hint, live: liveText, memory: wmHint, catalog, provider: p, embed, owner, signal: ac.signal, hints });
-        } catch { d = null; }
+      tc.hints = hints;
+      tc.picked = picked;
+      const d = await pipe.run(intentStage, tc);
+      if (d) {
         // the record rides on the 'route' event only when the gate opened: a plain command's route event stays as it was
-        if (d?.decision && d.decision.gated === false) decision = { ...d.decision, action: d.action, source: d.source };
-        const say = d?.action === 'ask' ? spoken(d.ask) : d?.action === 'decline' ? spoken(d.decline) : '';
-        if (d?.action === 'act' && Array.isArray(d.groups) && !ac.signal.aborted) picked = d.groups;
+        if (d.decision && d.decision.gated === false) decision = { ...d.decision, action: d.action, source: d.source };
+        const say = d.action === 'ask' ? spoken(d.ask) : d.action === 'decline' ? spoken(d.decline) : '';
+        if (d.action === 'act' && Array.isArray(d.groups) && !ac.signal.aborted) picked = d.groups;
         else if (say && !ac.signal.aborted) {
+          await providerReady();
           bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null, ...(decision ? { decision } : {}) });
           bus.emit('clarify', { kind: d.action, reason: d.source === 'rule' ? 'rule' : 'model' });
-          bus.emit('token', { text: say });
+          commit(say, d.action === 'ask' ? 'question' : 'decline');
           s.messages.push({ role: 'assistant', content: say });
           if (d.action === 'ask' && owner) pendingAsk.set(s.id, routeText);
           sessions.save(s);
-          if (source !== 'voice') bus.emit('state', { state: 'idle' });
+          phase('idle');
           return { reply: say, stopped: false, sessionId: s.id, skill: true };
         }
-        intentRec = d?.intent || null;
+        intentRec = d.intent || null;
         // a confident reading of plain conversation needs no tool: offering them only invites a pretend action (the escalation below still catches a claim)
-        if (intelligence.needTool !== false && d?.action === 'act' && intentRec?.kind === 'chat' && intentRec.confidence >= ACT_MIN && !d.groups?.some(id => id !== 'core' && id !== 'knowledge')) {
+        if (intelligence.needTool !== false && d.action === 'act' && intentRec?.kind === 'chat' && intentRec.confidence >= ACT_MIN && !d.groups?.some(id => id !== 'core' && id !== 'knowledge')) {
           hints = { ...hints, tools: false, reason: 'intent chat' };
         }
       }
@@ -366,100 +415,76 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let toolsOn = !!(p.capabilities?.tools && tools && hints?.tools !== false);
       // skill groups: only the groups this request needs are offered; the scope can load more mid-turn
       let scope = toolsOn && picked ? tools.turn(picked) : null;
-      // tool discovery (spec 2): the tools that fit the request are OFFERED; exec() still decides what runs. A simple command
-      // (high confidence) is ranked lexically: no embedding call and no model call. Any failure keeps the whole loaded set.
+      // tool discovery (spec 2): the tools that fit the request are OFFERED; exec() still decides what runs (turn/stages/discovery.js decides, this applies)
       let noMatchNudge = null;
-      if (scope && toolIndex && intelligence.index !== false && typeof scope.offer === 'function' && !ac.signal.aborted) {
-        try {
-          let effectHint = null;
-          try { effectHint = looksUnsure(routeText, []) ? 'read' : null; } catch { effectHint = null; }   // a question or discussion reads, it does not act
-          const r = await toolIndex.find(routeText, { groups: picked.confidence === 'low' ? null : scope.loaded(), speaker, tainted: !owner, effectHint, lexicalOnly: picked.confidence === 'high' });
-          const offerTurn = owner ? { source, tainted: false } : { source, tainted: true, speaker };
-          if (r.outcome === 'tools') {
-            let names = r.tools.map(t => t.name);
-            // two write tools that fit equally well: one constrained question, only when no model call was made for this turn yet
-            const rivals = intelligence.disambiguate !== false && owner && !decision && picked.confidence !== 'high'
-              ? closeRivals(r.tools, n => { const t = tools.get?.(n); return t ? toolContract(t).effect : 'read'; }) : null;
-            if (rivals) {
-              const pick = await toolIndex.disambiguate({ provider: p, text: routeText, candidates: rivals.map(n => ({ name: n, summary: tools.get?.(n)?.description })), signal: ac.signal });
-              if (pick) names = names.filter(n => !rivals.includes(n) || n === pick);
-            }
-            scope.offer(names, { turn: offerTurn });
-          }
-          // zero overlap on a simple command or without embeddings proves nothing ("make it louder"): only a hybrid miss or an unmatched rule narrows to nothing
-          else if (r.outcome === 'none' && (r.mode === 'hybrid' || picked.confidence === 'low')) { scope.offer([], { turn: offerTurn }); noMatchNudge = NUDGE_NO_MATCH; }
-          else if (r.outcome === 'not_permitted' && !owner) {
-            const say = spoken(speakerReason(offerTurn) || 'I only do that for my owner.');
-            bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null });
-            bus.emit('token', { text: say });
-            s.messages.push({ role: 'assistant', content: say });
-            sessions.save(s);
-            if (source !== 'voice') bus.emit('state', { state: 'idle' });
-            return { reply: say, stopped: false, sessionId: s.id, skill: true };
-          }
-        } catch (err) { bus.emit('log', { level: 'warn', text: `Tool discovery failed, offering the whole group: ${err?.message || err}` }); }
+      tc.hints = hints;
+      tc.picked = picked;
+      tc.scope = scope;
+      tc.decision = decision;
+      const found = await pipe.run(discoveryStage, tc);
+      if (found?.act === 'offer') warner.soft('discovery', 'Tool discovery failed, offering the whole group', () => scope.offer(found.names, { turn: found.turn }));
+      else if (found?.act === 'none') warner.soft('discovery', 'Tool discovery failed, offering the whole group', () => { scope.offer([], { turn: found.turn }); noMatchNudge = NUDGE_NO_MATCH; });
+      else if (found?.act === 'decline') {
+        await providerReady();
+        bus.emit('route', { tier: 'skill', think: false, reason: 'skill', model: null });
+        commit(found.say, 'decline');
+        s.messages.push({ role: 'assistant', content: found.say });
+        sessions.save(s);
+        phase('idle');
+        return { reply: found.say, stopped: false, sessionId: s.id, skill: true };
       }
       const failed = new Map();     // tool or tool:action → how many times it failed this turn
       const failKey = call => call.name + (typeof call.args?.action === 'string' && call.args.action ? ':' + call.args.action : '');
       const blocked = key => (failed.get(key) || 0) >= FAIL_LIMIT;
-      let forceAnswer = false;      // the tool-round limit was hit: one last round with no tools
+      const policy = createPolicy();   // the validator rules' tries, and the two limits 'model' (a failed model call) and 'cap' (the tool-round limit: one last round with no tools)
       const progress = createProgress({ request: routeText, effectOf: n => { const t = tools.get?.(n); return t ? toolContract(t).effect : 'write'; } });   // what the rounds achieved, and which tools proved wrong this turn
       const currentSpecs = () => {
-        if (!toolsOn || forceAnswer) return undefined;
+        if (!toolsOn || policy.fired('cap')) return undefined;
         let sp = (scope ? scope.specs() : tools.specs()).filter(t => !blocked(t.name) && !progress.excluded.has(t.name));
-        if (avoidTools?.size) { try { const keep = sp.filter(t => !avoidTools.has(t.name)); if (keep.length) sp = keep; } catch { /* the cooldown is a nicety */ } }
-        if (rankTools) { try { sp = rankTools(routeText, sp) || sp; } catch { /* ordering is a nicety */ } }   // the likeliest tools first
+        if (avoidTools?.size) { const keep = warner.soft('cooldown', 'Tool cooldown failed', () => sp.filter(t => !avoidTools.has(t.name))); if (keep?.length) sp = keep; }
+        if (rankTools) sp = warner.soft('rank', 'Tool ranking failed', () => rankTools(routeText, sp) || sp, sp);   // the likeliest tools first
         return sp.length ? sp : undefined;
       };
       let useTools = currentSpecs();
-      // a request that asks for several things gets a little more room, a lookup or simple command less; unknown steps keep the configured cap
-      const bud = intelligence.budget !== false ? budgetFor({ steps: hints?.steps ?? 2, simple: picked?.confidence === 'high', maxToolRounds, contextMax: st.contextMax || 0 }) : { rounds: maxToolRounds + (hints?.steps >= 3 ? 2 : 0), tokenCap: Infinity };
-      const roundCap = bud.rounds;
-      let retriedModel = false;
-      let escalated = false;
       let loadedKey = scope ? scope.loaded().join() : '';
       let model = null;
       try { model = p.resolveModel ? p.resolveModel(hints || {}) : null; } catch { model = null; }
       if (hints) bus.emit('route', { tier: hints.tier, think: !!hints.think, reason: notes.length ? [...new Set([hints.reason, ...notes].filter(Boolean))].join('; ') : hints.reason, model, ...(decision ? { decision } : {}) });
-      let sys = null;
-      let info = {};
       const turnNow = new Date();
+      let info = {};
+      let sys = null;
       const buildSys = () => systemPrompt({ source, now: turnNow, tools: useTools || [], model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' ? { ...GUEST_DROP, guest: true } : {}) });
-      if (systemPrompt) {
-        try { info = (await promptInfo({ source, hints })) || {}; } catch { info = {}; }
-        sys = buildSys();
-      }
+      // the prep group: prompt facts, memory recall and the provider status run together, so the wait is the slowest of them, not the sum.
+      // Recall waits for the prompt facts only for the profile ids it must not repeat (turn/stages/recall.js); the assembler runs beside them.
+      // The machine enters RECALLING for this group when recall will run (an owner turn with a memory block); FILTERING and LINKING have no stage in this
+      // pipeline (the score floors live inside the cortex query, the prune runs per round), so they are never entered.
+      if (memoryBlock && owner) machine.to('RECALLING');
+      tc.hints = hints;
+      tc.picked = picked;
+      const infoP = pipe.run(promptInfoStage, tc);
+      tc.infoP = infoP;
+      const recallP = pipe.run(recallStage, tc);
+      const [infoOut, rec, st] = await Promise.all([infoP, recallP, providerReady()]);
+      info = infoOut || {};
       // the memory block is computed once and saved on the user message (the UI shows it); only this turn renders it to the model
       let recalled = [];
-      if (memoryBlock && owner) {
-        const prev = s.messages.slice(0, turnStart).reverse().find(m => m.role === 'user' && !m.speaker);
-        try {
-          // what is on screen and the active task nudge recall; quick chat (brief) skips it
-          let context = '';
-          if (hints?.tools !== false) {
-            // the cross-system assembler (owner, not brief) gives the hint; live state alone is the fallback if it fails or has nothing
-            context = await turnContext();
-            if (!context) context = liveContext(snap);
-          }
-          const r = await memoryBlock.forTurn({ text: String(text), previousUserText: prev ? String(prev.content) : '', brief: hints?.tools === false, profileIds: info.memoryIds || [], sessionId: s.id, ...(context ? { context } : {}) });
-          if (r?.memo) { s.messages[turnStart].memo = String(r.memo); s.messages[turnStart].memoIds = [...(r.ids || [])]; recalled = r.ids || []; sessions.save(s); }
-        } catch (err) { bus.emit('log', { level: 'warn', text: `Memory recall failed: ${err?.message || err}` }); }
-      }
+      if (rec) { s.messages[turnStart].memo = rec.memo; s.messages[turnStart].memoIds = rec.ids; recalled = rec.ids; sessions.save(s); }
+      if (systemPrompt) sys = buildSys();
+      // a request that asks for several things gets a little more room, a lookup or simple command less; unknown steps keep the configured cap
+      const bud = intelligence.budget !== false ? budgetFor({ steps: hints?.steps ?? 2, simple: picked?.confidence === 'high', maxToolRounds, contextMax: st.contextMax || 0 }) : { rounds: maxToolRounds + (hints?.steps >= 3 ? 2 : 0), tokenCap: Infinity };
+      const roundCap = bud.rounds;
       const t0 = Date.now();
       let firstTokenAt = 0;
 
       let reply = '';
       let error;
       let stopped = false;
+      let superseded = false;   // a follow-up took this turn's place: nothing is said, nothing saved for the assistant, the turn ends SUPERSEDED
+      const wasSuperseded = () => ac.signal.aborted && ac.signal.reason === 'superseded';
       let toolRounds = 0, metaRounds = 0;
       // a round that only asks for tools (find_tools, more_skills) is not work: it does not use the cap (MAX_EXTRA_LOADS bounds it); 2x is the hard stop
       const capped = () => intelligence.budget === false ? toolRounds >= roundCap : toolRounds - metaRounds >= roundCap || toolRounds >= 2 * roundCap;   // budget off: the old cap exactly
       let nudge = noMatchNudge;        // set when the model answered nothing: one more try with this added (and, first round, when no tool matched)
-      let emptyRetries = 0;
-      let claimRetried = false;
-      let gaveUpRetried = false;
-      let describeRetried = false;
-      let groundRetried = false;
       const seenCalls = new Set();   // name+args of every call this turn
       let okTools = 0;   // tools that ran, did not fail and can back an action claim (lookups cannot)
       // tainted: text from outside (pages, files) came in this turn, or the speaker is not known to be the owner (turn.speaker says which)
@@ -470,9 +495,27 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let usage;
       let completionTokens = 0;
       let promptTokens = 0;
+      // the quick-chat router missed (the draft claims an action or refuses a typed request): redo the turn as a tool turn (the 'escalate' rule)
+      const escalate = () => {
+        hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'escalated' };
+        toolsOn = true;
+        // re-read the request for skill groups: the quick-chat pick (core/knowledge) would offer nothing that does it
+        if (selectGroups) picked = warner.soft('escalate', 'Re-reading the request for skill groups failed', () => selectGroups(routeText, { lastGroups: tc.lastGroupsNow(), source }) || picked, picked);
+        picked = picked || ['core', 'knowledge'];
+        scope = tools.turn ? tools.turn(picked) : null;
+        loadedKey = scope ? scope.loaded().join() : '';
+        try { model = p.resolveModel ? p.resolveModel(hints) : null; } catch { model = null; }
+        bus.emit('route', { tier: hints.tier, think: false, reason: hints.reason, model });
+        useTools = currentSpecs();
+        if (systemPrompt) sys = buildSys();
+      };
+      // what the validator rules read: plain values, taken when the draft is checked
+      const view = () => ({ source, hints, useTools, toolsCapable: !!p.capabilities?.tools, hasTools: !!tools, toolRounds, okTools, error, stopped, aborted: ac.signal.aborted, question, picked, messages: s.messages, turnStart, capText, escalate });
+      machine.to('PLANNED');   // route, scope, budget and recall are fixed for the turn
 
       for (;;) {
         reply = '';
+        machine.to('COMPOSING');   // each round drafts; a round that calls tools, or a draft a rule sends back, moves the turn to EXECUTING (and back here)
         // a group loaded last round changes the tools and the system prompt for this one
         useTools = currentSpecs();
         if (scope) {
@@ -485,10 +528,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (memoryBlock?.prune) {
           for (const m of s.messages) {
             if (m.role !== 'user' || !m.memo || !Array.isArray(m.memoIds)) continue;
-            let p = null;
-            try { p = memoryBlock.prune(m.memo, m.memoIds); } catch { p = null; }
-            if (!p) continue;
-            if (p.memo) { m.memo = p.memo; m.memoIds = p.ids; } else { delete m.memo; delete m.memoIds; }
+            const pruned = warner.soft('prune', 'Memory prune failed', () => memoryBlock.prune(m.memo, m.memoIds), null);
+            if (!pruned) continue;
+            if (pruned.memo) { m.memo = pruned.memo; m.memoIds = pruned.ids; } else { delete m.memo; delete m.memoIds; }
           }
         }
         const toolChars = useTools ? Math.ceil(JSON.stringify(useTools).length * TOOL_CHAR_WEIGHT) : 0;
@@ -505,28 +547,31 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         sentChars = window.reduce((n, m) => n + String(m.content || '').length, 0);
         let round;
         try {
-          round = await streamRound(p, window, useTools, ac, t => { if (!firstTokenAt) firstTokenAt = Date.now(); reply += t; }, hints);
+          round = await streamRound(p, window, useTools, ac, t => { if (!firstTokenAt) firstTokenAt = Date.now(); reply += t; }, hints, budget);
         } catch (err) {
           // a genuine call failure (not a stop or a timeout: both abort the signal) is noted in live state, so later turns can avoid the model;
           // a daemon that is down or a config error (NOT_MODEL) says nothing about the model, so it is not noted
+          if (!ac.signal.aborted && !NOT_MODEL.test(err?.message || '')) status.invalidate();   // the next turn asks the server again
           if (live && model && !ac.signal.aborted && !NOT_MODEL.test(err?.message || '')) { try { bus.emit('modelfail', { model }); } catch { /* observers only */ } }
           // a model call that failed before saying anything (a crash, an HTTP 500, an out-of-memory load) is tried once more, on another
           // installed model when there is one; a timeout, a stop or a missing Ollama is not retried
-          if (!ac.signal.aborted && !retriedModel && !reply && !NO_RETRY.test(err?.message || '')) {
-            retriedModel = true;
+          if (!ac.signal.aborted && !reply && !NO_RETRY.test(err?.message || '') && policy.take('model')) {
             const was = model;
             try { model = p.resolveModel ? p.resolveModel({ ...(hints || {}), avoid: model }) : model; } catch { /* keep the same model */ }
             bus.emit('log', { level: 'warn', text: `Model call failed (${err?.message || err}); trying again${model && model !== was ? ` on ${model}` : ''}` });
             hints = { ...(hints || {}), avoid: was };   // the provider keeps away from the model that just failed
+            machine.to('EXECUTING', 'model');
             continue;
           }
           if (ac.signal.aborted && ac.signal.reason === 'timeout') error = 'Model timed out';
+          else if (budget.expired) { error = BUDGET_ERROR; reply = outOfTime(); }
+          else if (wasSuperseded()) { stopped = true; superseded = true; reply = ''; }
           else if (ac.signal.aborted) stopped = true;
           else error = err?.message || String(err);
           const msg = { role: 'assistant', content: reply };
           if (stopped) msg.stopped = true;
           if (error) msg.error = error;
-          s.messages.push(msg);
+          if (!superseded) s.messages.push(msg);
           break;
         }
         usage = round.usage;
@@ -535,97 +580,31 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           promptTokens = usage.promptTokens || promptTokens;
         }
         if (!round.toolCalls.length) {
-          // an empty answer (often right after a tool) is a model hiccup, not a reply: ask once more, then fall back to the last tool result
-          if (!reply.trim() && !question) {
-            if (emptyRetries < 1 && !ac.signal.aborted) {
-              emptyRetries++;
-              nudge = toolRounds > 0 ? NUDGE_AFTER_TOOL : NUDGE_PLAIN;
-              bus.emit('log', { level: 'warn', text: 'Model answered nothing; asking again' });
-              continue;
-            }
-            const lastTool = [...s.messages].reverse().find(m => m.role === 'tool');
-            if (toolRounds > 0 && lastTool && !/^error/i.test(String(lastTool.content))) {
-              reply = capText(lastTool.content, 400);
-              bus.emit('token', { text: reply });
-            }
-          }
-          // text chat: the model claimed an action or a media state without calling any tool. Take that reply back and make it use a tool,
-          // rather than leave a claim (voice has already spoken it, so voice only gets the correction below).
-          // the router took this for quick chat (no tools) but the reply claims an action or refuses a typed request: a router miss. Redo the turn as a tool turn once.
-          const refusal = REFUSAL.test(reply);
-          if (source !== 'voice' && !escalated && !useTools && hints?.tools === false && p.capabilities?.tools && tools && toolRounds === 0 && !error && (unbackedClaim(reply, okTools) || refusal)) {
-            escalated = true;
-            hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'escalated' };
-            toolsOn = true;
-            // re-read the request for skill groups: the quick-chat pick (core/knowledge) would offer nothing that does it
-            if (selectGroups) { try { picked = selectGroups(routeText, { lastGroups: fu?.kind === 'continue' ? fu.groups : recentGroups(s.id), source }) || picked; } catch { /* keep the prior pick */ } }
-            picked = picked || ['core', 'knowledge'];
-            scope = tools.turn ? tools.turn(picked) : null;
-            loadedKey = scope ? scope.loaded().join() : '';
-            try { model = p.resolveModel ? p.resolveModel(hints) : null; } catch { model = null; }
-            bus.emit('route', { tier: hints.tier, think: false, reason: hints.reason, model });
-            useTools = currentSpecs();
-            if (systemPrompt) sys = buildSys();
-            nudge = refusal ? NUDGE_REDO : NUDGE_CLAIM;
-            bus.emit('retract', {});
-            bus.emit('log', { level: 'warn', text: refusal ? 'Quick chat refused a typed request; redoing the turn with tools' : 'Quick chat claimed an action; redoing the turn with tools' });
+          // The checks read the draft before anyone sees or hears it (the reply gate holds it), so they apply to voice as well as text,
+          // and a failed draft is simply dropped: there is nothing to retract. The rules and their order are turn/policy.js; the one that fires
+          // is the reason on the COMPOSING → EXECUTING move (and in the trace).
+          const draft = { text: reply };
+          const hit = policy.check(draft, view());
+          reply = draft.text;
+          if (hit) {
+            nudge = hit.nudge;
+            bus.emit('log', { level: 'warn', text: hit.log });
+            machine.to('EXECUTING', hit.rule);
             continue;
-          }
-          if (source !== 'voice' && !claimRetried && useTools && toolRounds === 0 && !error && unbackedClaim(reply, okTools)) {
-            claimRetried = true;
-            nudge = NUDGE_CLAIM;
-            bus.emit('retract', {});
-            bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed; asking again with a tool' });
-            continue;
-          }
-          // globe_focus moved the globe and asked for a description via lookup_knowledge, but the small model answered from memory (and invented an excuse): ask once for the lookup
-          if (source !== 'voice' && !describeRetried && toolRounds > 0 && !error && !stopped) {
-            const turnTools = s.messages.slice(turnStart).filter(m => m.role === 'tool');
-            const ask = turnTools.map(m => /call lookup_knowledge with the query "([^"]+)"/.exec(String(m.content))).filter(Boolean).pop();
-            if (ask && !turnTools.some(m => m.name === 'lookup_knowledge') && (useTools || []).some(t => (t.name || t.function?.name) === 'lookup_knowledge')) {
-              describeRetried = true;
-              nudge = `Call lookup_knowledge with the query "${ask[1]}" now, then describe it from the passages it returns. Do not answer from memory.`;
-              bus.emit('retract', {});
-              bus.emit('log', { level: 'warn', text: 'Globe moved but the description was not looked up; asking for the lookup' });
-              continue;
-            }
-          }
-          if (source !== 'voice' && !gaveUpRetried && useTools && toolRounds === 0 && !error && !stopped && reply.trim() && GAVE_UP.test(reply)
-            && (picked || []).some(id => id !== 'core' && id !== 'knowledge')) {
-            const names = (useTools || []).map(t => t.name || t.function?.name).filter(n => n && n !== 'more_skills' && n !== 'find_tools');
-            if (names.length) {
-              gaveUpRetried = true;
-              nudge = nudgeGaveUp(names);
-              bus.emit('retract', {});
-              bus.emit('log', { level: 'warn', text: 'Reply gave up without trying a tool; asking again with the tool names' });
-              continue;
-            }
-          }
-          // text chat, after tools ran: a precise figure in the answer that no tool result or message contains is checked once
-          if (source !== 'voice' && !groundRetried && toolRounds > 0 && !error && reply.trim()) {
-            const evidence = s.messages.slice(turnStart).filter(m => m.role === 'tool' || m.role === 'user').map(m => String(m.content));
-            const figs = ungroundedFigures(reply, evidence);
-            if (figs.length) {
-              groundRetried = true;
-              nudge = nudgeGround(figs);
-              bus.emit('retract', {});
-              bus.emit('log', { level: 'warn', text: `Reply had figures no tool result contains (${figs.join(', ')}); asking again` });
-              continue;
-            }
           }
           // the small model sometimes copies the "Now: <date> (<zone>)." stamp of the user message into its answer
           reply = String(reply).replace(/\s*Now: \d{4}-\d{2}-\d{2} \w+ \d{1,2}:\d{2} \([^)]*\)\.?\s*$/, '');
           s.messages.push({ role: 'assistant', content: reply });
           break;
         }
-        if (capped() && !forceAnswer) {
+        if (capped() && policy.take('cap')) {
           // out of rounds: no more tools, one last round to answer with what the results already gave
-          forceAnswer = true;
           nudge = NUDGE_CAP;
           bus.emit('log', { level: 'warn', text: 'Tool-round limit reached; answering with what the tools returned' });
+          machine.to('EXECUTING', 'cap');
           continue;
         }
-        if (capped() || forceAnswer) {   // forceAnswer alone: the loop ended itself early and the model still asked for a tool
+        if (capped() || policy.fired('cap')) {   // 'cap' alone: the loop ended itself early and the model still asked for a tool
           error = 'Too many tool rounds';
           // an honest partial instead of silence: what the tools did confirm this turn, never the internal budget wording
           if (!String(reply || '').trim()) {
@@ -636,6 +615,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           break;
         }
         toolRounds++;
+        machine.to('EXECUTING', 'tools');   // this round's text (a preamble like "let me check") stays a draft: it is saved with the call, never emitted
         if (round.toolCalls.every(c => c.name === 'find_tools' || c.name === 'more_skills')) metaRounds++;
         s.messages.push({ role: 'assistant', content: reply, toolCalls: round.toolCalls });
         const directs = [];   // each call's own result, when it can be the reply as it is
@@ -661,7 +641,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           jobs.push({ call, label, preset });
         }
         // every call, parallel or not, goes through this one exec path; extraCtx lets a caller add to it (e.g. { fresh: true })
-        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId: s.id + ':' + turnStart, force: forceRepeat, ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
+        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId, force: forceRepeat, ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
         // only a tool that is offered this turn, reads, and needs no confirmation or clean turn may share a batch (an unknown name runs alone)
         const parallelSafeOf = n => { const t = tools.get?.(n); return !!t && !!useTools?.some(x => x.name === n) && parallelSafe(t); };
         inTool = true;
@@ -670,6 +650,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // bad args are repaired by the same constrained decode as before the call; only when the provider can constrain
         const repair = useTools?.length && p.constrain && getConfig().constrainTools !== false
           ? c => repairCall({ provider: p, window, call: c, specs: useTools, resolves: n => (scope || tools).resolves?.(n) === true, signal: ac.signal, hints, log: text => bus.emit('log', { level: 'info', text }) }) : null;
+        // a write or external tool (an unknown tool counts as one) is about to start: from here a follow-up waits for this turn instead of replacing it
+        if (!ac.signal.aborted && jobs.some(j => !j.preset && !EXTERNAL_FREE.has(j.call.name) && (contractOf(j.call.name)?.effect ?? 'write') !== 'read')) flight.wrote = true;
         try { results = await runRound({ jobs, run, turn, signal: ac.signal, parallelSafeOf, parallel: intelligence.parallel !== false, contractOf, repair, recover: intelligence.recover !== false }); }
         finally { inTool = false; }
         // finish (sequential, call order): events, accounting and messages never follow completion order
@@ -685,19 +667,26 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           s.messages.push({ role: 'tool', content: capText(res.text, 6000), toolCallId: call.id, name: call.name, label });
           // what the owner's tools touched, for "that file" later; a question to the user, a skill load and a lookup of tools are not results
           if (workmem && owner && !preset && !res.skipped && !res.ledger && !res.badArgs && !res.groupLoad && res.text !== 'Error: aborted' && !String(res.text).startsWith(NEEDS_OK) && call.name !== 'more_skills' && call.name !== 'find_tools') {
-            try { workmem.record(s.id, { tool: call.name, args: call.args, text: String(res.text ?? ''), ok: res.ok, untrusted: !!res.untrusted }, { speaker }); } catch { /* best effort */ }
+            warner.soft('workmem', 'Working memory could not record a result', () => workmem.record(s.id, { tool: call.name, args: call.args, text: String(res.text ?? ''), ok: res.ok, untrusted: !!res.untrusted }, { speaker }));
           }
-          if (learnTool && owner && res.ok && !res.untrusted && !softFail(res.text) && !String(res.text).startsWith(NEEDS_OK)) { try { learnTool(routeText, call.name); } catch { /* learning is a nicety */ } }
+          if (learnTool && owner && res.ok && !res.untrusted && !softFail(res.text) && !String(res.text).startsWith(NEEDS_OK)) warner.soft('learn', 'Tool ranking could not learn from this turn', () => learnTool(routeText, call.name));
           directs.push(res.ok && !res.ledger && !res.untrusted && !turn.tainted && !String(res.text).startsWith(NEEDS_OK) && !softFail(res.text) ? ((scope || tools).direct?.(call.name, res.text) ?? null) : null);
         }   // no break on abort: every started call gets its end event and tool message (runRound answers the rest 'aborted')
         // a round that only loaded skill groups taught the model the tool names; like find_tools, it is not work against the cap
         if (results.length && results.every(r => r.groupLoad)) metaRounds++;
         sessions.save(s);
-        if (ac.signal.aborted) { stopped = true; reply = ''; break; }
+        if (ac.signal.aborted) {
+          if (budget.expired) {   // out of time, not stopped by the user: say so plainly (what the tools confirmed so far), with an error like the round cap
+            error = BUDGET_ERROR;
+            reply = outOfTime();
+            s.messages.push({ role: 'assistant', content: reply, error });
+          } else if (wasSuperseded()) { stopped = true; superseded = true; reply = ''; }
+          else { stopped = true; reply = ''; }
+          break;
+        }
         // every call was a simple tool whose result already reads as the answer (a timer set, a conversion): that is the reply; the model is not asked to repeat it
         if (!question && !reply.trim() && directs.length && directs.every(d => d)) {
           reply = directs.join(' ');
-          bus.emit('token', { text: reply });
           s.messages.push({ role: 'assistant', content: reply });
           bus.emit('log', { level: 'info', text: 'Tool result used as the reply; no second model call' });
           break;
@@ -705,7 +694,6 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // a risky action waits for the user's yes: ask exactly that, no more model rounds
         if (question) {
           reply = question;
-          bus.emit('token', { text: reply });
           s.messages.push({ role: 'assistant', content: reply, pending: true });
           asked = true;
           break;
@@ -714,7 +702,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // status note rides the next call, and a dead end (nothing found, wrong tool) widens what is offered through the same discovery path.
         const a = intelligence.adaptive !== false ? progress.step({ calls: round.toolCalls, results }) : null;
         if (a?.stop || promptTokens + completionTokens > bud.tokenCap) {
-          forceAnswer = true;
+          policy.mark('cap');
           nudge = NUDGE_CAP;
           bus.emit('log', { level: 'warn', text: a?.stop ? `Same problem twice (${a.signal}); answering with what the tools returned` : 'Token budget reached; answering with what the tools returned' });
         } else if (a) {
@@ -732,7 +720,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       }
 
       if (memoryBlock && recalled.length && !error && !stopped) {
-        try { memoryBlock.afterTurn({ ids: recalled, tainted: turn.tainted }); } catch { /* best effort */ }
+        warner.soft('memory', 'Memory could not record this turn', () => memoryBlock.afterTurn({ ids: recalled, tainted: turn.tainted }));
         lastRecall = { sessionId: s.id, ids: recalled, tainted: turn.tainted };
       }
       if (scope && !error && !stopped && owner) {   // a non-owner turn never becomes what the owner's follow-up continues
@@ -742,30 +730,33 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (lastGroups.size > LAST_GROUPS_MAX) { const old = lastGroups.keys().next().value; lastGroups.delete(old); lastGroupsAt.delete(old); }
       }
 
-      if (workmem && owner) {   // an unfinished turn keeps its goal open, so "continue" can pick it up; a plain answer closes it
-        try {
+      if (workmem && owner && !superseded) {   // an unfinished turn keeps its goal open, so "continue" can pick it up; a plain answer closes it
+        warner.soft('workmem', 'Working memory could not keep the goal', () => {
           // "continue" must not overwrite what it continues: the old goal text stays, only open and note move
           const prior = isContinue(String(text)) || fu?.kind === 'continue' ? workmem.goal(s.id) : null;
-          workmem.setGoal(s.id, { text: prior ? prior.text : routeText.slice(0, 160), open: hints?.tools !== false && !!(error || stopped || forceAnswer || question), note: error ? String(error).slice(0, 100) : '' });
-        } catch { /* best effort */ }
+          workmem.setGoal(s.id, { text: prior ? prior.text : routeText.slice(0, 160), open: hints?.tools !== false && !!(error || stopped || policy.fired('cap') || question), note: error ? String(error).slice(0, 100) : '' });
+        });
       }
       // never leave a risky action armed behind a question the user did not hear
       if (question && !asked) { try { onQuestionLost(); } catch { /* best effort */ } }
       const last = s.messages.at(-1);
       // the model said it DID something but no tool confirmed it: say so instead of leaving a false claim
       if (!error && !stopped && last?.role === 'assistant' && unbackedClaim(reply, okTools)) {
-        // text chat: the saved message (what the chat redraws when the turn ends) loses the false claim; voice already spoke it, so it hears the correction
-        const fixed = stripClaims(reply);
-        if (source === 'voice') bus.emit('token', { text: ' ' + UNBACKED_FIX });
-        reply = source === 'voice' ? reply + ' ' + UNBACKED_FIX : fixed;
+        // nothing has been shown or spoken yet: the claim is taken out before the reply is released, on voice and text alike
+        reply = stripClaims(reply);
         last.content = reply;
         bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed' });
       }
       if (last?.role === 'assistant' && lookups.size) last.lookups = [...lookups.values()];
       sessions.save(s);
+      // Emission: the only point a model-composed reply reaches the user, after every check above passed. A stopped or failed turn emits nothing.
+      if (error) machine.to('FAILED');
+      else if (superseded) machine.to('SUPERSEDED');
+      else if (stopped) machine.to('STOPPED');
+      else commit(reply, question ? 'confirm' : 'answer');
       if (error) {
-        bus.emit('state', { state: 'error', detail: error });
-        bus.emit('state', { state: 'idle' });
+        phase('error', error);
+        phase('idle');
       } else {
         const used = usage && Number.isFinite(usage.promptTokens)
           ? usage.promptTokens + (usage.completionTokens || 0)
@@ -776,15 +767,20 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const evalMs = usage?.evalMs || (firstTokenAt ? Date.now() - firstTokenAt : 0);
           const lastTokens = usage?.completionTokens || 0;
           const tps = evalMs > 0 && lastTokens ? Math.round(lastTokens / (evalMs / 1000) * 10) / 10 : null;
-          bus.emit('turn', { provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
+          bus.emit('turn', { turnId, trace: machine.trace(), stages: pipe.trace(), provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
         }
-        if (stopped || source !== 'voice') bus.emit('state', { state: 'idle' });
+        phase('idle');
       }
-      const out = { reply, stopped, sessionId: s.id };
+      const out = { reply, stopped: stopped && !superseded, sessionId: s.id };
       if (error) out.error = error;
+      if (superseded) out.superseded = true;
       return out;
     } finally {
+      // a turn that ended by an exception or an early return without release is closed, so nothing can be emitted for it later
+      if (machine && !machine.terminal) { try { machine.to(ac.signal.aborted ? 'STOPPED' : 'FAILED'); } catch { /* mid-emission: it finishes */ } }
+      budget.stop();
       offNet();
+      if (phased === 'thinking') phase('idle');   // an exception left the turn open: the orb must not stay on thinking
       // messages appended during the turn go after it (never between a tool call and its result), then the session is saved once more
       if (flight?.queue.length) {
         try { flight.s.messages.push(...flight.queue); sessions.save(flight.s); } catch (err) { bus.emit('log', { level: 'warn', text: `appended message lost: ${err.message}` }); }
@@ -810,7 +806,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     append,
     stop,
     announce,
-    get busy() { return current !== null; },
+    get busy() { return queue.active !== null || queue.pending > 0; },
     getLastGroups: sessionId => {
       if (sessionId !== undefined) return [...(lastGroups.get(sessionId) || [])];
       let last = [];

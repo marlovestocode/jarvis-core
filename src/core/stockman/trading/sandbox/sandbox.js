@@ -16,8 +16,8 @@
 //   `strategy enable` again; the reason is logged loudly and shown on the dashboard.
 const fs = require('node:fs');
 const path = require('node:path');
-const { nyDate, nyWallToMs } = require('../../features/ny-time');
-const { dayInfo, isTradingDay, nextTradingDay } = require('../../features/calendar-rules');
+const { nyDate, nyWallToMs, addDays } = require('../../features/ny-time');
+const { dayInfo, isTradingDay, nextTradingDay, prevTradingDay } = require('../../features/calendar-rules');
 const { StockmanError, PolicyError } = require('../../errors');
 const { buildTargets, isRebalanceDay } = require('./engine');
 const E = require('../engine');
@@ -31,13 +31,13 @@ function sessionsAfter(day, n) { let d = day; for (let i = 0; i < n; i++) d = ne
 
 function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now, opts = {}, log = null, events = null } = {}) {
   for (const [n, x] of Object.entries({ ledger, alpaca, data, store })) if (!x) throw new TypeError(`sandbox needs the ${n}`);
-  const o = { enabled: false, autoRun: true, benchmark: 'SPY', tickOpenMs: 60000, tickClosedMs: 5 * 60000, startDelayMs: 20000, tuner: null, ...opts };
+  const o = { enabled: false, autoRun: true, benchmark: 'SPY', tickOpenMs: 60000, tickClosedMs: 5 * 60000, startDelayMs: 20000, tuner: null, minFreshPct: 0.9, ...opts };
   let db = null, stopping = false, busy = false, timer = null, startTimer = null, lastError = null;
   const on = () => Boolean(typeof o.enabled === 'function' ? o.enabled() : o.enabled);   // a function lets the worker re-read stockman.config.json, so `strategy enable` needs no restart
   const emit = (level, message, extra) => { try { log?.[level === 'warn' ? 'warn' : 'info']?.(message, extra); events?.append?.({ level, source: 'sandbox', message, data: extra }); } catch { /* logging must never break a step */ } };
 
   // ---- state file ---------------------------------------------------------------------------------------------------------------------
-  const emptyState = () => ({ killed: null, equityHistory: [], lastPlanDay: null, lastRebalanceDay: null, ordersByDay: {}, lastPlan: null, lastRun: null, lastTune: null, lastChangeDay: null });
+  const emptyState = () => ({ killed: null, equityHistory: [], lastPlanDay: null, lastRebalanceDay: null, ordersByDay: {}, lastPlan: null, lastRun: null, lastTune: null, lastChangeDay: null, dataHalt: null });
   function readState() {
     try { return { ...emptyState(), ...JSON.parse(fs.readFileSync(stateFile, 'utf8')) }; } catch { return emptyState(); }
   }
@@ -76,6 +76,14 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
   const fillQty = p => Number(need().stmt("SELECT SUM(quantity) AS q FROM paper_fill WHERE position_id = ? AND leg = 'entry' AND source = ?").get(p.id, SOURCE).q) || 0;
 
   // ---- the plan -----------------------------------------------------------------------------------------------------------------------
+  // how many stocks have a bar on `day`, out of those with any bar in the 14 days before it (a delisted name's old bars fall outside the window)
+  // only the stocks the plan ranks count (the members of the chosen index on `day`): the database also holds bars of former members (survivorship backfill) that are no longer
+  // fetched daily, and counting those made 519 of 610 look like a halt on 2026-11-19 although every current member was fresh
+  function freshness(day, members) {
+    const r = need().stmt('SELECT COUNT(DISTINCT symbol) AS total, COUNT(DISTINCT CASE WHEN day = ? THEN symbol END) AS fresh FROM bar WHERE day >= ? AND day <= ? AND symbol IN (SELECT value FROM json_each(?))').get(day, addDays(day, -14), day, JSON.stringify(members));
+    return { total: Number(r.total), fresh: Number(r.fresh) };
+  }
+
   // plan(day): everything the strategy would do after the close of `day`. Pure read: no order is sent, no state changes (runPlan stores it).
   function plan(day) {
     const cur = store.check();
@@ -89,8 +97,11 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       : null;
     const built = buildTargets(strategy, { d: L.d, members, series: L.series, bench: L.bench, dollarVolume: L.dollarVolume, excluded });
     const held = holdings();
-    // the first build: with nothing ever rebalanced and nothing held, the first scheduled plan builds the portfolio, so a monthly calendar does not leave it idle for weeks
-    const firstBuild = readState().lastRebalanceDay === null && held.length === 0;
+    // the first build: while the sandbox has never bought anything (no sandbox position in the ledger, open or closed) and holds nothing, every plan builds the portfolio, so a
+    // monthly calendar does not leave it idle for weeks. (CL-0102: it used to look only at lastRebalanceDay, so a first plan whose orders never went out, because jarvis was
+    // off at the open, left the sandbox idle until the next calendar rebalance.)
+    const everBought = Number(need().stmt("SELECT COUNT(*) AS n FROM paper_position WHERE source = ? AND scoring_build LIKE 'sbx-%'").get(SOURCE).n) > 0;
+    const firstBuild = !everBought && held.length === 0;
     const rebalance = isRebalanceDay(strategy.portfolio.rebalance, L.sessions, L.d, entryDay) || firstBuild;
     const targetSet = new Map(built.targets.map(t => [t.symbol, t]));
     const orders = [], refused = [], R = strategy.risk, X = strategy.exits;
@@ -298,9 +309,24 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
       try { res.reconcile = await reconcile(t); } catch (err) { if (err instanceof PolicyError) { res.status = 'refused'; res.note = err.message; lastError = res.note; return res; } res.reconcile = { error: String(err.message).slice(0, 160) }; }
       if (c) {
         // PLAN after the close, once, when the day's benchmark bar is stored
-        if (c.minSinceClose >= PLAN_AFTER_CLOSE_MIN && state.lastPlanDay !== c.day && data.bars.lastBarDay() === c.day) {
-          try { res.plan = await runPlan({ day: c.day, scheduled: true }); res.planned = { orders: res.plan.orders.length, refused: res.plan.refused.length }; } catch (err) { res.planError = String(err.message).slice(0, 200); emit('warn', `sandbox: could not plan ${c.day}`, { message: res.planError }); }
-          if (o.tuner && res.plan?.rebalance && cur.strategy.tuning.enabled && !readState().killed) { try { res.tune = await o.tuner.maybeRun({ day: c.day }); } catch (err) { emit('warn', 'sandbox: the tuner failed; it changes nothing', { message: String(err.message).slice(0, 200) }); } }
+        // STALE-DATA HALT (CL-0095): the benchmark's bar is not enough; if too few stocks have today's bar the plan would rank on old prices, so no plan is made
+        // (and therefore nothing is sent tomorrow); it retries every tick and says so once a day
+        // CATCH-UP (CL-0110): the plan day is today after the close, or, from midnight New York until the entry window ends, the previous session if its plan was never made (a halt, or
+        // jarvis was off, at the close). Its entry day is then today, so the plan is still executed in today's window. Without this a plan missed before midnight was lost for good.
+        const planDay = c.minSinceClose >= PLAN_AFTER_CLOSE_MIN ? c.day : (c.minSinceOpen <= EXEC_WINDOW_MIN ? prevTradingDay(c.day) : null);
+        const planDue = planDay && (!state.lastPlanDay || state.lastPlanDay < planDay) && data.bars.lastBarDay() === planDay;
+        let stale = null;
+        if (planDue) {
+          let f; try { f = freshness(planDay, membersFor(cur.strategy, planDay)); } catch { f = { fresh: 0, total: 0 }; }   // no membership list: runPlan reports it, as before
+          if (f.total > 0 && f.fresh / f.total < o.minFreshPct) stale = { day: planDay, fresh: f.fresh, total: f.total, at: t };
+        }
+        if (stale) {
+          res.dataHalt = stale;
+          if (!state.dataHalt || state.dataHalt.day !== planDay) { patchState(s => { s.dataHalt = stale; }); emit('warn', `sandbox: DATA HALT: only ${stale.fresh} of ${stale.total} stocks have a bar for ${planDay}; no plan is made, so no orders go out until the data catches up`, stale); }
+        } else if (planDue) {
+          if (state.dataHalt) patchState(s => { s.dataHalt = null; });
+          try { res.plan = await runPlan({ day: planDay, scheduled: true }); res.planned = { orders: res.plan.orders.length, refused: res.plan.refused.length }; } catch (err) { res.planError = String(err.message).slice(0, 200); emit('warn', `sandbox: could not plan ${planDay}`, { message: res.planError }); }
+          if (o.tuner && res.plan?.rebalance && cur.strategy.tuning.enabled && !readState().killed) { try { res.tune = await o.tuner.maybeRun({ day: planDay }); } catch (err) { emit('warn', 'sandbox: the tuner failed; it changes nothing', { message: String(err.message).slice(0, 200) }); } }
         }
         // EXECUTE the stored plan: only the session right after its day, and only if not killed and not a dry run
         const st = readState(), lp = st.lastPlan;
@@ -336,8 +362,10 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     const pnl = first && last && first.equity > 0 ? { since: first.day, equityPct: (last.equity / first.equity - 1) * 100, spyPct: first.spy && last.spy ? (last.spy / first.spy - 1) * 100 : null } : null;
     return {
       label: LABEL, enabled: on(), hash: cur.hash, buildId: cur.buildId, strategyName: cur.strategy?.name ?? null, dryRun: cur.strategy?.execution.dryRun ?? null, rebalance: cur.strategy?.portfolio.rebalance ?? null,
-      strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
+      strategyError: cur.error ? cur.error.errors.slice(0, 5) : null, loadedAt: cur.loadedAt, killed: st.killed, dataHalt: st.dataHalt || null, lastPlanDay: st.lastPlanDay, lastRebalanceDay: st.lastRebalanceDay,
       lastPlan: st.lastPlan && { day: st.lastPlan.day, entryDay: st.lastPlan.entryDay, rebalance: st.lastPlan.rebalance, dryRun: st.lastPlan.dryRun, regime: st.lastPlan.regime, orders: st.lastPlan.orders, refused: st.lastPlan.refused, targets: st.lastPlan.targets, counts: st.lastPlan.counts, executed: st.lastPlan.executed ?? null, executedAt: st.lastPlan.executedAt ?? null },
+      lastEquity: last ? { day: last.day, equity: last.equity } : null,
+      dayChange: eh.length >= 2 && eh.at(-2).equity > 0 ? { equityPct: (last.equity / eh.at(-2).equity - 1) * 100, spyPct: eh.at(-2).spy && last.spy ? (last.spy / eh.at(-2).spy - 1) * 100 : null } : null,
       openPositions: held.map(p => ({ symbol: p.symbol, entryDay: p.entry_day, exitDay: p.exit_day, fill: p.fill_entry_price })), pnl, lastTune: st.lastTune, lastError,
     };
   }
@@ -353,9 +381,11 @@ function createSandbox({ ledger, alpaca, data, store, stateFile, now = Date.now,
     } catch (err) { return { summary: '', error: String(err.message).slice(0, 200) }; }
   }
     function clearKill() { const s = readState(); s.killed = null; writeState(s); }
+  // the owner switched paper orders off by hand (remote chat, CL-0104): the same kill switch the daily-loss rule sets, until clearKill
+  function pause(reason = 'paused by the owner') { const s = readState(); if (!s.killed) { s.killed = { at: now(), day: nyDate(now()), reason: String(reason).slice(0, 120) }; writeState(s); emit('warn', `SANDBOX PAUSED: ${s.killed.reason}. Orders are switched off until resumed.`); } return s.killed; }
   function patchState(fn) { const s = readState(); fn(s); writeState(s); return s; }
 
-  const api = { step, plan, runPlan, intradayCheck, status, health, reconcile, readState, patchState, clearKill, loadSeries, membersFor, clockNow, options: o, LABEL };
+  const api = { step, plan, runPlan, intradayCheck, status, health, reconcile, readState, patchState, clearKill, pause, loadSeries, membersFor, clockNow, options: o, LABEL };
   const feature = {
     id: 'sandbox',
     async start(ctx) {

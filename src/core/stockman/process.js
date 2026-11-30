@@ -21,10 +21,12 @@ function createStockmanProcess({
 } = {}) {
   // reviveMs: after the engine has GIVEN UP (too many quick crashes, a failed start), try once more every reviveMs instead of staying down until
   // jarvis restarts, so a temporary cause (a locked database file, no network at boot) cannot leave StockMan off for a whole day. 0 turns it off.
-  const policy = { maxRestarts: 5, baseMs: 1000, maxMs: 30000, resetAfterMs: 60000, reviveMs: 10 * 60000, ...restart };
+  // startRetryMs: the FIRST revive after a failed start() (a start timeout, an early exit) comes after this shorter wait; any later failure waits reviveMs, so a
+  // persistently failing engine does not spin. Crash loops (giveUp after maxRestarts) always wait reviveMs. 0 turns the early retry off (reviveMs only).
+  const policy = { maxRestarts: 5, baseMs: 1000, maxMs: 30000, resetAfterMs: 60000, reviveMs: 10 * 60000, startRetryMs: 60000, ...restart };
   const out = link || (bus ? createBusLink({ bus }) : createMemoryLink());
   let state = 'stopped', child = null, lastHealth = null, lastExit = null, failReason = null;
-  let restarts = 0, readyAt = 0, restartTimer = null, reviveTimer = null, stopping = false, seq = 0, lastOnline = null, startPromise = null;
+  let restarts = 0, readyAt = 0, restartTimer = null, reviveTimer = null, stopping = false, seq = 0, lastOnline = null, startPromise = null, startRetried = false;
   const pending = new Map();
 
   const emptyStocks = { provider: 'unknown', breaker: { state: 'unknown' }, limiter: {}, calls: 0, failures: 0, lastOkAt: null, lastError: null };
@@ -84,18 +86,18 @@ function createStockmanProcess({
     scheduleRevive();
   }
 
-  function scheduleRevive() {
+  function scheduleRevive(waitMs = policy.reviveMs) {
     if (stopping || !(policy.reviveMs > 0) || reviveTimer) return;
     reviveTimer = setTimeout(async () => {
       reviveTimer = null;
       if (stopping || state !== 'failed') return;
       log('stockman engine: trying to start it again');
       state = 'starting'; failReason = null; restarts = 0;
-      try { await spawn(); log('stockman engine is back'); try { out.publish('engine-up', { restarts: 0, revived: true }); } catch { /* link */ } } catch (err) {
+      try { await spawn(); startRetried = false; log('stockman engine is back'); try { out.publish('engine-up', { restarts: 0, revived: true }); } catch { /* link */ } } catch (err) {
         if (child) { try { child.kill(); } catch { /* gone */ } }
         if (!stopping) giveUp(`restart failed: ${String(err.message).slice(0, 200)}`);
       }
-    }, policy.reviveMs);
+    }, waitMs);
     reviveTimer.unref?.();
   }
 
@@ -127,7 +129,7 @@ function createStockmanProcess({
       if (state === 'running') return engine;
       if (startPromise) return startPromise;
       stopping = false; state = 'starting'; failReason = null; restarts = 0;
-      startPromise = spawn().then(() => engine, err => { state = 'failed'; failReason = err.message; if (child) { try { child.kill(); } catch { /* gone */ } } scheduleRevive(); throw err; }).finally(() => { startPromise = null; });
+      startPromise = spawn().then(() => { startRetried = false; return engine; }, err => { state = 'failed'; failReason = err.message; if (child) { try { child.kill(); } catch { /* gone */ } } const early = policy.startRetryMs > 0 && !startRetried; startRetried = true; scheduleRevive(early ? policy.startRetryMs : policy.reviveMs); throw err; }).finally(() => { startPromise = null; });
       return startPromise;
     },
 

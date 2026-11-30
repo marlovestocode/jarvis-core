@@ -1,12 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createTrace } = require('../src/core/voice/trace');
-const { createBus } = require('../src/core/bus');
+const { createBus: createRawBus } = require('../src/core/bus');
+const { createPresence } = require('../src/core/presence');
 const { createVoiceController } = require('../src/core/voice/controller');
 const { DEFAULTS } = require('../src/core/config');
 const { SR, noise, tone } = require('./helpers/pcm');
 
-const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const { createFakeClock } = require('./helpers/fake-clock');
+
+const clock = createFakeClock();   // the controller's clock: marks are deterministic and nothing waits in real time
+const tick = (ms = 5) => clock.advance(ms);
 
 test('trace: marks are offsets from the first mark, first occurrence wins', () => {
   let t = 1000;
@@ -39,7 +43,8 @@ test('trace: missing marks give null deltas; reset clears', () => {
 });
 
 function rig(extra = {}) {
-  const bus = createBus();
+  const bus = createRawBus();
+  createPresence({ bus });   // the one writer of the legacy 'state' event read below
   const events = [];
   bus.on('*', e => events.push(e));
   const orchestrator = { busy: false, stop() {}, async send() { bus.emit('token', { text: 'It is noon. ' }); return { reply: 'It is noon.', sessionId: 's' }; } };
@@ -51,7 +56,7 @@ function rig(extra = {}) {
   } };
   const traces = [];
   const vc = createVoiceController({ bus, orchestrator, engines: { stt, tts, wake: null },
-    getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's', writeTrace: s => traces.push(s), ...extra });
+    getConfig: () => ({ ...DEFAULTS }), getSessionId: () => 's', ...clock.opts(), writeTrace: s => traces.push(s), ...extra });
   return { vc, events, tts, traces };
 }
 

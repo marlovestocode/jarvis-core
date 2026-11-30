@@ -14,7 +14,7 @@ function minutesWords(m) {
 
 function createConnectivityTools({ host, confirm }) {
   const status = {
-    name: 'connectivity_status', risk: 'safe',
+    name: 'connectivity_status', risk: 'safe', effect: 'read', volatile: true,   // the radios change outside JARVIS
     hint: 'connectivity_status: Wi-Fi, Bluetooth, battery, power plan and focus assist in one answer. wifi_set / power_plan_set: ask first. bluetooth_set, focus_assist: switch them. Say it is done only when the result says so.',
     description: 'Wi-Fi, Bluetooth, battery, power plan and focus assist (do not disturb) in one reply.',
     params: obj({}),

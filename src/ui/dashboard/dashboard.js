@@ -214,6 +214,21 @@
     hover(box, svg, n, range, [{ label: 'process', cls: 's1', vals: rss, f: v => fmt(v, 1) + ' MB', max }, { label: 'heap', cls: 's2', vals: heap, f: v => fmt(v, 1) + ' MB', max }, { label: 'store items', cls: 's3', vals: nodes, f: v => fmt(v), max: maxN }], i => X(i, n));
   }
 
+  // main-thread lag while talking vs idle (core/metrics/lag.js); p99 often above the budget while talking = move the audio out
+  function renderLag(d) {
+    const box = $('c-lag'), l = d.lag, s = d.series, n = s.t.length;
+    const sp = clean(s.lagSpeechP99), id = clean(s.lagIdleP99);
+    if (!l || !sp.concat(id).some(v => v !== null)) return empty(box, 'No lag samples yet · one a minute, plus one each time talking starts or stops');
+    const max = Math.max(l.budgetMs, ...sp.filter(v => v !== null), ...id.filter(v => v !== null));
+    const svg = frame(d.range, max);
+    const by = Y(l.budgetMs, max).toFixed(1);
+    svg.append(sv('line', { x1: P.l, x2: W - P.r, y1: by, y2: by, class: 'grid-line zero' }));
+    svg.append(line(id, max, 's2', n), line(sp, max, 's1', n));
+    const note = l.speech ? `While talking: typical p99 ${fmt(l.speech.p99Ms, 1)} ms, worst ${fmt(l.speech.worstP99Ms, 1)} ms; ${l.speech.windowsOverBudget} of ${l.speech.windows} windows over ${l.budgetMs} ms (${l.verdict === 'justified' ? 'moving the audio out is justified' : l.verdict === 'not-needed' ? 'no need to move the audio' : 'not enough to decide yet'}).` : 'Nothing measured while talking yet.';
+    box.textContent = ''; box.append(legend([['s1', 'WHILE TALKING'], ['s2', 'IDLE']]), svg, el('p', { class: 'hud-sub note' }, note));
+    hover(box, svg, n, d.range, [{ label: 'talking', cls: 's1', vals: sp, f: v => fmt(v, 1) + ' ms', max }, { label: 'idle', cls: 's2', vals: id, f: v => fmt(v, 1) + ' ms', max }], i => X(i, n));
+  }
+
   // ---- links: a ring and a 20-cell strip per service ----
   const NAMES = { ollama: 'Language model', ytmusic: 'YouTube Music', wallpaper: 'Wallpaper', speechHost: 'Speech host', mediaHost: 'Media host', pcHost: 'PC host' };
   function renderConn(d) {
@@ -255,7 +270,7 @@
   function render() {
     const d = state.data;
     fillSelect('group', d.filters.groups); fillSelect('tool', d.filters.tools);
-    renderTiles(d); renderHealth(d); renderTurns(d); renderLatency(d); renderMemory(d); renderConn(d); renderSkills(d);
+    renderTiles(d); renderHealth(d); renderTurns(d); renderLatency(d); renderMemory(d); renderLag(d); renderConn(d); renderSkills(d);
     HUD.reveal(document);
   }
 

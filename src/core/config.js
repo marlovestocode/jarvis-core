@@ -1,9 +1,15 @@
-// Settings in <dir>/config.json, merged per key against DEFAULTS by typeof.
+// Settings in <dir>/config.json, merged per key against DEFAULTS by typeof, then checked against the schema (config-schema.js) so a refused
+// or adjusted value is logged. configVersion + MIGRATIONS: a file with no configVersion is v0 (every file before this field) and loads unchanged.
 const fs = require('node:fs');
 const path = require('node:path');
 const { DEFAULT_MONITORS, cleanMonitors, clampNumber } = require('./proactive/monitor-config');
+const { createConfigSchema } = require('./config-schema');
+
+// The version this build writes. Raise it only with a migration below (from: the old version) that turns an old file into the new shape.
+const CONFIG_VERSION = 2;
 
 const DEFAULTS = Object.freeze({
+  configVersion: CONFIG_VERSION,       // set by save/load, never by hand; see MIGRATIONS
   provider: 'null',
   ollama: Object.freeze({
     host: 'http://127.0.0.1:11434',
@@ -14,7 +20,7 @@ const DEFAULTS = Object.freeze({
     keepAlive: '30m',                   // keep models in VRAM between questions
   }),
   startAtLogin: true,
-  engines: Object.freeze({ stt: 'whisper', tts: 'piper', wake: 'whisper' }), // Windows speech is the fallback
+  engines: Object.freeze({ stt: 'whisper', tts: 'kokoro', wake: 'whisper' }), // tts falls back Kokoro -> Piper -> Windows speech
   wakeEnabled: false,
   wakeInterrupt: 'now',                // "Jarvis" while JARVIS speaks: 'now' cuts the speech | 'sentence' (old) lets it finish
   sttModel: 'ggml-small.en-q5_1.bin', // Whisper model file under engines/whisper (bare *.bin name); small.en on the GPU, base.en when sttGpu is off
@@ -35,7 +41,7 @@ const DEFAULTS = Object.freeze({
   constrainTools: true,                // repair a tool call that names no tool or has bad arguments with a schema-constrained decode (tools/constrain.js)
   port: 47801,
   // knowledge & live data (spec 2026-11-10-knowledge §3): allowlisted lookups only
-  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
+  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
   // who the user is: JARVIS addresses them by name and treats this as known (settings or "call me ...")
   user: Object.freeze({ name: '', about: '' }),
   location: Object.freeze({ city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' }),
@@ -114,6 +120,30 @@ function cleanApps(v) {
   return Object.fromEntries(Object.entries(v).filter(([n, t]) => n.trim() && n.length <= 60 && validAppTarget(t)).slice(0, 50));
 }
 
+// Ordered, each from N to N+1, run on the raw file before merge() (which only keeps what DEFAULTS knows). v0 -> v1 changes nothing: it only
+// gives the file its configVersion on the next save. A later change that renames or reshapes a setting adds an entry here, with a test.
+const MIGRATIONS = Object.freeze([
+  { from: 0, to: 1, name: 'stamp configVersion', run: raw => raw },
+  // Kokoro replaced Piper as the voice (2026-11-29); Piper was the default, so a file saying piper moves once. Choosing Piper again in
+  // Settings after this sticks, since the file is then version 2.
+  { from: 1, to: 2, name: 'voice piper to kokoro', run: raw => (isObj(raw.engines) && raw.engines.tts === 'piper' ? { ...raw, engines: { ...raw.engines, tts: 'kokoro' } } : raw) },
+]);
+
+// -> { raw, from, to } with raw migrated step by step; a file newer than this build is read as it is (unknown keys are dropped by merge())
+function migrate(raw, log = () => {}) {
+  if (!isObj(raw)) return { raw, from: 0, to: CONFIG_VERSION };
+  const from = Number.isInteger(raw.configVersion) && raw.configVersion >= 0 ? raw.configVersion : 0;
+  let v = from, cur = raw;
+  if (from > CONFIG_VERSION) { log(`config: config.json is version ${from}, newer than this build (${CONFIG_VERSION}); reading what it knows`); return { raw, from, to: from }; }
+  while (v < CONFIG_VERSION) {
+    const m = MIGRATIONS.find(x => x.from === v);
+    if (!m) { log(`config: no migration from version ${v}; reading the file as it is`); break; }
+    cur = m.run(cur); v = m.to;
+    log(`config: migrated config.json from version ${m.from} to ${m.to} (${m.name})`);
+  }
+  return { raw: cur, from, to: v };
+}
+
 function merge(raw) {
   const out = {};
   for (const [key, def] of Object.entries(DEFAULTS)) {
@@ -145,16 +175,20 @@ function merge(raw) {
       if (key === 'endSilenceMs') out[key] = Math.round(Math.max(300, Math.min(1500, out[key])));
     }
   }
+  out.configVersion = CONFIG_VERSION;
   if (out.speakerGuestBelow >= out.speakerThreshold) out.speakerGuestBelow = DEFAULTS.speakerGuestBelow >= out.speakerThreshold ? Math.round(out.speakerThreshold * 0.5 * 1000) / 1000 : DEFAULTS.speakerGuestBelow;   // guests sit below the owner threshold
   return out;
 }
 
-function loadConfig(dir) {
+// log(line): called once for each value the load refused or adjusted, and for each migration step; never throws, never stops the load
+function loadConfig(dir, { log = () => {} } = {}) {
   const file = path.join(dir, 'config.json');
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch { return merge({}); }
   try {
-    return merge(JSON.parse(text));
+    const { raw } = migrate(JSON.parse(text), log);
+    for (const p of schema.validate(raw)) log(`config: ${p.path} ${p.problem}; using the default or the nearest allowed value`);
+    return merge(raw);
   } catch {
     try { fs.renameSync(file, path.join(dir, 'config.broken.json')); } catch { /* best effort */ }
     return merge({});
@@ -199,4 +233,6 @@ function inspectConfig(dir) {
   return { ...out, config };
 }
 
-module.exports = { DEFAULTS, HHMM, MODEL_NAME, loadConfig, saveConfig, inspectConfig };
+const schema = createConfigSchema(DEFAULTS, NESTED, { HHMM, MODEL_NAME });
+
+module.exports = { DEFAULTS, CONFIG_VERSION, MIGRATIONS, HHMM, MODEL_NAME, schema: schema.schema, validateConfig: schema.validate, migrate, loadConfig, saveConfig, inspectConfig };

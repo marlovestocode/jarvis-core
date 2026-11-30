@@ -221,9 +221,7 @@
         live.text += ev.text;
         if (!renderQueued) { renderQueued = true; requestAnimationFrame(drawLive); }
         break;
-      case 'retract':   // the model's last words were a false claim and are being redone
-        if (live) { live.text = ''; drawLive(); }
-        break;
+      // no 'retract': the reply gate sends one committed reply per turn, so nothing shown is ever taken back
       case 'tool':
         if (ev.phase === 'start') { liveTools.push(ev.label || ev.name); if (live) drawLog(); }
         if (ev.phase === 'end') reload();

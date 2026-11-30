@@ -157,7 +157,13 @@ function createBrokerRouter({ ledger, shadow, scoring, alpaca, now = Date.now, o
     async start(ctx) {
       db = ctx.db; log = ctx.log; stopping = false;
       port = createAlpacaFillPort();
-      off = ledger.attachFillSource(port, { onError: (e, f) => log?.warn?.('broker router: fill not stored', { message: String(e.message).slice(0, 160), fill: f && f.externalId }) });
+      // the 9-day reconcile re-delivers every filled order each tick; a fill that cannot be stored (e.g. the CL-0069 test trade's sm-993660, which has no ledger
+      // position) would repeat the same warning every few minutes, so each fill is reported once per start
+      const reported = new Set();
+      off = ledger.attachFillSource(port, { onError: (e, f) => {
+        const key = f && f.externalId; if (key && reported.has(key)) return; if (key) reported.add(key);
+        log?.warn?.('broker router: fill not stored', { message: String(e.message).slice(0, 160), fill: key });
+      } });
       if (o.enabled && o.autoRun) {
         const loop = () => {
           if (stopping) return;

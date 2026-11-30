@@ -13,7 +13,7 @@ test('specs lists tools', () => {
 
 test('run returns ok text', async () => {
   const r = createToolRunner([echo]);
-  assert.deepEqual(await r.run('echo', { s: 'x' }, {}), { ok: true, text: 'got x' });
+  assert.deepEqual(await r.run('echo', { s: 'x' }, {}), { ok: true, text: 'got x', status: 'ok' });
 });
 
 test('unknown name → ok:false', async () => {
@@ -25,12 +25,12 @@ test('unknown name → ok:false', async () => {
 
 test('throwing tool → ok:false with message', async () => {
   const r = createToolRunner([{ ...echo, name: 'bad', async run() { throw new Error('kaput'); } }]);
-  assert.deepEqual(await r.run('bad', {}, {}), { ok: false, text: 'Error: kaput' });
+  assert.deepEqual(await r.run('bad', {}, {}), { ok: false, text: 'Error: kaput', status: 'error' });
 });
 
 test('a tool may carry its own longer timeout', async () => {
   const r = createToolRunner([{ ...echo, name: 'slowish', timeoutMs: 200, run: () => new Promise(res => setTimeout(() => res('done'), 60)) }], { timeoutMs: 30 });
-  assert.deepEqual(await r.run('slowish', {}), { ok: true, text: 'done' });
+  assert.deepEqual(await r.run('slowish', {}), { ok: true, text: 'done', status: 'ok' });
 });
 
 test('slow tool → ok:false after timeout', async () => {

@@ -13,6 +13,8 @@ const { checkArgs } = require('./args');
 const { speakerReason } = require('./speaker');
 const { firstSentence } = require('./constrain');
 const { ledgerGate, ledgerRecord, ledgerTimeout } = require('./ledger');
+const { toolContract } = require('../skills/toolcards');
+const { toResult } = require('./result');
 
 // Guest turns (turn.speaker 'guest': speaker recognition heard a voice that is not the owner's) are DEFAULT DENY: only these
 // tools run, everything else is refused with the guest text, before its arguments are checked or its group is loaded. Allowed:
@@ -27,8 +29,24 @@ const GUEST_TOOLS = new Map([
   ['convert_units', null], ['physics_constant', null], ['date_calc', null],
   ['find_song_by_lyric', null],
 ]);
+// Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104, widened the same day at the owner's request) are DEFAULT DENY
+// with their own list: everything that does not act on or read the owner's PC. Allowed: lookups, news, weather (the owner's own home and teams are fine here, so no argument is
+// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, and read-only PC health numbers. Denied: apps, windows, files, clipboard,
+// screen, browser, media and music, timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
+// writes (the tainted turn refuses them as well) and every confirm tool. A new tool stays denied until added here.
+const REMOTE_TOOLS = new Set([
+  'get_time', 'more_skills', 'find_tools', 'jarvis_status',
+  'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines',
+  'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
+  'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',
+  'get_lyrics', 'find_song_by_lyric',
+  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove',
+  'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
+  'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
+]);
 // null = the tool may run for this turn; otherwise the refusal
 function guestRefusal(tool, args, ctx) {
+  if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   if (ctx.turn?.speaker !== 'guest') return null;
   if (!GUEST_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   const need = GUEST_TOOLS.get(tool.name);
@@ -41,6 +59,7 @@ function guestRefusal(tool, args, ctx) {
 // exec() and guestRefusal() above still decide, so a wrong answer here can never grant anything.
 function eligibility(tool, turn = {}) {
   if (turn.speaker === 'guest' && !GUEST_TOOLS.has(tool.name)) return 'guest';
+  if (turn.speaker === 'remote' && !REMOTE_TOOLS.has(tool.name)) return 'remote';
   if (turn.tainted && (tool.risk === 'confirm' || tool.needsClean === true)) return 'tainted';
   return null;
 }
@@ -48,6 +67,16 @@ function eligibility(tool, turn = {}) {
 const DIRECT_MAX = 300;     // a result longer than this still goes through the model
 const MAX_EXTRA_LOADS = 2;   // more_skills and auto-load share this cap per turn
 const norm = s => String(s ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/_?(?:skills?|group)$/, '');
+
+// ADR A-007 G7: each call gets its own AbortController (ctx.signal for the tool), linked to the turn's signal and aborted on timeout
+function callAbort(turnSignal) {
+  const ac = new AbortController();
+  const onTurn = () => ac.abort(turnSignal.reason);
+  if (turnSignal?.aborted) onTurn(); else turnSignal?.addEventListener?.('abort', onTurn, { once: true });
+  return { ac, done: () => turnSignal?.removeEventListener?.('abort', onTurn) };
+}
+// a read or an idempotent tool can just run again; any other tool may already have done its work when the timer fired
+const mayHaveRun = tool => { const c = toolContract(tool); return c.effect !== 'read' && !c.idempotent; };
 
 function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex = null } = {}) {
   const byName = new Map(tools.map(t => [t.name, t]));
@@ -97,27 +126,38 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
     args = checked.args;
     // after every refusal above, so a denied or badly-formed call never reaches the ledger (owner turns only; see ledger.js)
     const g = ledgerGate(tool, name, args, ctx); if (g.res) return g.res;
-    let timer;
+    let timer, fired = false;
+    const call = callAbort(ctx.signal);
     try {
       const timeout = new Promise((_, rej) => {
-        timer = setTimeout(() => rej(Object.assign(new Error(`tool ${name} timed out`), { timedOut: true })), tool.timeoutMs || timeoutMs);
+        timer = setTimeout(() => {
+          fired = true;
+          const err = Object.assign(new Error(`tool ${name} timed out`), { name: 'TimeoutError', timedOut: true });
+          call.ac.abort(err);   // a tool that listens to ctx.signal can stop; one that ignores it is reported as unknown below
+          rej(err);
+        }, tool.timeoutMs || timeoutMs);
       });
-      const text = String(await Promise.race([Promise.resolve().then(() => tool.run(args || {}, ctx)), timeout]));
+      const text = String(await Promise.race([Promise.resolve().then(() => tool.run(args || {}, { ...ctx, signal: call.ac.signal })), timeout]));
       ledgerRecord(g, ctx, name, args, text, flag.untrusted);
       return note(tool, { ok: true, text, ...flag });
     } catch (err) {
       ledgerTimeout(g, ctx, name, args, err);
-      return note(tool, { ok: false, text: `Error: ${err?.message || err}`, ...(err?.timedOut && { timedOut: true }), ...flag });
+      const unknown = fired && mayHaveRun(tool);
+      const msg = unknown ? `Error: tool ${name} timed out and may already have run: the outcome is unknown, not a clean failure.` : `Error: ${err?.message || err}`;
+      return note(tool, { ok: false, text: msg, ...(err?.timedOut && { timedOut: true }), ...(unknown && { unknown: true }), ...flag });
     } finally {
       clearTimeout(timer);
+      call.done();
     }
   }
 
-  async function run(name, args, ctx = {}) {
+  // every result leaves with a `status` (tools/result.js); purely additive, so no caller reads anything different
+  const run = (name, args, ctx) => runRaw(name, args, ctx).then(toResult);
+  async function runRaw(name, args, ctx = {}) {
     const tool = byName.get(name);
     if (tool) return exec(tool, name, args, { ...ctx, skills: view });
     const alt = resolveInvented(name, tools, groupList());
-    if (alt?.tool) return reroute(await run(alt.tool, { ...(args || {}), ...alt.args }, ctx), name, alt.tool);
+    if (alt?.tool) return reroute(await runRaw(alt.tool, { ...(args || {}), ...alt.args }, ctx), name, alt.tool);
     if (alt?.group) {
       const g = catalog.groups.find(x => x.id === alt.group);
       return { ok: true, text: `${name} is a skill group, not a tool. Its tools: ${g.tools.map(t => t.name).join(', ')}. Call one of those.` };
@@ -199,11 +239,12 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
       return names.map(n => `${n}: ${byName.get(n).summary || firstSentence(byName.get(n).description, 140)}`).join('\n');
     }
 
-    async function scopedRun(name, args, ctx = {}) {
+    const scopedRun = (name, args, ctx) => scopedRaw(name, args, ctx).then(toResult);
+    async function scopedRaw(name, args, ctx = {}) {
       const tool = byName.get(name);
       if (!tool) {
         const alt = resolveInvented(name, tools, groupList());
-        if (alt?.tool) return reroute(await scopedRun(alt.tool, { ...(args || {}), ...alt.args }, ctx), name, alt.tool);
+        if (alt?.tool) return reroute(await scopedRaw(alt.tool, { ...(args || {}), ...alt.args }, ctx), name, alt.tool);
         if (alt?.group) {          // a group's name called as a tool: load the group and say which tools it has
           const r = load(alt.group);
           return r.ok ? { ok: true, groupLoad: true, text: `${name} is a skill group, not a tool. ${r.text} Call one of those tools.` } : r;
@@ -247,4 +288,9 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
   return { specs, run, turn, resolves, direct, stats: view.stats, get: n => byName.get(n) };   // get: the tool itself, for the round's parallel-safety check
 }
 
-module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS };
+// read-only views of the two hand-kept allowlists (a vault constraint: contents change only with the user's approval)
+const REMOTE_TOOL_NAMES = Object.freeze([...REMOTE_TOOLS]);
+const GUEST_TOOL_NAMES = Object.freeze([...GUEST_TOOLS.keys()]);
+const GUEST_TOOL_ARGS = Object.freeze(Object.fromEntries(GUEST_TOOLS));   // name -> the argument a guest must give itself, or null
+
+module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS, REMOTE_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS };

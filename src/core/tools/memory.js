@@ -100,6 +100,7 @@ function createMemoryTools({ memory, chats = null, cortex = null, getConfig = ()
     hint: 'memory_list: every fact saved about the user, as a numbered list. memory_about: one named person, pet, place or project.',
     description: 'List every fact saved about the user (the whole saved memory, newest last). Use it for "what do you remember about me", "list my memories".',
     params: { type: 'object', properties: {}, additionalProperties: false },
+    effect: 'read', volatile: true,   // facts are also saved outside tool calls, so a repeat reads again
     async run() { return listText(memory); },
   };
   return [remember, forget, ...(chats ? [recallChats] : []), ...(cortex ? [about, listAllFacts] : [])];

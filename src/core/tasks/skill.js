@@ -10,7 +10,12 @@ const CONTROL = /^(pause|resume|continue|cancel|stop) (?:the |my )?task$/;
 const HAPPENED = /^what happened(?: with (?:the|that) task)?$/;
 const ACTION = { pause: 'pause', resume: 'resume', continue: 'resume', cancel: 'cancel', stop: 'cancel' };
 
+/**
+ * @param {{ runner: import('../types/tasks').TaskRunner }} deps
+ * @returns {{ handle: (text: string, opts?: { source?: string, signal?: AbortSignal }) => Promise<{ reply: string, record: string, tool: string, ok: boolean } | null> }}
+ */
 function createTasksSkill({ runner }) {
+  /** @param {string} text @param {{ source?: string, signal?: AbortSignal }} [opts] */
   async function handle(text, { source, signal } = {}) {
     const t = String(text || '').toLowerCase().replace(/[.!?,]+/g, ' ').replace(/^(?:please|hey jarvis|jarvis)\s+/, '').replace(/\s+/g, ' ').trim();
     let action = null, id;

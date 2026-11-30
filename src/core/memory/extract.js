@@ -50,7 +50,10 @@ function createExtractor({ complete, memory, chats, isUntrusted = () => false, m
       let j = i + 1;
       while (j < msgs.length && msgs[j].role !== 'user') j++;
       const turn = msgs.slice(i + 1, j);
-      const dirty = turn.some(t => (t.role === 'tool' && isUntrusted(t.name)) || (t.toolCalls || []).some(c => isUntrusted(c.name)));
+      // ...and none failed: a small model explains a failed tool with a guess ("the extension is disconnected"), and a summary
+      // that keeps the guess teaches the next prompt a fault that is not there
+      const failed = t => t.role === 'tool' && /^\s*Error\b/.test(String(t.content ?? ''));
+      const dirty = turn.some(t => failed(t) || (t.role === 'tool' && isUntrusted(t.name)) || (t.toolCalls || []).some(c => isUntrusted(c.name)));
       if (!dirty) for (const t of turn) if (t.role === 'assistant' && typeof t.content === 'string' && t.content.trim()) lines.push('ASSISTANT: ' + t.content.replace(/\s+/g, ' ').trim());
     }
     const kept = [];

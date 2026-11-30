@@ -63,7 +63,7 @@ function setup(script, { live, route = toolRoute, selectGroups = () => ['core', 
   return { fp, events, orc, s, ran, runner, turned };
 }
 const specNames = c => (c.tools || []).map(t => t.name);
-const routeEvents = events => events.filter(e => e.type === 'route').map(({ t, ...e }) => e);
+const routeEvents = events => events.filter(e => e.type === 'route').map(({ t, corr, ...e }) => e);   // corr: the turn id the bus adds to every event of a turn
 const warns = events => events.filter(e => e.type === 'log' && e.level === 'warn');
 const failed = (name, now, n = 2) => Array.from({ length: n }, (_, i) => ({ name, ok: false, soft: false, t: now - 1000 * (i + 1) }));
 
@@ -117,7 +117,7 @@ test('routing: a failing model call emits modelfail, and a later snapshot listin
   const fails = events.filter(e => e.type === 'modelfail');
   assert.equal(fails.length, 1);
   assert.equal(fails[0].model, 'main-model');
-  assert.deepEqual(Object.keys(fails[0]).filter(k => k !== 'type' && k !== 't'), ['model']);
+  assert.deepEqual(Object.keys(fails[0]).filter(k => k !== 'type' && k !== 't' && k !== 'corr'), ['model']);
   snap = { t, tools: [], models: [{ name: 'main-model', t: t - 2000 }, { name: 'main-model', t: t - 1000 }] };
   asked.length = 0;
   const r2 = await orc.send(s.id, 'search the web for dogs');
