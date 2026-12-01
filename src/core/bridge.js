@@ -15,6 +15,9 @@
 //   GET  /ai/media/queue, /ai/media/playlists   what plays next; the playlists the song can be saved to
 //   POST /ai/media                    { action, ... } control the player or save the song (core/media/wallpaper.js; JSON ≤ 1 KB,
 //                                     10 a second, burst 5). The wallpaper's music player: jarvis-desktop docs/jarvis-core-media-routes.md
+//   GET  /ai/trip, /ai/commute        the planned trip (the Plan) and the commute (the Commute) as JSON, {} when there is none. Same origin rule as
+//                                     /ai/activity (no Origin, or file://): a plan holds where the user is going
+//   GET  /ai/trip/tiles/(road|flow)/{z}/{x}/{y}.png   TomTom map and traffic tiles, z 3 to 18, cached on disk by the trips plugin (same origin rule)
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
 
@@ -45,8 +48,9 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 // brain = { view(opts), labels(ids), labelsOn(), skills() } | null: the cortex picture for the wallpaper (skills() = the skill groups, so tools can fire their neuron)
 // media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
 // activity = { list({ words }), explain(id) → Promise<string | null>, wordsOn() } | null: the Activity panel's journal (core/activity/journal.js)
+// trips = { plan() → Plan | null, commute() → Commute | null, tile(layer, z, x, y) → Promise<Buffer | null> } | null: the trips plugin's routes (core/trips/plugin.js)
 const MEDIA_BODY_MAX = 1024;
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, mediaRate = { perSec: 10, burst: 5 } }) {
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, trips = null, mediaRate = { perSec: 10, burst: 5 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
@@ -110,6 +114,8 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
     media: { state: oneOf('playing', 'paused', 'buffering', 'stopped'), pos: num, dur: num, track: num },   // YouTube Music's player: the song's words are only at GET /ai/media
+    trip: { op: oneOf('plan', 'update', 'clear', 'show', 'fly'), id: word, rev: num },   // a planned trip changed: which, and its revision; the plan itself is at GET /ai/trip
+    commute: { rev: num },   // the commute was worked out again; the numbers are at GET /ai/commute
   };
   const INTERNAL = new Set(['turn.phase', 'voice.mode', 'mic.status']);
   function publicEvent(ev) {
@@ -234,6 +240,23 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
         .then(text => (text == null ? json(404, { error: 'unknown' }) : json(200, { text: String(text).slice(0, 2000) })), () => json(503, { error: 'failed' }))
         .finally(() => { explaining = false; });
       return;
+    }
+    if (trips && (url === '/ai/trip' || url === '/ai/commute' || url.startsWith('/ai/trip/tiles/'))) {
+      if (!okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }
+      const json = (code, body) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body ?? {})); };
+      if (url.startsWith('/ai/trip/tiles/')) {
+        const m = /^\/ai\/trip\/tiles\/([a-z]+)\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})\.png$/.exec(url);
+        if (!m) { res.writeHead(404, cors); return res.end(); }
+        const [layer, z, x, y] = [m[1], Number(m[2]), Number(m[3]), Number(m[4])];
+        if (!['road', 'flow'].includes(layer) || z < 3 || z > 18 || x >= 2 ** z || y >= 2 ** z) return json(400, { error: 'tile' });
+        Promise.resolve().then(() => trips.tile(layer, z, x, y)).then(buf => {
+          if (!buf) return json(404, { error: 'none' });
+          res.writeHead(200, { ...cors, 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(buf);
+        }, () => json(503, { error: 'failed' }));   // no error text: it could name the provider's URL
+        return;
+      }
+      try { return json(200, (url === '/ai/trip' ? trips.plan() : trips.commute()) || {}); } catch { return json(503, { error: 'failed' }); }
     }
     if (url === '/ai/brain/labels' && brain) {
       if (!brain.labelsOn?.() || !okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }

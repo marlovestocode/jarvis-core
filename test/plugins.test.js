@@ -10,6 +10,7 @@ const { validateManifest } = require('../src/core/plugins/manifest');
 const { createPluginHost } = require('../src/core/plugins/host');
 const { stockmanPlugin } = require('../src/core/stockman/plugin');
 const { listsPlugin } = require('../src/core/lists/plugin');
+const { tripsPlugin } = require('../src/core/trips/plugin');
 const { REMOTE_TOOL_NAMES } = require('../src/core/tools/registry');
 const { createBus } = require('../src/core/bus');
 const { toolDeps } = require('./helpers/tool-deps');
@@ -72,10 +73,11 @@ const catalog = buildCatalog(loadGroups(d));
 const toolsOf = id => catalog.groups.find(g => g.id === id).tools.map(t => t.name);
 
 test('the real plugins have valid manifests and list the tools of their real skill groups', () => {
-  for (const p of [stockmanPlugin, listsPlugin]) assert.deepEqual(validateManifest(p), [], p.id);
+  for (const p of [stockmanPlugin, listsPlugin, tripsPlugin]) assert.deepEqual(validateManifest(p), [], p.id);
   assert.deepEqual([...stockmanPlugin.tools].sort(), toolsOf('stockman').sort());
   assert.deepEqual([...listsPlugin.tools].sort(), toolsOf('lists').sort());
-  for (const p of [stockmanPlugin, listsPlugin]) for (const g of p.groups) assert.ok(catalog.groups.some(x => x.id === g), `group ${g}`);
+  assert.deepEqual([...tripsPlugin.tools].sort(), toolsOf('trips').sort());
+  for (const p of [stockmanPlugin, listsPlugin, tripsPlugin]) for (const g of p.groups) assert.ok(catalog.groups.some(x => x.id === g), `group ${g}`);
 });
 
 test('remotePolicy equals what the hand-kept REMOTE_TOOLS already holds for these tools (it describes, never derives)', () => {

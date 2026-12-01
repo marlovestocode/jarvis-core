@@ -48,6 +48,8 @@ const timersSoon = require('../core/proactive/monitors/timers-soon');
 const { createSysmonMonitor, createSysmonStats } = require('../core/proactive/monitors/sysmon-threshold');
 const { createWeatherAlertsMonitor } = require('../core/proactive/monitors/weather-alerts');
 const { createStockmanWatchMonitor } = require('../core/proactive/monitors/stockman-watch');
+const { createLeaveByMonitor } = require('../core/proactive/monitors/leave-by');
+const { createTripWatchMonitor } = require('../core/proactive/monitors/trip-watch');
 const { createHomeWatch } = require('../core/knowledge/weather-watch');
 const { createRadarProvider } = require('../core/knowledge/radar');
 const { createSkillTracker } = require('../core/knowledge/weather-skill');
@@ -371,11 +373,13 @@ ctx.timerStore = createTimerStore({ file: path.join(DATA_DIR, 'timers.json'), lo
 ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: ctx.bus, log: ctx.log });
 // Plugins (core/plugins): parts that join jarvis through one manifest instead of hand wiring here. Listed in boot order; each one's create() runs where
 // its hand wiring used to. stockman: the engine child process, the cortex writer, its skill group, the dashboard route, its boot stage, the hourly
-// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). A failing plugin is
+// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). trips: drive plans, the car, saved
+// places and the commute, with their one-minute watch and the wallpaper routes (core/trips/plugin.js). A failing plugin is
 // logged as "<id> unavailable" and leaves jarvis without it.
 ctx.plugins = require('../core/plugins/host').createPluginHost({ ctx, log: ctx.log })
   .use(require('../core/lists/plugin').listsPlugin)
-  .use(require('../core/stockman/plugin').stockmanPlugin);
+  .use(require('../core/stockman/plugin').stockmanPlugin)
+  .use(require('../core/trips/plugin').tripsPlugin);
 ctx.plugins.create();
 // Saved multi-step tasks (src/core/tasks): steps run through ctx.tools, which is built after the catalog, so it is read lazily.
 // Any failure here leaves JARVIS without task tools, as before.
@@ -613,7 +617,10 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   // the PC's own battery reading (same call connectivity_status uses); an unreadable one is treated as none
   createLowBatteryMonitor({ getBattery: () => ctx.pcHost.battery().catch(() => null) }),
   // stored tasks from the task store (titles and status only); no task system → none
-  createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
+  createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] }),
+  // trips and commute: the trips plugin's watch (core/trips/plugin.js) queues what is worth saying; these two only hand it over, one item per check
+  createLeaveByMonitor({ take: () => ctx.trips?.queue.take('leave:') ?? null }),
+  createTripWatchMonitor({ take: () => ctx.trips?.queue.take('trip:') ?? null })] });
 // hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
 ctx.plugins.start();   // second phase: the StockMan hourly reporter and ctx.stockInfo (they need ctx.alertNow, made above)
 const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remote chat's status command builds the same report
@@ -705,7 +712,7 @@ app.whenReady().then(async () => {
       // the skill groups (and their tool names) are neurons too: a tool call fires its group
       skills: () => ctx.catalog.groups.map(g => ({ id: g.id, label: g.label, tools: g.tools.map(t => t.name) })) },
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
-    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
+    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js); trips: the plan, the commute and map tiles (core/trips/plugin.js)
     media: ctx.wallpaperMedia,
     // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
     activity: {
