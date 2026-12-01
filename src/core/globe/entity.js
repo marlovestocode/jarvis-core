@@ -20,14 +20,14 @@
 //   - everything a bridge sends is outside text: callsigns, registrations, names, destinations, statuses are held to a pattern or a whitelist,
 //     and any other text is stripped of control characters, quotes and backticks and cut to 80 characters before it is used
 //   - the spoken units are the questions spec's: feet to the nearest 100, knots, miles to the nearest 5, "magnitude 4.8", describeAge
-const { adapt, runQuery, haversineMi } = require('./query');
+const { adapt, runQuery, haversineMi, STALE_MS } = require('./query');
 const { normaliseDestination } = require('./destination');
 const { placeOf, countryName } = require('./place');
 const { bodyOf } = require('./bodies');
 const { LAYER_IDS } = require('./view-state');
 const { describeAge } = require('../knowledge/age');
+const { cleanText: clean, titleCase, whyOf, staleClause, missingLine } = require('./feed-words');
 
-const STALE_MS = { flights: 5 * 60000, ships: 10 * 60000 };       // the questions spec's §5.4 thresholds for the bridge's own age
 const M_PER_FT = 0.3048;
 const MS_PER_KT = 0.514444;
 const FT_PER_M = 3.28084;
@@ -37,7 +37,6 @@ const FPM_PER_MS = 196.8504;
 const MI_PER_DEG = 69;
 const COUNT_MAX_SPAN = 36;                  // counts need a radius of at most 1,250 miles (the query engine's limit): 36 degrees is 1,242
 const QUAKE_NEAR_MI = 100;
-const MAX_TEXT = 80;
 const MAX_DEST = 20;                        // AIS destinations are 20 characters by protocol
 
 // the military address blocks the flights bridge knows (US ADF7C8-AFFFFF, UK 43C000-43CFFF). Keep in step with MIL_BLOCKS in jarvis-desktop
@@ -67,11 +66,11 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 const num = (v, lo, hi) => finite(v) && v >= lo && v <= hi;
 const fmt = n => n.toLocaleString('en-US');
-const clean = (s, n = MAX_TEXT) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/["`]/g, '').replace(/\s+/g, ' ').trim().slice(0, n).trim();
-const titleCase = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : s);       // all-caps owners and ports, as area.js does
-const article = s => (/^[aeio]/i.test(s) || /^[fhlmnrsx][-\s0-9]/i.test(s) ? 'an' : 'a');
-const ftOf = m => fmt(Math.round(m / M_PER_FT / 100) * 100);
-const ktOf = ms => Math.round(ms / MS_PER_KT);
+// "an": a vowel, or a letter said with a vowel sound before a digit, hyphen, space or slash (an F-16, an F/A-18, an M1)
+const article = s => (/^[aeio]/i.test(s) || /^[fhlmnrsx][-\s0-9/]/i.test(s) ? 'an' : 'a');
+// altitude to the nearest 100 ft and speed to the whole knot; a figure that rounds to zero is null (it is never said as "0 ft", "-0 ft" or "0 kt")
+const ftOf = m => { const ft = Math.round(m / M_PER_FT / 100) * 100; return ft === 0 ? null : ft; };
+const ktOf = ms => { const kt = Math.round(ms / MS_PER_KT); return kt === 0 ? null : kt; };
 const compass = deg => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const milesNear = d => (d < 3 ? 'under 5 miles' : `about ${Math.round(d / 5) * 5} miles`);
 const missing = (kind, why) => ({ missing: true, kind, why });
@@ -96,15 +95,6 @@ async function read(d, name, path, query) {
     const r = await d.localBridges.get(name, path, query);
     return isObj(r) ? r : { ok: false, reason: 'failed' };
   } catch { return { ok: false, reason: 'failed' }; }
-}
-
-// a refused read -> why (entity-context spec §2)
-function whyOf(res) {
-  const reason = res && res.reason, status = res && res.status;
-  if (reason === 'online lookups are off') return 'off';
-  if (reason === 'not running' || reason === 'not ours' || reason === 'unknown bridge') return 'not-running';
-  if (reason === 'timed out' || status === 502 || status === 503) return 'warming';
-  return 'bad';
 }
 
 const FEEDS = { flights: { bridge: 'flights', path: '/flights', rows: 'planes' }, ships: { bridge: 'ships', path: '/ships', rows: 'ships' } };
@@ -191,7 +181,7 @@ function aircraftOf(hex, a, db, readOk, why) {
 }
 
 async function describeFlight(sel, d) {
-  if (!HEX6.test(sel.key)) return missing('flight', 'gone');            // not an address: it cannot be in the feed
+  if (!HEX6.test(sel.key)) return missing('flight', 'bad');             // not an address: nothing to ask the bridges
   const hex = sel.key.toLowerCase();
   const snap = await snapshot(d, 'flights');
   if (snap.why === 'off') return missing('flight', 'off');
@@ -235,13 +225,15 @@ async function describeFlight(sel, d) {
   } else if (routeText) sentences.push(`The scheduled route for ${title} is ${routeText}.`);
 
   if (row) {
-    const alt = finite(row[4]) && row[4] !== 0 ? row[4] : null;          // the bridge writes 0 for "none reported"
-    const gs = finite(row[6]) && row[6] !== 0 ? row[6] : null;
+    // the bridge writes 0 for "none reported", so a raw 0 is left out; so is anything that rounds to 0 (under 50 ft, under half a knot):
+    // the bridge drops planes on the ground, so a figure that small is not a height or a speed worth saying
+    const alt = finite(row[4]) && row[4] !== 0 ? ftOf(row[4]) : null;
+    const kt = finite(row[6]) && row[6] !== 0 ? ktOf(row[6]) : null;
     const bits = [];
-    if (alt !== null) facts.push(['altitude', `${ftOf(alt)} ft`]);
-    if (gs !== null) facts.push(['speed', `${ktOf(gs)} kt`]);
-    if (alt !== null || gs !== null) bits.push([alt !== null && `at ${ftOf(alt)} ft`, gs !== null && `doing ${ktOf(gs)} kt`].filter(Boolean).join(' '));
-    if (finite(row[5])) { const w = compass(row[5]); facts.push(['heading', w]); bits.push(`heading ${w}`); }
+    if (alt !== null) facts.push(['altitude', `${fmt(alt)} ft`]);
+    if (kt !== null) facts.push(['speed', `${kt} kt`]);
+    if (alt !== null || kt !== null) bits.push([alt !== null && `at ${fmt(alt)} ft`, kt !== null && `doing ${kt} kt`].filter(Boolean).join(' '));
+    if (finite(row[5]) && !(row[5] === 0 && row[6] === 0)) { const w = compass(row[5]); facts.push(['heading', w]); bits.push(`heading ${w}`); }     // track 0 with speed 0 is the bridge's "none", not north
     if (state && finite(state.vrate)) {
       const fpm = state.vrate * FPM_PER_MS;
       const v = Math.abs(fpm) < 100 ? 'level' : `${fpm > 0 ? 'climbing' : 'descending'} at ${fmt(Math.round(Math.abs(fpm) / 100) * 100)} ft/min`;
@@ -326,7 +318,7 @@ async function describeShip(sel, d) {
     const sog = finite(row[5]) && row[5] >= 0 ? row[5] : null;
     if (sog !== null) {
       const kt = ktOf(sog);
-      if (kt > 0) {
+      if (kt !== null) {
         facts.push(['speed', `${kt} kt`]);
         let s = `moving at ${kt} kt`;
         if (finite(row[4]) && row[4] >= 0 && row[4] < 360) { const w = compass(row[4]); facts.push(['course', w]); s += ` heading ${w}`; }
@@ -411,10 +403,9 @@ async function describePoint(sel, d) {
       if (dist <= QUAKE_NEAR_MI && dist < bestD) { best = q; bestD = dist; }
     }
     const src = isObj(w.sources) && isObj(w.sources.quakes) ? w.sources.quakes : null;
-    let staleClause = '';
+    let staleNote = '';
     if (src && src.stale === true) {
-      const ageMs = finite(src.at) && finite(w.t) ? w.t - src.at : null;
-      staleClause = ageMs !== null && ageMs >= 0 ? ` (this is from ${describeAge(ageMs)})` : ' (this may be out of date)';
+      staleNote = staleClause(finite(src.at) && finite(w.t) ? w.t - src.at : null);
     }
     let sentence;
     if (best) {
@@ -422,9 +413,9 @@ async function describePoint(sel, d) {
       const age = finite(best.time) ? `, ${describeAge(Math.max(0, t - best.time))}` : '';
       const depth = finite(best.depthKm) && best.depthKm >= 0 ? ` and ${fmt(Math.round(best.depthKm * MI_PER_KM))} miles deep` : '';
       const place = clean(best.place);
-      sentence = `The nearest earthquake in the last 48 hours was magnitude ${best.mag.toFixed(1)}${age}, ${milesNear(bestD)} away${depth}${place ? ` ("${place}")` : ''}${staleClause}.`;
+      sentence = `The nearest earthquake in the last 48 hours was magnitude ${best.mag.toFixed(1)}${age}, ${milesNear(bestD)} away${depth}${place ? ` ("${place}")` : ''}${staleNote}.`;
       facts.push(['quake', `magnitude ${best.mag.toFixed(1)}, ${milesNear(bestD)} away`]);
-    } else sentence = `There was no earthquake of magnitude 4.5 or more within ${QUAKE_NEAR_MI} miles in the last 48 hours${staleClause}.`;
+    } else sentence = `There was no earthquake of magnitude 4.5 or more within ${QUAKE_NEAR_MI} miles in the last 48 hours${staleNote}.`;
     lead += ' ' + sentence;
   }
   return entity('point', 'a spot', { facts, sources, lead });
@@ -543,7 +534,7 @@ function entityText(e) {
   if (e.missing) return missingLine(e);
   let lead = e.lead || '';
   if (e.stale) {
-    const clause = finite(e.ageMs) && e.ageMs >= 0 ? ` (this is from ${describeAge(e.ageMs)})` : ' (this may be out of date)';
+    const clause = staleClause(e.ageMs);
     lead = /\.$/.test(lead) ? lead.slice(0, -1) + clause + '.' : lead + clause;
   }
   return [lead, ...(Array.isArray(e.notes) ? e.notes : [])].filter(Boolean).join(' ');
@@ -576,25 +567,6 @@ function viewText(v) {
   }
   out.push(...(Array.isArray(v.notes) ? v.notes : []));
   return out.join(' ');
-}
-
-const FEED_OF = { flight: { label: 'flights feed', thing: 'plane', gone: 'it may have landed or left coverage', setup: 'no OpenSky login' }, ship: { label: 'ships feed', thing: 'ship', gone: 'it may have left coverage', setup: 'no AIS key' },
-  point: { label: 'world feed', thing: null, gone: null, setup: null } };
-
-// a Missing -> the line the tool says (the questions spec's §5.3 wording). Always opens with "Could not", so it reads as a soft failure.
-function missingLine(m) {
-  const why = m && m.why;
-  if (why === 'off') return 'Could not check: online lookups are off.';
-  const f = m && Object.hasOwn(FEED_OF, m.kind) ? FEED_OF[m.kind] : null;
-  if (!f) return 'Could not look that up.';
-  switch (why) {
-    case 'warming': return `Could not read the ${f.label} yet: it is still warming up. Say it is warming up and to try again in a minute; do not say there are none.`;
-    case 'not-running': return `Could not read the ${f.label} (it is not running). Say plainly that you can't see the ${f.label} right now.`;
-    case 'unconfigured': return f.setup ? `Could not read the ${f.label}: it is not set up (${f.setup}).` : `Could not read the ${f.label}: it is not set up.`;
-    case 'bad': return `Could not read the ${f.label} (it answered badly).`;
-    case 'gone': return f.thing ? `Could not find that ${f.thing} in the feed any more: ${f.gone}.` : 'Could not look that up.';
-    default: return 'Could not look that up.';
-  }
 }
 
 module.exports = { describeEntity, describeView, entityText, viewText, missingLine, LAYER_WORDS, SILENT_LAYERS };

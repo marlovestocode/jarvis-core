@@ -13,6 +13,7 @@
 // The wallpaper's city table is not in core's outline file, so no city is ever named: a place is a state, a country or a sea.
 const { decodeRings, regionBbox } = require('./area');
 const { haversineMi, matchesBbox, pointInArea } = require('./query');
+const { titleCase } = require('./feed-words');
 
 const NEAR_HOME_MI = 30;
 
@@ -20,7 +21,6 @@ const THE_COUNTRIES = new Set(['United Kingdom', 'United Arab Emirates', 'Nether
   'Central African Republic', 'Marshall Islands', 'Solomon Islands', 'Cayman Islands', 'Falkland Islands', 'Faroe Islands', 'Cook Islands', 'Maldives', 'Seychelles', 'Comoros']);
 const withThe = n => (n === 'United States of America' ? 'the United States' : THE_COUNTRIES.has(n) ? 'the ' + n : /^The /.test(n) ? 'the ' + n.slice(4) : n);   // the table already says "The Bahamas"
 const plain = n => (n === 'United States of America' ? 'United States' : n);       // after a state: "Texas, United States"
-const titleCase = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : s);   // the data has SOUTHERN OCEAN, INDIAN OCEAN
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
 let TABLE = null;

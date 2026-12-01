@@ -18,6 +18,7 @@
 // the full label ("Name, Region, Country") would not.
 //   - a place with radius_mi is a point and skips the outline table
 const { findOnGlobe } = require('../knowledge/globe');
+const { titleCase } = require('./feed-words');
 
 const DEFAULT_RADIUS_MI = Object.freeze({ flights: 60, ships: 30, quakes: 200, fires: 100, disasters: 300 });
 const MAX_RADIUS_MI = 1250;
@@ -84,7 +85,6 @@ function regionBbox(rings) {
 
 const THE_COUNTRIES = new Set(['United Kingdom', 'United Arab Emirates', 'Netherlands', 'Czech Republic', 'Philippines', 'Democratic Republic of the Congo', 'Republic of the Congo']);
 const countryDisplay = n => (n === 'United States of America' ? 'the United States' : THE_COUNTRIES.has(n) ? 'the ' + n : n);
-const titleCase = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : s);   // the data has SOUTHERN OCEAN, INDIAN OCEAN
 
 // a short list of what people say; each is a key of the table, with an optional qualifier that picks one of a clash
 const ALIAS = {
