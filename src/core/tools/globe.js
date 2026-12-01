@@ -1,7 +1,8 @@
-// "How many planes are over Texas?": the three tools that ask the globe's live feeds (globe_count, globe_list, globe_followup).
+// "How many planes are over Texas?" and "what's this?": the four tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
+// globe_whats_this).
 // They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
 // engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
-// docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10.
+// docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10; globe_whats_this: 2026-12-01-entity-context-design.md §4 to §6.
 //
 // Rules this file keeps:
 //   - the result is a string: the whole answer (lead and lines) is quoted as source data, because it holds outside text (callsigns, ship names,
@@ -12,12 +13,16 @@
 //   - home never goes into a result, an event or a URL. Near me says "within 60 miles of home"; at most ONE distance figure is spoken, for the
 //     first item only, and only when the list is about distance (rounded to 5 miles, "within 30 miles of home" when closer). Distances from a
 //     named place are public and each is spoken.
-//   - reading never touches the wallpaper. Only show: true emits one `select` (flights and ships), and the answer says honestly that the
-//     globe can't highlight a single plane or ship yet (plan 03 changes SELECT_NOTE, one constant).
+//   - reading never touches the wallpaper. Only show: true emits one `select` (flights and ships), and the answer is checked against the view state the
+//     wallpaper posts back: 'selected' only when the page says so within 3 s, else 'can't confirm' (never a claim it worked).
+//   - globe_whats_this reads only ctx.globe, the snapshot the orchestrator took when the question was asked (never the live view state, except when a
+//     tool is called outside a turn: ctx.globe undefined). The snapshot holds the exact view centre, so it is never put in a result.
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
+const entityDefault = require('../globe/entity');
+const { cleanText, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
 const { wrapSource } = require('./knowledge');
 
 const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
@@ -30,8 +35,14 @@ const NOT_LOADED = { quakes: 'quake', fires: 'fire', disasters: 'disaster' };
 
 const OFF_LINE = 'Could not check: online lookups are off.';
 const NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the globe did NOT move. Tell the user plainly.';
-// Plan 01 left `select` inert in the wallpaper until plan 03 lands; plan 03 changes this one line.
-const SELECT_NOTE = "I sent the request, but the globe can't highlight a single plane or ship yet, so you won't see it change.";
+// the two lines of a select (entity-context spec §6): the view state shows the same kind and key within 3 s, or it does not
+const SELECT_SEEN = 'The globe now has it selected.';
+const SELECT_UNSURE = "I asked the globe to select it, but I can't confirm that it did (the plane or ship may have left the feed, or its layer is off).";
+const SELECT_WAIT_MS = 3000;
+const SELECT_POLL_MS = 100;
+const NO_STATE = 'Could not tell what is on the globe: the wallpaper has not told me its view in the last 30 seconds (it may be closed or paused).';
+const NOTHING_SELECTED = 'Nothing is selected on the globe, so here is what the view shows.';
+const LOOKUP_FAILED = 'Could not look that up.';
 const CANT_POINT = "I can't point the globe at a quake, fire or alert yet.";
 const CANT_POINT_ONE = "I can't point the globe at that one (its id is not usable).";
 const NO_LIST = "Could not follow up: I don't have a recent list; ask me again.";
@@ -53,7 +64,6 @@ const plural = (n, layerNoun) => (n === 1 ? layerNoun[0] : layerNoun[1]);
 const CALLSIGN_RE = /^[A-Z0-9]{1,8}$/;
 const SHIP_NAME_RE = /^[A-Za-z0-9 .'&\/-]{1,20}$/;
 const DEST_RE = /^[A-Z0-9 .'&\/-]{1,20}$/;
-const cleanText = (s, n = 80) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const safeWords = (s, n = 40) => String(s == null ? '' : s).replace(/[^A-Za-z0-9 .'&\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---- the filter: one table, key -> type, range or enum, layers, and the engine field it becomes ----
@@ -336,22 +346,14 @@ function freshness(layer, body) {
   }
   return { state: stale ? 'stale' : 'ok', ageMs };
 }
-const staleClause = f => (f.state !== 'stale' ? '' : f.ageMs !== null && f.ageMs >= 0 ? ` (this is from ${describeAge(f.ageMs)})` : ' (this may be out of date)');
+const staleClause = f => (f.state === 'stale' ? ageClause(f.ageMs) : '');
 
-const warming = label => `Could not read the ${label} yet: it is still warming up. Say it is warming up and to try again in a minute; do not say there are none.`;
-const unreachable = label => `Could not read the ${label} (it is not running). Say plainly that you can't see the ${label} right now.`;
-const badAnswer = label => `Could not read the ${label} (it answered badly).`;
+// the plan-01 client's refusal, or a body that is not usable -> the line the model says (the words are globe/feed-words.js, shared with the entity code)
+const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
+const feedLine = (feed, why) => missingLine({ kind: FEED_KIND[feed.bridge], why });
+const failureLine = (feed, res) => feedLine(feed, whyOf(res));
 
-// the plan-01 client's refusal -> the line the model says
-function failureLine(feed, res) {
-  const reason = res && res.reason;
-  if (reason === 'online lookups are off') return OFF_LINE;
-  if (reason === 'not running' || reason === 'not ours' || reason === 'unknown bridge') return unreachable(feed.label);
-  if (reason === 'timed out' || (res && (res.status === 503 || res.status === 502))) return warming(feed.label);
-  return badAnswer(feed.label);
-}
-
-function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now } = {}) {
+function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault } = {}) {
   const memory = followUp || createFollowUp({ now });
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
 
@@ -365,19 +367,19 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     try { res = await localBridges.get(feed.bridge, feed.path); } catch { res = { ok: false, reason: 'failed' }; }
     if (!res || !res.ok) return { line: failureLine(feed, res) };
     const body = res.body;
-    if (!isObj(body)) return { line: badAnswer(feed.label) };
+    if (!isObj(body)) return { line: feedLine(feed, 'bad') };
     if (layer === 'flights' || layer === 'ships') {
       const rows = layer === 'flights' ? body.planes : body.ships;
-      if (body.configured === false) return { line: layer === 'flights' ? 'Could not read the flights feed: it is not set up (no OpenSky login).' : 'Could not read the ships feed: it is not set up (no AIS key).' };
-      if (!Array.isArray(rows)) return { line: badAnswer(feed.label) };
-      if (rows.length === 0) return { line: warming(feed.label) };
+      if (body.configured === false) return { line: feedLine(feed, 'unconfigured') };
+      if (!Array.isArray(rows)) return { line: feedLine(feed, 'bad') };
+      if (rows.length === 0) return { line: feedLine(feed, 'warming') };
     } else {
       const list = layer === 'quakes' ? body.quakes : layer === 'fires' ? body.fires : body.gdacs;
       if (list === null) return { line: `Could not read the ${NOT_LOADED[layer]} feed yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.` };
-      if (!isObj(list) && !Array.isArray(list)) return { line: badAnswer(feed.label) };
+      if (!isObj(list) && !Array.isArray(list)) return { line: feedLine(feed, 'bad') };
     }
     let a;
-    try { a = adapt(layer, body); } catch { return { line: badAnswer(feed.label) }; }
+    try { a = adapt(layer, body); } catch { return { line: feedLine(feed, 'bad') }; }
     return { a, fresh: freshness(layer, body) };
   }
 
@@ -438,17 +440,32 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     return sentences.join(' ');
   }
 
-  // show: true -> one select for the first item, and the honest line
-  function showLine(layer, item) {
+  // did the wallpaper's own view state show this selection within 3 s? Same kind and the same key, compared without regard to case (an icao24 is lower case
+  // in the bridge and may be upper case in a model's call). The page posts a selection change at once; the wait covers a slow frame and a flight store being repacked.
+  async function confirmSelect(kind, key) {
+    if (!viewState) return false;
+    const want = key.toLowerCase();
+    const seen = () => { try { const sel = viewState.current()?.selection; return !!sel && sel.kind === kind && typeof sel.key === 'string' && sel.key.toLowerCase() === want; } catch { return false; } };
+    for (let waited = 0; ; waited += SELECT_POLL_MS) {
+      if (seen()) return true;
+      if (waited >= SELECT_WAIT_MS) return false;
+      await sleep(SELECT_POLL_MS);
+    }
+  }
+
+  // show: true -> one select for the first item, then the line the view state allows
+  async function showLine(layer, item) {
     if (!item) return '';
     if (layer !== 'flights' && layer !== 'ships') return CANT_POINT;
     const key = String(item.id);
     if (!KEY_RE.test(key)) return CANT_POINT_ONE;
-    bus?.emit('globe', { op: 'select', kind: layer === 'flights' ? 'flight' : 'ship', key });
-    return wallpaperClients() === 0 ? NOT_CONNECTED : SELECT_NOTE;
+    const kind = layer === 'flights' ? 'flight' : 'ship';
+    bus?.emit('globe', { op: 'select', kind, key });
+    if (wallpaperClients() === 0) return NOT_CONNECTED;
+    return (await confirmSelect(kind, key)) ? SELECT_SEEN : SELECT_UNSURE;
   }
 
-  const withShow = (layer, wrapped, item, show) => (show === true ? `${wrapped}\n${showLine(layer, item) || 'There is nothing to show.'}` : wrapped);
+  const withShow = async (layer, wrapped, item, show) => (show === true ? `${wrapped}\n${(await showLine(layer, item)) || 'There is nothing to show.'}` : wrapped);
 
   const LIMIT_LINE = apply('limit must be a number from 1 to 10.');
   const readLimit = args => {
@@ -497,7 +514,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const kept = memory.keep(res);
     memo = kept ? { layer, tail: `${nounFor(layer, f.entries, 2)} ${areaWords(layer, resolved.phrase)}${filterPhrases(f.entries, layer).length ? ` ${filterPhrases(f.entries, layer).join(' ')}` : ''}` } : null;
     const answer = wrapSource(SOURCE[layer], compose({ layer, res, entries: f.entries, phrase: resolved.phrase, fresh: feed.fresh, op, sortWord, limit: lim.limit }));
-    return op === 'list' ? withShow(layer, answer, res.items[0], args.show) : answer;
+    return op === 'list' ? await withShow(layer, answer, res.items[0], args.show) : answer;
   }
 
   async function followup(rawArgs) {
@@ -513,7 +530,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (word === null) {                                                            // show alone: the first item last spoken
       const f = memory.first();
       if (f.error) return f.reason === 'nothing spoken' ? COUNT_ONLY : NO_LIST;
-      return showLine(f.layer, f.item) || NO_LIST;
+      return (await showLine(f.layer, f.item)) || NO_LIST;
     }
     const pk = memory.peek();
     if (pk.error) return NO_LIST;
@@ -544,7 +561,33 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       out = `Of the ${fmt(res.total)} ${tail}${stale}${age}, ${head}:\n${lines}`;
     }
     const answer = wrapSource(SOURCE[layer], out);
-    return withShow(layer, answer, res.items[0], args.show);
+    return await withShow(layer, answer, res.items[0], args.show);
+  }
+
+  // ---- globe_whats_this (entity-context spec §4): the thing selected on the globe, or what the view shows, from the snapshot the turn took ----
+  async function whatsThis(rawArgs, ctx) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (k !== 'about') return apply(`${keyName(k)} is not something I can ask about.`);
+    const about = args.about === undefined || args.about === null ? 'selection' : args.about;
+    if (about !== 'selection' && about !== 'view') return apply('about must be selection or view.');
+    // ctx.globe is what the orchestrator took when the question was asked, so a click while this runs changes nothing. undefined = never captured (a call
+    // outside a turn): the live view state is read once, here. null = captured, and there was no state: no fallback, even if one has arrived since.
+    let globe = ctx && ctx.globe;
+    if (globe === undefined) { try { globe = (viewState && viewState.current()) || null; } catch { globe = null; } }
+    if (!isObj(globe)) return NO_STATE;
+    try {
+      const deps = { localBridges, home: homePoint(), now };
+      const sel = isObj(globe.selection) ? globe.selection : null;
+      let out;
+      if (about === 'selection' && sel) {
+        const e = await entity.describeEntity(sel, deps);
+        if (isObj(e) && e.missing) return entity.missingLine(e);
+        out = entity.entityText(e);
+      } else {
+        out = `${about === 'selection' ? `${NOTHING_SELECTED} ` : ''}${entity.viewText(await entity.describeView(globe, deps))}`;
+      }
+      return out.trim() ? wrapSource('live globe feeds', out) : LOOKUP_FAILED;
+    } catch { return LOOKUP_FAILED; }
   }
 
   return [
@@ -571,6 +614,14 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       description: 'Refine the last count or list without asking the feeds again (kept for 5 minutes): the closest, highest, lowest, fastest, slowest, biggest or newest of them. show true selects the first one on the globe.',
       params: schema([], 'followup'),
       run: args => followup(args),
+    },
+    {
+      name: 'globe_whats_this', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
+      examples: ["what's this", 'what plane is that', 'where is it going', 'what ship is this', 'how high is it', 'what am I looking at on the globe'],
+      hint: "globe_whats_this: 'what's this / where is it going / how high is it' about what is selected on the globe, or 'what am I looking at' on the globe; use it, never lookup_knowledge, for the selected plane, ship, satellite or point",
+      description: "What is selected on the globe (a plane, ship, satellite, point or planet), or what the view shows. For 'what's this', 'where is it going', 'how high is it', 'what am I looking at'.",
+      params: { type: 'object', properties: { about: { type: 'string', enum: ['selection', 'view'], description: 'selection (default): what is highlighted; view: what the globe is showing' } }, additionalProperties: false },
+      run: (args, ctx) => whatsThis(args, ctx),
     },
   ];
 }
@@ -606,4 +657,4 @@ function schema(required, kind) {
   return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
 }
 
-module.exports = { createGlobeTools, freshness, SELECT_NOTE, NOT_CONNECTED, FILTER_KEYS, LAYERS };
+module.exports = { createGlobeTools, freshness, SELECT_SEEN, SELECT_UNSURE, NOT_CONNECTED, FILTER_KEYS, LAYERS };

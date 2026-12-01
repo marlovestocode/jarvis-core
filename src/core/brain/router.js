@@ -63,17 +63,43 @@ const GLOBE_Q = new RegExp(
 const SUPERLATIVE = '(?:closest|nearest|highest|lowest|fastest|slowest|biggest|newest)';
 const GLOBE_FOLLOW = new RegExp(
   `^\\W*(?:which (?:of those|of them|one|is)(?: is)?(?: the)? ${SUPERLATIVE}(?: (?:one|is it))?|(?:what about|and) the ${SUPERLATIVE}(?: (?:one|is it))?|the ${SUPERLATIVE} one|show me (?:that one|the ${SUPERLATIVE}(?: one)?))\\W*$`, 'i');
+// "What's this?" about the thing selected on the globe (globe_whats_this), and "what's on the globe?". Both are WHOLE-utterance matches: a leading "jarvis",
+// "hey jarvis", "and", "so" or "okay" and a trailing "please", "sir" or punctuation are allowed, nothing else. Anchoring at both ends keeps "what's it like in Paris",
+// "what is this song", "how high is it going to get tomorrow" and "where is it going to rain" out. GLOBE_THIS counts only when the turn has a fresh selection
+// (route() and selectGroups() take a `selection` flag); GLOBE_VIEW needs no selection but must say "globe" or "map", so "what's the view like from Mars" is not
+// one. A bare "what am I looking at" with no selection is the screen's question (screen_look), not the globe's.
+const SAY_LEAD = String.raw`^\W*(?:(?:(?:hey|ok|okay)[\s,]+)?jarvis\b\W*|(?:and|so|okay|ok)\b\W*)*`;
+const SAY_TAIL = String.raw`(?:\W+(?:please|sir))*\W*$`;
+const THINGS = 'plane|ship|aircraft|satellite|vessel|jet|boat|helicopter';
+const DEICTIC = String.raw`(?:this|that|it)(?: (?:${THINGS}|thing|dot|spot))?`;
+const GLOBE_THIS = new RegExp(`${SAY_LEAD}(?:` + [
+  String.raw`what(?:['’]?s| is) ${DEICTIC}`,
+  String.raw`what (?:kind of |type of )?(?:${THINGS}) (?:is|was) (?:this|that|it)`,
+  String.raw`where(?:['’]?s| is) ${DEICTIC} (?:going|headed|heading|coming from)`,
+  String.raw`how (?:high(?: up)?|fast|big) (?:is|was) ${DEICTIC}(?: (?:going|flying|moving))?`,
+  String.raw`who (?:owns|operates|flies) ${DEICTIC}`,
+  String.raw`(?:tell me (?:more )?about|describe) ${DEICTIC}`,
+  String.raw`what am i looking at`,
+].join('|') + `)${SAY_TAIL}`, 'i');
+const ON_GLOBE = String.raw`(?:the |this |my )?(?:globe|map)`;
+const GLOBE_VIEW = new RegExp(`${SAY_LEAD}(?:` + [
+  String.raw`what am i (?:looking at|seeing) (?:on|in) ${ON_GLOBE}`,
+  String.raw`what(?:['’]?s| is) (?:on|in) ${ON_GLOBE}`,
+  String.raw`what(?:['’]?s| is) ${ON_GLOBE} (?:showing|displaying)`,
+  String.raw`describe (?:what(?:['’]?s| is) (?:on|in) )?${ON_GLOBE}`,
+].join('|') + `)${SAY_TAIL}`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
-function route(text, { source = 'text' } = {}) {
+function route(text, { source = 'text', selection = false } = {}) {
   const t = String(text || '').trim();
+  const globeAsk = GLOBE_VIEW.test(t) || (!!selection && GLOBE_THIS.test(t));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t);
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t);
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -85,4 +111,4 @@ function route(text, { source = 'text' } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, GLOBE_FOLLOW, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

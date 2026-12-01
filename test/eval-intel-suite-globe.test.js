@@ -70,6 +70,6 @@ test('globe rows: the Houston row\'s tool text says what is counted and what is 
   assert.match(highest, /Of the 7 planes inside the state outline of Texas, the highest:\n1\. DAL45, 40,000 ft/);
   const fastest = await run(7, 1, 'globe_followup');
   assert.match(fastest, /Of the 7 planes within 300 miles of home, the fastest:\n1\. QFA11/);
-  assert.ok(fastest.endsWith("the globe can't highlight a single plane or ship yet, so you won't see it change."));
+  assert.ok(fastest.endsWith("I asked the globe to select it, but I can't confirm that it did (the plane or ship may have left the feed, or its layer is off)."), 'the harness has no wallpaper view state: it says it cannot confirm');
   for (const t of [houston, highest, fastest]) assert.ok(!/^Could not/.test(t));
 });

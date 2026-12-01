@@ -381,8 +381,12 @@ test('ship: /ships/info answers { ship: null } with HTTP 200: the position row a
 test('ship: in neither answer is "gone"; the ships feed down with no info is the feed\'s own reason', async () => {
   let e = await describeEntity(SHIP('123456789'), deps(bridges(shipRoutes({ 'ships /ships/info': SH.info.unknown }))));
   assert.deepEqual(e, { missing: true, kind: 'ship', why: 'gone' });
-  e = await describeEntity(SHIP('abc'), deps(bridges(shipRoutes())));
-  assert.deepEqual(e, { missing: true, kind: 'ship', why: 'gone' }, 'a key that is not an MMSI');
+  for (const key of ['abc', '12345678', '1234567890', '21230200x', '']) {
+    const b = bridges(shipRoutes());
+    e = await describeEntity(SHIP(key), deps(b));
+    assert.deepEqual(e, { missing: true, kind: 'ship', why: 'bad' }, `a key that is not an MMSI (${key}), like a plane key that is not an address`);
+    assert.equal(b.calls.length, 0, 'nothing is asked');
+  }
   e = await describeEntity(SHIP('212302000'), deps(bridges(shipRoutes({ 'ships /ships': no('not running'), 'ships /ships/info': SH.info.unknown }))));
   assert.deepEqual(e, { missing: true, kind: 'ship', why: 'not-running' });
   e = await describeEntity(SHIP('212302000'), deps(bridges(shipRoutes({ 'ships /ships': { ...SH.snapshot, configured: false, ships: [], count: 0 }, 'ships /ships/info': no('not running') }))));

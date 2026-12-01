@@ -288,7 +288,7 @@ function destinationText(raw) {
 }
 
 async function describeShip(sel, d) {
-  if (!/^\d{9}$/.test(sel.key)) return missing('ship', 'gone');
+  if (!/^\d{9}$/.test(sel.key)) return missing('ship', 'bad');           // not an MMSI: nothing to ask the bridges (a plane key that is not an address is 'bad' too)
   const mmsi = sel.key;
   const [snap, info] = await Promise.all([snapshot(d, 'ships'), read(d, 'ships', '/ships/info', { mmsi })]);
   if (snap.why === 'off') return missing('ship', 'off');

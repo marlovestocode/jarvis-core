@@ -67,6 +67,7 @@ const { createArbiter } = require('../../../src/core/turn/arbiter');
 const { createTasksSkill } = require('../../../src/core/tasks/skill');
 const { createTaskTools } = require('../../../src/core/tools/tasks');
 const { createOrchestrator } = require('../../../src/core/orchestrator');
+const { createViewState } = require('../../../src/core/globe/view-state');
 const { wrapTools } = require('../faults');
 const { buildWorld } = require('./world');
 const { knowledgePassage } = require('./hosts');
@@ -227,6 +228,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: ctx.embedTexts, eligible: eligibility });
   ctx.tools = createToolRunner([...wrapped.values()], { groups: runnerGroups, toolIndex: ctx.toolIndex });
 
+  ctx.viewState = createViewState();   // the wallpaper never posts in a run: every owner turn captures "no state" (main.js passes the real one)
   const orchestratorOptions = wireOrchestrator({ ctx, groups: ctx.catalog.groups, timeoutMs: modelTimeoutMs, log });
   const orc = createOrchestrator(orchestratorOptions);
   ctx.orc = orc;

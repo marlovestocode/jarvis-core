@@ -1,7 +1,7 @@
 // Words every globe reader shares: how a refused bridge read is classed and worded, the stale-data clause, and the two text helpers for
 // outside text. A leaf module (it requires only knowledge/age), so area.js, place.js and entity.js can all use it. Pure.
 // Spec: jarvis-desktop docs/superpowers/specs/2026-12-01-entity-context-design.md §2 and §8; questions spec §5.3 and §5.4.
-// For plan 03 Task 3: tools/globe.js still has its own copies (failureLine, staleClause, cleanText); switch it to this file there.
+// tools/globe.js (globe_count, globe_list, globe_followup, globe_whats_this) uses these too: it has no copies of its own.
 const { describeAge } = require('../knowledge/age');
 
 const MAX_TEXT = 80;
