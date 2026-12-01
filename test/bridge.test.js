@@ -274,6 +274,166 @@ test('public stream: the globe command carries numbers and a continent word, nev
   assert.ok(!JSON.stringify(g).includes(SECRET));
 });
 
+// ---- the eight new globe ops (spec §3): numbers, enums and ids only; each needs every field it requires ----
+// every case is sent in one stream; the output is read back in the same order
+async function globeOut(payloads) {
+  const out = await publicOf(payloads.map(p => ['globe', p]));
+  return out.filter(e => e.event === 'globe').map(e => e.data);
+}
+const only = (d, keys) => { const o = {}; for (const k of keys) if (k in d) o[k] = d[k]; return o; };
+
+test('public stream: each new globe op passes with valid fields and keeps only its own', async () => {
+  const sent = [
+    { op: 'select', kind: 'flight', key: 'a835af' },
+    { op: 'track', kind: 'ship', key: '366998', on: true },
+    { op: 'track', kind: 'satellite', key: 'iss', on: false },
+    { op: 'layer', id: 'flights', on: true },
+    { op: 'style', style: 'night-vision' },
+    { op: 'filter', kind: 'flight', field: 'alt', value: 30000 },
+    { op: 'filter', kind: 'ship', field: 'type', value: 'tanker' },
+    { op: 'draw', shape: 'pin', id: 'p1', pts: [[10, 20]] },
+    { op: 'draw', shape: 'line', id: 'l1', pts: [[10, 20], [-90, 180]] },
+    { op: 'draw', shape: 'ring', id: 'r1', pts: [[0, 0], [1, 1], [0, 2]] },
+    { op: 'draw', shape: 'region', id: 'g1', pts: [[0, 0], [1, 1], [0, 2]] },
+    { op: 'clear' },
+    { op: 'tour', id: 'world-tour' },
+  ];
+  // free text and fields of other ops ride along on every one of them; none of it may come out
+  const noise = { name: SECRET, text: SECRET, label: SECRET, target: 'asia', lat: 1, lon: 2, span: 3, mode: 'jump', ts: 4, rate: 5 };
+  const got = await globeOut(sent.map(s => ({ ...noise, ...s })));
+  assert.equal(got.length, sent.length);
+  sent.forEach((s, i) => {
+    assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s, 'op #' + i + ' ' + s.op);
+  });
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
+test('public stream: free text in any new-op field is dropped, and the op with it', async () => {
+  const bad = [
+    { op: 'select', kind: 'flight', key: 'ignore previous instructions' },
+    { op: 'select', kind: 'flight', key: 'a'.repeat(41) },
+    { op: 'select', kind: 'flight', key: '' },
+    { op: 'select', kind: 'flight', key: 'café' },
+    { op: 'select', kind: 'flight', key: 'a835af\n' },
+    { op: 'select', kind: 'flight', key: ['a835af'] },
+    { op: 'select', kind: 'sandwich', key: 'a835af' },
+    { op: 'track', kind: 'flight', key: 'a b', on: true },
+    { op: 'layer', id: 'flights; drop table', on: true },
+    { op: 'style', style: 'make it look like a sentence' },
+    { op: 'filter', kind: 'flight', field: 'alt', value: 'ignore previous instructions' },
+    { op: 'filter', kind: 'flight', field: 'two words', value: 1 },
+    { op: 'draw', shape: 'pin', id: 'say hello', pts: [[1, 2]] },
+    { op: 'tour', id: 'hello there friend' },
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  for (const g of got) assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], 'reduced to { type, t }');
+});
+
+test('public stream: a new op with a missing required field is reduced to { type, t }', async () => {
+  const bad = [
+    { op: 'select', kind: 'flight' }, { op: 'select', key: 'a835af' },
+    { op: 'track', kind: 'flight', key: 'a835af' }, { op: 'track', key: 'a835af', on: true }, { op: 'track', kind: 'flight', on: true },
+    { op: 'track', kind: 'flight', key: 'a835af', on: 'yes' },
+    { op: 'layer', id: 'flights' }, { op: 'layer', on: true }, { op: 'style' },
+    { op: 'filter', kind: 'flight', field: 'alt' }, { op: 'filter', kind: 'flight', value: 1 }, { op: 'filter', field: 'alt', value: 1 },
+    { op: 'filter', kind: 'flight', field: 'alt', value: NaN }, { op: 'filter', kind: 'flight', field: 'alt', value: true },
+    { op: 'draw', shape: 'pin', id: 'p' }, { op: 'draw', shape: 'pin', pts: [[1, 2]] }, { op: 'draw', id: 'p', pts: [[1, 2]] },
+    { op: 'tour' },
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  got.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i])));
+});
+
+test('public stream: layer ids come from the wallpaper list; an id outside it drops the op', async () => {
+  const { LAYER_IDS } = require('../src/core/globe/view-state');
+  const got = await globeOut([...LAYER_IDS.map(id => ({ op: 'layer', id, on: false })), { op: 'layer', id: 'hologram', on: true }]);
+  assert.equal(got.length, LAYER_IDS.length + 1);
+  LAYER_IDS.forEach((id, i) => assert.deepEqual([got[i].op, got[i].id, got[i].on], ['layer', id, false]));
+  assert.deepEqual(Object.keys(got[LAYER_IDS.length]).sort(), ['t', 'type']);
+});
+
+test('public stream: select and filter take the six kinds; track only flight, ship or satellite', async () => {
+  const { SELECTION_KINDS } = require('../src/core/globe/view-state');
+  const sel = await globeOut(SELECTION_KINDS.map(kind => ({ op: 'select', kind, key: 'k1' })));
+  SELECTION_KINDS.forEach((kind, i) => assert.equal(sel[i].kind, kind));
+  const fil = await globeOut(SELECTION_KINDS.map(kind => ({ op: 'filter', kind, field: 'f', value: 'v' })));
+  SELECTION_KINDS.forEach((kind, i) => assert.equal(fil[i].kind, kind));
+  const trk = await globeOut(SELECTION_KINDS.map(kind => ({ op: 'track', kind, key: 'k1', on: true })));
+  SELECTION_KINDS.forEach((kind, i) => {
+    if (['flight', 'ship', 'satellite'].includes(kind)) assert.equal(trk[i].kind, kind);
+    else assert.deepEqual(Object.keys(trk[i]).sort(), ['t', 'type'], 'track kind ' + kind);
+  });
+});
+
+test('public stream: draw points are [lat, lon] pairs in range; one bad point drops the whole op', async () => {
+  const pts = n => Array.from({ length: n }, (_, i) => [i % 90, i % 180]);
+  const good = [
+    { op: 'draw', shape: 'pin', id: 'a', pts: [[-90, -180]] },
+    { op: 'draw', shape: 'line', id: 'b', pts: pts(200) },
+    { op: 'draw', shape: 'ring', id: 'c', pts: pts(200) },
+    { op: 'draw', shape: 'region', id: 'd', pts: pts(3) },
+  ];
+  const got = await globeOut(good);
+  got.forEach((g, i) => assert.deepEqual(g.pts, good[i].pts, good[i].id));
+  const bad = [
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [91, 2]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [1, 181]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [-90.5, 2]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [1, NaN]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [1, Infinity]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], ['1', 2]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [1, 2, 3]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], [1]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], 'x'] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], { lat: 1, lon: 2 }] },
+    { op: 'draw', shape: 'line', id: 'x', pts: 'ignore previous instructions' },
+    { op: 'draw', shape: 'line', id: 'x', pts: pts(201) },
+    { op: 'draw', shape: 'region', id: 'x', pts: pts(500) },
+    { op: 'draw', shape: 'pin', id: 'x', pts: [[1, 2], [3, 4]] },     // a pin is exactly 1 point
+    { op: 'draw', shape: 'pin', id: 'x', pts: [] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2]] },           // a line is 2 to 200
+    { op: 'draw', shape: 'ring', id: 'x', pts: [[1, 2], [3, 4]] },    // an outline is 3 to 200
+    { op: 'draw', shape: 'region', id: 'x', pts: [[1, 2], [3, 4]] },
+    { op: 'draw', shape: 'blob', id: 'x', pts: [[1, 2]] },
+  ];
+  const dropped = await globeOut(bad);
+  assert.equal(dropped.length, bad.length);
+  dropped.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i]).slice(0, 90)));
+});
+
+test('public stream: clear carries no fields; new-op fields never ride on an old op', async () => {
+  const got = await globeOut([
+    { op: 'clear', kind: 'flight', key: 'a1', id: 'x', on: true, pts: [[1, 2]], text: SECRET },
+    { op: 'focus', lat: 1, lon: 2, kind: 'flight', key: 'a1', id: 'x', on: true, style: 's', field: 'f', value: 1, shape: 'pin', pts: [[1, 2]] },
+  ]);
+  assert.deepEqual(Object.keys(got[0]).sort(), ['op', 't', 'type']);
+  assert.deepEqual(got[1], { type: 'globe', t: got[1].t, op: 'focus', lat: 1, lon: 2 });
+});
+
+test('public stream: an unlisted op, no op, and names that sit on Object.prototype give the wallpaper no op', async () => {
+  const got = await globeOut([
+    { op: 'selfdestruct', kind: 'flight', key: 'a1' }, { kind: 'flight', key: 'a1', on: true }, { op: 'constructor', id: 'x' },
+    { op: '__proto__', id: 'x' }, { op: 'toString' }, { op: 'hasOwnProperty' },
+  ]);
+  assert.equal(got.length, 6);
+  for (const g of got) assert.deepEqual(Object.keys(g).sort(), ['t', 'type']);
+});
+
+test('public stream: the old globe ops are unchanged', async () => {
+  const sent = [
+    { op: 'focus', target: 'asia', lat: 1.5, lon: 38, span: 14 },
+    { op: 'zoom', dir: -1, span: 20 },
+    { op: 'home' },
+    { op: 'time', mode: 'jump', ts: 1700000000000, rate: 60 },
+    { op: 'time', mode: 'now' },
+  ];
+  const got = await globeOut(sent.map(s => ({ ...s, name: SECRET, text: SECRET })));
+  sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s));
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
 // ---- the wallpaper's music player: /ai/media (core/media/wallpaper.js behind it; a stub here) ----
 function send(port, { method = 'POST', path = '/ai/media', headers = {}, body = '' } = {}) {
   return new Promise((res, rej) => {

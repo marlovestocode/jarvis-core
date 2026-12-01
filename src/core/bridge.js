@@ -20,6 +20,7 @@
 //                                     30 s: never written, logged or re-broadcast. jarvis-desktop docs/jarvis-core-globe-link-routes.md §2
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
+const { LAYER_IDS, SELECTION_KINDS, KEY_RE } = require('./globe/view-state');
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORTS = [47801, 47802, 47803, 47804, 47805, 47806];
@@ -37,6 +38,33 @@ function listen(server, port) {
     server.listen(port, HOST);
   });
 }
+
+// The eight globe ops added by the core-globe-link plan (spec §3). Each lists the fields it REQUIRES, in the form field → check(value, event).
+// An event for one of these ops is forwarded only when every required field passes; it carries nothing else. Otherwise it is
+// reduced to { type, t }. The old ops (focus zoom home time) keep the flat field pass in PUBLIC_FIELDS.globe.
+const GLOBE_PTS_MAX = 200;
+const GLOBE_PTS_MIN = { pin: 1, line: 2, ring: 3, region: 3 };
+const isId = v => typeof v === 'string' && KEY_RE.test(v) ? v : undefined;
+const isKind = v => SELECTION_KINDS.includes(v) ? v : undefined;
+const isOn = v => typeof v === 'boolean' ? v : undefined;
+const isLatLon = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
+// pts depend on the shape: a pin is 1 point, a line 2 to 200, a ring or region 3 to 200. One bad point (or too many) drops the lot.
+const drawPts = (v, ev) => {
+  if (!Object.hasOwn(GLOBE_PTS_MIN, ev.shape) || !Array.isArray(v)) return undefined;
+  const max = ev.shape === 'pin' ? 1 : GLOBE_PTS_MAX;
+  if (v.length < GLOBE_PTS_MIN[ev.shape] || v.length > max || !v.every(isLatLon)) return undefined;
+  return v.map(p => [p[0], p[1]]);
+};
+const GLOBE_OPS = new Map([
+  ['select', { kind: isKind, key: isId }],
+  ['track', { kind: v => (v === 'flight' || v === 'ship' || v === 'satellite' ? v : undefined), key: isId, on: isOn }],   // a point, body or memory node cannot be followed
+  ['layer', { id: v => (LAYER_IDS.includes(v) ? v : undefined), on: isOn }],
+  ['style', { style: isId }],
+  ['filter', { kind: isKind, field: isId, value: v => (typeof v === 'number' && Number.isFinite(v) ? v : isId(v)) }],
+  ['draw', { shape: v => (Object.hasOwn(GLOBE_PTS_MIN, v) ? v : undefined), id: isId, pts: drawPts }],
+  ['clear', {}],
+  ['tour', { id: isId }],
+]);
 
 const okLabelOrigin = o => !o || o === 'file://';
 const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteger).slice(0, 48);
@@ -124,7 +152,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     speaker: { ok: bool, score: num, verdict: oneOf('owner', 'unsure', 'guest') },
     reply: { kind: oneOf('answer', 'question', 'decline', 'confirm'), chars: num },   // the turn's reply was released by the gate: kind and length, never text
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
-    globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
+    globe: { op: oneOf('focus', 'zoom', 'home', 'time', ...GLOBE_OPS.keys()), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
     media: { state: oneOf('playing', 'paused', 'buffering', 'stopped'), pos: num, dur: num, track: num },   // YouTube Music's player: the song's words are only at GET /ai/media
   };
   const INTERNAL = new Set(['turn.phase', 'voice.mode', 'mic.status']);
@@ -135,6 +163,12 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     const spec = PUBLIC_FIELDS[type];
     if (!spec) return out;
     for (const [k, ok] of Object.entries(spec)) { const v = ok(ev[k]); if (v !== undefined) out[k] = v; }
+    if (type === 'globe' && GLOBE_OPS.has(out.op)) {
+      // one of the new ops: only its own required fields, all of them valid, or nothing
+      const fields = { type, t: ev.t, op: out.op };
+      for (const [k, ok] of Object.entries(GLOBE_OPS.get(out.op))) { const v = ok(ev[k], ev); if (v === undefined) return { type, t: ev.t }; fields[k] = v; }
+      return fields;
+    }
     if (type === 'token') {
       out.text = '';
       if (Array.isArray(ev.alts)) out.alts = ev.alts.slice(0, 8).map(a => ({ prob: num(a?.prob) ?? 0 }));
