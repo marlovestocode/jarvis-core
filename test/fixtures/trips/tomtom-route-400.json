@@ -1,0 +1,8 @@
+{
+  "formatVersion": "0.0.12",
+  "detailedError": {
+    "code": "MAP_MATCHING_FAILURE",
+    "message": "Engine error while executing route request: MAP_MATCHING_FAILURE: Could not match the origin or destination to a drivable road",
+    "target": "locations"
+  }
+}

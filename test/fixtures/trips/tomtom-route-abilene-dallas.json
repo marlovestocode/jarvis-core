@@ -1,0 +1,131 @@
+{
+  "formatVersion": "0.0.12",
+  "routes": [
+    {
+      "summary": {
+        "lengthInMeters": 301400,
+        "travelTimeInSeconds": 11400,
+        "trafficDelayInSeconds": 540,
+        "trafficLengthInMeters": 9800,
+        "departureTime": "2026-12-02T08:00:00-06:00",
+        "arrivalTime": "2026-12-02T11:10:00-06:00",
+        "noTrafficTravelTimeInSeconds": 10860,
+        "historicTrafficTravelTimeInSeconds": 11100,
+        "liveTrafficIncidentsTravelTimeInSeconds": 11400
+      },
+      "legs": [
+        {
+          "summary": {
+            "lengthInMeters": 301400,
+            "travelTimeInSeconds": 11400,
+            "trafficDelayInSeconds": 540,
+            "departureTime": "2026-12-02T08:00:00-06:00",
+            "arrivalTime": "2026-12-02T11:10:00-06:00"
+          },
+          "points": [
+            { "latitude": 32.4487, "longitude": -99.7331 },
+            { "latitude": 32.4230, "longitude": -99.5610 },
+            { "latitude": 32.3957, "longitude": -99.3951 },
+            { "latitude": 32.3640, "longitude": -99.1900 },
+            { "latitude": 32.3882, "longitude": -98.9795 },
+            { "latitude": 32.4007, "longitude": -98.8173 },
+            { "latitude": 32.4690, "longitude": -98.6781 },
+            { "latitude": 32.5493, "longitude": -98.4995 },
+            { "latitude": 32.6015, "longitude": -98.1100 },
+            { "latitude": 32.7593, "longitude": -97.7972 },
+            { "latitude": 32.7555, "longitude": -97.5400 },
+            { "latitude": 32.7555, "longitude": -97.3308 },
+            { "latitude": 32.7357, "longitude": -97.1081 },
+            { "latitude": 32.7701, "longitude": -96.9500 },
+            { "latitude": 32.7767, "longitude": -96.7970 }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "startPointIndex": 9,
+          "endPointIndex": 10,
+          "sectionType": "TRAFFIC",
+          "simpleCategory": "OTHER",
+          "effectiveSpeedInKmh": 78,
+          "delayInSeconds": 150,
+          "magnitudeOfDelay": 2
+        },
+        {
+          "startPointIndex": 11,
+          "endPointIndex": 12,
+          "sectionType": "TRAFFIC",
+          "simpleCategory": "JAM",
+          "effectiveSpeedInKmh": 24,
+          "delayInSeconds": 300,
+          "magnitudeOfDelay": 3
+        },
+        {
+          "startPointIndex": 12,
+          "endPointIndex": 13,
+          "sectionType": "TRAFFIC",
+          "simpleCategory": "ROAD_WORK",
+          "effectiveSpeedInKmh": 64,
+          "delayInSeconds": 90,
+          "magnitudeOfDelay": 1
+        }
+      ]
+    },
+    {
+      "summary": {
+        "lengthInMeters": 309800,
+        "travelTimeInSeconds": 11760,
+        "trafficDelayInSeconds": 120,
+        "trafficLengthInMeters": 3100,
+        "departureTime": "2026-12-02T08:00:00-06:00",
+        "arrivalTime": "2026-12-02T11:16:00-06:00",
+        "noTrafficTravelTimeInSeconds": 11640,
+        "historicTrafficTravelTimeInSeconds": 11700,
+        "liveTrafficIncidentsTravelTimeInSeconds": 11760
+      },
+      "legs": [
+        {
+          "summary": {
+            "lengthInMeters": 309800,
+            "travelTimeInSeconds": 11760,
+            "trafficDelayInSeconds": 120,
+            "departureTime": "2026-12-02T08:00:00-06:00",
+            "arrivalTime": "2026-12-02T11:16:00-06:00"
+          },
+          "points": [
+            { "latitude": 32.4487, "longitude": -99.7331 },
+            { "latitude": 32.4230, "longitude": -99.5610 },
+            { "latitude": 32.3957, "longitude": -99.3951 },
+            { "latitude": 32.3640, "longitude": -99.1900 },
+            { "latitude": 32.3882, "longitude": -98.9795 },
+            { "latitude": 32.4007, "longitude": -98.8173 },
+            { "latitude": 32.4690, "longitude": -98.6781 },
+            { "latitude": 32.5493, "longitude": -98.4995 },
+            { "latitude": 32.6015, "longitude": -98.1100 },
+            { "latitude": 32.7593, "longitude": -97.7972 },
+            { "latitude": 32.8120, "longitude": -97.5200 },
+            { "latitude": 32.8230, "longitude": -97.3050 },
+            { "latitude": 32.8160, "longitude": -97.0900 },
+            { "latitude": 32.8000, "longitude": -96.9000 },
+            { "latitude": 32.7767, "longitude": -96.7970 }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "startPointIndex": 11,
+          "endPointIndex": 13,
+          "sectionType": "TOLL_ROAD"
+        },
+        {
+          "startPointIndex": 12,
+          "endPointIndex": 13,
+          "sectionType": "TRAFFIC",
+          "effectiveSpeedInKmh": 88,
+          "delayInSeconds": 120,
+          "magnitudeOfDelay": 1
+        }
+      ]
+    }
+  ]
+}
