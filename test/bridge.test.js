@@ -438,7 +438,7 @@ test('globe state: over 2 KB is 413 and the view state never sees it', async () 
 });
 
 test('globe state: a burst of 10, then 429 (with the CORS headers)', async () => {
-  const { br } = await boot({ viewState: stubViewState() });
+  const { br } = await boot({ viewState: stubViewState(), globeRate: { perSec: 0.001, burst: 10 } });   // a negligible refill: no timing in the test
   const codes = [];
   for (let i = 0; i < 12; i++) codes.push((await send(br.port, { ...GLOBE, body: globeBody() })).status);
   assert.deepEqual(codes.slice(0, 10), Array(10).fill(204));
