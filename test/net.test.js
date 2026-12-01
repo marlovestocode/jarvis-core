@@ -262,3 +262,28 @@ test('the five trips hosts are allowed', () => {
   }
   assert.equal(p.allowed('https://maps.googleapis.com/x', 'maps').ok, false);
 });
+
+test('fetcher: disk false writes nothing to the cache folder and ignores an entry already there', async () => {
+  const dir = tmp();
+  const a = setup({ cacheDir: dir, table: { [W]: { temp: 71 } } });
+  const r = await a.fetcher.getJson('weather', W, { ttlMs: 60_000, disk: false });
+  assert.deepEqual(r.data, { temp: 71 });
+  assert.deepEqual(fs.readdirSync(dir), []);
+  // memory cache still works
+  const again = await a.fetcher.getJson('weather', W, { ttlMs: 60_000, disk: false });
+  assert.equal(again.cached, true);
+  assert.equal(a.fetch.calls.length, 1);
+  // a copy on disk from a default call is neither read nor refreshed
+  const b = setup({ cacheDir: dir, table: { [W]: { temp: 71 } } });
+  await b.fetcher.getJson('weather', W, { ttlMs: 60_000 });
+  assert.equal(fs.readdirSync(dir).length, 1);
+  const before = fs.readdirSync(dir).map(f => fs.statSync(path.join(dir, f)).mtimeMs);
+  const c = setup({ cacheDir: dir, table: { [W]: { temp: 99 } } });
+  const fresh = await c.fetcher.getJson('weather', W, { ttlMs: 60_000, disk: false });
+  assert.equal(fresh.cached, false);
+  assert.deepEqual(fresh.data, { temp: 99 });
+  assert.deepEqual(fs.readdirSync(dir).map(f => fs.statSync(path.join(dir, f)).mtimeMs), before);
+  // and no stale fallback from the disk copy when the network fails
+  const d = setup({ cacheDir: dir, table: {} });
+  await assert.rejects(d.fetcher.getJson('weather', W, { ttlMs: 60_000, disk: false }));
+});

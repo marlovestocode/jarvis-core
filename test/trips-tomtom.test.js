@@ -259,3 +259,15 @@ test('fixtures carry no key', () => {
     assert.ok(!/[?&]key=|api[_-]?key|tomtom-key/i.test(text), f);
   }
 });
+
+test('every request keeps out of the fetcher disk cache (the URL carries the key and the addresses)', async () => {
+  const png = Buffer.from([1]);
+  const f = fakeFetcher({ get: () => fixture('tomtom-route-abilene-dallas.json'), post: () => ({ results: [] }), bytes: () => png });
+  const tt = make(f);
+  await tt.geocode('Dallas');
+  await tt.route([ABILENE, DALLAS]);
+  await tt.alongRoute([ABILENE, DALLAS], { categorySet: 7311 });
+  await tt.tile('road', 1, 0, 0);
+  assert.deepEqual(f.calls.map(c => c.kind), ['get', 'get', 'post', 'bytes']);
+  for (const c of f.calls) assert.equal(c.opts.disk, false, `${c.kind} ${c.url.split('?')[0]}`);
+});

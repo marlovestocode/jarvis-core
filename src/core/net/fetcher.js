@@ -111,13 +111,15 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     throw new Error('too many redirects');
   }
 
-  async function getText(source, url, { ttlMs = 0, headers = {} } = {}) {
+  // disk: false keeps a request out of the disk cache both ways (nothing read, nothing written), for URLs that carry a key or an address.
+  // getBytes and postJson already keep to memory, so they need no such option.
+  async function getText(source, url, { ttlMs = 0, headers = {}, disk = true } = {}) {
     let host = '';
     try { host = new URL(url).hostname; } catch { /* reported by policy */ }
     const a = policy.allowed(url, source);
     if (!a.ok) { emit({ source, host, ok: false, ms: 0, cached: false, refused: true }); throw Object.assign(new Error(a.reason), { code: 'REFUSED' }); }
     const t = now();
-    const hit = mem.get(url) || readDisk(url);
+    const hit = mem.get(url) || (disk ? readDisk(url) : null);
     if (hit && ttlMs > 0 && t - hit.at < ttlMs) {
       remember(url, hit);
       emit({ source, host, ok: true, ms: 0, cached: true, ageMs: t - hit.at });
@@ -127,7 +129,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     try {
       const text = await fetchOnce(source, url, headers);
       const entry = { at: now(), text };
-      remember(url, entry); writeDisk(url, entry);
+      remember(url, entry); if (disk) writeDisk(url, entry);
       emit({ source, host, ok: true, ms: Date.now() - t0, cached: false, ageMs: 0 });
       return { data: text, cached: false, ageMs: 0 };
     } catch (err) {

@@ -2,6 +2,7 @@
 // TomTom for the trip planner: geocoding, traffic-aware routing with alternatives, search along a route, map and traffic tiles.
 // All traffic goes through the fetcher (source 'maps'); the key rides in the `key=` query parameter and never leaves this file in a
 // message, an error or a return value (tileUrl, which only the service may call, is the one place the URL with the key is handed out).
+// Every request passes disk: false, so the URL (key, addresses) is never written to the fetcher's disk cache.
 // Every call asks the quota first: over the limit it fails with code QUOTA and makes no request. Nothing here retries.
 const { distKm, simplify } = require('../geo');
 
@@ -91,7 +92,7 @@ function createTomTom({ fetcher, key, quota }) {
   async function getJson(path, params, ttlMs, { routing = false, allowStale = false } = {}) {
     guard('tomtom');
     try {
-      const r = await fetcher.getJson(SOURCE, `${BASE}${path}?${params}&${keyParam}`, { ttlMs });
+      const r = await fetcher.getJson(SOURCE, `${BASE}${path}?${params}&${keyParam}`, { ttlMs, disk: false });
       // The fetcher answers from an old copy when the request fails. That is fine for an address and wrong for a route.
       if (r.stale && !allowStale) throw Object.assign(new Error(r.error || 'TomTom request failed'), { status: statusFromMessage(r.error) });
       return r.data;
@@ -136,7 +137,7 @@ function createTomTom({ fetcher, key, quota }) {
     if (categorySet) params += `&categorySet=${encodeURIComponent(categorySet)}`;
     const body = { route: { points: simplify(points, ALONG_MAX_POINTS).map(p => ({ lat: p.lat, lon: p.lon })) } };
     try {
-      const r = await fetcher.postJson(SOURCE, `${BASE}/search/2/searchAlongRoute/${encodeURIComponent(q)}.json?${params}&${keyParam}`, body, { ttlMs: ALONG_TTL_MS });
+      const r = await fetcher.postJson(SOURCE, `${BASE}/search/2/searchAlongRoute/${encodeURIComponent(q)}.json?${params}&${keyParam}`, body, { ttlMs: ALONG_TTL_MS, disk: false });
       return (r.data.results || []).filter(x => x.position).map(x => ({
         name: x.poi?.name || '', brand: x.poi?.brands?.[0]?.name || null, lat: x.position.lat, lon: x.position.lon,
         detourSec: x.detourTime ?? null, category: x.poi?.categories?.[0] || CATEGORY_NAMES[categorySet] || null,
@@ -155,7 +156,7 @@ function createTomTom({ fetcher, key, quota }) {
   async function tile(layer, z, x, y) {
     const url = tileUrl(layer, z, x, y);
     guard('tomtom-tiles');
-    try { return (await fetcher.getBytes(SOURCE, url, { ttlMs: TILE_TTL_MS[layer] })).data; } catch (err) { throw mapError(err); }
+    try { return (await fetcher.getBytes(SOURCE, url, { ttlMs: TILE_TTL_MS[layer], disk: false })).data; } catch (err) { throw mapError(err); }
   }
 
   return { geocode, route, alongRoute, tileUrl, tile };
