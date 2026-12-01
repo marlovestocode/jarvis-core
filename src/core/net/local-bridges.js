@@ -1,0 +1,177 @@
+// Core's read path to the wallpaper's local bridges (spec: jarvis-desktop docs/jarvis-core-globe-link-routes.md §1).
+// It is NOT the public fetcher: that one refuses 127.0.0.1 by design (policy.js, public-fetch.js) and stays as it is.
+// This client has no URL input. A bridge name picks a fixed port, a fixed table picks the path and its query parameters.
+//   createLocalBridges({ fetch, now, enabled }) → { get(name, path, query?), health(name) }
+//   get(...)    → { ok: true, body }  |  { ok: false, reason }  |  { ok: false, status, reason: 'HTTP <status>' }
+//   health(name) → { ok: true, body } |  { ok: false, reason }
+// ok means HTTP 200 and a strict-JSON body. It never throws. A non-200 answer is reduced to its status number: a bridge's
+// error text can carry an upstream failure, so it is never passed on. enabled() is core's master switch (online.enabled).
+// With it off, every call returns 'online lookups are off' and nothing is requested. No cache, no disk, no bus event.
+const HOST = '127.0.0.1';
+const TIMEOUT_MS = 2000;
+const HEALTH_RECHECK_MS = 60 * 1000;
+const CAP_DEFAULT = 512 * 1024;
+const CAP_SNAPSHOT = 2 * 1024 * 1024;   // /flights /ships /lightning /x/sst (spec §1.3: /ships alone is 1.1 MB)
+
+const HEX6 = /^[0-9a-f]{6}$/i;
+const CALLSIGN = /^[A-Z0-9]{3,8}$/i;
+const MMSI = /^\d{9}$/;
+const MILLIS = /^\d{1,15}$/;
+
+const isBool = v => typeof v === 'boolean';
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const isStr = v => typeof v === 'string';
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const has = (o, k) => Object.hasOwn(o, k);
+// A /health body passes when ok === true, each typed key has its type and each "present" key exists (any value).
+const shape = (types, present = []) => b => isObj(b) && b.ok === true
+  && Object.entries(types).every(([k, ok]) => has(b, k) && ok(b[k])) && present.every(k => has(b, k));
+
+// Only the keys that identify the bridge (spec §1.2); extra keys are ignored. `sleep` routes are not here on purpose.
+const BRIDGES = new Map([
+  ['flights', {
+    port: 47807, health: '/flights/health',
+    shape: shape({ configured: isBool, paused: isBool, planes: isNum, routes: isNum }),
+    routes: {
+      '/flights': { cap: CAP_SNAPSHOT },
+      '/flights/route': { query: { callsign: { re: CALLSIGN } } },
+      '/flights/aircraft': { query: { icao24: { re: HEX6 } } },
+      '/flights/state': { query: { icao24: { re: HEX6 } } },
+      '/flights/health': {},
+    },
+  }],
+  ['ships', {
+    port: 47808, health: '/ships/health',
+    shape: shape({ configured: isBool, connected: isBool, asleep: isBool, ships: isNum, messages: isNum }),
+    routes: { '/ships': { cap: CAP_SNAPSHOT }, '/ships/info': { query: { mmsi: { re: MMSI } } }, '/ships/health': {} },
+  }],
+  ['lightning', {
+    port: 47809, health: '/lightning/health',
+    shape: shape({ asleep: isBool, ready: isBool, source: isStr, bucket: isStr, files: isNum, strikes: isNum }),
+    routes: { '/lightning': { cap: CAP_SNAPSHOT, query: { since: { re: MILLIS, optional: true } } }, '/lightning/health': {} },
+  }],
+  ['world', {
+    port: 47814, health: '/world/health',
+    shape: b => shape({ paused: isBool, sources: isObj })(b) && has(b.sources, 'quakes') && has(b.sources, 'news'),
+    routes: { '/world': {}, '/world/health': {} },
+  }],
+  ['ocean', {
+    port: 47812, health: '/x/health',
+    shape: shape({ busy: isBool }, ['date', 'source', 'fetchedAt', 'stale']),
+    routes: { '/x/sst': { cap: CAP_SNAPSHOT }, '/x/health': {} },
+  }],
+  ['smoke', {
+    port: 47813, health: '/smoke/health',
+    shape: shape({ have: isBool, paused: isBool, count: isNum }, ['analysis']),
+    routes: { '/smoke': {}, '/smoke/health': {} },
+  }],
+]);
+for (const def of BRIDGES.values()) def.routes = new Map(Object.entries(def.routes));
+
+const fail = (reason, status) => (status === undefined ? { ok: false, reason } : { ok: false, status, reason });
+const OFF = 'online lookups are off';
+
+// The query string for a route, or null when anything is off: an unlisted key, a value that is not a string or a number,
+// a value that fails its pattern, or a required parameter that is missing. An undefined value counts as not given.
+function buildQuery(route, query) {
+  const allowed = route.query || {};
+  if (query === undefined || query === null) query = {};
+  if (typeof query !== 'object' || Array.isArray(query)) return null;
+  const keys = Object.keys(query).filter(k => query[k] !== undefined);
+  for (const k of keys) {
+    if (!has(allowed, k)) return null;
+    const v = query[k];
+    if (typeof v !== 'string' && typeof v !== 'number') return null;
+    if (!allowed[k].re.test(String(v))) return null;
+  }
+  for (const [k, p] of Object.entries(allowed)) if (!p.optional && !keys.includes(k)) return null;
+  return keys.length ? `?${new URLSearchParams(keys.map(k => [k, String(query[k])]))}` : '';
+}
+
+function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a), now = Date.now, enabled = () => false } = {}) {
+  const healthy = new Map();    // name → when its /health last passed
+  const probing = new Map();    // name → the /health check in flight, so a burst of calls asks once
+
+  const on = () => { try { return enabled() === true; } catch { return false; } };   // a broken switch counts as off
+
+  // One request: 2000 ms for the whole answer, no redirects, a body cap read while streaming, strict JSON.
+  async function request(url, cap) {
+    const ac = new AbortController();
+    let timer;
+    const timeout = new Promise((_res, rej) => { timer = setTimeout(() => { ac.abort(); rej(new Error('timed out')); }, TIMEOUT_MS); });
+    const stop = res => { try { Promise.resolve(res?.body?.cancel?.()).catch(() => {}); } catch { /* already closed */ } };
+    async function work() {
+      let res;
+      try {
+        res = await doFetch(url, { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { accept: 'application/json' } });
+      } catch { return fail(ac.signal.aborted ? 'timed out' : 'not running'); }
+      try {
+        if (res.status !== 200) { stop(res); return fail(`HTTP ${res.status}`, res.status); }
+        if (!/^application\/json\s*(;|$)/i.test(res.headers.get('content-type') || '')) { stop(res); return fail('not JSON'); }
+        const len = Number(res.headers.get('content-length'));
+        if (len > cap) { stop(res); return fail('too large'); }
+        const reader = res.body.getReader();
+        const parts = []; let n = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          n += value.byteLength;
+          if (n > cap) { Promise.resolve(reader.cancel()).catch(() => {}); return fail('too large'); }   // not awaited: a cancel can wait on another reader
+          parts.push(Buffer.from(value));
+        }
+        try { return { ok: true, body: JSON.parse(Buffer.concat(parts).toString('utf8')) }; } catch { return fail('not JSON'); }
+      } catch { return fail(ac.signal.aborted ? 'timed out' : 'not running'); }
+    }
+    try { return await Promise.race([work(), timeout]); } catch { return fail('timed out'); } finally { clearTimeout(timer); }
+  }
+
+  // Is this port our bridge? Only a refused port and a slow one keep their own reason; anything else that answers is not ours.
+  async function checkHealth(name, def) {
+    const r = await request(`http://${HOST}:${def.port}${def.health}`, CAP_DEFAULT);
+    if (!r.ok) return r.reason === 'not running' || r.reason === 'timed out' ? r : fail('not ours');
+    return def.shape(r.body) ? r : fail('not ours');
+  }
+  function probe(name, def) {
+    let p = probing.get(name);
+    if (!p) {
+      p = checkHealth(name, def).then(r => {
+        if (r.ok) healthy.set(name, now()); else healthy.delete(name);   // a failure is not remembered
+        return r;
+      }).finally(() => probing.delete(name));
+      probing.set(name, p);
+    }
+    return p;
+  }
+
+  async function health(name) {
+    try {
+      if (!on()) return fail(OFF);
+      const def = typeof name === 'string' && BRIDGES.get(name);
+      if (!def) return fail('unknown bridge');
+      return await probe(name, def);
+    } catch { return fail('failed'); }
+  }
+
+  async function get(name, path, query) {
+    try {
+      if (!on()) return fail(OFF);
+      const def = typeof name === 'string' && BRIDGES.get(name);
+      if (!def) return fail('unknown bridge');
+      const route = typeof path === 'string' ? def.routes.get(path) : undefined;
+      if (!route) return fail('path not allowed');
+      const qs = buildQuery(route, query);
+      if (qs === null) return fail('bad query');
+      if (path === def.health) return await probe(name, def);   // same check, so one request
+      const at = healthy.get(name), t = now();
+      if (at === undefined || t - at >= HEALTH_RECHECK_MS || t < at) {
+        const h = await probe(name, def);
+        if (!h.ok) return h;
+      }
+      return await request(`http://${HOST}:${def.port}${path}${qs}`, route.cap || CAP_DEFAULT);
+    } catch { return fail('failed'); }
+  }
+
+  return { get, health };
+}
+
+module.exports = { createLocalBridges };
