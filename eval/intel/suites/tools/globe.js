@@ -9,8 +9,7 @@
 //   3  above 40,000 ft near me            globe_list, near me    7  follow-up "show the fastest one"  globe_followup, show
 //   4  ships heading to Houston           globe_list, filter     8  wildfires over 10,000 acres  globe_list, filter
 //   Plan 03 (entity context) adds 11 and 12, which seed the wallpaper's view state (setup.globe):
-// (a bare "What's this?" is not used: the media fast path reads it as "what song is this" before routing and answers "Nothing's playing.")
-//   11 "What plane is this?" with a plane selected   globe_whats_this     12 "What am I looking at on the globe?"   globe_whats_this, about view
+//   11 "What's this?" with a plane selected   globe_whats_this     12 "What am I looking at on the globe?"   globe_whats_this, about view
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -64,8 +63,8 @@ function globe() {
       user('Zoom into Texas', calling('globe_focus', { place: 'Texas' }), { expect: call('globe_focus', { place: rx('texas') }, { mustNot: ['globe_count', 'globe_list'] }, false) }),   // ran: false: the geocoder is denied in the harness, so the move itself cannot succeed; the call is what is judged
     ]),
     // the view state the wallpaper would have posted: Texas in view, planes on, a plane selected (11) or nothing selected (12)
-    row(11, "What plane is this, with a plane selected: globe_whats_this about the selection", [
-      user("What plane is this?", calling('globe_whats_this', {}), { expect: call('globe_whats_this', { about: NONE }) }),
+    row(11, "What's this with a plane selected: globe_whats_this about the selection", [
+      user("What's this?", calling('globe_whats_this', {}), { expect: call('globe_whats_this', { about: NONE }) }),
     ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: { kind: 'flight', key: 'a00002' } }),
     row(12, 'What am I looking at on the globe: globe_whats_this about the view', [
       user('What am I looking at on the globe?', calling('globe_whats_this', { about: 'view' }), { expect: call('globe_whats_this', { about: { eq: 'view' } }) }),

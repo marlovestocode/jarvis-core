@@ -27,9 +27,9 @@ function createMediaSkill({ service, ytm = null, ytPlaylists = null, now = Date.
   }
   const say = (reply, ok = true, tool = 'youtube_music', record = reply) => ({ reply, record, tool, ok });
 
-  async function handle(text, { source = 'text' } = {}) {
+  async function handle(text, { source = 'text', selection = false } = {}) {
     const voice = source === 'voice';
-    let intent = parse(text, { loose: voice });
+    let intent = parse(text, { loose: voice, selection });
     // answer to "which playlist?": a name, "the second one" or "yes"; anything else drops the question
     if (pendingList) {
       const q = pendingList; pendingList = null;

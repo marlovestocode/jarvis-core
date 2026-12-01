@@ -24,7 +24,7 @@ const ROWS = {
   8: [['Any wildfires over ten thousand acres?', 'globe_list']],
   9: [['How many tankers are in the Gulf of Mexico?', 'globe_count']],
   10: [['Zoom into Texas', 'globe_focus']],
-  11: [["What plane is this?", 'globe_whats_this']],
+  11: [["What's this?", 'globe_whats_this']],
   12: [['What am I looking at on the globe?', 'globe_whats_this']],
 };
 

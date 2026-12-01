@@ -805,3 +805,26 @@ test('globe snapshot, end to end: "what\'s this" with a selection offers globe_w
   const off = await run(null);
   assert.ok(!off.fp.calls[0].tools || !off.fp.calls[0].tools.some(t => t.name === 'globe_whats_this'), 'not offered without a selection');
 });
+
+test('globe snapshot, end to end with the real fast path: "what\'s this" with a selection reaches globe_whats_this; without one it stays the media answer', async () => {
+  const { loadGroups, buildCatalog, selectGroups } = require('../src/core/skills');
+  const { route } = require('../src/core/brain/router');
+  const { toolDeps } = require('./helpers/tool-deps');
+  const run = async selection => {
+    const live = fakeView({ ...GLOBE_STATE(), selection });
+    const cat = buildCatalog(loadGroups({ ...toolDeps(), viewState: live }));
+    const tools = createToolRunner(cat.tools, { groups: cat.groups });
+    const { parse } = require('../src/core/media/intent');
+    const media = { handle: async (t, o) => (parse(t, o)?.what === 'now' ? { reply: "Nothing's playing.", ok: true, tool: 'youtube_music' } : null) };   // the real media grammar; the skill itself is tested in media.test.js
+    const fp = createFakeProvider([toolCall('c1', 'globe_whats_this'), sayIt('It is Mars.')]);
+    const c = setup(fp, { tools, orc: { viewState: live, route, selectGroups: (t, o) => selectGroups(t, o, cat), catalog: cat, fastPath: async (t, o) => media.handle(t, o) } });
+    const res = await c.orc.send(c.s.id, "What's this?", { source: 'text' });
+    return { c, fp, res };
+  };
+  const on = await run({ kind: 'body', key: 'mars' });
+  assert.equal(on.fp.calls.length > 0, true, 'the model was asked');
+  assert.match(on.c.sessions.load(on.c.s.id).messages.find(m => m.role === 'tool').content, /That's Mars, a planet\./);
+  const off = await run(null);
+  assert.equal(off.fp.calls.length, 0, 'no model call: the media fast path answered');
+  assert.equal(off.res.reply, "Nothing's playing.");
+});

@@ -14,6 +14,6 @@ module.exports = {
   when: ctx => !!ctx.deps.fastPath,
   fallback: null,
   run: ctx => (ctx.owner
-    ? ctx.deps.fastPath(ctx.routeText, { source: ctx.source, lastGroups: ctx.recentGroups(), signal: ctx.signal })
+    ? ctx.deps.fastPath(ctx.routeText, { source: ctx.source, lastGroups: ctx.recentGroups(), signal: ctx.signal, ...(ctx.globe?.selection ? { selection: true } : {}) })   // selection: a bare "what's this" is the globe's, not the media skill's
     : ctx.deps.fn.instant(ctx.routeText, { now: new Date() })),
 };

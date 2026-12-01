@@ -64,15 +64,15 @@ function timeAt(s) {
 // loose: spoken input. When the strict grammar finds nothing, try rewrites of the same words (fillers and hedges removed,
 // indirect asks like "it's too quiet", misheard command words) and keep the first the strict grammar accepts whole.
 // Only controls and questions come back this way, never a "play <name>" search, so a wrong guess stays a reversible media control.
-function parse(text, { loose = false } = {}) {
-  const strict = parseStrict(text);
+function parse(text, { loose = false, selection = false } = {}) {
+  const strict = parseStrict(text, selection);
   // "play something else" is a request to change the song, not a search for a song called "something else"
   const vague = strict?.kind === 'find' && /^(?:something|anything|a different|different|another|some other|a new|it again|that again|this again|it back|that back|it one more time)\b/.test(strict.query);
   if ((strict && !vague) || !loose) return strict;
   const raw = clean(text);
   if (!raw) return null;
   for (const v of variants(raw)) {
-    const r = parseStrict(v.text);
+    const r = parseStrict(v.text, selection);
     if (r && (r.kind === 'control' || r.kind === 'query') && !(r.kind === 'control' && r.action === 'queue')) {
       return { ...r, via: v.how, ...(v.loose && r.action !== 'stop' ? { loose: true } : {}) };
     }
@@ -80,7 +80,8 @@ function parse(text, { loose = false } = {}) {
   return strict;
 }
 
-function parseStrict(text) {
+// selection: the turn has a fresh selection on the globe, so a bare "what's this" is about that, not about the music (the globe wins even while music plays)
+function parseStrict(text, selection = false) {
   const raw = clean(text);
   if (!raw || raw.split(' ').length > 16) return null;
   const { app, rest } = takeApp(raw);
@@ -89,12 +90,13 @@ function parseStrict(text) {
   let m;
 
   // ---- questions about what is playing ----
-  if (/^(?:what'?s|what is|whats) (?:playing|on|this|this (?:song|track|tune|video|music|podcast)|the (?:song|track|music|video)(?: playing| on)?|currently playing|now playing)(?: right now| now)?$/.test(t)
+  const globeThis = selection && /^(?:what'?s|what is|whats) this(?: right now| now)?$/.test(t);
+  if (!globeThis && (/^(?:what'?s|what is|whats) (?:playing|on|this|this (?:song|track|tune|video|music|podcast)|the (?:song|track|music|video)(?: playing| on)?|currently playing|now playing)(?: right now| now)?$/.test(t)
     || /^what (?:song|track|music|tune|video) (?:is|'s) (?:this|that|playing|on)(?: right now| now)?$/.test(t)
     || /^what (?:song|track|music|tune|video) is this$/.test(t)
     || /^what am i (?:listening to|hearing|watching)$/.test(t) || /^(?:name|identify) (?:this|that) (?:song|track|tune)$/.test(t)
     || /^(?:now playing|what'?s the song)$/.test(t) || /^is (?:anything|something|music|it) (?:playing|paused)$/.test(t)
-    || /^is (?:the )?(?:music|song|video) (?:playing|paused)$/.test(t)) return { kind: 'query', what: 'now', ...(app ? { app } : {}) };
+    || /^is (?:the )?(?:music|song|video) (?:playing|paused)$/.test(t))) return { kind: 'query', what: 'now', ...(app ? { app } : {}) };
   if (/^who(?:'s| is) (?:this|singing|the artist|that|singing this|this artist|this by)$/.test(t) || /^who (?:sings|sang|made|performs|is singing|wrote) (?:this|that|it)(?: song| track)?$/.test(t)
     || /^(?:what|which) (?:artist|band|singer|channel) is (?:this|that|playing)$/.test(t) || /^who is this song by$/.test(t)) return { kind: 'query', what: 'artist', ...(app ? { app } : {}) };
   if (/^(?:what|which) album(?: is (?:this|it|that)(?: (?:from|on))?| is this song (?:from|on))?$/.test(t)) return { kind: 'query', what: 'album', ...(app ? { app } : {}) };
