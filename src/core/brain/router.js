@@ -25,15 +25,28 @@ const STATEMENT = /^(?:hey|hi|hello|yo|good (?:morning|evening|afternoon|night)|
 const GLOBE = /\b(?:globe|zoom(?:ed|ing)?(?: (?:in|out|into|on|to))?|fly(?:ing)? (?:me |us )?(?:to|over|into)|take me to|show me (?:\w+ ){0,3}on (?:the )?(?:globe|map)|(?:show me|go to|take me to|fly to|zoom (?:in )?(?:on|to|into)) (?:the )?(?:moon|sun|solar system|planets?|mercury|venus|mars|jupiter|saturn|uranus|neptune|galilean moons|io|europa|ganymede|callisto|mimas|enceladus|tethys|dione|rhea|titan|iapetus|miranda|ariel|umbriel|titania|oberon|triton|phobos|deimos|halley'?s? comet|haley'?s? comet|comet halley|encke|67p|swift[- ]?tuttle|hale[- ]?bopp|comets?)|solar system|(?:world )?map of|(?:rewind|fast[- ]?forward|time[- ]?lapse) (?:the )?(?:planets|solar system|time)|(?:planets?|solar system|orbits?) (?:in|on|as (?:they|it) (?:were|was|will be)) (?:the )?(?:year )?(?:-?\d{3,5}|(?:\d+|a|one) (?:years?|centuries|decades|millennia) (?:ago|from now))|(?:run|speed up|slow down) (?:the )?(?:planets|time)|planets? (?:move|moving|orbit(?:ing)?) (?:faster|forward|backward))\b/i;
 // Asking the globe's live feeds (globe_count, globe_list): a live-data noun together with a question or area word, so a short question with no FACT word
 // still becomes a tool turn ("how many planes are over Texas"). "flights" and "fires" count only with a counting or area word, and "jets" only in the
-// plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too.
+// plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too, but only a real cruising figure: four digits or more, or
+// "thousand" ("I'm over 6 feet tall" is not a question about planes). Left out on purpose: a remark that starts "I was" / "I'm" with no question mark ("I was just
+// watching planes fly over my house": no question mark and no asking word), an organisation ("how many ships are in the Navy"), a maker ("how many planes does Boeing make"), and a booking
+// ("any flights in the morning to Boston": "any flights" counts only with over, above, near, overhead or in the air).
 const LIVE_NOUN = '(?:planes?|aircraft|airplanes?|jets|helicopters?|ships?|vessels?|tankers?|quakes?|earthquakes?|wild ?fires?|disasters?)';
 const LIVE_ASK = '(?:how many|which|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest|over|above|below|near|nearby|overhead|in the air|airborne|flying|sailing|burning|heading|bound for|squawking)';
+const NOT_LIVE = [
+  /\W*(?:i was|i['’]?m|i am|i['’]?ve|i have been|we were|we['’]re)\b(?![\s\S]*(?:\?|\b(?:how many|which|what|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest)\b))/,   // a remark: no question mark, no asking word
+  /[\s\S]*\bin (?:the |a )?(?:navy|army|air force|marines|coast guard|military|fleet)\b/,                // "how many ships are in the Navy"
+  /[\s\S]*\b(?:does|do|did) [\w .'-]{1,30}? (?:make|build|produce|manufacture|sell|operate|own)\b/,     // "how many planes does Boeing make"
+].map(r => r.source).join('|');
+const CRUISE = /(?:\d{1,3}(?:,\d{3})+|\d{4,}|(?:\d+(?:\.\d+)?|[a-z]+(?:-[a-z]+)?) thousand)/.source;     // 40,000 | 40000 | forty thousand | 40 thousand
 const GLOBE_Q = new RegExp(
-  `^(?=[\\s\\S]*\\b${LIVE_NOUN}\\b)(?=[\\s\\S]*\\b${LIVE_ASK}\\b)`
-  + '|\\b(?:above|below|over|under|higher than|lower than) [\\w,.-]+(?: thousand)? (?:feet|foot|ft)\\b'
-  + '|\\bhow many (?:flights|fires)\\b'
-  + '|\\bany (?:flights|fires) (?:are )?(?:over|above|near|in|burning)\\b'
-  + '|\\b(?:flights|fires) (?:are |is )?(?:over|above|near|in the air|overhead|burning)\\b', 'i');
+  `^(?!${NOT_LIVE})(?:(?=[\\s\\S]*\\b${LIVE_NOUN}\\b)(?=[\\s\\S]*\\b${LIVE_ASK}\\b)|[\\s\\S]*?(?:`
+  + [
+    new RegExp(String.raw`\b(?:above|below|over|under|higher than|lower than) ${CRUISE} ?(?:feet|foot|ft)\b`).source,
+    /\bhow many (?:flights|fires)\b/.source,
+    /\bany fires (?:are )?(?:over|above|near|in|burning)\b/.source,
+    /\bany flights (?:are )?(?:over|above|near|overhead|in the air|airborne)\b/.source,
+    /\b(?:flights|fires) (?:are |is )?(?:over|above|near|in the air|overhead|burning)\b/.source,
+  ].join('|')
+  + '))', 'i');
 // A follow-up with no noun and no FACT word ("which of those is the closest?", "show me the fastest"). Anchored, so a noun after the superlative, or no
 // superlative at all, does not match; it loads the group only with the +1 for a group used last turn (skills/globe).
 const SUPERLATIVE = '(?:closest|nearest|highest|lowest|fastest|slowest|biggest|newest)';

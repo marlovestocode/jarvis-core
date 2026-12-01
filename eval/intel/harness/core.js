@@ -11,6 +11,7 @@
 //   catalog.ytm/ytPlaylists the Chrome-extension link                      -> the real clients over a link that is never connected
 //   catalog.fetcher/web/kiwix/homeWatch  the real services                 -> the real services over a denied network (./world.js)
 //   catalog.vision/self/analytics/getStatus  Electron nativeImage, metrics -> the stubs of test/helpers/tool-deps.js
+//   catalog.localBridges   the loopback client to the wallpaper bridges      -> the stub of test/helpers/tool-deps.js (the globe fixtures), for scenarios tagged `globe` only (see deps below)
 //   lookup_knowledge       Wikipedia (kiwix or online)                     -> the stub knowledge host: a seeded ~2,500-character passage per query
 //   timers                 the real scheduler on <data>/timers.json        -> the same, with no timer armed (nothing fires during a run)
 //   memory idle timer      memorySystem.start() (5 s tick)                 -> not started; captureNow(sessionId) runs the extractor on demand (restart step)
@@ -187,10 +188,14 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
 
+  // The globe group is built only for a scenario tagged `globe` (tools.globe-1 .. 10). With it in every run, the group shortlist of the other rows changes (23 groups, a
+  // fake embedder): mem.sweep.code.d20.tool lost `knowledge` from the shortlist and its 20 look-up turns became clarifying questions (38 model calls -> 2), so the other
+  // rows would no longer measure what their baseline measured.
+  const globeRow = (scenario.tags || []).includes('globe');
   const deps = {
     routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision.client, resize: async png => png }, self: ctx.self, analytics: ctx.analytics, browserLink: ctx.browserLink,
     capture: { dir: path.join(dataDir, 'pc', 'Pictures') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: ctx.getStatus,
-    fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => null, getConfig: ctx.getConfig, applySettings: ctx.applySettings,
+    fetcher: ctx.fetcher, ...(globeRow ? { localBridges: ctx.localBridges } : {}), homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => null, getConfig: ctx.getConfig, applySettings: ctx.applySettings,
     bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, lists: ctx.lists, pc: ctx.pc, tasks: ctx.taskTools,
   };
   const loaded = loadGroups(deps);

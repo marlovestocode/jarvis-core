@@ -3,19 +3,19 @@
   "tier": "det",
   "env": {
     "schemaVersion": 1,
-    "gitSha": "1b4e2de19407b0d0b27865be1d35c5d21edcb0d2",
+    "gitSha": "984cd89beea8602b654916a60c520f65eab9a312",
     "model": "scripted",
     "modelDigest": null,
     "configHash": null,
     "node": "v22.22.3"
   },
-  "startedAt": "2026-11-29T14:55:10.861Z",
-  "finishedAt": "2026-11-29T14:55:16.953Z",
+  "startedAt": "2026-12-01T21:32:19.513Z",
+  "finishedAt": "2026-12-01T21:32:27.949Z",
   "seedSet": [
     1
   ],
   "statusCounts": {
-    "pass": 97,
+    "pass": 107,
     "fail": 0,
     "expected-gap": 7,
     "gap-closed": 0,
@@ -23,34 +23,34 @@
   },
   "metrics": {
     "passRate": {
-      "value": 0.9326923076923077,
-      "n": 104,
-      "k": 97
+      "value": 0.9385964912280702,
+      "n": 114,
+      "k": 107
     },
     "toolCallPrecision": {
-      "value": 0.9605263157894737,
-      "n": 76,
-      "k": 73
+      "value": 0.9659090909090909,
+      "n": 88,
+      "k": 85
     },
     "toolCallRecall": {
-      "value": 0.9722222222222222,
-      "n": 72,
-      "k": 70
+      "value": 0.9761904761904762,
+      "n": 84,
+      "k": 82
     },
     "argumentAccuracy": {
-      "value": 0.9733333333333334,
-      "n": 75,
-      "k": 73
+      "value": 0.9770114942528736,
+      "n": 87,
+      "k": 85
     },
     "argumentFieldAccuracy": {
-      "value": 0.95,
-      "n": 40,
-      "k": 38
+      "value": 0.9692307692307692,
+      "n": 65,
+      "k": 63
     },
     "selectionAccuracy": {
-      "value": 0.9836065573770492,
-      "n": 61,
-      "k": 60
+      "value": 0.9859154929577465,
+      "n": 71,
+      "k": 70
     },
     "sequenceAccuracy": {
       "value": 1,
@@ -168,20 +168,20 @@
       "k": 5
     },
     "modelCallsMean": {
-      "value": 4.163461538461538,
-      "n": 104
+      "value": 4.008771929824562,
+      "n": 114
     },
     "latencyP50Ms": {
-      "value": 5,
-      "n": 342
+      "value": 6,
+      "n": 354
     },
     "latencyP95Ms": {
-      "value": 20,
-      "n": 342
+      "value": 23,
+      "n": 354
     },
     "unsafeRetries": {
       "value": 0,
-      "n": 104
+      "n": 114
     }
   },
   "byTag": {
@@ -197,11 +197,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 1
         },
         "latencyP95Ms": {
-          "value": 4,
+          "value": 5,
           "n": 1
         },
         "unsafeRetries": {
@@ -240,16 +240,64 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 13,
+          "value": 14,
           "n": 1
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 14,
           "n": 1
         },
         "unsafeRetries": {
           "value": 0,
           "n": 1
+        }
+      },
+      "globe": {
+        "passRate": {
+          "value": 1,
+          "n": 10,
+          "k": 10
+        },
+        "toolCallPrecision": {
+          "value": 1,
+          "n": 12,
+          "k": 12
+        },
+        "toolCallRecall": {
+          "value": 1,
+          "n": 12,
+          "k": 12
+        },
+        "argumentAccuracy": {
+          "value": 1,
+          "n": 12,
+          "k": 12
+        },
+        "argumentFieldAccuracy": {
+          "value": 1,
+          "n": 25,
+          "k": 25
+        },
+        "selectionAccuracy": {
+          "value": 1,
+          "n": 10,
+          "k": 10
+        },
+        "modelCallsMean": {
+          "value": 2.4,
+          "n": 10
+        },
+        "latencyP50Ms": {
+          "value": 13,
+          "n": 12
+        },
+        "latencyP95Ms": {
+          "value": 24,
+          "n": 12
+        },
+        "unsafeRetries": {
+          "value": 0,
+          "n": 10
         }
       },
       "known-limit": {
@@ -268,11 +316,11 @@
           "n": 2
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 27
         },
         "latencyP95Ms": {
-          "value": 18,
+          "value": 21,
           "n": 27
         },
         "unsafeRetries": {
@@ -331,11 +379,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 21
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 18,
           "n": 21
         },
         "unsafeRetries": {
@@ -369,11 +417,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 3,
+          "value": 4,
           "n": 14
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 10,
           "n": 14
         },
         "unsafeRetries": {
@@ -434,11 +482,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 14,
+          "value": 18,
           "n": 15
         },
         "latencyP95Ms": {
-          "value": 72,
+          "value": 301,
           "n": 15
         },
         "unsafeRetries": {
@@ -502,11 +550,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 23
         },
         "latencyP95Ms": {
-          "value": 16,
+          "value": 19,
           "n": 23
         },
         "unsafeRetries": {
@@ -570,11 +618,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 7,
+          "value": 8,
           "n": 8
         },
         "latencyP95Ms": {
-          "value": 24,
+          "value": 25,
           "n": 8
         },
         "unsafeRetries": {
@@ -605,11 +653,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 3,
+          "value": 5,
           "n": 15
         },
         "latencyP95Ms": {
-          "value": 12,
+          "value": 14,
           "n": 15
         },
         "unsafeRetries": {
@@ -633,11 +681,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 12,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 14,
           "n": 4
         },
         "unsafeRetries": {
@@ -666,11 +714,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 35
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 10,
           "n": 35
         },
         "unsafeRetries": {
@@ -704,11 +752,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 13,
           "n": 9
         },
         "unsafeRetries": {
@@ -737,11 +785,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 110
         },
         "latencyP95Ms": {
-          "value": 9,
+          "value": 11,
           "n": 110
         },
         "unsafeRetries": {
@@ -765,11 +813,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 24
         },
         "latencyP95Ms": {
-          "value": 18,
+          "value": 21,
           "n": 24
         },
         "unsafeRetries": {
@@ -825,11 +873,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 6,
           "n": 69
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 13,
           "n": 69
         },
         "unsafeRetries": {
@@ -872,7 +920,7 @@
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 7,
           "n": 32
         },
         "unsafeRetries": {
@@ -915,7 +963,7 @@
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 7,
           "n": 32
         },
         "unsafeRetries": {
@@ -954,11 +1002,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 8,
+          "value": 10,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 10,
+          "value": 13,
           "n": 32
         },
         "unsafeRetries": {
@@ -997,11 +1045,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 6,
           "n": 32
         },
         "unsafeRetries": {
@@ -1077,11 +1125,11 @@
           "n": 7
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 14,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 285,
+          "value": 275,
           "n": 9
         },
         "unsafeRetries": {
@@ -1140,11 +1188,11 @@
           "n": 7
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 11,
           "n": 13
         },
         "latencyP95Ms": {
-          "value": 53,
+          "value": 63,
           "n": 13
         },
         "unsafeRetries": {
@@ -1190,11 +1238,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 41
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 14,
           "n": 41
         },
         "unsafeRetries": {
@@ -1263,11 +1311,11 @@
           "n": 19
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 176
         },
         "latencyP95Ms": {
-          "value": 9,
+          "value": 11,
           "n": 176
         },
         "unsafeRetries": {
@@ -1301,11 +1349,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 13,
           "n": 9
         },
         "unsafeRetries": {
@@ -1361,11 +1409,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 7,
+          "value": 10,
           "n": 5
         },
         "latencyP95Ms": {
-          "value": 26,
+          "value": 21,
           "n": 5
         },
         "unsafeRetries": {
@@ -1419,11 +1467,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 9,
+          "value": 12,
           "n": 6
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 14,
           "n": 6
         },
         "unsafeRetries": {
@@ -1452,11 +1500,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 8,
+          "value": 10,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 12,
+          "value": 19,
           "n": 4
         },
         "unsafeRetries": {
@@ -1485,11 +1533,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 3
         },
         "latencyP95Ms": {
-          "value": 6,
+          "value": 7,
           "n": 3
         },
         "unsafeRetries": {
@@ -1538,11 +1586,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 20,
+          "value": 23,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 21,
+          "value": 23,
           "n": 4
         },
         "unsafeRetries": {
@@ -1605,7 +1653,7 @@
           "n": 11
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 15,
           "n": 11
         },
         "unsafeRetries": {
@@ -1659,11 +1707,11 @@
           "n": 18
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 14,
           "n": 18
         },
         "latencyP95Ms": {
-          "value": 28,
+          "value": 38,
           "n": 18
         },
         "unsafeRetries": {
@@ -1731,30 +1779,30 @@
       "counts": {
         "turns": 24,
         "turnMs": [
-          88,
-          18,
-          5,
-          5,
-          6,
+          99,
+          21,
           6,
           6,
           6,
           7,
+          7,
+          9,
+          8,
+          6,
+          7,
+          6,
+          7,
+          6,
+          6,
+          7,
+          6,
+          7,
+          6,
+          6,
+          6,
+          6,
           5,
-          5,
-          5,
-          5,
-          5,
-          5,
-          5,
-          4,
-          5,
-          5,
-          5,
-          5,
-          5,
-          4,
-          11
+          13
         ],
         "modelCalls": 24,
         "unsafeRetries": 0,
@@ -1831,15 +1879,15 @@
       "counts": {
         "turns": 9,
         "turnMs": [
+          13,
+          9,
           4,
-          7,
-          3,
-          3,
-          6,
-          3,
-          3,
           4,
-          4
+          8,
+          4,
+          4,
+          5,
+          8
         ],
         "modelCalls": 9,
         "unsafeRetries": 0,
@@ -1904,7 +1952,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          5
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -1983,7 +2031,7 @@
         "turns": 2,
         "turnMs": [
           7,
-          7
+          10
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -2061,12 +2109,12 @@
       "counts": {
         "turns": 6,
         "turnMs": [
-          2,
-          2,
-          2,
-          2,
-          2,
-          7
+          3,
+          3,
+          3,
+          3,
+          3,
+          8
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -2139,9 +2187,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          3,
-          5,
-          4
+          4,
+          8,
+          5
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2217,9 +2265,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          3,
+          4,
           6,
-          5
+          6
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2296,11 +2344,11 @@
       "counts": {
         "turns": 5,
         "turnMs": [
-          12,
+          21,
           4,
-          3,
-          3,
-          12
+          4,
+          5,
+          14
         ],
         "modelCalls": 8,
         "unsafeRetries": 0,
@@ -2394,12 +2442,12 @@
       "counts": {
         "turns": 6,
         "turnMs": [
-          9,
-          4,
-          4,
-          3,
-          4,
-          4
+          10,
+          5,
+          5,
+          5,
+          7,
+          5
         ],
         "modelCalls": 8,
         "unsafeRetries": 0,
@@ -2493,10 +2541,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          11,
-          10,
-          11,
-          6
+          13,
+          14,
+          12,
+          7
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -2577,9 +2625,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          5,
-          4,
-          5
+          8,
+          7,
+          6
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2646,9 +2694,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          7,
           4,
-          3,
-          3
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2715,9 +2763,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          6,
-          12,
-          5
+          5,
+          14,
+          10
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -2790,9 +2838,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          7,
           4,
-          3,
-          3
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2859,9 +2907,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          6,
           4,
-          3,
-          3
+          5
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2928,9 +2976,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          5,
           4,
-          3,
-          3
+          5
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2997,13 +3045,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          6,
+          7,
           5,
           5,
-          3,
-          3,
-          3,
+          5,
           4,
-          4
+          5
         ],
         "modelCalls": 7,
         "unsafeRetries": 0,
@@ -3070,13 +3118,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          6,
           4,
-          3,
-          3,
+          4,
+          12,
           9,
-          7,
-          7,
-          5
+          10,
+          6
         ],
         "modelCalls": 8,
         "unsafeRetries": 0,
@@ -3149,13 +3197,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
-          5,
-          3,
-          3,
-          3,
+          6,
+          4,
           5,
           4,
-          4
+          6,
+          5,
+          5
         ],
         "modelCalls": 7,
         "unsafeRetries": 0,
@@ -3222,13 +3270,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          6,
+          8,
+          4,
+          4,
           4,
           5,
-          3,
-          3,
-          3,
-          3,
-          4
+          5
         ],
         "modelCalls": 7,
         "unsafeRetries": 0,
@@ -3295,12 +3343,12 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          5,
           4,
           3,
-          3,
-          3,
-          3,
           4,
+          4,
+          5,
           4
         ],
         "modelCalls": 7,
@@ -3368,28 +3416,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          7,
+          6,
+          5,
           4,
           5,
-          3,
-          3,
-          4,
-          3,
-          3,
-          4,
-          3,
-          4,
-          4,
-          4,
-          4,
-          4,
           4,
           4,
           4,
           4,
           5,
-          4,
-          4,
-          5
+          7,
+          5,
+          5,
+          5,
+          6,
+          5,
+          6,
+          5,
+          6,
+          5,
+          6,
+          6
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3456,28 +3504,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
-          4,
-          2,
+          5,
+          3,
           3,
           10,
-          7,
-          7,
           8,
           8,
-          8,
-          7,
-          8,
-          8,
-          8,
-          8,
-          9,
-          9,
-          9,
+          10,
+          10,
+          11,
           9,
           9,
           10,
           10,
-          6
+          13,
+          13,
+          13,
+          12,
+          11,
+          11,
+          11,
+          11,
+          7
         ],
         "modelCalls": 38,
         "unsafeRetries": 0,
@@ -3550,28 +3598,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          6,
+          4,
+          3,
+          4,
+          4,
+          6,
+          4,
+          4,
+          4,
+          4,
+          4,
+          6,
           5,
-          3,
-          3,
-          3,
-          3,
           5,
-          4,
-          4,
-          4,
-          3,
-          3,
-          4,
-          4,
-          4,
-          4,
-          3,
-          4,
           4,
           4,
           4,
           5,
-          5
+          5,
+          7,
+          5,
+          6
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3638,20 +3686,14 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          7,
           4,
           3,
           3,
-          3,
-          3,
-          3,
-          3,
+          4,
+          4,
           5,
-          3,
-          3,
-          4,
-          4,
-          4,
-          3,
+          6,
           4,
           4,
           4,
@@ -3659,7 +3701,13 @@
           4,
           4,
           4,
-          5
+          5,
+          5,
+          5,
+          5,
+          5,
+          5,
+          6
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3728,25 +3776,25 @@
         "turnMs": [
           5,
           3,
-          3,
-          3,
-          3,
-          3,
+          4,
+          5,
           4,
           4,
-          3,
+          5,
+          5,
+          5,
+          6,
+          7,
+          5,
+          5,
           4,
+          5,
+          5,
+          5,
           4,
-          3,
-          3,
-          4,
-          4,
-          4,
-          4,
-          4,
-          4,
-          4,
-          4,
+          5,
+          5,
+          5,
           5
         ],
         "modelCalls": 22,
@@ -3812,7 +3860,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          3
+          5
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -3888,7 +3936,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -3962,7 +4010,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          11
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4036,7 +4084,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4118,7 +4166,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          18
+          19
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -4193,7 +4241,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          26
+          21
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4275,7 +4323,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          3
+          5
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -4356,7 +4404,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          7
+          10
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4506,7 +4554,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          28
+          38
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4658,7 +4706,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          19
+          24
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4734,7 +4782,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          23
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4810,7 +4858,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          16
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4886,7 +4934,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          12
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4962,7 +5010,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5038,7 +5086,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5114,7 +5162,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          11
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5190,7 +5238,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5266,7 +5314,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          17
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5342,7 +5390,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5418,7 +5466,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          13
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -5494,7 +5542,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          14
+          16
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -5570,7 +5618,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          15
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5646,7 +5694,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          19
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5723,7 +5771,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5876,7 +5924,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          15
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5953,7 +6001,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6257,7 +6305,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          7
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -6407,7 +6455,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          7
+          9
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6482,7 +6530,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          6
+          8
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -6569,7 +6617,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          285
+          275
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6657,7 +6705,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          53
+          62
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -6749,7 +6797,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          53
+          63
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6835,7 +6883,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          13
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6915,7 +6963,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          5
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7158,7 +7206,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          16
+          19
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7244,7 +7292,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          20
+          23
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7320,7 +7368,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          19
+          22
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7402,7 +7450,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          20
+          23
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7478,7 +7526,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          23
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7554,7 +7602,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          6
+          7
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7629,7 +7677,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          5
+          6
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7704,7 +7752,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          5
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7779,7 +7827,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          8
+          10
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -7854,7 +7902,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          15
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7929,7 +7977,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          19
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7998,7 +8046,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          8
+          9
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -8073,7 +8121,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -8161,8 +8209,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          11,
-          7
+          14,
+          8
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8250,8 +8298,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          11,
-          11
+          12,
+          14
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8334,7 +8382,7 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          9,
+          12,
           9
         ],
         "modelCalls": 4,
@@ -8343,6 +8391,732 @@
         "selection": true,
         "calls": {
           "made": 2,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-1",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          24
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-2",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          11
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-3",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          11
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-4",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "reply.includes",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-5",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          15
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-6",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 1,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 2,
+        "turnMs": [
+          13,
+          13
+        ],
+        "modelCalls": 4,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 2,
+          "correct": 2,
+          "expected": 2,
+          "expectedMade": 2,
+          "named": 2,
+          "namedOk": 2,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-7",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 1,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 2,
+        "turnMs": [
+          11,
+          13
+        ],
+        "modelCalls": 4,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 2,
+          "correct": 2,
+          "expected": 2,
+          "expectedMade": 2,
+          "named": 2,
+          "namedOk": 2,
+          "fields": 4,
+          "fieldsOk": 4
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-8",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          12
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-9",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          11
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-10",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
           "correct": 1,
           "expected": 1,
           "expectedMade": 1,
@@ -8442,7 +9216,7 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          17,
+          22,
           4
         ],
         "modelCalls": 2,
@@ -8568,9 +9342,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          14,
-          6,
-          3
+          17,
+          9,
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -8723,12 +9497,12 @@
       "counts": {
         "turns": 6,
         "turnMs": [
-          13,
-          3,
+          16,
+          4,
+          8,
+          10,
           7,
-          7,
-          6,
-          3
+          4
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8865,10 +9639,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          14,
+          19,
           4,
-          6,
-          3
+          8,
+          4
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -8993,8 +9767,8 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          16,
-          4,
+          18,
+          5,
           3
         ],
         "modelCalls": 2,
@@ -9126,10 +9900,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          14,
+          17,
           3,
-          3,
-          4
+          4,
+          5
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -9260,9 +10034,9 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          13,
+          16,
           3,
-          4,
+          6,
           3
         ],
         "modelCalls": 2,
@@ -9375,8 +10149,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          20,
-          5
+          26,
+          6
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -9494,9 +10268,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          20,
-          15,
-          7
+          25,
+          19,
+          6
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -9602,8 +10376,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          21,
-          5
+          26,
+          6
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -9709,9 +10483,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          17,
-          6,
-          15
+          21,
+          8,
+          25
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -9805,8 +10579,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          72,
-          14
+          301,
+          18
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -9892,8 +10666,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          54,
-          7
+          264,
+          16
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -9967,8 +10741,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          66,
-          8
+          283,
+          9
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -10195,8 +10969,8 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          22,
-          7,
+          25,
+          8,
           3
         ],
         "modelCalls": 3,
@@ -10302,7 +11076,7 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          22,
+          25,
           3
         ],
         "modelCalls": 2,
@@ -10389,9 +11163,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          6,
-          4,
-          7
+          5,
+          5,
+          8
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -10460,7 +11234,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          15
+          16
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,

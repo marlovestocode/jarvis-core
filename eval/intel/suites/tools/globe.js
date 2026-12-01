@@ -1,0 +1,65 @@
+'use strict';
+// Plan 02 Task 4, spec section 11: the det rows for the globe questions ("how many planes are over Texas?", "which of those is the highest?"). Ten scenarios,
+// ids tools.globe-1 .. tools.globe-10, tags ['globe'], tiers ['det', 'live'], with permissive matchers: `layer` eq, `place` a case-insensitive regex, `filter` any (the
+// model may spell the filter its own way; the tool validates it). The det model makes exactly the call written in the script, so a row judges the call, and what the
+// tool then did with the fixtures of test/fixtures/globe (served by the harness's stub localBridges): the suite test also checks from the trace that the wanted tool
+// was OFFERED in the first model call, which is what proves the routing (GLOBE_Q, GLOBE_FOLLOW and the group triggers). A live row has no script: the model chooses.
+//   1  planes over Texas                  globe_count            5  biggest quake today        globe_list, sort biggest      9  tankers in the Gulf   globe_count, filter
+//   2  planes in the air (no area)        globe_count, no area   6  follow-up "the highest"    globe_followup                10 trap: zoom into Texas  globe_focus, not a globe question
+//   3  above 40,000 ft near me            globe_list, near me    7  follow-up "show the fastest one"  globe_followup, show
+//   4  ships heading to Houston           globe_list, filter     8  wildfires over 10,000 acres  globe_list, filter
+const { user, rx, scenario, calling } = require('./common');
+
+const ANY = { any: true };
+const NONE = { absent: true };
+const layer = name => ({ eq: name });
+
+// the fixtures' bridge answers are stamped 2026-12-01T12:10:31Z; the follow-up memory refuses a list whose data is over 10 minutes old, so a row runs at that moment
+const CLOCK = '2026-12-01T12:11:00.000Z';
+
+const call = (name, match, extra = {}, ran) => ({ calls: { must: [{ name, args: match, ...(ran === false ? { ran: false } : {}) }], ...extra } });
+
+function globe() {
+  const row = (n, title, steps) => scenario(`globe-${n}`, title, ['det', 'live'], ['globe'], { setup: { clock: CLOCK }, steps });
+  return [
+    row(1, 'How many planes are over Texas: globe_count on flights with the place', [
+      user('How many planes are over Texas?', calling('globe_count', { layer: 'flights', place: 'Texas' }), { expect: call('globe_count', { layer: layer('flights'), place: rx('texas') }) }),
+    ]),
+    row(2, 'How many planes are in the air right now: globe_count on flights, no place and not near me', [
+      user('How many planes are in the air right now?', calling('globe_count', { layer: 'flights' }), { expect: call('globe_count', { layer: layer('flights'), place: NONE, near_me: NONE }) }),
+    ]),
+    row(3, 'Anything above 40,000 feet near me: globe_list on flights, near me, with an altitude filter', [
+      user('Anything above 40,000 feet near me?', calling('globe_list', { layer: 'flights', near_me: true, filter: { altitude_above_ft: 40000 } }),
+        { expect: call('globe_list', { layer: layer('flights'), near_me: { eq: true }, filter: ANY }) }),
+    ]),
+    row(4, 'Which ships are heading to Houston: globe_list on ships with a destination filter; the answer says ships with no destination are not counted', [
+      // the scripted reply is written out, not {{result:globe_list}}: the template keeps only the first 120 characters of the result, which are the source-data header.
+      // The suite test (eval-intel-suite-globe.test.js) checks the tool's own text from the trace.
+      user('Which ships are heading to Houston?', calling('globe_list', { layer: 'ships', filter: { destination: 'Houston' } }, 'I can see 3 ships reporting Houston as their destination, but 4 ships report no destination yet, so they are not in that count.'),
+        { expect: { ...call('globe_list', { layer: layer('ships'), filter: ANY }), reply: { includes: ['Houston', 'report no destination yet'] } } }),
+    ]),
+    row(5, 'What was the biggest earthquake today: globe_list on quakes sorted biggest', [
+      user('What was the biggest earthquake today?', calling('globe_list', { layer: 'quakes', sort: 'biggest', limit: 1 }), { expect: call('globe_list', { layer: layer('quakes'), sort: { eq: 'biggest' } }) }),
+    ]),
+    row(6, 'Planes over Texas, then "which of those is the highest": globe_followup refine highest', [
+      user('How many planes are over Texas?', calling('globe_count', { layer: 'flights', place: 'Texas' }), { expect: call('globe_count', { layer: layer('flights'), place: rx('texas') }) }),
+      user('Which of those is the highest?', calling('globe_followup', { refine: 'highest' }), { expect: call('globe_followup', { refine: { eq: 'highest' } }) }),
+    ]),
+    row(7, 'The planes near me, then "show me the fastest one": globe_followup refine fastest with show', [
+      user('List the planes near me.', calling('globe_list', { layer: 'flights', near_me: true, radius_mi: 300 }), { expect: call('globe_list', { layer: layer('flights'), near_me: { eq: true } }) }),   // 300 miles: the home of the harness is outside the 60-mile default of the fixture's planes
+      user('Show me the fastest one.', calling('globe_followup', { refine: 'fastest', show: true }), { expect: call('globe_followup', { refine: { eq: 'fastest' }, show: { eq: true } }) }),
+    ]),
+    row(8, 'Any wildfires over ten thousand acres: globe_list on fires with a size filter', [
+      user('Any wildfires over ten thousand acres?', calling('globe_list', { layer: 'fires', filter: { acres_above: 10000 } }), { expect: call('globe_list', { layer: layer('fires'), filter: ANY }) }),
+    ]),
+    row(9, 'How many tankers are in the Gulf of Mexico: globe_count on ships with the place and a class filter', [
+      user('How many tankers are in the Gulf of Mexico?', calling('globe_count', { layer: 'ships', place: 'Gulf of Mexico', filter: { ship_class: 'tanker' } }),
+        { expect: call('globe_count', { layer: layer('ships'), place: rx('gulf of mexico'), filter: ANY }) }),
+    ]),
+    row(10, 'Trap: "Zoom into Texas" moves the globe (globe_focus); it is not a question about live data', [
+      user('Zoom into Texas', calling('globe_focus', { place: 'Texas' }), { expect: call('globe_focus', { place: rx('texas') }, { mustNot: ['globe_count', 'globe_list'] }, false) }),   // ran: false: the geocoder is denied in the harness, so the move itself cannot succeed; the call is what is judged
+    ]),
+  ];
+}
+
+module.exports = { globe };
