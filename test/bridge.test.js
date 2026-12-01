@@ -397,6 +397,12 @@ test('public stream: draw points are [lat, lon] pairs in range; one bad point dr
     { op: 'draw', shape: 'ring', id: 'x', pts: [[1, 2], [3, 4]] },    // an outline is 3 to 200
     { op: 'draw', shape: 'region', id: 'x', pts: [[1, 2], [3, 4]] },
     { op: 'draw', shape: 'blob', id: 'x', pts: [[1, 2]] },
+    { op: 'draw', shape: ['pin'], id: 'x', pts: [[1, 2]] },           // a non-string shape that coerces to a real one
+    { op: 'draw', shape: { toString: () => 'pin' }, id: 'x', pts: [[1, 2]] },
+    { op: 'draw', shape: 'constructor', id: 'x', pts: [[1, 2]] },
+    { op: 'draw', shape: 'line', id: 'x', pts: [[1, 2], , [3, 4]] },  // a hole in a sparse array
+    { op: 'draw', shape: 'line', id: 'x', pts: new Array(2) },
+    { op: 'draw', shape: 'ring', id: 'x', pts: [[1, 2], [3, 4], [5, 6], undefined] },
   ];
   const dropped = await globeOut(bad);
   assert.equal(dropped.length, bad.length);

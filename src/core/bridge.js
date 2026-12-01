@@ -49,11 +49,18 @@ const isKind = v => SELECTION_KINDS.includes(v) ? v : undefined;
 const isOn = v => typeof v === 'boolean' ? v : undefined;
 const isLatLon = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
 // pts depend on the shape: a pin is 1 point, a line 2 to 200, a ring or region 3 to 200. One bad point (or too many) drops the lot.
+const isShape = v => (typeof v === 'string' && Object.hasOwn(GLOBE_PTS_MIN, v) ? v : undefined);   // a string only: hasOwn would turn ['pin'] or an object with toString into 'pin'
 const drawPts = (v, ev) => {
-  if (!Object.hasOwn(GLOBE_PTS_MIN, ev.shape) || !Array.isArray(v)) return undefined;
-  const max = ev.shape === 'pin' ? 1 : GLOBE_PTS_MAX;
-  if (v.length < GLOBE_PTS_MIN[ev.shape] || v.length > max || !v.every(isLatLon)) return undefined;
-  return v.map(p => [p[0], p[1]]);
+  const shape = isShape(ev.shape);
+  if (!shape || !Array.isArray(v)) return undefined;
+  const max = shape === 'pin' ? 1 : GLOBE_PTS_MAX;
+  if (v.length < GLOBE_PTS_MIN[shape] || v.length > max) return undefined;
+  const out = [];
+  for (let i = 0; i < v.length; i++) {   // by index: a hole in a sparse array is a bad point, not something `every` skips
+    if (!isLatLon(v[i])) return undefined;
+    out.push([v[i][0], v[i][1]]);
+  }
+  return out;
 };
 const GLOBE_OPS = new Map([
   ['select', { kind: isKind, key: isId }],
@@ -61,7 +68,7 @@ const GLOBE_OPS = new Map([
   ['layer', { id: v => (LAYER_IDS.includes(v) ? v : undefined), on: isOn }],
   ['style', { style: isId }],
   ['filter', { kind: isKind, field: isId, value: v => (typeof v === 'number' && Number.isFinite(v) ? v : isId(v)) }],
-  ['draw', { shape: v => (Object.hasOwn(GLOBE_PTS_MIN, v) ? v : undefined), id: isId, pts: drawPts }],
+  ['draw', { shape: isShape, id: isId, pts: drawPts }],
   ['clear', {}],
   ['tour', { id: isId }],
 ]);
