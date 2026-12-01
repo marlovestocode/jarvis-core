@@ -495,3 +495,59 @@ test('timing: 20,000 ships, a Texas-Gulf polygon and a class filter in under 50 
   assert.equal(res.capped, true);
   assert.ok(best < 50, `took ${best.toFixed(1)} ms`);
 });
+
+
+// ---- review fix round 1 ----
+
+test('prototype names are not layers; malformed rows are skipped, never thrown on', () => {
+  assert.equal(runQuery([], { layer: 'constructor', op: 'count' }, {}).error, 'BAD_QUERY');
+  assert.equal(runQuery([], { layer: 'toString', op: 'count' }, {}).error, 'BAD_QUERY');
+  assert.throws(() => adapt('constructor', {}), /layer/);
+  assert.equal(run('flights', fx('flights'), { where: [{ field: 'constructor', op: 'eq', value: 1 }] }).error, 'FIELD_UNAVAILABLE');
+  const f = fx('flights'); f.planes.push(null, 5, 'x', undefined, []);
+  const r = run('flights', f, { op: 'count' });
+  assert.equal(r.total, 15); assert.equal(r.inArea, 15);
+  const s = fx('ships'); s.ships.unshift(null, 7);
+  assert.equal(run('ships', s, { op: 'count' }).total, 9);
+  const w = fx('world'); w.fires.other.push(null); w.fires.us.push(null); w.quakes.push(null, 3);
+  assert.equal(run('fires', w, { op: 'count' }).total, 5);
+  assert.equal(run('quakes', w, { op: 'count' }).total, 5);
+});
+
+test('adapt exposes the data age and the stale flag, and the context keeps them for follow-ups', () => {
+  const f = fx('flights'), s = fx('ships'), w = fx('world');
+  f.age = 5 * 60000; assert.equal(adapt('flights', f).stale, false); f.age = 5 * 60000 + 1; assert.equal(adapt('flights', f).stale, true);
+  s.age = 10 * 60000; assert.equal(adapt('ships', s).stale, false); s.age = 10 * 60000 + 1; assert.equal(adapt('ships', s).stale, true);
+  const a = adapt('flights', f);
+  assert.equal(a.ctx.ageMs, f.age); assert.equal(a.ctx.stale, true); assert.equal(a.ctx.source, 'flights'); assert.equal(a.ctx.dataAt, f.t);
+  assert.equal(adapt('quakes', w).stale, false);
+  w.sources.quakes.stale = true; w.sources.gdacs.stale = false;
+  assert.equal(adapt('quakes', w).stale, true); assert.equal(adapt('disasters', w).stale, false);
+  assert.equal(adapt('quakes', w).ctx.dataAt, w.sources.quakes.at, 'a world list is as old as its source, not as the bridge answer');
+  assert.equal(adapt('quakes', w).ctx.t, w.t);
+});
+
+test('follow-up: a world list counts its age from the source, so a source that stopped refreshing cannot keep it alive', () => {
+  const w = fx('world');
+  w.sources.quakes.at = w.t - 20 * 60000; w.sources.quakes.stale = true;       // the bridge answered now with 20 minute old quakes
+  const a = adapt('quakes', w);
+  const fu = createFollowUp({ now: () => w.t });
+  assert.equal(fu.keep(runQuery(a.records, { layer: 'quakes', area: WORLD, op: 'list', sort: { field: 'mag', dir: 'desc' } }, a.ctx)), true);
+  const r = fu.refine({ limit: 1 });
+  assert.equal(r.error, 'NO_FOLLOWUP'); assert.equal(r.reason, 'stale');
+  w.sources.quakes.at = w.t - 2 * 60000; w.sources.quakes.stale = false;
+  const b = adapt('quakes', w), fu2 = createFollowUp({ now: () => w.t });
+  fu2.keep(runQuery(b.records, { layer: 'quakes', area: WORLD, op: 'list' }, b.ctx));
+  assert.equal(fu2.refine({ sort: { field: 'mag', dir: 'desc' }, limit: 1 }).items[0].id, 'us6000uaaa');
+});
+
+test('a near-me result has no home digits anywhere in its JSON', async () => {
+  const home = { lat: 41.2345, lon: -87.6543 };
+  const r0 = await resolveArea({ near_me: true, layer: 'flights', radius_mi: 5000 }, { home });
+  const f = fx('flights'); f.planes.push(['a99999', 'HOM1', 41.5, -87.9, 9000, 0, 200, 0]);
+  const r = run('flights', f, { area: r0.area, op: 'list', sort: { field: 'altitudeFt', dir: 'desc' } });
+  assert.ok(r.items.length > 0);
+  const json = JSON.stringify(r);
+  assert.ok(!/41\.2345|87\.6543|41\.23|87\.65/.test(json), 'no home coordinates in the result');
+  assert.equal(r.area.lat, home.lat, 'but the engine and the follow-up can still read them');
+});

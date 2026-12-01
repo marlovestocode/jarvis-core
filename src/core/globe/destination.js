@@ -21,7 +21,7 @@ const PORTS = Object.freeze({
   VANCOUVER: 'CAVAN', SYDNEY: 'AUSYD',
 });
 const PORT_BY_LOCODE = Object.freeze(Object.fromEntries(Object.entries(PORTS).map(([k, v]) => [v, k])));
-const portLocode = name => PORTS[name] || null;
+const portLocode = name => (typeof name === 'string' && Object.hasOwn(PORTS, name) ? PORTS[name] : null);
 
 const LOCODE_RE = /^([A-Z]{2})[ -]?([A-Z0-9]{3})$/;
 const ROUTE_RE = /\s*(?:=+>|-+>|>+|\bTO\b)\s*/;
@@ -39,7 +39,7 @@ function normaliseDestination(raw) {
     s = legs[legs.length - 1];
   }
   if (isPlaceholder(s)) return null;
-  if (PORTS[s]) return { name: s, locode: null };                          // a known port name wins over the code shape (TOKYO is not "TO KYO")
+  if (Object.hasOwn(PORTS, s)) return { name: s, locode: null };                          // a known port name wins over the code shape (TOKYO is not "TO KYO")
   const lc = LOCODE_RE.exec(s);
   if (lc) return { name: null, locode: lc[1] + lc[2] };
   const comma = s.indexOf(',');
@@ -62,11 +62,11 @@ function forms(d) {
   const names = [], codes = [];
   if (d.name) {
     names.push(d.name);
-    if (PORTS[d.name]) codes.push(PORTS[d.name]);
+    if (Object.hasOwn(PORTS, d.name)) codes.push(PORTS[d.name]);
     const joined = d.name.replace(/ /g, '');
     if (/^[A-Z]{2}[A-Z0-9]{3}$/.test(joined)) codes.push(joined);          // a name that looks like a code (DAKAR) can also be one
   }
-  if (d.locode) { codes.push(d.locode); if (PORT_BY_LOCODE[d.locode]) names.push(PORT_BY_LOCODE[d.locode]); }
+  if (d.locode) { codes.push(d.locode); if (Object.hasOwn(PORT_BY_LOCODE, d.locode)) names.push(PORT_BY_LOCODE[d.locode]); }
   return { names, codes };
 }
 

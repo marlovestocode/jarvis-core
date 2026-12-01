@@ -85,10 +85,17 @@ test('matching: by name, by code, by the port table, and not by a longer name', 
   assert.equal(matchDestination(normaliseDestination('Dakar'), ship('DAKAR')), true);
 });
 
+// If this ever flakes on a loaded machine, raise the 20 ms budget below; do not add more iterations (best-of already hides a noisy run).
 test('normalising 6,000 strings takes under 20 ms', () => {
   const dests = [];
   for (let i = 0; i < 6000; i++) dests.push(i % 3 === 0 ? `PORT NUMBER ${i} TX` : i % 3 === 1 ? 'US' + String.fromCharCode(65 + (i % 26), 65 + ((i >> 3) % 26), 65 + ((i >> 5) % 26)) : `A${i}>CITY ${i}, TEXAS`);
   let best = Infinity;
   for (let k = 0; k < 12; k++) { const t = process.hrtime.bigint(); for (const d of dests) normaliseDestination(d); best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6); }
   assert.ok(best < 20, `took ${best.toFixed(1)} ms`);
+});
+
+test('prototype names are not ports', () => {
+  assert.equal(portLocode('constructor'), null);
+  assert.equal(portLocode('toString'), null);
+  assert.equal(matchDestination(normaliseDestination('constructor'), normaliseDestination('constructor')), true, 'an ordinary name');
 });

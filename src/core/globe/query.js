@@ -6,6 +6,14 @@
 //   runQuery(records, query, ctx)          -> Result | { error: 'BAD_QUERY', detail } | { error: 'FIELD_UNAVAILABLE', field, reason }
 //   createFollowUp({ now })                -> { keep(result, nowMs), refine(q, nowMs), first(nowMs) }
 //
+// ctx (from adapt, and kept with a result for follow-ups): t (the bridge's answer time, what ageMin counts from), dataAt (when the data itself was
+// read: the flights/ships snapshot time, or a world source's own `at`; the follow-up's 10-minute rule counts from this, so a world source that
+// stopped refreshing cannot keep a list alive), ageMs (the data's age when the body was read), stale (flights over 5 min, ships over 10 min, or the
+// world source's own flag: Task 3 repeats its stale clause from these, adding result.listAgeMs for a follow-up), source, emergencies, dests,
+// unavailable, capped.
+// For Task 3: on a ships body without `dests`, a null destination or flag means "the feed does not send it" (ctx.unavailable says so), not "none
+// reported": the engine refuses a filter on it, but an item built from such a body shows null.
+//
 // Rules this file keeps:
 //   - rows stay raw: the engine never maps 12,000 rows to objects, only the (at most 10) items it returns
 //   - a value a feed does not give is null: it never matches a filter, sorts last, is never shown as 0, and is counted in `missing`
@@ -21,6 +29,7 @@ const MS_PER_KT = 0.514444;
 const FLIGHT_CAP = 12000;                 // tools/flights-bridge.js sends at most this many rows
 const SHIP_CAP = 20000;                   // tools/ships-bridge.js MAX_SHIPS
 const EMERGENCY_CODES = ['7500', '7600', '7700'];
+const STALE_MS = { flights: 5 * 60000, ships: 10 * 60000 };   // the spec's stale thresholds (§5.4) for the bridge's own age; a world source says so itself
 const KEEP_MS = 5 * 60000;                // a kept result expires this long after it was kept
 const MAX_SNAPSHOT_AGE_MS = 10 * 60000;   // and is never served when the data it came from is older than this
 const ALL_OPS = ['eq', 'ne', 'gt', 'lt', 'between', 'in', 'prefix'];
@@ -190,6 +199,7 @@ const DISASTERS = {
   unavailable: {},
 };
 const MANIFESTS = { flights: FLIGHTS, ships: SHIPS, quakes: QUAKES, fires: FIRES, disasters: DISASTERS };
+const manifestOf = layer => (typeof layer === 'string' && Object.hasOwn(MANIFESTS, layer) ? MANIFESTS[layer] : null);     // own keys only: 'constructor' is not a layer
 
 // ---- adapt ----
 
@@ -197,12 +207,13 @@ const arr = v => (Array.isArray(v) ? v : []);
 
 // a bridge body -> what the engine reads. Rows are not copied.
 function adapt(layer, body) {
-  if (!MANIFESTS[layer]) throw new Error(`unknown layer: ${layer}`);
+  if (!manifestOf(layer)) throw new Error(`unknown layer: ${layer}`);
   const b = body && typeof body === 'object' ? body : {};
-  const ctx = { t: finite(b.t) ? b.t : null, emergencies: null, dests: null, unavailable: new Set(), capped: false };
+  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, source: null, emergencies: null, dests: null, unavailable: new Set(), capped: false };
   let records, ageMs = null, source;
   if (layer === 'flights') {
     records = arr(b.planes); source = 'flights'; ageMs = finite(b.age) ? b.age : null;
+    ctx.dataAt = ctx.t; ctx.stale = ageMs !== null && ageMs > STALE_MS.flights;
     if (Array.isArray(b.emergencies)) {
       ctx.emergencies = new Map();
       for (const e of b.emergencies) if (Array.isArray(e) && typeof e[0] === 'string' && EMERGENCY_CODES.includes(String(e[1]))) ctx.emergencies.set(e[0].toLowerCase(), String(e[1]));
@@ -210,6 +221,7 @@ function adapt(layer, body) {
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= FLIGHT_CAP;
   } else if (layer === 'ships') {
     records = arr(b.ships); source = 'ships'; ageMs = finite(b.age) ? b.age : null;
+    ctx.dataAt = ctx.t; ctx.stale = ageMs !== null && ageMs > STALE_MS.ships;
     if (Array.isArray(b.dests)) ctx.dests = b.dests.map(normaliseDestination);          // once, here, not once per row
     else { ctx.unavailable.add('destination'); ctx.unavailable.add('flag'); }
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= SHIP_CAP;
@@ -218,14 +230,17 @@ function adapt(layer, body) {
     source = key;
     const s = b.sources && b.sources[key];
     ageMs = s && finite(s.at) && finite(b.t) ? b.t - s.at : null;
+    ctx.dataAt = s && finite(s.at) ? s.at : ctx.t;                               // when the data was fetched, not when the bridge answered (b.t)
+    ctx.stale = !!(s && s.stale === true);
     if (layer === 'quakes') records = arr(b.quakes);
     else if (layer === 'disasters') records = arr(b.gdacs && b.gdacs.alerts);
     else {
       const f = b.fires || {};
-      records = arr(f.us).concat(arr(f.other).map(o => ({ id: o.id, name: o.title, county: null, state: null, near: null, lat: o.lat, lon: o.lon, acres: o.acres, contained: null })));
+      records = arr(f.us).concat(arr(f.other).filter(o => o && typeof o === 'object').map(o => ({ id: o.id, name: o.title, county: null, state: null, near: null, lat: o.lat, lon: o.lon, acres: o.acres, contained: null })));
     }
   }
-  return { records, ctx, unavailable: ctx.unavailable, capped: ctx.capped, ageMs, source };
+  ctx.ageMs = ageMs; ctx.source = source;
+  return { records, ctx, unavailable: ctx.unavailable, capped: ctx.capped, ageMs, stale: ctx.stale, source };
 }
 
 // ---- runQuery ----
@@ -293,7 +308,7 @@ function buildItem(M, row, ctx, distMi) {
 
 function runQuery(records, q, ctx) {
   q = q || {}; ctx = ctx || {};
-  const M = MANIFESTS[q.layer];
+  const M = manifestOf(q.layer);
   if (!M) return bad('unknown layer');
   const op = q.op || 'list';
   if (!['count', 'list', 'max', 'min'].includes(op)) return bad(`unknown op ${String(op)}`);
@@ -351,7 +366,9 @@ function runQuery(records, q, ctx) {
   let inArea = 0;
   const nPred = preds.length;
   for (let i = 0; i < records.length; i++) {
-    const row = records[i], lat = M.lat(row), lon = M.lon(row);
+    const row = records[i];
+    if (row === null || typeof row !== 'object') continue;                                // a malformed row is skipped, never thrown on
+    const lat = M.lat(row), lon = M.lon(row);
     if (!finite(lat) || !finite(lon) || !inside(lat, lon)) continue;
     inArea++;
     for (let k = 0; k < usedList.length; k++) if (usedList[k][1].get(row, ctx) === null) missing[usedList[k][0]]++;
@@ -417,7 +434,7 @@ function createFollowUp({ now } = {}) {
   }
   function store(result, nowMs, prev) {
     kept = { layer: result.layer, area: result.area, approx: result.approx, ctx: result.ctx, matched: result.matched, inArea: result.inArea, keptAt: nowMs,
-      readAt: prev ? prev.readAt : nowMs, snapshotAt: prev ? prev.snapshotAt : finite(result.ctx && result.ctx.t) ? result.ctx.t : nowMs, first: result.items[0] || null };
+      readAt: prev ? prev.readAt : nowMs, snapshotAt: prev ? prev.snapshotAt : finite(result.ctx && result.ctx.dataAt) ? result.ctx.dataAt : finite(result.ctx && result.ctx.t) ? result.ctx.t : nowMs, first: result.items[0] || null };
   }
 
   function keep(result, nowMs = clock()) {

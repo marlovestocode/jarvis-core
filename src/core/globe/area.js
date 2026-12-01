@@ -1,7 +1,7 @@
 // Where a question is about: turns the tool's words (place, near_me, radius_mi) into an area the query engine can test.
 //   { type: 'world' }
 //   { type: 'radius',  lat, lon, mi, name, approx, ref: 'home' | 'place' }
-//   { type: 'polygon', rings, bbox, name, kind: 'country' | 'state' | 'sea', label, code, approx: false }
+//   { type: 'polygon', rings, bbox, name, kind: 'country' | 'state' | 'sea', label, code, country, approx: false }
 // `rings` are arrays of [lat, lon]; `bbox` is { south, north, west, east } with west > east when it crosses +-180.
 // Spec: jarvis-desktop docs/superpowers/specs/2026-12-01-globe-questions-design.md §4.
 //
@@ -9,7 +9,13 @@
 //   - a country, US state (or province of nine countries) or sea is looked up in the vendored outline table (regions.json), never in the geocoder:
 //     Open-Meteo does not return states, so "Texas" there is a village
 //   - the geocoder (findOnGlobe) only ever gets the place name the user said. The home position is read from the `home` parameter and stays in
-//     the area object for the engine to compute with; nothing here puts it into text (the phrase says "within 60 miles of home")
+//     the area object for the engine to compute with; nothing here puts it into text (the phrase says "within 60 miles of home"). A near-me
+//     area's lat/lon are NON-ENUMERABLE, so JSON.stringify(area) and {...area} do not carry them; read area.lat / area.lon (or refPoint) directly
+//   - text that came from the geocoder (labels, names) is cleaned (control characters, quotes, backticks; 80 characters) before it is used
+//
+// For Task 3: the polygon areas lookupOutline/resolveArea return are SHARED (decoded once, cached): never mutate them or their rings.
+// Candidates from the geocoder carry `place` = "Name, Region" (the first two parts of the label), which searchPlaces resolves on a retry;
+// the full label ("Name, Region, Country") would not.
 //   - a place with radius_mi is a point and skips the outline table
 const { findOnGlobe } = require('../knowledge/globe');
 
@@ -26,6 +32,7 @@ const LINE_GEOCODER = 'Could not look up that place right now. Countries, US sta
 let REGIONS = null;
 const regions = () => REGIONS || (REGIONS = require('./regions.json'));        // loaded on the first outline question
 
+const alias = k => (Object.hasOwn(ALIAS, k) ? ALIAS[k] : null);                 // own keys only: 'constructor' is not an alias
 const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^the /, '');
 const clean = (s, n = 40) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f"`]/g, '').trim().slice(0, n);
 
@@ -109,7 +116,7 @@ function labelOf(e) {
 const placeOf = e => `${e.name}, ${e.type}`;
 
 function qualifies(e, qualKey) {
-  const q = ALIAS[qualKey] ? ALIAS[qualKey].key : qualKey;
+  const q = alias(qualKey) ? alias(qualKey).key : qualKey;
   if (!q) return true;
   const iso = e.iso ? norm(e.iso) : '';
   return q === norm(e.type) || q === norm(e.countryName) || q === norm(e.code) || (iso && (q === iso || q === iso.split(' ').pop()));
@@ -118,7 +125,7 @@ function qualifies(e, qualKey) {
 function areaOf(e) {
   if (e.area) return e.area;
   const rings = decodeRings(e.packed, regions().q);
-  return (e.area = { type: 'polygon', rings, bbox: regionBbox(rings), name: e.name, kind: e.t === 'sea' ? 'sea' : e.t, label: labelOf(e), code: e.code, approx: false });
+  return (e.area = { type: 'polygon', rings, bbox: regionBbox(rings), name: e.name, kind: e.t === 'sea' ? 'sea' : e.t, label: labelOf(e), code: e.code, country: e.countryName, approx: false });
 }
 
 // text -> null (not in the table) | { area } | { candidates: [{ label, place }] }   Sync: no network.
@@ -126,7 +133,7 @@ function lookupOutline(text) {
   const [headRaw, ...rest] = String(text == null ? '' : text).split(',');
   let key = norm(headRaw), qual = norm(rest.join(' '));
   if (!key) return null;
-  const al = ALIAS[key];
+  const al = alias(key);
   if (al) { key = al.key; qual = qual || al.qual || ''; }
   let list = index().get(key);
   if (!list) return null;
@@ -140,6 +147,10 @@ const phraseOfPolygon = a => (a.kind === 'country' ? `inside the outline of ${co
 // ---- resolving a question's words ----
 
 const askLine = (head, candidates) => `Which ${clean(head)} did the user mean? Candidates: ${candidates.map(c => c.label).join('; ')}. Ask before answering.`;
+// a point on the user's own state or sea outline name ("Texas" with a radius) must not be a same-named village abroad: the geocoder's top hit
+// has to be in the outline's country (the label's last part), and a sea has no such place at all
+const sameCountry = (a, b) => { const na = norm(a), nb = norm(b); return !!na && (na === nb || (alias(na) !== null && alias(na).key === nb)); };
+const isThatPlace = (outline, label) => { if (outline.kind === 'sea') return false; const p = String(label).split(', '); return p.length >= 2 && sameCountry(p[p.length - 1], outline.country); };
 const placeName = label => { const p = String(label).split(', '); return (p.length >= 3 ? p.slice(0, -1) : p).join(', '); };     // "Houston, Texas, United States" -> "Houston, Texas"
 const AREA_FEATURE = /^(PCL|ADM|SEA|OCN|GULF|BAY|STRT|CONT)/;                                                                  // a country, region or water body, not a point
 
@@ -159,12 +170,16 @@ async function resolveArea(args = {}, deps = {}) {
   if (near_me === true && hasPlace && !homeWord) return { error: 'BOTH', message: LINE_NOT_BOTH };
   if (near_me === true || homeWord) {
     if (!home || !Number.isFinite(home.lat) || !Number.isFinite(home.lon)) return { error: 'NO_HOME', message: LINE_NO_HOME };
-    const mi = radius ?? DEFAULT_RADIUS_MI[layer] ?? DEFAULT_RADIUS_MI.flights;
-    return { area: { type: 'radius', lat: home.lat, lon: home.lon, mi, name: 'home', approx: false, ref: 'home' }, phrase: `within ${mi} miles of home` };
+    const mi = radius ?? (Object.hasOwn(DEFAULT_RADIUS_MI, layer) ? DEFAULT_RADIUS_MI[layer] : DEFAULT_RADIUS_MI.flights);
+    const area = { type: 'radius', mi, name: 'home', approx: false, ref: 'home' };
+    Object.defineProperty(area, 'lat', { value: home.lat, enumerable: false });      // home stays out of JSON, spreads and logs
+    Object.defineProperty(area, 'lon', { value: home.lon, enumerable: false });
+    return { area, phrase: `within ${mi} miles of home` };
   }
   if (!hasPlace) return wantsRadius ? { error: 'RADIUS_NEEDS_POINT', message: LINE_RADIUS } : { area: { type: 'world', approx: false }, phrase: null };
 
-  const table = lookupOutline(text);                                    // computed for a radius too: only to tell "Texas" from nothing found
+  const table = lookupOutline(text);                                    // computed for a radius too: to tell "Texas" from a city and from nothing found
+  const outline = wantsRadius && table && table.area && table.area.kind !== 'country' ? table.area : null;
   if (!wantsRadius && table) {
     if (table.candidates) return { error: 'AMBIGUOUS', message: askLine(text.split(',')[0], table.candidates), candidates: table.candidates };
     return { area: table.area, phrase: phraseOfPolygon(table.area) };
@@ -177,13 +192,18 @@ async function resolveArea(args = {}, deps = {}) {
   if (!g || g.candidates) {
     const c = g && g.candidates ? g.candidates : [];
     if (!c.length) return table && wantsRadius ? { error: 'RADIUS_NEEDS_POINT', message: LINE_RADIUS } : { error: 'NOT_FOUND', message: `Could not find a place called "${clean(text)}".` };
-    const candidates = c.map(label => ({ label, place: label }));
+    const labels = c.map(l => clean(l, 80)).filter(Boolean);
+    const fit = outline ? labels.filter(l => isThatPlace(outline, l)) : labels;
+    if (!fit.length) return { error: 'RADIUS_NEEDS_POINT', message: LINE_RADIUS };
+    const candidates = fit.map(label => ({ label, place: label.split(', ').slice(0, 2).join(', ') }));   // searchPlaces filters on one region part
     return { error: 'AMBIGUOUS', message: askLine(text.split(',')[0], candidates), candidates };
   }
   if (wantsRadius && AREA_FEATURE.test(g.kind || '')) return { error: 'RADIUS_NEEDS_POINT', message: LINE_RADIUS };
+  const gname = clean(g.name, 80);
+  if (outline && !isThatPlace(outline, gname)) return { error: 'RADIUS_NEEDS_POINT', message: LINE_RADIUS };
   const mi = radius ?? Math.min(185, Math.max(6, Math.round(g.span * 69 / 4)));
   const approx = wantsRadius ? false : !/^PPL/.test(g.kind || '');
-  const name = placeName(g.name);
+  const name = placeName(gname);
   return { area: { type: 'radius', lat: g.lat, lon: g.lon, mi, name, approx, ref: 'place' }, phrase: `${approx ? 'roughly ' : ''}within ${mi} miles of ${name}` };
 }
 
