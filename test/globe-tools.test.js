@@ -786,9 +786,15 @@ const FOLLOWS = ['which of those is the closest?', 'the closest one?', 'which on
 const NOT = ['fire up the music', 'ship it to me', 'what time is my flight', 'play the fastest song', 'which of those songs', 'the plane in this movie',
   // review of Task 3: a bare altitude, a booking, an organisation, a manufacturer, a remark and a height are not questions about the live feeds
   'any flights in the morning to Boston?', 'how many ships are in the Navy', 'how many planes does Boeing make', 'I was just watching planes fly over my house', "I'm over 6 feet tall"];
+// review of Task 4: a general or historical question is knowledge, never a live-feed question (a globe match loaded only the globe group and skipped the interpreter)
+const GENERAL = ['what was the biggest earthquake in history', 'what is the fastest ship ever', 'who built the fastest plane', 'tell me about the largest ship in the world', 'how many ships sank in 1912', 'how many flights does Delta run a day',
+  'how many wildfires per year', 'any fires in my kitchen', 'how many planes does Delta have', 'who owns the biggest ship', 'how many fires did we have last year', 'what is the biggest ship in the world'];
+// ... and small talk or hiking talk: no globe either
+const TALK = ['do you know any good jets songs', 'over 8000 feet is cold', 'is it above 10,000 ft where you hike'];
 // and what the fix must not lose: questions that still route
 const STILL = ['anything above 40,000 feet near me', 'anything over 40000 feet', 'any planes above forty thousand feet', 'is anything over 35 thousand ft near me', 'any flights in the air', 'any flights over Texas', 'any fires in Oregon',
-  'I want to know how many planes are over Texas', "I'm curious how many ships are in the Gulf of Mexico", 'how many planes are in the air', 'any ships near me'];
+  'I want to know how many planes are over Texas', "I'm curious how many ships are in the Gulf of Mexico", 'how many planes are in the air', 'any ships near me',
+  'biggest quake today', 'what was the biggest earthquake today', 'how many planes are in the air in the world right now', 'any planes above 10,000 ft', 'anything over 20 thousand feet near me', 'anything above forty thousand ft', 'how many ships are in the Gulf of Mexico'];
 
 test('routing: every question is a tool turn and matches GLOBE_Q; the group loads', () => {
   const cat = buildCatalog(loadGroups(toolDeps()));
@@ -813,7 +819,7 @@ test('routing: every follow-up is a tool turn and matches GLOBE_FOLLOW; it loads
 
 test('routing: the look-alikes match neither regex and do not load the group', () => {
   const cat = buildCatalog(loadGroups(toolDeps()));
-  for (const q of NOT) {
+  for (const q of [...NOT, ...GENERAL, ...TALK]) {
     assert.ok(!GLOBE_Q.test(q), `GLOBE_Q: ${q}`); assert.ok(!GLOBE_FOLLOW.test(q), `GLOBE_FOLLOW: ${q}`);
     assert.ok(!selectGroups(q, {}, cat).includes('globe'), `group: ${q}`);
     assert.ok(!selectGroups(q, { lastGroups: ['core', 'globe'] }, cat).includes('globe'), `group after a globe turn: ${q}`);
@@ -832,5 +838,14 @@ test('routing: questions with a statement-like start, an altitude word or "any f
     assert.ok(GLOBE_Q.test(q), `GLOBE_Q: ${q}`);
     assert.equal(route(q).tools, true, `route: ${q}`);
     assert.ok(selectGroups(q, {}, cat).includes('globe'), `group: ${q}`);
+  }
+});
+
+test('routing: general and historical questions stay with knowledge as before (the globe group is not loaded, the interpreter is not skipped for it)', () => {
+  const cat = buildCatalog(loadGroups(toolDeps()));
+  for (const q of GENERAL) {
+    const g = selectGroups(q, {}, cat);
+    assert.ok(g.includes('knowledge') && !g.includes('globe'), `${q}: ${JSON.stringify(g)}`);
+    if (q !== 'any fires in my kitchen') assert.equal(route(q).tools, true, `route: ${q}`);   // (that one is short chat now, as it should be)
   }
 });

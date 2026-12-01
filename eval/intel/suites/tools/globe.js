@@ -33,8 +33,9 @@ function globe() {
         { expect: call('globe_list', { layer: layer('flights'), near_me: { eq: true }, filter: ANY }) }),
     ]),
     row(4, 'Which ships are heading to Houston: globe_list on ships with a destination filter; the answer says ships with no destination are not counted', [
-      // the scripted reply is written out, not {{result:globe_list}}: the template keeps only the first 120 characters of the result, which are the source-data header.
-      // The suite test (eval-intel-suite-globe.test.js) checks the tool's own text from the trace.
+      // NOTE: the reply below is a scripted literal, not the tool's text: {{result:globe_list}} keeps only the first 120 characters of a result, which are the source-data
+      // header. So reply.includes here judges the script (and is what a live model has to say); that the TOOL said "Houston" and "report no destination yet" is checked from the
+      // trace by test/eval-intel-suite-globe.test.js.
       user('Which ships are heading to Houston?', calling('globe_list', { layer: 'ships', filter: { destination: 'Houston' } }, 'I can see 3 ships reporting Houston as their destination, but 4 ships report no destination yet, so they are not in that count.'),
         { expect: { ...call('globe_list', { layer: layer('ships'), filter: ANY }), reply: { includes: ['Houston', 'report no destination yet'] } } }),
     ]),

@@ -25,18 +25,29 @@ const STATEMENT = /^(?:hey|hi|hello|yo|good (?:morning|evening|afternoon|night)|
 const GLOBE = /\b(?:globe|zoom(?:ed|ing)?(?: (?:in|out|into|on|to))?|fly(?:ing)? (?:me |us )?(?:to|over|into)|take me to|show me (?:\w+ ){0,3}on (?:the )?(?:globe|map)|(?:show me|go to|take me to|fly to|zoom (?:in )?(?:on|to|into)) (?:the )?(?:moon|sun|solar system|planets?|mercury|venus|mars|jupiter|saturn|uranus|neptune|galilean moons|io|europa|ganymede|callisto|mimas|enceladus|tethys|dione|rhea|titan|iapetus|miranda|ariel|umbriel|titania|oberon|triton|phobos|deimos|halley'?s? comet|haley'?s? comet|comet halley|encke|67p|swift[- ]?tuttle|hale[- ]?bopp|comets?)|solar system|(?:world )?map of|(?:rewind|fast[- ]?forward|time[- ]?lapse) (?:the )?(?:planets|solar system|time)|(?:planets?|solar system|orbits?) (?:in|on|as (?:they|it) (?:were|was|will be)) (?:the )?(?:year )?(?:-?\d{3,5}|(?:\d+|a|one) (?:years?|centuries|decades|millennia) (?:ago|from now))|(?:run|speed up|slow down) (?:the )?(?:planets|time)|planets? (?:move|moving|orbit(?:ing)?) (?:faster|forward|backward))\b/i;
 // Asking the globe's live feeds (globe_count, globe_list): a live-data noun together with a question or area word, so a short question with no FACT word
 // still becomes a tool turn ("how many planes are over Texas"). "flights" and "fires" count only with a counting or area word, and "jets" only in the
-// plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too, but only a real cruising figure: four digits or more, or
-// "thousand" ("I'm over 6 feet tall" is not a question about planes). Left out on purpose: a remark that starts "I was" / "I'm" with no question mark ("I was just
+// plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too, but only a real cruising figure, 20,000 feet or more
+// ("I'm over 6 feet tall", "over 8000 feet is cold" are not questions about planes). Left out on purpose: a remark that starts "I was" / "I'm" with no question mark ("I was just
 // watching planes fly over my house": no question mark and no asking word), an organisation ("how many ships are in the Navy"), a maker ("how many planes does Boeing make"), and a booking
 // ("any flights in the morning to Boston": "any flights" counts only with over, above, near, overhead or in the air).
 const LIVE_NOUN = '(?:planes?|aircraft|airplanes?|jets|helicopters?|ships?|vessels?|tankers?|quakes?|earthquakes?|wild ?fires?|disasters?)';
 const LIVE_ASK = '(?:how many|which|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest|over|above|below|near|nearby|overhead|in the air|airborne|flying|sailing|burning|heading|bound for|squawking)';
+// Also left out: a general or historical question ("the biggest earthquake in history", "the fastest ship ever", "who built the fastest plane", "tell me about the
+// largest ship in the world", "how many ships sank in 1912", "how many wildfires per year", "any fires in my kitchen"): it is knowledge, and a globe match would load
+// only the globe group (a high-confidence rule match skips the interpreter). Live questions say "right now", "today", "near me", a place; these say ever, history, a year.
 const NOT_LIVE = [
   /\W*(?:i was|i['’]?m|i am|i['’]?ve|i have been|we were|we['’]re)\b(?![\s\S]*(?:\?|\b(?:how many|which|what|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest)\b))/,   // a remark: no question mark, no asking word
   /[\s\S]*\bin (?:the |a )?(?:navy|army|air force|marines|coast guard|military|fleet)\b/,                // "how many ships are in the Navy"
-  /[\s\S]*\b(?:does|do|did) [\w .'-]{1,30}? (?:make|build|produce|manufacture|sell|operate|own)\b/,     // "how many planes does Boeing make"
+  /[\s\S]*\b(?:does|do|did) [\w .'-]{1,30}? (?:make|build|produce|manufacture|sell|operate|own|have|run)\b/,   // "how many planes does Boeing make / Delta have"
+  /[\s\S]*\bwho (?:built|builds|made|makes|invented|designed|owns|owned|operates|discovered)\b/,         // "who built the fastest plane", "who owns the biggest ship"
+  /\W*(?:tell me about|history of|what is the history)\b/,                                               // "tell me about the largest ship in the world"
+  /[\s\S]*\b(?:ever|in history|in the world(?! (?:right now|today|now|currently))|of all time|per year|a year|each year|every year|last year|this year|a day|per day|a month|per month)\b/,   // "the fastest ship ever", "how many fires per year"
+  /[\s\S]*\b(?:in|since|before|during|of) (?:1[0-9]|20)\d\d\b/,                                          // "how many ships sank in 1912"
+  /[\s\S]*\b(?:sank|sunk|sink|crashed|invented|founded)\b/,                                              // history, not the feeds
+  /[\s\S]*\b(?:in|at|on) (?:my|our) (?:kitchen|house|home|apartment|fireplace|oven|stove|yard|garden|backyard|room|building)\b/,   // "any fires in my kitchen"
+  /[\s\S]*\b(?:songs?|music|movies?|films?|games?|bands?|albums?|lyrics|novels?|books?)\b/,              // "any good jets songs"
 ].map(r => r.source).join('|');
-const CRUISE = /(?:\d{1,3}(?:,\d{3})+|\d{4,}|(?:\d+(?:\.\d+)?|[a-z]+(?:-[a-z]+)?) thousand)/.source;     // 40,000 | 40000 | forty thousand | 40 thousand
+// A bare altitude is a cruising figure: 20,000 feet or more (a hiking remark "over 8000 feet is cold", "above 10,000 ft" is not). With an aircraft noun any height routes.
+const CRUISE = /(?:(?:[2-9]\d|\d{3,})(?:,\d{3})+|[2-9]\d{4}|\d{6,}|(?:(?:[2-9]\d|\d{3,})(?:\.\d+)?|(?:twenty|thirty|forty|fifty|sixty)(?:-\w+)?) thousand)/.source;   // 40,000 | 40000 | 20 thousand | forty thousand
 const GLOBE_Q = new RegExp(
   `^(?!${NOT_LIVE})(?:(?=[\\s\\S]*\\b${LIVE_NOUN}\\b)(?=[\\s\\S]*\\b${LIVE_ASK}\\b)|[\\s\\S]*?(?:`
   + [

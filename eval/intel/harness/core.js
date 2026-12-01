@@ -188,9 +188,10 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
 
-  // The globe group is built only for a scenario tagged `globe` (tools.globe-1 .. 10). With it in every run, the group shortlist of the other rows changes (23 groups, a
-  // fake embedder): mem.sweep.code.d20.tool lost `knowledge` from the shortlist and its 20 look-up turns became clarifying questions (38 model calls -> 2), so the other
-  // rows would no longer measure what their baseline measured.
+  // The globe group is built only for a scenario tagged `globe` (tools.globe-1 .. 10). With it in every run, one existing row changes: mem.sweep.code.d20.tool loses `knowledge`
+  // from the 8-group shortlist and its 20 look-up turns become clarifying questions (38 model calls -> 2). That eviction depends on the harness's fake hash embedder
+  // (the shortlist adds its cosine to the lexical score); with real embeddings and the lexical ranking alone it does not happen. So the group is kept out of the other rows
+  // only so that their baseline keeps measuring what it measured; it is not a finding about production.
   const globeRow = (scenario.tags || []).includes('globe');
   const deps = {
     routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision.client, resize: async png => png }, self: ctx.self, analytics: ctx.analytics, browserLink: ctx.browserLink,
