@@ -1,0 +1,35 @@
+{
+  "places": [
+    {
+      "displayName": { "text": "Buc-ee's Sweetwater", "languageCode": "en" },
+      "location": { "latitude": 32.4701, "longitude": -100.4052 },
+      "rating": 4.5,
+      "userRatingCount": 12873,
+      "currentOpeningHours": { "openNow": true },
+      "fuelOptions": {
+        "fuelPrices": [
+          { "type": "REGULAR_UNLEADED", "price": { "currencyCode": "USD", "units": "2", "nanos": 599000000 }, "updateTime": "2026-12-01T14:05:00Z" },
+          { "type": "MIDGRADE", "price": { "currencyCode": "USD", "units": "2", "nanos": 899000000 }, "updateTime": "2026-12-01T14:05:00Z" },
+          { "type": "PREMIUM", "price": { "currencyCode": "USD", "units": "3", "nanos": 199000000 }, "updateTime": "2026-12-01T13:40:00Z" },
+          { "type": "DIESEL", "price": { "currencyCode": "USD", "units": "3", "nanos": 49000000 }, "updateTime": "2026-12-01T14:05:00Z" },
+          { "type": "E85", "price": { "currencyCode": "USD", "units": "2", "nanos": 100000000 }, "updateTime": "2026-12-01T14:05:00Z" }
+        ]
+      }
+    },
+    {
+      "displayName": { "text": "Shell Roscoe", "languageCode": "en" },
+      "location": { "latitude": 32.4468, "longitude": -100.5389 },
+      "rating": 3.9,
+      "userRatingCount": 214,
+      "fuelOptions": {
+        "fuelPrices": [
+          { "type": "REGULAR_UNLEADED", "price": { "currencyCode": "USD", "units": "2", "nanos": 699000000 }, "updateTime": "2026-11-30T20:15:00Z" }
+        ]
+      }
+    },
+    {
+      "displayName": { "text": "Main Street Fuel", "languageCode": "en" },
+      "location": { "latitude": 32.4012, "longitude": -100.8611 }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "places": [
+    {
+      "displayName": { "text": "Cooper's Old Time Pit Bar-B-Que", "languageCode": "en" },
+      "location": { "latitude": 32.7211, "longitude": -97.3346 },
+      "rating": 4.6,
+      "userRatingCount": 5120,
+      "currentOpeningHours": { "openNow": true }
+    },
+    {
+      "displayName": { "text": "Roadside Diner", "languageCode": "en" },
+      "location": { "latitude": 32.6508, "longitude": -98.4113 },
+      "rating": 4.1,
+      "userRatingCount": 388
+    },
+    {
+      "displayName": { "text": "New Taqueria", "languageCode": "en" },
+      "location": { "latitude": 32.5, "longitude": -99.1 }
+    }
+  ]
+}
