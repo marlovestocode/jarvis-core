@@ -27,6 +27,10 @@ function constraints({ HHMM, MODEL_NAME }) {
     'proactive.maxPerHour': { minimum: 1, maximum: 60 },
     'brief.newsCount': { minimum: 1, maximum: 5 },
     'brief.lastDate': { pattern: /^(?:|\d{4}-\d{2}-\d{2})$/ },
+    'trips.reserveFraction': { minimum: 0.1, maximum: 0.5 },
+    'trips.breakEveryMin': { minimum: 60, maximum: 240 },
+    'trips.leaveBufferMin': { minimum: 0, maximum: 30 },
+    'trips.mergeWithinMin': { minimum: 0, maximum: 120 },
     'cortex.embedModel': { pattern: MODEL_NAME },
   };
 }

@@ -41,7 +41,7 @@ const DEFAULTS = Object.freeze({
   constrainTools: true,                // repair a tool call that names no tool or has bad arguments with a schema-constrained decode (tools/constrain.js)
   port: 47801,
   // knowledge & live data (spec 2026-11-10-knowledge §3): allowlisted lookups only
-  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
+  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
   // who the user is: JARVIS addresses them by name and treats this as known (settings or "call me ...")
   user: Object.freeze({ name: '', about: '' }),
   location: Object.freeze({ city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' }),
@@ -82,10 +82,13 @@ const DEFAULTS = Object.freeze({
   vision: Object.freeze({ model: 'jarvis-vision', keepAlive: '1m', maxEdge: 1280, maxTokens: 400 }),
   // morning brief (core/brief): auto = offer it on the first wake of the day; lastDate = local day it last ran ('YYYY-MM-DD' or '')
   brief: Object.freeze({ auto: true, onFirstWake: true, newsCount: 3, lastDate: '' }),
+  // trips and commute (spec 2026-12-01): fuel reserve as a fraction of the tank, a break every N minutes of driving, meal windows ['HH:MM','HH:MM'] to
+  // suggest a stop in, minutes of buffer before the leave-by time, and stops closer than mergeWithinMin minutes are merged into one
+  trips: Object.freeze({ reserveFraction: 0.25, breakEveryMin: 120, mealWindows: Object.freeze([Object.freeze(['11:30', '13:30']), Object.freeze(['17:30', '19:30'])]), leaveBufferMin: 5, mergeWithinMin: 30 }),
 });
 
 const VADS = ['silero', 'energy'];
-const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief'];
+const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief', 'trips'];
 const MODEL_NAME = /^[\w.:-]{1,64}$/;   // an Ollama model tag, e.g. nomic-embed-text:latest
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;   // "22:00"
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -111,6 +114,11 @@ function cleanList(key, k, list) {
   if (key === 'sports' && k === 'follow') return list.filter(x => isObj(x) && typeof x.league === 'string' && typeof x.team === 'string').map(x => ({ league: x.league, team: x.team }));
   if (key === 'music' && k === 'aliases') return list.filter(x => isObj(x) && typeof x.alias === 'string' && x.alias.trim() && typeof x.playlistId === 'string' && /^[A-Za-z0-9_-]{2,64}$/.test(x.playlistId)).map(x => ({ alias: x.alias.trim().slice(0, 50), playlistId: x.playlistId })).slice(0, 50);
   return list;
+}
+
+// trips.mealWindows: 1 to 4 [start, end] pairs of HH:MM with start before end, else the whole list falls back to the default
+function validMealWindows(v) {
+  return Array.isArray(v) && v.length >= 1 && v.length <= 4 && v.every(w => Array.isArray(w) && w.length === 2 && w.every(t => typeof t === 'string' && HHMM.test(t)) && w[0] < w[1]);
 }
 
 // pc.apps: only well-formed { name: target } pairs (see pc/apps.js validAppTarget)
@@ -167,6 +175,14 @@ function merge(raw) {
       if (key === 'brief') {
         out[key].newsCount = Math.round(clampNumber(out[key].newsCount, 1, 5));
         if (!/^(?:|\d{4}-\d{2}-\d{2})$/.test(out[key].lastDate)) out[key].lastDate = def.lastDate;
+      }
+      if (key === 'trips') {
+        out[key].reserveFraction = Math.max(0.1, Math.min(0.5, out[key].reserveFraction));   // a fraction: clampNumber would round it to a whole number
+        out[key].breakEveryMin = clampNumber(out[key].breakEveryMin, 60, 240);
+        out[key].leaveBufferMin = clampNumber(out[key].leaveBufferMin, 0, 30);
+        out[key].mergeWithinMin = clampNumber(out[key].mergeWithinMin, 0, 120);
+        const mw = isObj(v) ? v.mealWindows : undefined;
+        out[key].mealWindows = validMealWindows(mw) ? mw.map(w => [w[0], w[1]]) : def.mealWindows.map(w => [...w]);
       }
       if (key === 'library' &&!path.isAbsolute(out[key].dir)) out[key].dir = def.dir;   // inspectConfig reports library.dir as ignored
       if (key === 'cortex' && !MODEL_NAME.test(out[key].embedModel)) out[key].embedModel = def.embedModel;

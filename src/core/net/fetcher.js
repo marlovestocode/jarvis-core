@@ -1,5 +1,5 @@
 // The ONLY way core code reaches the internet (spec §3). Every request: policy check before any socket,
-// GET only, no cross-host redirects, 8 s timeout, 2 MB cap, TTL cache in memory + disk, 'net' bus event.
+// GET (plus postJson for JSON APIs that take a body), no cross-host redirects, 8 s timeout, 2 MB cap, TTL cache in memory + disk, 'net' bus event.
 // Disk cache lets JARVIS answer "last known" when the network is down; such results carry stale + age.
 // Budgets: the memory cache holds at most memMaxChars (least recently used go first, their disk copy stays);
 // the disk cache drops files too old to be served and then the oldest ones over diskMaxBytes.
@@ -80,7 +80,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     return binary ? all : all.toString('utf8');
   }
 
-  async function fetchOnce(source, url, headers, binary = false) {
+  async function fetchOnce(source, url, headers, binary = false, { method = 'GET', body } = {}) {
     let target = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const a = policy.allowed(target, source);
@@ -90,7 +90,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
       const signal = ac.signal;
       let res;
       try {
-        res = await doFetch(target, { method: 'GET', redirect: 'manual', signal, headers: { 'User-Agent': UA, Accept: 'application/json, application/xml, text/xml, text/html;q=0.8, */*;q=0.5', ...headers } });
+        res = await doFetch(target, { method, ...(body !== undefined ? { body } : {}), redirect: 'manual', signal, headers: { 'User-Agent': UA, Accept: 'application/json, application/xml, text/xml, text/html;q=0.8, */*;q=0.5', ...headers } });
       } catch (err) {
         clearTimeout(timer);
         if (signal.aborted) throw new Error(`timed out after ${timeoutMs / 1000} s`);
@@ -105,7 +105,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
         target = next;
         continue;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status} from ${a.host}`);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status} from ${a.host}`), { status: res.status });
       try { return await readCapped(res, binary); } catch (err) { if (signal.aborted) throw new Error(`timed out after ${timeoutMs / 1000} s`); throw err; } finally { clearTimeout(timer); }
     }
     throw new Error('too many redirects');
@@ -163,15 +163,41 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     }
   }
 
+  // JSON POST (routing and places APIs). Same policy check, timeout, size cap and redirect rules as getText. Cached in memory only, under
+  // url + body: the body can hold an address and the disk cache would write it out in plain text. No stale answer on failure either (a
+  // route from an hour ago is worse than an error), so the error, with its status, always reaches the caller.
+  const posts = new Map();   // url + body -> { at, data }, oldest first
+  async function postJson(source, url, body, { headers = {}, ttlMs = 0 } = {}) {
+    let host = '';
+    try { host = new URL(url).hostname; } catch { /* reported by policy */ }
+    const a = policy.allowed(url, source);
+    if (!a.ok) { emit({ source, host, ok: false, ms: 0, cached: false, refused: true }); throw Object.assign(new Error(a.reason), { code: 'REFUSED' }); }
+    const payload = JSON.stringify(body), key = url + payload, t = now(), hit = posts.get(key);
+    if (hit && ttlMs > 0 && t - hit.at < ttlMs) { emit({ source, host, ok: true, ms: 0, cached: true, ageMs: t - hit.at }); return { data: hit.data, cached: true, ageMs: t - hit.at }; }
+    const t0 = Date.now();
+    try {
+      const text = await fetchOnce(source, url, { 'Content-Type': 'application/json', ...headers }, false, { method: 'POST', body: payload });
+      let data;
+      try { data = JSON.parse(text); } catch { throw new Error(`bad JSON from ${host}`); }
+      posts.delete(key); posts.set(key, { at: now(), data });
+      while (posts.size > 64) posts.delete(posts.keys().next().value);
+      emit({ source, host, ok: true, ms: Date.now() - t0, cached: false, ageMs: 0 });
+      return { data, cached: false, ageMs: 0 };
+    } catch (err) {
+      emit({ source, host, ok: false, ms: Date.now() - t0, cached: false, error: err.message });
+      throw err;
+    }
+  }
+
   async function getJson(source, url, opts) {
     const r = await getText(source, url, opts);
     try { return { ...r, data: JSON.parse(r.data) }; } catch { throw new Error(`bad JSON from ${new URL(url).hostname}`); }
   }
 
   return {
-    getText, getJson, getBytes,
+    getText, getJson, getBytes, postJson,
     stats: () => ({ entries: mem.size, chars: memChars, capChars: memMaxChars, evicted }),
-    trim() { mem.clear(); memChars = 0; },   // under memory pressure: the disk copies still answer
+    trim() { mem.clear(); memChars = 0; posts.clear(); },   // under memory pressure: the disk copies still answer
   };
 }
 

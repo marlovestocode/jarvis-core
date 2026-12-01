@@ -204,3 +204,34 @@ test('config: brief newsCount clamps to 1-5 and lastDate must be a date or empty
   assert.equal(c2.brief.newsCount, 1);
   assert.equal(c2.brief.lastDate, '2026-11-16');
 });
+
+test('config trips defaults and clamps', () => {
+  assert.deepEqual(DEFAULTS.trips, { reserveFraction: 0.25, breakEveryMin: 120, mealWindows: [['11:30', '13:30'], ['17:30', '19:30']], leaveBufferMin: 5, mergeWithinMin: 30 });
+  assert.equal(DEFAULTS.online.maps, true);
+  const d = tmp();
+  const load = trips => { fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ trips })); return loadConfig(d).trips; };
+  assert.equal(load({ reserveFraction: 0.9 }).reserveFraction, 0.5);
+  assert.equal(load({ reserveFraction: 0.01 }).reserveFraction, 0.1);
+  assert.equal(load({ breakEveryMin: 10 }).breakEveryMin, 60);
+  assert.equal(load({ breakEveryMin: 999 }).breakEveryMin, 240);
+  assert.equal(load({ leaveBufferMin: -3 }).leaveBufferMin, 0);
+  assert.equal(load({ leaveBufferMin: 99 }).leaveBufferMin, 30);
+  assert.equal(load({ mergeWithinMin: 45 }).mergeWithinMin, 45);
+  assert.equal(load({ mergeWithinMin: 999 }).mergeWithinMin, 120);
+  assert.equal(load({ reserveFraction: 0.3 }).reserveFraction, 0.3);   // a fraction survives the clamp unrounded
+  assert.deepEqual(load({ mealWindows: [['08:00', '09:00']] }).mealWindows, [['08:00', '09:00']]);
+  for (const bad of ['x', [['25:00', '13:30']], [['11:30']], [['13:30', '11:30']], [], [['11:30', '13:30', '14:00']], [[1, 2]]]) {
+    assert.deepEqual(load({ mealWindows: bad }).mealWindows, DEFAULTS.trips.mealWindows, JSON.stringify(bad));
+  }
+  assert.deepEqual(loadConfig(tmp()).trips, DEFAULTS.trips);
+});
+
+test('config trips: schema reports out-of-range values and DEFAULTS stays frozen-safe', () => {
+  const { validateConfig } = require('../src/core/config');
+  const paths = validateConfig({ trips: { reserveFraction: 0.9, breakEveryMin: 10, leaveBufferMin: 99 } }).map(p => p.path);
+  assert.deepEqual(paths.sort(), ['trips.breakEveryMin', 'trips.leaveBufferMin', 'trips.reserveFraction']);
+  assert.deepEqual(validateConfig({ trips: {} }), []);
+  const c = loadConfig(tmp());
+  c.trips.mealWindows[0][0] = '00:00';
+  assert.equal(DEFAULTS.trips.mealWindows[0][0], '11:30');
+});

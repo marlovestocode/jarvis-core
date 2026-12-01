@@ -34,7 +34,7 @@ function setup({ table, config = cfg(), now, cacheDir = tmp(), timeoutMs, maxByt
 const W = 'https://api.open-meteo.com/v1/forecast?latitude=32.45&longitude=-99.73';
 
 test('config: online, location, news, sports defaults', () => {
-  assert.deepEqual(DEFAULTS.online, { enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false });
+  assert.deepEqual(DEFAULTS.online, { enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true });
   assert.deepEqual(DEFAULTS.location, { city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' });
   assert.equal(DEFAULTS.news.feeds.length, 4);
   assert.ok(DEFAULTS.news.feeds.every(u => u.startsWith('https://')));
@@ -199,4 +199,66 @@ test('fetcher: switch off never serves from cache silently as live', async () =>
   await fetcher.getJson('weather', W, { ttlMs: 60000 });
   c = cfg({ online: { enabled: false } });
   await assert.rejects(fetcher.getJson('weather', W, { ttlMs: 60000 }), /online lookups are off/i);
+});
+
+// trips (spec 2026-12-01): POST in the fetcher, the maps source and its hosts
+const TT = 'https://api.tomtom.com/routing/1/calculateRoute/x/json';
+
+test('postJson sends method POST with a JSON body and returns parsed data', async () => {
+  const { fetcher, fetch } = setup({ table: { [TT]: () => new Response(JSON.stringify({ routes: [1] }), { status: 200 }) } });
+  const r = await fetcher.postJson('maps', TT, { a: 1 }, { headers: { 'X-Test': 'y' } });
+  assert.deepEqual(r.data, { routes: [1] });
+  assert.equal(r.cached, false);
+  const o = fetch.calls[0].opts;
+  assert.equal(o.method, 'POST');
+  assert.equal(o.headers['Content-Type'], 'application/json');
+  assert.equal(o.headers['X-Test'], 'y');
+  assert.equal(o.body, '{"a":1}');
+});
+
+test('postJson is refused for a host off the allow-list', async () => {
+  const { fetcher, fetch } = setup();
+  await assert.rejects(fetcher.postJson('maps', 'https://evil.com/x', {}), e => e.code === 'REFUSED');
+  assert.equal(fetch.calls.length, 0);
+});
+
+test('postJson caches on url plus body and does not mix bodies', async () => {
+  let n = 0;
+  const { fetcher } = setup({ table: { [TT]: () => new Response(JSON.stringify({ n: ++n }), { status: 200 }) } });
+  assert.equal((await fetcher.postJson('maps', TT, { a: 1 }, { ttlMs: 60000 })).data.n, 1);
+  const hit = await fetcher.postJson('maps', TT, { a: 1 }, { ttlMs: 60000 });
+  assert.equal(hit.cached, true); assert.equal(hit.data.n, 1);
+  assert.equal((await fetcher.postJson('maps', TT, { a: 2 }, { ttlMs: 60000 })).data.n, 2);
+  assert.equal((await fetcher.postJson('maps', TT, { a: 1 })).cached, false);   // ttlMs 0 never serves from the cache
+});
+
+test('postJson answers bad JSON and a POST redirect off host is refused', async () => {
+  const { fetcher } = setup({ table: { [TT]: 'not json' } });
+  await assert.rejects(fetcher.postJson('maps', TT, {}), /bad JSON from api\.tomtom\.com/);
+  const r = setup({ table: { [TT]: () => new Response('', { status: 302, headers: { location: 'https://evil.com/steal' } }) } });
+  await assert.rejects(r.fetcher.postJson('maps', TT, {}), e => e.code === 'REFUSED');
+});
+
+test('HTTP 429 error carries status 429 (getText, getBytes and postJson)', async () => {
+  const { fetcher } = setup({ table: { [TT]: () => new Response('slow down', { status: 429 }) } });
+  await assert.rejects(fetcher.getText('maps', TT), e => e.status === 429 && /HTTP 429/.test(e.message));
+  await assert.rejects(fetcher.getBytes('maps', TT), e => e.status === 429);
+  await assert.rejects(fetcher.postJson('maps', TT, {}), e => e.status === 429);
+});
+
+test('maps source can be switched off', () => {
+  const on = createPolicy(() => cfg());
+  assert.equal(on.allowed('https://api.tomtom.com/x', 'maps').ok, true);
+  const off = createPolicy(() => cfg({ online: { maps: false } }));
+  assert.equal(off.allowed('https://api.tomtom.com/x', 'maps').ok, false);
+  assert.match(off.allowed('https://api.tomtom.com/x', 'maps').reason, /maps lookups are off/);
+});
+
+test('the five trips hosts are allowed', () => {
+  const p = createPolicy(() => cfg());
+  for (const h of ['api.tomtom.com', 'places.googleapis.com', 'www.fueleconomy.gov', 'vpic.nhtsa.dot.gov', 'api.eia.gov']) {
+    assert.ok(BASE_HOSTS.includes(h), h);
+    assert.equal(p.allowed(`https://${h}/x`, 'maps').ok, true, h);
+  }
+  assert.equal(p.allowed('https://maps.googleapis.com/x', 'maps').ok, false);
 });
