@@ -9,10 +9,9 @@ const { routeAxis } = require('./planner/project');
 const { driveClock, MIN_TRIP_MIN, MIN_TRIP_KM } = require('./planner/stops');
 const { composePlan, pickDeparture } = require('./planner/compose');
 const { weatherAlong, alertsAlong } = require('./providers/route-weather');
+const { TOMTOM_DAILY, QUOTA_FLOOR, norm } = require('./shared');
 
 const HOME_KM = 5;
-const DAILY_TOMTOM = 2000;
-const MIN_QUOTA_FOR_SAMPLES = 50;   // each departure sample is a route call; below this many calls left, none are made
 const SAMPLE_OFFSETS_MIN = [-90, -60, -30, 30, 60, 90];   // with the requested time itself: 7 samples
 const WEATHER_EVERY_KM = 50, WEATHER_EVERY_MIN = 30, WEATHER_MAX = 24;
 const FUEL_CATEGORY = 7311, FOOD_CATEGORY = 7315;
@@ -21,7 +20,6 @@ const MAX_OFF_KM = 8;
 const POLYLINE_MAX = 400;
 
 const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');   // TomTom wants whole seconds
-const norm = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const hasMpg = v => [v?.cityMpg, v?.hwyMpg, v?.combMpg].some(n => Number.isFinite(n) && n > 0);
 const stateOf = city => /,\s*([A-Za-z]{2})\b/.exec(String(city || ''))?.[1]?.toUpperCase() || null;
 const codeOf = err => err?.code || err?.name || 'error';
@@ -36,7 +34,7 @@ function createLegBuilder({ tomtom, places = null, eia = null, fetcher = null, q
 
   async function departureSamples(points, opts, departAt, base) {
     const out = [{ departAt, travelMin: base.travelMin }];
-    if (DAILY_TOMTOM - quotaUsed() < MIN_QUOTA_FOR_SAMPLES) return out;
+    if (TOMTOM_DAILY - quotaUsed() < QUOTA_FLOOR) return out;   // each sample is a route call
     const times = SAMPLE_OFFSETS_MIN.map(m => departAt + m * 60000).filter(t => t > now() + 120000);   // TomTom predicts only the future
     const got = await Promise.allSettled(times.map(t => tomtom.route(points, { ...opts, departAt: iso(t), alternatives: 0 })));
     got.forEach((r, i) => { const m = r.status === 'fulfilled' ? r.value.routes[0]?.travelMin : null; if (Number.isFinite(m)) out.push({ departAt: times[i], travelMin: m }); });

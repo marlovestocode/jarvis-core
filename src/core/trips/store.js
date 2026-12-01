@@ -179,4 +179,4 @@ function createTripStore({ file, log = () => {}, now = Date.now }) {
   return { vehicles, places, plans, history, geocache, quota };
 }
 
-module.exports = { createTripStore };
+module.exports = { createTripStore, LIMITS };

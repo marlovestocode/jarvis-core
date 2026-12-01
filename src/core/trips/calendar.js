@@ -1,7 +1,7 @@
 'use strict';
 // Calendar events for the commute: read from sysmon on this PC (GET /calendar, plain fetch like the other sysmon reads) and cut down
-// to the ones with a place a car can drive to. Nothing here leaves the PC and nothing throws: a calendar that cannot be read is an
-// empty one, so the commute simply shows nothing.
+// to the ones with a place a car can drive to. Nothing here leaves the PC and nothing throws: a calendar that cannot be read comes
+// back as null, which the commute treats as "no news" (not as an empty calendar).
 const { SYSMON } = require('../net/services');
 
 const NOT_A_PLACE = /\b(?:zoom|teams|meet|webex|call|phone|tbd|online|virtual|remote)\b/i;
@@ -30,15 +30,19 @@ function upcomingPlaceEvents(list, now, horizonMs) {
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** readCalendar() for the service: the raw list from sysmon, or [] when sysmon is down, answers badly or takes over timeoutMs. */
+/**
+ * readCalendar() for the service: the raw list from sysmon; [] when no calendar is set up (404); null when sysmon is down, answers
+ * badly or takes over timeoutMs. The two differ on purpose: a failed read must not look like an empty calendar.
+ */
 function createCalendarReader({ fetch = globalThis.fetch, timeoutMs = 3000 } = {}) {
   return async function readCalendar() {
     try {
       const r = await fetch(`${SYSMON}/calendar`, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!r.ok) return [];
+      if (r.status === 404) return [];
+      if (!r.ok) return null;
       const list = await r.json();
-      return Array.isArray(list) ? list : [];
-    } catch { return []; }
+      return Array.isArray(list) ? list : null;
+    } catch { return null; }
   };
 }
 

@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const { createLegBuilder } = require('./leg');
 const { diffPlans } = require('./planner/compose');
 const { upcomingPlaceEvents } = require('./calendar');
+const { distKm } = require('./geo');
+const { TOMTOM_DAILY, QUOTA_FLOOR, norm } = require('./shared');
 
 const MIN = 60000, HOUR = 3600000;
 const WATCH_MS = 6 * HOUR;                       // a plan is watched while its departure is this close
@@ -18,15 +20,15 @@ const COMMUTE_EVERY = [[45 * MIN, 3 * MIN], [3 * HOUR, 10 * MIN], [Infinity, 30 
 const COMMUTE_IDLE_EVERY_MS = 10 * MIN;          // nothing coming up: look at the calendar again this often
 const PLACES_EVERY_MS = 30 * MIN;                // drive times to saved places are refreshed on a tick this often (on request, always)
 const MAX_PLACES = 6;
+const MAX_NAMES = 3;                             // stopAt and via names planned; extra ones are ignored
+const HOME_SAME_PLACE_KM = 0.1;                  // a destination this close to home is called Home
 const SOON_MS = 10 * MIN;
 const TILE_Z = [3, 18];
+const EXTRA_PHRASE = `only the first ${MAX_NAMES} stops and waypoints are planned`;
 const STALE_PHRASE = 'live traffic (daily limit reached)';
-const QUOTA_FLOOR = 50;                          // below this many TomTom calls left, drive times to saved places wait
-const DAILY_TOMTOM = 2000;
 const MAX_MEMORY = 200;                          // acknowledgements and announced keys kept
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const norm = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const codeOf = err => err?.code || err?.name || 'error';
 const list = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
 const publicPlan = plan => { if (!plan) return null; const { _req, ...rest } = plan; return rest; };   // _req (how the plan was asked for) stays in the store
@@ -57,6 +59,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
   let commuteState = { rev: 0, checkedAt: null, homeExact: false, next: null, places: [] };
   let nextTitle = null;                             // kept here only: the Commute contract has no title
   let commuteAt = 0, placesAt = 0;
+  let commuteRun = null;                            // { places, done } of the refresh in flight
   const announced = new Set();
   const suppressed = [];
 
@@ -91,9 +94,13 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     const t = String(text ?? '').trim();
     const saved = store.places.get(t);
     if (saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lon)) {
-      return { name: saved.name, address: norm(t) === 'home' ? null : saved.address ?? null, lat: saved.lat, lon: saved.lon };
+      const isHome = norm(saved.name) === 'home';
+      return { name: isHome ? 'Home' : saved.name, address: isHome ? null : saved.address ?? null, lat: saved.lat, lon: saved.lon };
     }
     const hit = await geocodeText(t, origin);
+    const home = homePoint();
+    // The home address typed out is still home: it is named Home and its address goes no further than the store.
+    if (home && distKm(home, hit) < HOME_SAME_PLACE_KM) return { name: 'Home', address: null, lat: hit.lat, lon: hit.lon };
     return { name: t, address: hit.address, lat: hit.lat, lon: hit.lon };
   }
 
@@ -137,19 +144,21 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     const vehicle = vehicleFor(req.vehicleId);
     const origin = originOf(cfg);
     const dest = await resolve(req.to, origin);
+    const viaNames = list(req.via).map(s => String(s).trim()).filter(Boolean), allAsked = list(req.stopAt).map(s => String(s).trim()).filter(Boolean);
     const via = [];
-    for (const v of list(req.via)) via.push(await resolve(v, origin));
-    const askedNames = list(req.stopAt).map(s => String(s).trim()).filter(Boolean);
+    for (const v of viaNames.slice(0, MAX_NAMES)) via.push(await resolve(v, origin));
+    const askedNames = allAsked.slice(0, MAX_NAMES);
     const future = departMs !== null && departMs > t + 2 * MIN ? departMs : null;
     const leaveNow = future === null && arriveMs === null;
     const request = {
-      dest, via, askedNames, departAt: future, arriveAt: arriveMs, avoidTolls: !!req.avoidTolls, avoidHighways: !!req.avoidHighways,
+      dest, via, askedNames, extraIgnored: viaNames.length > MAX_NAMES || allAsked.length > MAX_NAMES, departAt: future, arriveAt: arriveMs, avoidTolls: !!req.avoidTolls, avoidHighways: !!req.avoidHighways,
       startFuel: req.startFuel ?? 'full', vehicleId: vehicle?.id ?? null, leaveNow, chosen: usualStops(dest.name),
     };
     const id = `t${crypto.randomBytes(4).toString('hex')}`;
     const spec = specOf(request, { id, rev: 1, createdAt: t, origin, vehicle, cfg, sample: !leaveNow });
     const built = await legs.build(spec);
     const plan = built.plan;
+    if (request.extraIgnored) plan.missing.push(EXTRA_PHRASE);
     request.asked = built.reuse.asked;
     if (returnMs !== null) plan.returnLeg = await returnLeg(plan, request, returnMs, { origin, vehicle, cfg });
     plan._req = request;
@@ -211,6 +220,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
       if (stored()?.id === prev.id) { store.plans.set(plan); emitTrip('update', plan); }
       return { plan: publicPlan(plan), changes: [] };
     }
+    if (prev._req.extraIgnored) built.plan.missing.push(EXTRA_PHRASE);
     const plan = { ...built.plan, _req: prev._req, ...(prev.returnLeg ? { returnLeg: prev.returnLeg } : {}) };
     if (stored()?.id !== prev.id) return { plan: publicPlan(plan), changes: [] };   // replaced or cancelled while the answer was on its way
     // A leave-now plan leaves when it is checked, so time passing is not a change: compare how long the drive takes, not the clock.
@@ -247,15 +257,32 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     return routes[0];
   }
 
+  // One refresh at a time: a call made while another runs waits for it (and runs its own only if it wants the saved places and that one did not).
   async function refreshCommute({ places: withPlaces = true } = {}) {
+    while (commuteRun) {
+      const run = commuteRun;
+      await run.done;
+      if (run.places || !withPlaces) return commute();
+    }
+    const run = { places: withPlaces };
+    run.done = runCommute(withPlaces).catch(err => log('trips commute failed:', codeOf(err)));
+    commuteRun = run;
+    try { await run.done; } finally { if (commuteRun === run) commuteRun = null; }
+    return commute();
+  }
+
+  async function runCommute(withPlaces) {
     const t = clock(), cfg = getConfig();
     commuteAt = t;
     let origin;
-    try { origin = originOf(cfg); } catch { return commute(); }
+    try { origin = originOf(cfg); } catch { return; }
     const prev = commuteState;
     const buffer = cfg.trips?.leaveBufferMin ?? 5;
-    let events = [];
-    try { events = upcomingPlaceEvents(await readCalendar(), t, COMMUTE_HORIZON_MS); } catch { events = []; }
+    let raw = null;
+    try { raw = await readCalendar(); } catch { raw = null; }
+    // A calendar that could not be read says nothing: the next event is still coming, so it is kept (an empty calendar is different).
+    if (!Array.isArray(raw) && prev.next && prev.next.start > t) return;
+    const events = upcomingPlaceEvents(raw, t, COMMUTE_HORIZON_MS);
     let next = null, title = null;
     if (tomtom) {
       for (const ev of events.slice(0, 3)) {   // the first event whose place can be found and driven to
@@ -271,14 +298,13 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
       }
     }
     let placeList = prev.places;
-    if (withPlaces && tomtom && DAILY_TOMTOM - store.quota.used('tomtom') >= QUOTA_FLOOR) {
+    if (withPlaces && tomtom && TOMTOM_DAILY - store.quota.used('tomtom') >= QUOTA_FLOOR) {
       placeList = await placeTimes(origin, prev.places);
       placesAt = t;
     }
     nextTitle = title;
     commuteState = { rev: prev.rev + 1, checkedAt: t, homeExact: origin.exact, next, places: placeList };
     emit('commute', { rev: commuteState.rev });
-    return commute();
   }
 
   async function placeTimes(origin, before) {

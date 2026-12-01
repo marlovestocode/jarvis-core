@@ -43,7 +43,7 @@ function decodePolyline(s) {
   return out;
 }
 
-function harness({ calendar = [], routeFn, geocodeFn, alongFn, places = null, eia = null, vehicle = ACCORD, home = true, storeWrap, config = CONFIG } = {}) {
+function harness({ calendar = [], readCalendar, routeFn, geocodeFn, alongFn, places = null, eia = null, vehicle = ACCORD, home = true, storeWrap, config = CONFIG } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trips-svc-'));
   let T = T0;
   const clock = { now: () => T, set: v => { T = v; }, add: ms => { T += ms; } };
@@ -85,7 +85,7 @@ function harness({ calendar = [], routeFn, geocodeFn, alongFn, places = null, ei
   const events = [], logs = [];
   const bus = { emit: (type, payload) => events.push({ type, ...payload }) };
   const svc = createTripService({
-    store, tomtom, places, eia, fetcher, getConfig: () => config, readCalendar: async () => calendar, bus, now: clock.now, log: (...a) => logs.push(a.join(' ')),
+    store, tomtom, places, eia, fetcher, getConfig: () => config, readCalendar: readCalendar || (async () => calendar), bus, now: clock.now, log: (...a) => logs.push(a.join(' ')),
   });
   return { svc, store, tomtom, calls, events, logs, clock };
 }
@@ -474,16 +474,19 @@ test('upcomingPlaceEvents keeps timed events with a place in the next 12 h, soon
   assert.deepEqual(upcomingPlaceEvents('nope', t, HOUR), []);
 });
 
-test('calendar reader asks sysmon, times out in 3 s and gives an empty list on any failure', async () => {
+test('calendar reader asks sysmon, times out in 3 s and gives null on any failure', async () => {
   const seen = [];
   const ok = createCalendarReader({ fetch: async (url, init) => { seen.push({ url, signal: init.signal }); return { ok: true, json: async () => [{ title: 'a' }] }; } });
   assert.deepEqual(await ok(), [{ title: 'a' }]);
   assert.equal(seen[0].url, `${SYSMON}/calendar`);
   assert.ok(seen[0].signal instanceof AbortSignal);
-  assert.deepEqual(await createCalendarReader({ fetch: async () => ({ ok: false }) })(), []);
-  assert.deepEqual(await createCalendarReader({ fetch: async () => { throw new Error('down'); } })(), []);
-  assert.deepEqual(await createCalendarReader({ fetch: async () => ({ ok: true, json: async () => ({ not: 'a list' }) }) })(), []);
-  assert.deepEqual(await createCalendarReader({ fetch: async () => ({ ok: true, json: async () => { throw new SyntaxError('bad'); } }) })(), []);
+  // a failed read is null, never [] (an empty calendar is a real answer); 404 means no calendar is set up, which is empty
+  assert.deepEqual(await createCalendarReader({ fetch: async () => ({ ok: true, json: async () => [] }) })(), []);
+  assert.deepEqual(await createCalendarReader({ fetch: async () => ({ ok: false, status: 404 }) })(), []);
+  assert.equal(await createCalendarReader({ fetch: async () => ({ ok: false, status: 500 }) })(), null);
+  assert.equal(await createCalendarReader({ fetch: async () => { throw new Error('down'); } })(), null);
+  assert.equal(await createCalendarReader({ fetch: async () => ({ ok: true, json: async () => ({ not: 'a list' }) }) })(), null);
+  assert.equal(await createCalendarReader({ fetch: async () => ({ ok: true, json: async () => { throw new SyntaxError('bad'); } }) })(), null);
 });
 
 test('commute skips non-place locations', async () => {
@@ -614,4 +617,117 @@ test('tile validates the layer, zoom and tile numbers before asking TomTom', asy
     await assert.rejects(h.svc.tile(l, z, x, y), RangeError, `${l} ${z} ${x} ${y}`);
   }
   assert.equal(h.calls.tile.length, 3);
+});
+
+// ---------------------------------------------------------------- fix round 1
+
+test('a failed calendar read keeps the next event, so leave-by is still announced', async () => {
+  const start = T0 + HOUR;                       // leave-by = T0 + 37 min
+  let down = false;
+  const h = harness({ readCalendar: async () => (down ? null : [dentist(start)]), routeFn: fixedTravel(18) });
+  const run = async min => { h.clock.set(T0 + min * MIN); return h.svc.tick(h.clock.now()); };
+  await run(0);
+  down = true;
+  const rev = h.svc.commute().rev;
+  assert.deepEqual(await run(20), []);
+  assert.equal(h.svc.commute().next.start, start, 'still there after a failed read');
+  assert.equal(h.svc.commute().rev, rev, 'a failed read is no news');
+  assert.deepEqual((await run(27)).map(i => i.key), [`leave:${start}:soon`]);
+  assert.deepEqual((await run(37)).map(i => i.key), [`leave:${start}:now`]);
+  // an empty calendar is an answer: the event is gone
+  let n = 0;
+  const gone = harness({ readCalendar: async () => (n++ ? [] : [dentist(start)]), routeFn: fixedTravel(18) });
+  await gone.svc.refreshCommute();
+  assert.ok(gone.svc.commute().next);
+  gone.clock.add(MIN);
+  await gone.svc.refreshCommute();
+  assert.equal(gone.svc.commute().next, null);
+});
+
+test('a failed calendar read does not keep an event that has already started', async () => {
+  const start = T0 + 10 * MIN;
+  let down = false;
+  const h = harness({ readCalendar: async () => (down ? null : [dentist(start)]), routeFn: fixedTravel(5) });
+  await h.svc.refreshCommute();
+  down = true;
+  h.clock.set(start + MIN);
+  assert.equal((await h.svc.refreshCommute()).next, null);
+});
+
+test('limits are defined once: the store limit and the 50-call floor drive both users', async () => {
+  const shared = require('../src/core/trips/shared');
+  const { LIMITS } = require('../src/core/trips/store');
+  assert.equal(shared.TOMTOM_DAILY, LIMITS.tomtom.max);
+  assert.equal(shared.QUOTA_FLOOR, 50);
+  const at = used => harness({ storeWrap: s => ({ ...s, quota: { ...s.quota, used: () => used } }) });
+  const ok = at(shared.TOMTOM_DAILY - 50);   // 50 left: samples run
+  await ok.svc.planTrip({ to: 'Dallas', departAt: T0 + 3 * HOUR });
+  assert.equal(ok.calls.route.length, 7);
+  const low = at(shared.TOMTOM_DAILY - 49);  // 49 left: they do not
+  await low.svc.planTrip({ to: 'Dallas', departAt: T0 + 3 * HOUR });
+  assert.equal(low.calls.route.length, 1);
+  // the same floor holds back the drive times to saved places
+  const c = at(shared.TOMTOM_DAILY - 49);
+  c.store.places.put({ name: 'Work', address: 'w', lat: 32.45, lon: -99.74 });
+  assert.deepEqual((await c.svc.refreshCommute()).places, []);
+  const c2 = at(shared.TOMTOM_DAILY - 50);
+  c2.store.places.put({ name: 'Work', address: 'w', lat: 32.45, lon: -99.74 });
+  assert.equal((await c2.svc.refreshCommute()).places.length, 1);
+});
+
+test('stopAt and via are capped at 3 names each; the rest are ignored and said', async () => {
+  const h = harness({ alongFn: (points, opts) => (opts.query ? [{ name: opts.query, lat: 32.62, lon: -98.3, detourSec: 60 }] : []) });
+  const plan = await h.svc.planTrip({ to: 'Dallas', via: ['A', 'B', 'C', 'D'], stopAt: ['s1', 's2', 's3', 's4', 's5'] });
+  assert.equal(h.calls.route[0].points.length, 5, 'origin, 3 waypoints, destination');
+  assert.deepEqual(h.calls.along.filter(c => c.opts.query).map(c => c.opts.query), ['s1', 's2', 's3']);
+  assert.ok(!h.calls.geocode.some(g => g.text === 'D'));
+  assert.ok(plan.missing.some(m => /only the first 3/.test(m)));
+  const again = await h.svc.refresh();
+  assert.ok(again.plan.missing.some(m => /only the first 3/.test(m)), 'a refresh keeps saying so');
+  const few = await harness().svc.planTrip({ to: 'Dallas', via: ['A', 'B', 'C'], stopAt: ['x'] });
+  assert.ok(!few.missing.some(m => /only the first/.test(m)));
+});
+
+test('a destination typed as the home address is named Home, never the address', async () => {
+  const h = harness({ geocodeFn: () => [{ address: HOME_ADDRESS, lat: HOME.lat + 0.0005, lon: HOME.lon, score: 9 }] });   // about 55 m from the saved home
+  const plan = await h.svc.planTrip({ to: '742 Evergreen Terrace' });
+  assert.equal(plan.dest.name, 'Home');
+  assert.equal(plan.dest.address, null);
+  assert.equal(h.store.history.list()[0].dest, 'Home');
+  const all = JSON.stringify([plan, h.events, h.logs]);
+  assert.ok(!all.includes('Evergreen') && !all.includes('79601'));
+  // 220 m away is another place
+  const near = harness({ geocodeFn: () => [{ address: '800 Elm St', lat: HOME.lat + 0.002, lon: HOME.lon, score: 9 }] });
+  assert.equal((await near.svc.planTrip({ to: '800 Elm St' })).dest.name, '800 Elm St');
+  // the saved place called home
+  assert.equal((await harness().svc.planTrip({ to: 'home' })).dest.name, 'Home');
+});
+
+test('an announcement for a trip to the home address says Home', async () => {
+  let n = 0;
+  const h = harness({
+    geocodeFn: () => [{ address: HOME_ADDRESS, lat: HOME.lat, lon: HOME.lon, score: 9 }],
+    routeFn: (points, opts) => ({ routes: [lineRoute([{ lat: 32.7, lon: -97 }, points.at(-1)], { departAt: opts.departAt ? Date.parse(opts.departAt) : T0, travelMin: ++n === 1 ? 60 : 90 })] }),
+  });
+  await h.svc.planTrip({ to: HOME_ADDRESS, departAt: T0 + 2 * HOUR });
+  h.clock.set(T0 + 15 * MIN);
+  const items = await h.svc.tick(h.clock.now());
+  assert.ok(items.length >= 1);
+  assert.ok(items.every(i => /^Trip to Home:/.test(i.text) && !i.text.includes('Evergreen')), items.map(i => i.text).join(' | '));
+});
+
+test('refreshCommute runs one at a time: a call during a tick shares it and emits no duplicate rev', async () => {
+  let release, entered = 0;
+  const gate = new Promise(r => { release = r; });
+  const h = harness({ readCalendar: async () => { entered++; await gate; return [dentist(T0 + 2 * HOUR)]; }, routeFn: fixedTravel(18) });
+  const a = h.svc.refreshCommute({ places: false });
+  const b = h.svc.refreshCommute({ places: false });
+  const c = h.svc.refreshCommute();   // wants the saved places, which the run in flight does not do
+  release();
+  await Promise.all([a, b, c]);
+  assert.equal(entered, 2, 'two runs: the shared one, then the one that adds places');
+  assert.deepEqual(h.events.filter(e => e.type === 'commute').map(e => e.rev), [1, 2]);
+  assert.equal(h.svc.commute().rev, 2);
+  await h.svc.refreshCommute({ places: false });   // not stuck behind a finished run
+  assert.equal(h.svc.commute().rev, 3);
 });
