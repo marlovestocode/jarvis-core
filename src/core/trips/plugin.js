@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const TOOLS = ['vehicle_set', 'vehicle_show', 'place_save', 'place_list', 'place_forget', 'trip_plan', 'trip_history', 'trip_status', 'trip_show', 'trip_cancel', 'commute_time'];
 const TICK_MS = 60000;
+const PRUNE_EVERY_MS = 24 * 3600 * 1000;   // old map tiles are swept at start and then once a day (JARVIS can run for weeks)
 const QUEUE_MAX = 20, QUEUE_TTL_MS = 10 * 60000;   // an announcement nobody took in 10 minutes is stale
 
 // What the watch says, waiting for a monitor to take it: one item at a time, the oldest first, only keys that start with the prefix.
@@ -77,11 +78,13 @@ const tripsPlugin = Object.freeze({
     const t = ctx.trips;
     if (!t || !t.hasKey()) return;
     setImmediate(() => t.tiles.prune());   // a walk of the tile folder is not part of boot
+    let prunedAt = Date.now();
     let running = false;
     ctx.tripsTimer = setInterval(async () => {
       if (running) return;
       running = true;
       try {
+        if (Date.now() - prunedAt >= PRUNE_EVERY_MS) { prunedAt = Date.now(); t.tiles.prune(); }
         // a monitor that is switched off hears nothing, so what it would announce is not worked out (no TomTom call spent on it)
         const on = ctx.getConfig?.()?.proactive?.monitors || {};
         t.queue.push(await t.service.tick(Date.now(), { plan: !!on.tripWatch?.enabled, commute: !!on.leaveBy?.enabled }));

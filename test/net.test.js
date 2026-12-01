@@ -287,3 +287,15 @@ test('fetcher: disk false writes nothing to the cache folder and ignores an entr
   const d = setup({ cacheDir: dir, table: {} });
   await assert.rejects(d.fetcher.getJson('weather', W, { ttlMs: 60_000, disk: false }));
 });
+
+test('fetcher: a call may ask for a larger cap (maxBytes) and the default for every other call is unchanged', async () => {
+  const big = 'x'.repeat(5000);
+  const json = JSON.stringify({ pad: big });
+  const { fetcher } = setup({ maxBytes: 4096, table: { [W]: json, [TT]: json, 'https://en.wikipedia.org/x': () => new Response(big, { headers: { 'content-length': '5000' } }) } });
+  await assert.rejects(fetcher.getText('weather', W), /too large/i);
+  assert.equal((await fetcher.getText('weather', W, { maxBytes: 8192 })).data, json);
+  assert.equal((await fetcher.getJson('weather', W, { maxBytes: 8192 })).data.pad.length, 5000);
+  assert.equal((await fetcher.postJson('maps', TT, {}, { maxBytes: 8192 })).data.pad.length, 5000);
+  await assert.rejects(fetcher.postJson('maps', TT, { again: 1 }), /too large/i);
+  await assert.rejects(fetcher.getText('wiki', 'https://en.wikipedia.org/x', { maxBytes: 4097 }), /too large/i, 'a declared length over the call cap is refused too');
+});

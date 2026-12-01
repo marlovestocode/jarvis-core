@@ -731,3 +731,28 @@ test('refreshCommute runs one at a time: a call during a tick shares it and emit
   await h.svc.refreshCommute({ places: false });   // not stuck behind a finished run
   assert.equal(h.svc.commute().rev, 3);
 });
+
+test('C-I4: with no home saved the spoken leave-by says it starts from the city centre; with a home it says nothing of the kind', async () => {
+  const start = T0 + HOUR;
+  const run = async (opts, min) => { const h = harness({ calendar: [dentist(start)], routeFn: fixedTravel(18), ...opts }); h.clock.set(T0); await h.svc.tick(T0); h.clock.set(T0 + min * MIN); return h.svc.tick(h.clock.now()); };
+  const [soon] = await run({ home: false }, 27);
+  assert.equal(soon.text, 'Time to leave for Dentist in 10 minutes — 18 minutes to get there with traffic, from central Abilene — set your home address for exact times.');
+  const [now] = await run({ home: false }, 37);
+  assert.equal(now.text, 'Time to leave for Dentist now — 18 minutes to get there with traffic, from central Abilene — set your home address for exact times.');
+  const [exact] = await run({}, 27);
+  assert.equal(exact.text, 'Time to leave for Dentist in 10 minutes — 18 minutes to get there with traffic.');
+});
+
+test('C-M3: when Google is set up but fails or is over its quota, meal stops come from TomTom food search and the plan says ratings are missing', async () => {
+  for (const code of ['QUOTA', 'KEY', undefined]) {
+    const places = { alongRoute: async (poly, kind) => { if (kind === 'food') throw Object.assign(new Error('x'), { code }); return []; } };
+    const h = harness({ places });
+    const plan = await h.svc.planTrip({ to: 'Dallas', departAt: T0 + 2 * HOUR });
+    assert.ok(h.calls.along.some(c => c.opts.categorySet === 7315), `TomTom food search ran (${code})`);
+    assert.ok(plan.missing.includes('food ratings (Google Places unavailable)'), code);
+    assert.ok(!plan.missing.includes('food stops along the route'), code);
+  }
+  const ok = harness({ places: { alongRoute: async () => [] } });   // Google answering: TomTom is not asked for food
+  await ok.svc.planTrip({ to: 'Dallas', departAt: T0 + 2 * HOUR });
+  assert.ok(!ok.calls.along.some(c => c.opts.categorySet === 7315));
+});

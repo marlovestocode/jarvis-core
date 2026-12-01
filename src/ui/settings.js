@@ -58,6 +58,8 @@
     $('monSys').checked = !!ms.enabled;
     $('monWeather').checked = !!mon.weatherAlerts?.enabled;
     $('monTeams').checked = !!mon.followedTeams?.enabled;
+    $('monLeave').checked = !!mon.leaveBy?.enabled;
+    $('monTrip').checked = !!mon.tripWatch?.enabled;
     $('monBat').checked = !!mon.lowBattery?.enabled;
     $('monTask').checked = !!mon.taskDone?.enabled;
     if (document.activeElement !== $('monBatPct') && mon.lowBattery?.percent != null) $('monBatPct').value = mon.lowBattery.percent;
@@ -215,6 +217,8 @@
   $('monBatPct').addEventListener('change', async e => { if (e.target.value === '') { e.target.blur(); render(await S.get()); return; } save({ proactive: { monitors: { lowBattery: { percent: Number(e.target.value) } } } }); });
   $('monTeams').addEventListener('change', e => save({ proactive: { monitors: { followedTeams: { enabled: e.target.checked } } } }));
   $('monWeather').addEventListener('change', e => save({ proactive: { monitors: { weatherAlerts: { enabled: e.target.checked } } } }));
+  $('monLeave').addEventListener('change', e => save({ proactive: { monitors: { leaveBy: { enabled: e.target.checked } } } }));
+  $('monTrip').addEventListener('change', e => save({ proactive: { monitors: { tripWatch: { enabled: e.target.checked } } } }));
   for (const [id, f] of [['monCpu', 'cpu'], ['monRam', 'ram'], ['monDisk', 'disk'], ['monTemp', 'temp']]) $(id).addEventListener('change', async e => { if (e.target.value === '') { e.target.blur(); render(await S.get()); return; } save({ proactive: { monitors: { sysmon: { [f]: Number(e.target.value) } } } }); });
   // every registered person, with how many samples they have (enrolled from the sentences + learned from use) and a button to forget just them
   function renderVoices(list) {

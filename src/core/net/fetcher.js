@@ -1,5 +1,5 @@
 // The ONLY way core code reaches the internet (spec §3). Every request: policy check before any socket,
-// GET (plus postJson for JSON APIs that take a body), no cross-host redirects, 8 s timeout, 2 MB cap, TTL cache in memory + disk, 'net' bus event.
+// GET (plus postJson for JSON APIs that take a body), no cross-host redirects, 8 s timeout, 2 MB cap (a call may ask for a larger one with maxBytes), TTL cache in memory + disk, 'net' bus event.
 // Disk cache lets JARVIS answer "last known" when the network is down; such results carry stale + age.
 // Budgets: the memory cache holds at most memMaxChars (least recently used go first, their disk copy stays);
 // the disk cache drops files too old to be served and then the oldest ones over diskMaxBytes.
@@ -63,24 +63,24 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
   }
   const emit = p => { try { bus?.emit('net', p); } catch { /* listeners */ } };
 
-  async function readCapped(res, binary = false) {
+  async function readCapped(res, binary = false, cap = maxBytes) {
     const len = Number(res.headers?.get?.('content-length'));
-    if (len > maxBytes) throw new Error('response too large');
-    if (!res.body?.getReader) { const b = Buffer.from(await res.arrayBuffer()); if (b.length > maxBytes) throw new Error('response too large'); return binary ? b : b.toString('utf8'); }
+    if (len > cap) throw new Error('response too large');
+    if (!res.body?.getReader) { const b = Buffer.from(await res.arrayBuffer()); if (b.length > cap) throw new Error('response too large'); return binary ? b : b.toString('utf8'); }
     const reader = res.body.getReader();
     const parts = []; let n = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       n += value.byteLength;
-      if (n > maxBytes) { try { await reader.cancel(); } catch { /* gone */ } throw new Error('response too large'); }
+      if (n > cap) { try { await reader.cancel(); } catch { /* gone */ } throw new Error('response too large'); }
       parts.push(Buffer.from(value));
     }
     const all = Buffer.concat(parts);
     return binary ? all : all.toString('utf8');
   }
 
-  async function fetchOnce(source, url, headers, binary = false, { method = 'GET', body } = {}) {
+  async function fetchOnce(source, url, headers, binary = false, { method = 'GET', body, cap } = {}) {
     let target = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const a = policy.allowed(target, source);
@@ -106,14 +106,15 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
         continue;
       }
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status} from ${a.host}`), { status: res.status });
-      try { return await readCapped(res, binary); } catch (err) { if (signal.aborted) throw new Error(`timed out after ${timeoutMs / 1000} s`); throw err; } finally { clearTimeout(timer); }
+      try { return await readCapped(res, binary, cap); } catch (err) { if (signal.aborted) throw new Error(`timed out after ${timeoutMs / 1000} s`); throw err; } finally { clearTimeout(timer); }
     }
     throw new Error('too many redirects');
   }
 
   // disk: false keeps a request out of the disk cache both ways (nothing read, nothing written), for URLs that carry a key or an address.
   // getBytes and postJson already keep to memory, so they need no such option.
-  async function getText(source, url, { ttlMs = 0, headers = {}, disk = true } = {}) {
+  // maxBytes (on getText, getJson, getBytes and postJson): a larger cap for one call, e.g. a long route with alternatives; the default stays the fetcher's own.
+  async function getText(source, url, { ttlMs = 0, headers = {}, disk = true, maxBytes: cap } = {}) {
     let host = '';
     try { host = new URL(url).hostname; } catch { /* reported by policy */ }
     const a = policy.allowed(url, source);
@@ -127,7 +128,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     }
     const t0 = Date.now();
     try {
-      const text = await fetchOnce(source, url, headers);
+      const text = await fetchOnce(source, url, headers, false, { cap });
       const entry = { at: now(), text };
       remember(url, entry); if (disk) writeDisk(url, entry);
       emit({ source, host, ok: true, ms: Date.now() - t0, cached: false, ageMs: 0 });
@@ -145,7 +146,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
 
   // Binary responses (map images): same policy, cap, timeout and no-redirect-off-host rules as getText; memory cache only (a few small images).
   const bytes = new Map();   // url -> { at, buf }, oldest first
-  async function getBytes(source, url, { ttlMs = 0, headers = {} } = {}) {
+  async function getBytes(source, url, { ttlMs = 0, headers = {}, maxBytes: cap } = {}) {
     let host = '';
     try { host = new URL(url).hostname; } catch { /* reported by policy */ }
     const a = policy.allowed(url, source);
@@ -154,7 +155,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     if (hit && ttlMs > 0 && t - hit.at < ttlMs) { emit({ source, host, ok: true, ms: 0, cached: true, ageMs: t - hit.at }); return { data: hit.buf, cached: true, ageMs: t - hit.at }; }
     const t0 = Date.now();
     try {
-      const buf = await fetchOnce(source, url, { Accept: 'image/png, */*;q=0.5', ...headers }, true);
+      const buf = await fetchOnce(source, url, { Accept: 'image/png, */*;q=0.5', ...headers }, true, { cap });
       bytes.delete(url); bytes.set(url, { at: now(), buf });
       while (bytes.size > 24) bytes.delete(bytes.keys().next().value);
       emit({ source, host, ok: true, ms: Date.now() - t0, cached: false, ageMs: 0 });
@@ -169,7 +170,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
   // url + body: the body can hold an address and the disk cache would write it out in plain text. No stale answer on failure either (a
   // route from an hour ago is worse than an error), so the error, with its status, always reaches the caller.
   const posts = new Map();   // url + body -> { at, data }, oldest first
-  async function postJson(source, url, body, { headers = {}, ttlMs = 0 } = {}) {
+  async function postJson(source, url, body, { headers = {}, ttlMs = 0, maxBytes: cap } = {}) {
     let host = '';
     try { host = new URL(url).hostname; } catch { /* reported by policy */ }
     const a = policy.allowed(url, source);
@@ -178,7 +179,7 @@ function createFetcher({ policy, fetch: doFetch = (...a) => globalThis.fetch(...
     if (hit && ttlMs > 0 && t - hit.at < ttlMs) { emit({ source, host, ok: true, ms: 0, cached: true, ageMs: t - hit.at }); return { data: hit.data, cached: true, ageMs: t - hit.at }; }
     const t0 = Date.now();
     try {
-      const text = await fetchOnce(source, url, { 'Content-Type': 'application/json', ...headers }, false, { method: 'POST', body: payload });
+      const text = await fetchOnce(source, url, { 'Content-Type': 'application/json', ...headers }, false, { method: 'POST', body: payload, cap });
       let data;
       try { data = JSON.parse(text); } catch { throw new Error(`bad JSON from ${host}`); }
       posts.delete(key); posts.set(key, { at: now(), data });

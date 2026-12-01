@@ -229,3 +229,66 @@ test('a failed rename removes the temp file and rethrows', () => {
   try { assert.throws(() => s.places.put({ name: 'Work', address: 'x', lat: 1, lon: 2 }), /nope/); } finally { fs.renameSync = realRename; }
   assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
 });
+
+// ---- final review: a file that cannot be read must not be overwritten by the empty store
+const aside = file => fs.readdirSync(path.dirname(file)).filter(n => n.startsWith('trips.json.bad-'));
+const busy = () => Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
+
+test('C-I3: a read error that clears on the second try loads the real file, with no .bad file', t => {
+  const file = tmpFile();
+  createTripStore({ file }).places.put(HOME);
+  const real = fs.readFileSync;
+  let n = 0;
+  t.mock.method(fs, 'readFileSync', (f, ...a) => { if (String(f) === file && n++ === 0) throw busy(); return real(f, ...a); });
+  const sleeps = [];
+  const calls = [];
+  const s = createTripStore({ file, log: (...a) => calls.push(a), sleep: ms => sleeps.push(ms) });
+  assert.deepEqual(s.places.get('home'), HOME);
+  assert.deepEqual(sleeps, [50]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(aside(file), []);
+});
+
+test('C-I3: a file that stays unreadable is set aside before the store starts empty, and the first write keeps it', t => {
+  const file = tmpFile();
+  createTripStore({ file, now: () => 1234 }).places.put(HOME);
+  const before = fs.readFileSync(file, 'utf8');
+  const real = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (f, ...a) => { if (String(f) === file) throw busy(); return real(f, ...a); });
+  const calls = [];
+  const s = createTripStore({ file, log: (...a) => calls.push(a.join(' ')), sleep: () => {}, now: () => 1234 });
+  assert.equal(s.places.get('home'), null);
+  assert.deepEqual(calls, ['trips store unreadable, starting empty: EBUSY']);
+  t.mock.restoreAll();
+  assert.deepEqual(aside(file), ['trips.json.bad-1234']);
+  assert.equal(fs.readFileSync(`${file}.bad-1234`, 'utf8'), before, 'the real data is still there');
+  s.quota.take('tomtom'); s.places.put({ name: 'Work', address: 'x', lat: 1, lon: 2 });   // writing on is fine
+  assert.equal(fs.readFileSync(`${file}.bad-1234`, 'utf8'), before);
+});
+
+test('C-I3: a corrupt file is moved to trips.json.bad-<time> with its content intact, and the log has a fixed phrase only', () => {
+  const file = tmpFile();
+  const junk = `{ not json ${HOME.address}`;
+  fs.writeFileSync(file, junk);
+  const calls = [];
+  const s = createTripStore({ file, log: (...a) => calls.push(a.join(' ')), now: () => 99 });
+  assert.deepEqual(s.places.list(), []);
+  assert.deepEqual(calls, ['trips store unreadable, starting empty: invalid JSON']);
+  assert.equal(fs.readFileSync(`${file}.bad-99`, 'utf8'), junk);
+  assert.equal(fs.existsSync(file), false, 'moved, not copied');
+  assert.doesNotMatch(calls.join(), /Evergreen/);
+});
+
+test('C-I3: a file with a bad field is copied aside (the good fields stay in use); a missing file is not retried or set aside', t => {
+  const file = tmpFile();
+  fs.writeFileSync(file, JSON.stringify({ history: 'x', places: { work: { name: 'Work', address: 'x', lat: 1, lon: 2 } } }));
+  const s = createTripStore({ file, now: () => 7 });
+  assert.equal(s.places.list().length, 1);
+  assert.deepEqual(aside(file), ['trips.json.bad-7']);
+  assert.ok(fs.existsSync(file));
+  const missing = tmpFile();
+  const sleeps = [];
+  createTripStore({ file: missing, sleep: ms => sleeps.push(ms) }).vehicles.list();
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(aside(missing), []);
+});

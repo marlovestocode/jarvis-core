@@ -6,16 +6,20 @@
 // the turn ends: turnId is `<sessionId>:<index of the user message>`.
 // Fetches and tool calls that no turn caused (no corr: the globe's radar frames, the weather watch, a scheduled task) are
 // grouped into background entries, one per source per burst, so a refresh of 24 radar frames reads as one line.
-//   createActivityJournal({ bus, sessions, now?, max? }) → { list({ words }), get(id), stop() }
+//   createActivityJournal({ bus, sessions, now?, max?, toolPrivacy? }) → { list({ words }), get(id), stop() }
+//   toolPrivacy(name) → { redact: [argument names], hide: bool } | null: a tool's arguments named in redact show as [redacted]; a hide tool (it reads back
+//   something private, a saved address) shows no result, and its turn shows neither the question nor the answer.
 //   list({ words: false }) leaves out every free-text field (what was asked, labels, arguments, results, notes, the reply).
 //   explainMessages(entry) → chat messages asking the model to explain one entry in plain words (main.js runs them).
 const MAX = 80, BG_GAP_MS = 20000, NOTES = 12, STEPS = 24;
 const cap = (v, n) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, n - 1).trimEnd() + '…'; };
-function capArgs(a) {
+const HIDDEN = '[redacted]';
+function capArgs(a, redact = null) {
   if (!a || typeof a !== 'object') return undefined;
   const out = {};
   for (const [k, v] of Object.entries(a).slice(0, 8)) {
     if (k === 'secret' || /pass|token|key/i.test(k)) continue;
+    if (redact?.includes(k) && v !== undefined) { out[k] = HIDDEN; continue; }
     out[k] = typeof v === 'string' ? cap(v, 80) : typeof v === 'number' || typeof v === 'boolean' ? v : cap(JSON.stringify(v), 80);
   }
   return a.secret ? { ...out, query: '(private)' } : out;
@@ -23,7 +27,7 @@ function capArgs(a) {
 const WORD_FIELDS = ['ask', 'answer', 'error', 'explained', 'skill'];
 const STEP_WORDS = ['label', 'args', 'result', 'why'];
 
-function createActivityJournal({ bus, sessions = null, now = Date.now, max = MAX }) {
+function createActivityJournal({ bus, sessions = null, now = Date.now, max = MAX, toolPrivacy = () => null }) {
   const entries = [];               // newest first
   const byId = new Map();
   const bgOpen = new Map();         // source → background entry still taking events
@@ -58,23 +62,27 @@ function createActivityJournal({ bus, sessions = null, now = Date.now, max = MAX
     const msgs = s?.messages?.slice(idx);
     if (!msgs?.length) return;
     if (msgs[0].role === 'user') e.ask = cap(msgs[0].content, 400);
+    const privacy = name => { try { return toolPrivacy(name) || null; } catch { return null; } };
+    let hush = false;   // a turn that ran a private tool keeps its question and its answer out of the record
     for (const m of msgs.slice(1)) {
       if (m.role === 'assistant' && Array.isArray(m.toolCalls)) {
         for (const c of m.toolCalls) {
           const st = e.steps.find(x => x.id === c.id);
           if (!st) continue;
-          st.args = capArgs(c.args);
+          st.args = capArgs(c.args, privacy(c.name)?.redact);
+          if (privacy(c.name)?.hide) hush = true;
           if (String(m.content || '').trim()) st.why = cap(m.content, 300);
         }
       } else if (m.role === 'tool') {
         const st = e.steps.find(x => x.id === m.toolCallId);
-        if (st) st.result = cap(m.content, 600);
+        if (st) st.result = privacy(m.name || st.name)?.hide ? HIDDEN : cap(m.content, 600);
       } else if (m.role === 'assistant') {
         if (m.skill) { e.skill = String(m.skill); const st = e.steps.find(x => x.name === m.skill && !x.result); if (st) st.result = cap(m.content, 600); }
         if (String(m.content || '').trim()) e.answer = cap(m.content, 2000);
         if (m.error && !e.error) e.error = cap(m.error, 200);
       }
     }
+    if (hush) { e.ask = HIDDEN; if (e.answer) e.answer = HIDDEN; }
   }
 
   const offs = [bus.on('*', ev => {

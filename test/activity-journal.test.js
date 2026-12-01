@@ -84,3 +84,27 @@ test('the journal keeps at most max entries', () => {
   assert.equal(j.list().length, 3);
   assert.equal(j.get(`${SID}:0`), null);
 });
+
+test('a tool that redacts an argument shows it as [redacted], and a private tool shows no result, question or answer', () => {
+  const ADDR = '742 Evergreen Terrace, Abilene';
+  const msgs = [{ role: 'user', content: `my home address is ${ADDR}` },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'place_save', args: { name: 'home', address: ADDR } }, { id: 'c2', name: 'trip_plan', args: { to: 'Dallas', depart: '2026-12-02T14:30' } }] },
+    { role: 'tool', toolCallId: 'c1', name: 'place_save', content: `Saved your home. I matched it to: ${ADDR}, United States.` },
+    { role: 'tool', toolCallId: 'c2', name: 'trip_plan', content: 'Destination Dallas: 180 mi' },
+    { role: 'assistant', content: `I matched your home to ${ADDR}.` }];
+  const bus = createBus();
+  const privacy = name => ({ place_save: { redact: ['address'], hide: true }, trip_plan: { redact: ['to'], hide: false } })[name] || null;
+  const j = createActivityJournal({ bus, sessions: { load: id => (id === SID ? { id, messages: msgs } : null) }, toolPrivacy: privacy });
+  const turnId = `${SID}:0`;
+  bus.withCorr(turnId, () => {
+    bus.emit('turn.phase', { turnId, source: 'text', phase: 'thinking' });
+    for (const [id, name] of [['c1', 'place_save'], ['c2', 'trip_plan']]) { bus.emit('tool', { id, name, phase: 'start' }); bus.emit('tool', { id, name, phase: 'end', ok: true }); }
+    bus.emit('turn.phase', { turnId, source: 'text', phase: 'idle' });
+  });
+  const [e] = j.list({ words: true });
+  assert.equal(JSON.stringify(e).includes('Evergreen'), false);
+  assert.deepEqual(e.steps[0].args, { name: 'home', address: '[redacted]' });
+  assert.deepEqual(e.steps[1].args, { to: '[redacted]', depart: '2026-12-02T14:30' });
+  assert.equal(e.steps[1].result, 'Destination Dallas: 180 mi');   // an ordinary result stays
+  assert.match(describe(e), /Step 1: called place_save/);
+});

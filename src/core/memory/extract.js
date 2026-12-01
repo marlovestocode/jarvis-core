@@ -2,7 +2,8 @@
 // facts the user stated about themselves, proposed as `pending` for review, with the people/pets/places they name.
 // Facts come only from the user's own words: the model sees USER lines (quoted "> " lines removed), and every fact
 // it returns must be made of the user's words, or it is dropped. Assistant text joins the transcript only for the
-// summary, and never from a turn where a tool that reads outside text ran.
+// summary, and never from a turn where a tool that reads outside text ran. A turn that ran a private tool (a saved home address) leaves the
+// cortex entirely: neither the assistant's words nor the user's own line are read, so the address cannot reach a summary or a fact.
 const { ftsTokens } = require('../cortex/guard');
 const { entityKey } = require('./facts');
 
@@ -35,7 +36,7 @@ function parse(reply) {
   };
 }
 
-function createExtractor({ complete, memory, chats, isUntrusted = () => false, maxChars = 3000 }) {
+function createExtractor({ complete, memory, chats, isUntrusted = () => false, isPrivate = () => false, maxChars = 3000 }) {
   // the chat as the model sees it, newest lines kept when it is too long; userText = what facts may be made of
   function transcript(session) {
     const lines = [];
@@ -44,12 +45,13 @@ function createExtractor({ complete, memory, chats, isUntrusted = () => false, m
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (m.role !== 'user') continue;
-      const u = unquote(m.content);
-      if (u) { lines.push('USER: ' + u.replace(/\s+/g, ' ')); if (u.length <= PASTE) userParts.push(u); }
       // this user message's turn: assistant text only when no outside-text tool ran in it
       let j = i + 1;
       while (j < msgs.length && msgs[j].role !== 'user') j++;
       const turn = msgs.slice(i + 1, j);
+      if (turn.some(t => (t.role === 'tool' && isPrivate(t.name)) || (t.toolCalls || []).some(c => isPrivate(c.name)))) continue;   // what the user said in a private turn is not read either
+      const u = unquote(m.content);
+      if (u) { lines.push('USER: ' + u.replace(/\s+/g, ' ')); if (u.length <= PASTE) userParts.push(u); }
       // ...and none failed: a small model explains a failed tool with a guess ("the extension is disconnected"), and a summary
       // that keeps the guess teaches the next prompt a fault that is not there
       const failed = t => t.role === 'tool' && /^\s*Error\b/.test(String(t.content ?? ''));

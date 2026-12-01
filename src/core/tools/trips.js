@@ -18,6 +18,7 @@ const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\
 const MESSAGES = {
   KEY: KEY_HELP,
   QUOTA: "TomTom's daily limit for this key is used up, so I cannot plan more drives until tomorrow.",
+  RATE: 'TomTom is busy right now (too many requests a second). Try again in a moment.',
   NO_ROUTE: 'TomTom found no driving route to there.',
   NOT_FOUND: 'I could not find that place.',
   NO_VEHICLE: 'I do not know that car. Say vehicle_show to see the cars I have, or set one up with vehicle_set.',
@@ -30,6 +31,11 @@ function say(err) {
   if (['BAD_TIME', 'INVALID'].includes(err?.code) && err.message) return new Error(err.message);
   return new Error(`The trip service failed (${String(err?.code || err?.name || 'error').slice(0, 30)}). Try again in a moment.`);
 }
+
+// The runner's default is 10 s. A plan chains a route, candidate searches, weather along the way, up to eight NWS calls and a fuel price (twice with a return leg),
+// so it gets longer. trip_plan and trip_cancel are idempotent (planning or cancelling again lands in the same state): a timeout then does not make the ledger
+// refuse the retry for a day, and plan X, cancel, plan X is not answered "Already done" while nothing is planned.
+const PLAN_MS = 45000, SLOW_MS = 30000;
 
 const list = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(s => String(s ?? '').trim()).filter(Boolean);
 
@@ -64,7 +70,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- the car
   const vehicleSet = {
-    name: 'vehicle_set', risk: 'safe', effect: 'write', idempotent: true, needsClean: true, journalRedact: ['vin'],   // a VIN names one car: not kept in the action journal
+    name: 'vehicle_set', risk: 'safe', effect: 'write', idempotent: true, needsClean: true, timeoutMs: SLOW_MS, journalRedact: ['vin'],   // a VIN names one car: not kept in the action journal
     examples: ['my car is a 2019 Honda Accord', 'set my vehicle to a 2021 Toyota Camry', 'my tank holds 14 gallons', 'use this VIN for my car'],
     hint: "vehicle_set / vehicle_show: the user's car, for fuel use and fuel stops. Give year, make and model (or a VIN). If more than one version exists it asks which; pass the answer as trim. Say where the tank size came from.",
     description: "Set the user's car so trips can work out fuel use and fuel stops. Looks up the trims and MPG from the EPA (fueleconomy.gov), and the tank size when two web pages agree on it. Saves it as the default car. With only tankGal it sets the tank size of the current car.",
@@ -145,7 +151,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- saved places
   const placeSave = {
-    name: 'place_save', risk: 'safe', effect: 'write', idempotent: true,
+    name: 'place_save', risk: 'safe', effect: 'write', idempotent: true, timeoutMs: SLOW_MS,
     // What decides where every later trip starts, so a turn that read outside text (trip results carry provider text) cannot run it. The address
     // is kept out of the action journal (journalRedact), and summaryExclude keeps the assistant's read-back out of the chat summary. Not `untrusted`: the
     // result is the user's own data, and an untrusted result would not count as done, so the reply "I saved your home" would be rewritten as "I haven't done that".
@@ -196,7 +202,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- trips
   const tripPlan = {
-    name: 'trip_plan', risk: 'safe', effect: 'write', untrusted: true, journalRedact: ['to', 'via', 'stopAt'],   // where the user goes is not kept in the action journal
+    name: 'trip_plan', risk: 'safe', effect: 'write', idempotent: true, untrusted: true, timeoutMs: PLAN_MS, journalRedact: ['to', 'via', 'stopAt'],   // where the user goes is not kept in the action journal
     examples: ['how long to drive to Dallas', 'plan a trip to Austin leaving at 3', 'route to the airport avoiding tolls', 'where should I stop for gas on the way to Houston', 'I need to be in Lubbock by 9 am tomorrow'],
     hint: 'trip_plan / trip_status / trip_show / trip_cancel / trip_history: drive plans from home with live traffic, stops and fuel. Speak from the facts it returns, never add numbers. Times are local ISO date-times you work out from the Now line.',
     description: 'Plan a drive from home (or the current location) to a place with live traffic: drive time, when to leave or arrive, stops for gas, food and breaks, fuel use and cost, weather and road warnings. Returns the facts and the written plan. The plan is kept and kept fresh until departure.',
@@ -253,7 +259,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   };
 
   const tripStatus = {
-    name: 'trip_status', risk: 'safe', effect: 'read', volatile: true, untrusted: true,
+    name: 'trip_status', risk: 'safe', effect: 'read', volatile: true, untrusted: true, timeoutMs: PLAN_MS,
     hint: 'trip_status: see trip_plan. Re-checks the planned trip with live traffic and says what changed.',
     description: 'Re-check the current planned trip with live traffic, then say what changed (arrival time, a faster route, new warnings) and the up to date facts.',
     params: obj({}),
@@ -283,7 +289,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   };
 
   const tripCancel = {
-    name: 'trip_cancel', risk: 'safe', effect: 'write',
+    name: 'trip_cancel', risk: 'safe', effect: 'write', idempotent: true,
     hint: 'trip_cancel: see trip_plan. Drops the planned trip and its watch.',
     description: 'Cancel the planned trip: it is removed and no longer watched.',
     params: obj({}),
@@ -296,7 +302,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   };
 
   const commuteTime = {
-    name: 'commute_time', risk: 'safe', effect: 'read', volatile: true, untrusted: true,
+    name: 'commute_time', risk: 'safe', effect: 'read', volatile: true, untrusted: true, timeoutMs: SLOW_MS,
     examples: ['when do I need to leave', 'how long to get to work', 'how is traffic to the gym'],
     hint: 'commute_time: when to leave for the next calendar event that has a place, or the drive time to a saved place. Live traffic.',
     description: 'When to leave for the next calendar event that has a place (drive time now, leave-by time), or with place the current drive time from home to a saved place.',
@@ -316,7 +322,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
         const n = c.next;
         if (!n) return `No calendar event with a place is coming up in the next 12 hours, so there is nothing to leave for.${c.places.length ? ` Drive times ${from}: ${c.places.map(p => `${p.name} ${fmtDur(p.travelMin)}`).join('; ')}.` : ''}`;
         service.ack(`leave:${n.start}:soon`);   // the user has just asked
-        return `Next event with a place: ${n.where} at ${fmtTime(n.start, { clock24: o.clock24 })}. Driving ${from} takes about ${fmtDur(n.travelMin)} with traffic${n.delayMin >= 5 ? ` (${fmtDur(n.delayMin)} of it delay)` : ''}, so leave by ${fmtTime(n.leaveAt, { clock24: o.clock24 })} (5 minutes to spare).`;
+        return `Next event with a place: ${n.where} at ${fmtTime(n.start, { clock24: o.clock24 })}. Driving ${from} takes about ${fmtDur(n.travelMin)} with traffic${n.delayMin >= 5 ? ` (${fmtDur(n.delayMin)} of it delay)` : ''}, so leave by ${fmtTime(n.leaveAt, { clock24: o.clock24 })} (${getConfig()?.trips?.leaveBufferMin ?? 5} minutes to spare).`;
       });
     },
   };

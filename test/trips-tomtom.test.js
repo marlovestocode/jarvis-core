@@ -271,3 +271,92 @@ test('every request keeps out of the fetcher disk cache (the URL carries the key
   assert.deepEqual(f.calls.map(c => c.kind), ['get', 'get', 'post', 'bytes']);
   for (const c of f.calls) assert.equal(c.opts.disk, false, `${c.kind} ${c.url.split('?')[0]}`);
 });
+
+// ---- final review: long routes and TomTom's per-second limit
+test('C-I5: a route asks for a larger response cap; "too large" with alternatives is asked again without them', async () => {
+  const seenParams = [];
+  const f = fakeFetcher({ get: url => {
+    seenParams.push(url);
+    if (/maxAlternatives=2/.test(url)) throw new Error('response too large');
+    return fixture('tomtom-route-abilene-dallas.json');
+  } });
+  const { routes } = await make(f).route([ABILENE, DALLAS], { alternatives: 2 });
+  assert.ok(routes.length >= 1);
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[0].url, /maxAlternatives=2/);
+  assert.match(f.calls[1].url, /maxAlternatives=0/);
+  for (const c of f.calls) assert.equal(c.opts.maxBytes, 8 * 1024 * 1024);
+  // geocode keeps the fetcher's own cap, and a route that asked for no alternatives does not retry
+  const g = fakeFetcher({ get: () => { throw new Error('response too large'); } });
+  await assert.rejects(make(g).route([ABILENE, DALLAS], { alternatives: 0 }), /too large/);
+  assert.equal(g.calls.length, 1);
+  const h = fakeFetcher({ get: () => fixture('tomtom-geocode-dallas.json') });
+  await make(h).geocode('Dallas');
+  assert.equal(h.calls[0].opts.maxBytes, undefined);
+});
+
+test('C-I5: no more than two non-tile calls are in flight, and they go first come first served', async () => {
+  let flying = 0, peak = 0;
+  const order = [];
+  const gates = [];
+  const fetcher = {
+    getJson: async (src, url) => { order.push(url); flying++; peak = Math.max(peak, flying); await new Promise(r => gates.push(r)); flying--; return { data: fixture('tomtom-geocode-dallas.json'), cached: false, ageMs: 0 }; },
+    postJson: async (src, url) => { order.push(url); flying++; peak = Math.max(peak, flying); await new Promise(r => gates.push(r)); flying--; return { data: { results: [] }, cached: false, ageMs: 0 }; },
+  };
+  const tt = make(fetcher);
+  const jobs = [tt.geocode('a'), tt.alongRoute([ABILENE, DALLAS], { categorySet: 7311 }), tt.geocode('b'), tt.geocode('c'), tt.geocode('d')];
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(flying, 2);
+  for (let i = 0; i < 200 && order.length < 5 || flying > 0; i++) { gates.splice(0).forEach(g => g()); await new Promise(r => setTimeout(r, 5)); }
+  await Promise.all(jobs);
+  assert.equal(peak, 2);
+  assert.equal(order.length, 5);
+  assert.match(order[2], /geocode\/b/);
+});
+
+test('C-I5: a 429 while the daily count is under the limit is RATE: tried once more after a pause, then given up; at the limit it is QUOTA', async () => {
+  const pauses = [];
+  const sleep = async ms => { pauses.push(ms); };
+  const under = { take: () => true, used: () => 10 };
+  // transient: the second try works
+  let n = 0;
+  const f1 = fakeFetcher({ get: () => { if (n++ === 0) throw httpError(429); return fixture('tomtom-geocode-dallas.json'); } });
+  assert.equal((await make(f1, { quota: under, sleep }).geocode('Dallas')).length, 3);
+  assert.equal(f1.calls.length, 2);
+  assert.deepEqual(pauses, [1000]);
+  // persistent: one retry, then RATE
+  pauses.length = 0;
+  const f2 = fakeFetcher({ get: () => { throw httpError(429); } });
+  await assert.rejects(make(f2, { quota: under, sleep }).route([ABILENE, DALLAS]), { code: 'RATE' });
+  assert.equal(f2.calls.length, 2);
+  assert.deepEqual(pauses, [1000]);
+  // the along-route search too
+  const f3 = fakeFetcher({ post: () => { throw httpError(429); } });
+  await assert.rejects(make(f3, { quota: under, sleep }).alongRoute([ABILENE, DALLAS], { categorySet: 7311 }), { code: 'RATE' });
+  assert.equal(f3.calls.length, 2);
+  // the daily count is used up (the store says so): a 429 is the daily quota, no retry
+  const done = { take: () => true, used: () => 2000 };
+  const f4 = fakeFetcher({ get: () => { throw httpError(429); } });
+  await assert.rejects(make(f4, { quota: done, sleep }).geocode('Dallas'), { code: 'QUOTA' });
+  assert.equal(f4.calls.length, 1);
+  // a tile 429 under the tile limit is RATE too, without a retry
+  const f5 = fakeFetcher({ bytes: () => { throw httpError(429); } });
+  await assert.rejects(make(f5, { quota: under, sleep }).tile('road', 1, 0, 0), { code: 'RATE' });
+  assert.equal(f5.calls.length, 1);
+});
+
+test('C-M4: magnitude 4 without a category is a closure; limit and detour are clamped; a bad near point is left out', async () => {
+  const f = fakeFetcher({ get: () => ({ routes: [{
+    summary: { lengthInMeters: 1000, travelTimeInSeconds: 100 }, legs: [{ summary: { lengthInMeters: 1000, travelTimeInSeconds: 100 }, points: [{ latitude: 32, longitude: -99 }, { latitude: 32.1, longitude: -99 }, { latitude: 32.2, longitude: -99 }] }],
+    sections: [{ startPointIndex: 0, endPointIndex: 1, sectionType: 'TRAFFIC', delayInSeconds: 0, magnitudeOfDelay: 4 }, { startPointIndex: 1, endPointIndex: 2, sectionType: 'TRAFFIC', delayInSeconds: 60, magnitudeOfDelay: 2 }],
+  }] }), post: () => ({ results: [] }) });
+  const tt = make(f);
+  assert.deepEqual((await tt.route([ABILENE, DALLAS])).routes[0].traffic.map(t => t.kind), ['closed', 'slow']);
+  await tt.alongRoute([ABILENE, DALLAS], { categorySet: 7311, limit: 500, maxDetourSec: 99999 });
+  assert.match(f.calls.at(-1).url, /maxDetourTime=3600&limit=20/);
+  await tt.alongRoute([ABILENE, DALLAS], { categorySet: 7311, limit: 0, maxDetourSec: -5 });
+  assert.match(f.calls.at(-1).url, /maxDetourTime=0&limit=1/);
+  const g = fakeFetcher({ get: () => fixture('tomtom-geocode-dallas.json') });
+  for (const near of [{ lat: NaN, lon: -99 }, { lat: 32, lon: undefined }, { lat: '32', lon: -99 }, {}]) await make(g).geocode('Dallas', { near });
+  for (const c of g.calls) assert.doesNotMatch(c.url, /lat=|lon=|NaN|undefined/);
+});

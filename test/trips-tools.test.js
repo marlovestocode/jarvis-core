@@ -102,7 +102,7 @@ test('trip_plan refuses a time it cannot read, and a bare date, before any reque
 });
 
 test('trip_plan turns a service error into plain words and never echoes an unknown error message', async () => {
-  for (const [code, want] of [['QUOTA', /daily limit/], ['NO_ROUTE', /no driving route/], ['NOT_FOUND', /could not find that place/], ['KEY', /TOMTOM_API_KEY/], ['BAD_TIME', /already passed/]]) {
+  for (const [code, want] of [['QUOTA', /daily limit/], ['NO_ROUTE', /no driving route/], ['NOT_FOUND', /could not find that place/], ['KEY', /TOMTOM_API_KEY/], ['RATE', /busy right now/], ['BAD_TIME', /already passed/]]) {
     const { tools } = rig({ svc: { planTrip: async () => { throw Object.assign(new Error('That arrival time has already passed'), { code }); } } });
     await assert.rejects(tools.trip_plan.run({ to: 'x' }), want, code);
   }
@@ -509,4 +509,116 @@ test('typical trip_plan confirmations are not read as an unbacked claim, and tri
   for (const reply of ["I've planned your drive to Dallas — about 3 hours 10 minutes.", 'Your trip is planned: leave by 6:40.', 'The drive to Dallas takes about 3 hours 10 minutes. Leave by 6:40.']) {
     assert.equal(unbackedClaim(reply, 0), false, reply);
   }
+});
+
+// ---- final review fixes
+test('C-I1: the slow trips tools ask for more than the runner default of 10 s, and trip_plan / trip_cancel are idempotent', () => {
+  const { tools } = rig();
+  for (const n of ['trip_plan', 'trip_status', 'commute_time', 'vehicle_set', 'place_save']) assert.ok(tools[n].timeoutMs >= 30000 && tools[n].timeoutMs <= 45000, `${n} timeoutMs ${tools[n].timeoutMs}`);
+  assert.equal(tools.trip_plan.idempotent, true);
+  assert.equal(tools.trip_cancel.idempotent, true);
+});
+
+test('C-I1: plan X, cancel, plan X again within a minute plans again; plan, cancel, plan, cancel cancels again', async () => {
+  const state = { planned: null };
+  const { tools, calls } = rig({ svc: {
+    planTrip: async r => { calls.push(['planTrip', r.to]); state.planned = plan(); return state.planned; },
+    current: () => state.planned, cancel: () => { calls.push(['cancel']); const had = !!state.planned; state.planned = null; return had; },
+  } });
+  const runner = createToolRunner([tools.trip_plan, tools.trip_cancel]);
+  const ctx = { turn: { tainted: false }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
+  for (const [name, args] of [['trip_plan', { to: 'Dallas' }], ['trip_cancel', {}], ['trip_plan', { to: 'Dallas' }], ['trip_cancel', {}]]) {
+    const r = await runner.run(name, args, ctx);
+    assert.equal(r.ok, true, name);
+    assert.doesNotMatch(r.text, /^Already done/, name);
+  }
+  assert.deepEqual(calls.map(c => c[0]), ['planTrip', 'cancel', 'planTrip', 'cancel']);
+});
+
+test('C-I1: a trip_plan that timed out is not refused on the retry (it is idempotent), where a plain write would be', async () => {
+  const { tools } = rig();
+  let n = 0;
+  const slow = { ...tools.trip_plan, timeoutMs: 20, async run() { n++; if (n === 1) await new Promise(r => setTimeout(r, 200)); return 'planned'; } };
+  const runner = createToolRunner([slow]);
+  const ctx = { turn: { tainted: false }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
+  const first = await runner.run('trip_plan', { to: 'Dallas' }, ctx);
+  assert.equal(first.ok, false);
+  const again = await runner.run('trip_plan', { to: 'Dallas' }, ctx);
+  assert.equal(again.ok, true);
+  assert.equal(again.text, 'planned');
+});
+
+test('C-M1: commute_time names the configured leave buffer, not a fixed five minutes', async () => {
+  const start = T0 + 3 * HOUR;
+  const c = { rev: 2, checkedAt: T0, homeExact: true, next: { start, where: '500 Main St', travelMin: 18, delayMin: 0, leaveAt: start - 28 * MIN }, places: [] };
+  for (const [cfg, want] of [[{ location: { units: 'F' }, trips: { leaveBufferMin: 10 } }, /\(10 minutes to spare\)/], [{ location: { units: 'F' } }, /\(5 minutes to spare\)/]]) {
+    const { tools } = rig({ svc: { refreshCommute: async () => c }, config: cfg });
+    assert.match(await tools.commute_time.run({}), want);
+  }
+});
+
+test('C-I2: a turn that ran a private tool leaves the cortex: the user\'s own line and its facts too', async () => {
+  const seen = [];
+  const mk = () => createExtractor({ complete: async messages => { seen.push(messages.map(m => m.content).join('\n')); return ''; }, memory: { propose: () => ({}) }, chats: { markTried() {}, upsertSummary: () => null, mentions() {} }, isPrivate: name => name === 'place_save' });
+  await mk().run({ id: 's', title: 't', messages: [
+    { role: 'user', content: 'my home address is 742 Evergreen Terrace' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'place_save', args: { name: 'home', address: '742 Evergreen Terrace' } }] },
+    { role: 'tool', name: 'place_save', content: `Saved your home. I matched it to: ${HOME_TEXT}.` },
+    { role: 'assistant', content: 'Done.' },
+  ] });
+  assert.deepEqual(seen, [], 'nothing left to summarize: the model was never asked');
+  seen.length = 0;
+  await mk().run({ id: 's', title: 't', messages: [
+    { role: 'user', content: 'I love hiking on weekends' },
+    { role: 'assistant', content: 'Nice.' },
+    { role: 'user', content: 'my home address is 742 Evergreen Terrace' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'place_save', args: { name: 'home', address: '742 Evergreen Terrace' } }] },
+    { role: 'tool', name: 'place_save', content: 'Saved.' },
+    { role: 'assistant', content: 'Done.' },
+    { role: 'user', content: 'what is the capital of France' },
+  ] });
+  const text = seen.join('\n');
+  assert.match(text, /hiking/);
+  assert.match(text, /capital of France/);
+  assert.doesNotMatch(text, /Evergreen|home address/);
+});
+
+test('C-I2: main.js hands the extractor and the activity journal the private-tool lookups', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(src, /isPrivate: name => isSummaryExcluded\(name, ctx\.catalog\)/);
+  assert.match(src, /createActivityJournal\(\{[^}]*toolPrivacy:/);
+});
+
+test('C-M2: the tile prune also runs from the watch tick once a day', async () => {
+  const realSet = global.setInterval, realImmediate = global.setImmediate, realNow = Date.now;
+  const timers = [];
+  global.setInterval = (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; };
+  global.setImmediate = fn => { fn(); return {}; };
+  let clock = realNow(), pruned = 0;
+  Date.now = () => clock;
+  try {
+    const ctx = { log: () => {}, getConfig: () => ({ proactive: { monitors: {} } }), trips: { hasKey: () => true, tiles: { prune() { pruned++; } }, queue: createQueue(), service: { tick: async () => [] } } };
+    tripsPlugin.start(ctx);
+    assert.equal(pruned, 1, 'at start');
+    clock += 23 * HOUR; await timers[0].fn();
+    assert.equal(pruned, 1, 'not yet');
+    clock += 2 * HOUR; await timers[0].fn();
+    assert.equal(pruned, 2, 'a day on');
+    clock += 3 * HOUR; await timers[0].fn();
+    assert.equal(pruned, 2, 'and then a day after that');
+  } finally { global.setInterval = realSet; global.setImmediate = realImmediate; Date.now = realNow; }
+});
+
+test('C-I6: Settings has a switch for each trips monitor, wired to the monitor config keys the plugin reads', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/ui/settings.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../src/ui/settings.js'), 'utf8');
+  for (const [id, key] of [['monLeave', 'leaveBy'], ['monTrip', 'tripWatch']]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+    assert.ok(js.includes(`$('${id}').checked = !!mon.${key}?.enabled;`), `${id} shows the config`);
+    assert.ok(js.includes(`$('${id}').addEventListener('change', e => save({ proactive: { monitors: { ${key}: { enabled: e.target.checked } } } }));`), `${id} saves it`);
+  }
+  const { applyPatch } = require('../src/core/settings');
+  const { config } = applyPatch({ ...DEFAULTS, proactive: { ...DEFAULTS.proactive } }, { proactive: { monitors: { leaveBy: { enabled: false } } } }, {});
+  assert.equal(config.proactive.monitors.leaveBy.enabled, false);
+  assert.equal(config.proactive.monitors.tripWatch.enabled, true);
 });

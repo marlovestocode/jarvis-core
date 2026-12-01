@@ -225,7 +225,7 @@ ctx.openStockman = async () => {
 // deleting a chat (or the prune of the oldest files) also removes its summary from the cortex
 ctx.sessions = createSessionStore(DATA_DIR, { onRemove: id => ctx.memorySystem?.onChatRemoved(id) });
 // what JARVIS did, turn by turn, for the wallpaper's Activity panel (bridge GET /ai/activity); in memory only
-ctx.activity = createActivityJournal({ bus: ctx.bus, sessions: ctx.sessions });
+ctx.activity = createActivityJournal({ bus: ctx.bus, sessions: ctx.sessions, toolPrivacy: name => { const t = ctx.catalog?.byName?.get(name)?.tool; return t ? { redact: t.journalRedact, hide: t.summaryExclude === true } : null; } });
 ctx.providers = createRegistry();
 ctx.providers.add(NullProvider);
 ctx.providers.add(createOllamaProvider({ getConfig: () => ctx.config, log: ctx.log }));
@@ -318,6 +318,7 @@ ctx.memorySystem = createMemorySystem({
   dataDir: DATA_DIR, log: ctx.log, bus: ctx.bus, sessions: ctx.sessions, getConfig: ctx.getConfig, isIdle: memoryIdle, complete: completeQuick,
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body, silent: true }).show(); },
   isUntrusted: name => isUntrustedTool(name, ctx.catalog) || isSummaryExcluded(name, ctx.catalog),   // the extractor drops the assistant's words of such a turn
+  isPrivate: name => isSummaryExcluded(name, ctx.catalog),   // ...and the user's own words of a turn that read back something private (a saved address)
 });
 ctx.cortex = ctx.memorySystem.cortex;
 ctx.memory = ctx.memorySystem.memory;

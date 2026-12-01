@@ -57,6 +57,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
   let lastRefreshAt = null;
   let busy = false;
   let commuteState = { rev: 0, checkedAt: null, homeExact: false, next: null, places: [] };
+  let approxFrom = null;                            // where the commute starts when no home address is saved ('central Abilene'); null for an exact home
   let nextTitle = null;                             // kept here only: the Commute contract has no title
   let commuteAt = 0, placesAt = 0;
   let commuteRun = null;                            // { places, done } of the refresh in flight
@@ -303,6 +304,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
       placesAt = t;
     }
     nextTitle = title;
+    approxFrom = origin.exact ? null : /^your area$/i.test(origin.name) ? 'the middle of your area' : `central ${String(origin.name).split(',')[0].trim()}`;
     commuteState = { rev: prev.rev + 1, checkedAt: t, homeExact: origin.exact, next, places: placeList };
     emit('commute', { rev: commuteState.rev });
   }
@@ -350,7 +352,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
   function leaveItems(t, items) {
     const n = commuteState.next;
     if (!n) return;
-    const what = nextTitle || 'your event', drive = `${spoken(n.travelMin)} to get there with traffic`;
+    const what = nextTitle || 'your event', drive = `${spoken(n.travelMin)} to get there with traffic${approxFrom ? `, from ${approxFrom} — set your home address for exact times` : ''}`;
     if (t >= n.leaveAt - SOON_MS && t < n.leaveAt) offer(items, `leave:${n.start}:soon`, `Time to leave for ${what} in ${spoken((n.leaveAt - t) / MIN)} — ${drive}.`);
     if (t >= n.leaveAt && t < n.start) offer(items, `leave:${n.start}:now`, `Time to leave for ${what} now — ${drive}.`);
   }

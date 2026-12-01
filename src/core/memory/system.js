@@ -30,7 +30,7 @@ async function ollamaPull({ host, model, fetch = globalThis.fetch }) {
 
 function createMemorySystem({
   dataDir, log = () => {}, bus = null, sessions, getConfig = () => ({}), isIdle = () => true, notify = () => {}, complete,
-  isUntrusted = () => false, now = Date.now,
+  isUntrusted = () => false, isPrivate = () => false, now = Date.now,
   makeEmbedder = () => createOllamaEmbedder({ getConfig, model: getConfig()?.cortex?.embedModel || 'nomic-embed-text' }),
   pull = model => ollamaPull({ host: getConfig()?.ollama?.host, model }),
   openCortex = opts => cortexLib.open(opts),
@@ -46,7 +46,7 @@ function createMemorySystem({
   const memory = createMemory({ cortex });
   const chats = createChats({ cortex, sessions });
   const block = createMemoryBlock({ cortex, memory, getConfig });
-  const extractor = createExtractor({ complete, memory, chats, isUntrusted });
+  const extractor = createExtractor({ complete, memory, chats, isUntrusted, isPrivate });
   const scheduler = createCaptureScheduler({ sessions, extractor, chats, isIdle, getConfig, notify, log, now });
 
   let closed = false;

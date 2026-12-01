@@ -61,12 +61,19 @@ function createLegBuilder({ tomtom, places = null, eia = null, fetcher = null, q
   async function candidates(route, home, wantFuel, lost) {
     const far = route.points.filter(p => farFromHome(p, home));
     const poly = far.length > 1 ? encodePolyline(simplify(far, POLYLINE_MAX)) : null;
+    const tomtomFood = () => attempt(() => tomtom.alongRoute(route.points, { categorySet: FOOD_CATEGORY }), [], 'food stops along the route', lost);
+    // Google down or out of its monthly quota: the meal stops come from TomTom's food category instead (no ratings, and the plan says so)
+    const googleFood = async () => {
+      try { return await places.alongRoute(poly, 'food'); } catch (err) {
+        log('trips lookup failed:', codeOf(err));
+        lost.push('food ratings (Google Places unavailable)');
+        return tomtomFood();
+      }
+    };
     const [fuel, gas, food] = await Promise.all([
       wantFuel ? attempt(() => tomtom.alongRoute(route.points, { categorySet: FUEL_CATEGORY }), [], 'fuel stations along the route', lost) : [],
       wantFuel && places && poly ? attempt(() => places.alongRoute(poly, 'gas'), [], 'pump prices (Google Places unavailable)', lost) : [],
-      places
-        ? (poly ? attempt(() => places.alongRoute(poly, 'food'), [], 'food ratings (Google Places unavailable)', lost) : [])
-        : attempt(() => tomtom.alongRoute(route.points, { categorySet: FOOD_CATEGORY }), [], 'food stops along the route', lost),
+      !places ? tomtomFood() : !poly ? [] : googleFood(),
     ]);
     return { fuel, gas, food };
   }

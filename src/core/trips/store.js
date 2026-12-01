@@ -1,6 +1,8 @@
 // Trips store: vehicles, saved places (including the home address), the current plan, trip history, a geocode cache and
 // the persistent quota counters, all in one JSON file (trips.json in the data dir). Writes are atomic (temp file + rename).
 // Privacy: places hold the home address, so nothing here ever logs file contents, place data or parse-error text.
+// A file that cannot be read (a lock from a virus scanner at boot) is tried twice; one that still cannot be read, or is corrupt, is moved aside to
+// trips.json.bad-<time> (or copied, when only some fields were bad) before the store starts empty, so the first write never destroys the real file.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -28,15 +30,29 @@ const copy = v => (v === undefined ? v : structuredClone(v));
 const key = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const pad = n => String(n).padStart(2, '0');
 
-function createTripStore({ file, log = () => {}, now = Date.now }) {
+const pause = ms => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no wait available: retry at once */ } };
+const RETRY_MS = 50;
+
+function createTripStore({ file, log = () => {}, now = Date.now, sleep = pause }) {
   let data = null;   // { vehicles: [], places: { [key]: place }, plan, history: [], geocache: { [key]: { at, hit } }, quota: { [name]: { period, n } } }
 
   const empty = () => ({ vehicles: [], places: {}, plan: null, history: [], geocache: {}, quota: {} });
+  // keep what is on disk before an empty store can overwrite it; best effort, never throws
+  function setAside(move) {
+    try { (move ? fs.renameSync : fs.copyFileSync)(file, `${file}.bad-${now()}`); } catch { /* it stays where it is */ }
+  }
+  function readOnce() {
+    try { return { raw: fs.readFileSync(file, 'utf8') }; } catch (err) { return { err }; }
+  }
   function load() {
     if (data) return data;
     data = empty();
-    let raw;
-    try { raw = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') log('trips store unreadable, starting empty:', err.code || err.name); return data; }
+    let { raw, err: readErr } = readOnce();
+    if (readErr && readErr.code !== 'ENOENT') { sleep(RETRY_MS); ({ raw, err: readErr } = readOnce()); }   // a transient lock: once more
+    if (readErr) {
+      if (readErr.code !== 'ENOENT') { log('trips store unreadable, starting empty:', readErr.code || readErr.name); setAside(true); }
+      return data;
+    }
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('shape');
@@ -46,11 +62,12 @@ function createTripStore({ file, log = () => {}, now = Date.now }) {
         if (!(f in parsed)) continue;
         if (ok(parsed[f])) data[f] = parsed[f]; else bad = true;
       }
-      if (bad) log('trips store unreadable, starting empty:', 'unexpected content in some fields');
+      if (bad) { log('trips store unreadable, starting empty:', 'unexpected content in some fields'); setAside(false); }
     } catch (err) {
       // JSON.parse errors can quote a snippet of the file (which may hold the home address), so only a fixed phrase is logged.
       log('trips store unreadable, starting empty:', err instanceof SyntaxError ? 'invalid JSON' : 'unexpected content');
       data = empty();
+      setAside(true);
     }
     return data;
   }
