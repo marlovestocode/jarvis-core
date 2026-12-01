@@ -112,6 +112,7 @@ const { startYtMusicLink } = require('../core/media/ytmusic-link');
 const { loadOrCreateLinkKey } = require('../core/media/link-key');
 const { createYtMusic } = require('../core/media/ytmusic');
 const { createYtPlaylists } = require('../core/media/ytplaylists');
+const { createWallpaperMedia } = require('../core/media/wallpaper');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
@@ -288,6 +289,9 @@ ctx.ytPlaylists = createYtPlaylists({ link: ctx.ytmLink, ytm: ctx.ytm, getConfig
 ctx.lyrics = createLyrics({ fetcher: ctx.fetcher, ytm: ctx.ytm, media: ctx.media, getToken: () => loadGeniusToken(DATA_DIR), log: ctx.log });
 ctx.lyricsSkill = createLyricsSkill({ lyrics: ctx.lyrics, ytm: ctx.ytm, getConfig: ctx.getConfig });
 ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists });
+// the wallpaper's music player: YouTube Music's state as 'media' events while a wallpaper listens, its controls, queue and save
+// to playlist (served by the bridge; started once the bridge is up, below)
+ctx.wallpaperMedia = createWallpaperMedia({ bus: ctx.bus, ytm: ctx.ytm, media: ctx.media, ytPlaylists: ctx.ytPlaylists, log: ctx.log });
 if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message));   // warm up: the first read compiles Core Audio (~0.8 s)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
@@ -681,6 +685,7 @@ app.on('second-instance', () => ctx.windows?.showChat());
 app.on('window-all-closed', () => { /* tray app: stay alive */ });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  ctx.wallpaperMedia?.stop();
   ctx.bridge?.close();
   ctx.onQuit?.forEach(fn => { try { fn(); } catch { /* quitting */ } });
 });
@@ -698,6 +703,7 @@ app.whenReady().then(async () => {
       skills: () => ctx.catalog.groups.map(g => ({ id: g.id, label: g.label, tools: g.tools.map(t => t.name) })) },
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
     ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
+    media: ctx.wallpaperMedia,
     onOpen: mode => { ctx.log(`open from wallpaper: ${mode}`); if (mode === 'voice') ctx.startVoice(); else ctx.windows?.showChat(); },
   });
   bridgeStarting.catch(() => {});
@@ -745,6 +751,7 @@ app.whenReady().then(async () => {
   try {
     ctx.bridge = await bridgeStarting;
     ctx.log('bridge on 127.0.0.1:' + ctx.bridge.port);
+    ctx.wallpaperMedia.start({ active: () => ctx.bridge.clients() > 0 });   // YouTube Music is read only while a wallpaper listens
   } catch (err) {
     ctx.log('bridge off:', err.message); // wallpaper link is optional
   }

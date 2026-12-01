@@ -7,6 +7,10 @@
 //   GET  /ai/radar/conus, /ai/radar/conus/<n>.png   the US composite: fixed EPSG:4326 box, frame times, PNGs (same origin rule)
 //   GET  /ai/brain/labels?ids=1,2     a few words per node: only when the user allows it, and only to a page with no Origin
 //                                     or file:// (never a localhost web page or a sandboxed frame, which sends Origin: null)
+//   GET  /ai/media                    the playing song's title, artist and album ({} when YouTube Music has nothing)
+//   GET  /ai/media/queue, /ai/media/playlists   what plays next; the playlists the song can be saved to
+//   POST /ai/media                    { action, ... } control the player or save the song (core/media/wallpaper.js; JSON ≤ 1 KB,
+//                                     10 a second, burst 5). The wallpaper's music player: jarvis-desktop docs/jarvis-core-media-routes.md
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
 
@@ -35,13 +39,17 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 //   /ai/stockman/state; same-origin only, like the analytics page. The numbers are the engine's own read-only measurements (no conversation text).
 // radar = { frames() → { halfKm, times } | null, frame(i) → Buffer | null } | null: NOAA radar frames around home for the globe. Only times and the box size go out, never where home is.
 // brain = { view(opts), labels(ids), labelsOn(), skills() } | null: the cortex picture for the wallpaper (skills() = the skill groups, so tools can fire their neuron)
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null }) {
+// media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
+const MEDIA_BODY_MAX = 1024;
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, mediaRate = { perSec: 10, burst: 5 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
   let lastState = { type: 'state', t: Date.now(), state: 'idle' };
   let lastProvider = null;
   let lastWeather = null;      // replayed to a wallpaper that connects later, so the threat level and warning outlines are there at once
+  let lastMedia = null;        // the same for the music player: what YouTube Music is doing, without waiting for the next read
+  let tokens = mediaRate.burst, tokensAt = Date.now();   // POST /ai/media: a token bucket
   const lastLevel = new Map(); // source -> time sent
   const BOOT_REPLAY_MS = 20000;
   let bootEvents = [];         // replayed to clients that connect during boot (the wallpaper often starts later)
@@ -95,6 +103,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     reply: { kind: oneOf('answer', 'question', 'decline', 'confirm'), chars: num },   // the turn's reply was released by the gate: kind and length, never text
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text
+    media: { state: oneOf('playing', 'paused', 'buffering', 'stopped'), pos: num, dur: num, track: num },   // YouTube Music's player: the song's words are only at GET /ai/media
   };
   const INTERNAL = new Set(['turn.phase', 'voice.mode', 'mic.status']);
   function publicEvent(ev) {
@@ -121,6 +130,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     if (ev.type === 'state') lastState = ev;
     if (ev.type === 'provider') lastProvider = ev;
     if (ev.type === 'weather') lastWeather = ev;
+    if (ev.type === 'media') lastMedia = ev;
     if (ev.type === 'boot') bootEvents.push(ev);
     if (ev.type === 'level') {
       const now = Date.now();
@@ -145,6 +155,12 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       try { onOpen(mode); } catch { /* the app logs its own errors */ }
       return;
     }
+    if (media && url === '/ai/media' && req.method === 'OPTIONS') {
+      // a JSON POST from the wallpaper (a file:// page: Origin "null") is preflighted; only the allowed origins above get this far
+      res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' });
+      return res.end();
+    }
+    if (media && url === '/ai/media' && req.method === 'POST') return mediaPost(req, res, cors);
     if (req.method !== 'GET') { res.writeHead(405, cors); return res.end(); }
 
     if (url === '/ai/hello') {
@@ -183,6 +199,13 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
         res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ halfKm: Number(out.halfKm) || 0, times: (out.times || []).slice(0, 12).filter(Number.isFinite) }));
       }).catch(() => { res.writeHead(503, cors); res.end(); });
+      return;
+    }
+    if (media && (url === '/ai/media' || url === '/ai/media/queue' || url === '/ai/media/playlists')) {
+      const json = (code, body) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body ?? {})); };
+      if (url === '/ai/media') { let w = null; try { w = media.words(); } catch { /* nothing to name */ } return json(200, w || {}); }
+      Promise.resolve().then(() => (url === '/ai/media/queue' ? media.queue().then(b => ({ code: 200, body: b })) : media.playlists()))
+        .then(r => json(r.code, r.body), () => json(503, { error: 'failed' }));
       return;
     }
     if (url === '/ai/brain/labels' && brain) {
@@ -237,6 +260,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       write(res, lastState);
       if (lastProvider) write(res, lastProvider);
       if (lastWeather) write(res, lastWeather);
+      if (lastMedia && lastMedia.state !== 'stopped') write(res, lastMedia);
       bootEvents = bootEvents.filter(e => Date.now() - e.t < BOOT_REPLAY_MS);
       for (const e of bootEvents) write(res, e);
       clients.add(res);
@@ -244,6 +268,24 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       return;
     }
     res.writeHead(404, cors); res.end();
+  }
+
+  // POST /ai/media: rate-limited, a small JSON body, then core/media/wallpaper.js checks the action against its allow-list
+  function mediaPost(req, res, cors) {
+    const json = (code, body) => { res.writeHead(code, body ? { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } : cors); res.end(body ? JSON.stringify(body) : undefined); };
+    const t = Date.now();
+    tokens = Math.min(mediaRate.burst, tokens + (t - tokensAt) / 1000 * mediaRate.perSec); tokensAt = t;
+    if (tokens < 1) { req.resume(); return json(429); }
+    tokens -= 1;
+    const chunks = []; let size = 0, over = false;
+    req.on('data', d => { if (over) return; size += d.length; if (size > MEDIA_BODY_MAX) { over = true; json(413); req.resume(); } else chunks.push(d); });
+    req.on('error', () => {});
+    req.on('end', () => {
+      if (over) return;
+      let body;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(400, { error: 'json' }); }
+      Promise.resolve().then(() => media.command(body)).then(r => json(r.code, r.body), () => json(503, { error: 'failed' }));
+    });
   }
 
   const server = http.createServer(handle);

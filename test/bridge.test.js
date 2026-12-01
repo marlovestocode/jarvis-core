@@ -273,3 +273,84 @@ test('public stream: the globe command carries numbers and a continent word, nev
   assert.deepEqual({ op: g.data.op, lat: g.data.lat, lon: g.data.lon, span: g.data.span, target: g.data.target }, { op: 'focus', lat: 1.5, lon: 38, span: 14, target: 'asia' });
   assert.ok(!JSON.stringify(g).includes(SECRET));
 });
+
+// ---- the wallpaper's music player: /ai/media (core/media/wallpaper.js behind it; a stub here) ----
+function send(port, { method = 'POST', path = '/ai/media', headers = {}, body = '' } = {}) {
+  return new Promise((res, rej) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path, headers: { 'Content-Type': 'application/json', ...headers } }, resp => {
+      let b = ''; resp.on('data', d => { b += d; }); resp.on('end', () => res({ status: resp.statusCode, headers: resp.headers, body: b }));
+    });
+    r.on('error', e => (e.code === 'ECONNRESET' || e.code === 'EPIPE' ? res({ status: 0 }) : rej(e)));
+    r.end(body);
+  });
+}
+function stubMedia() {
+  const { parseCommand } = require('../src/core/media/wallpaper');
+  const got = [];
+  return { got,
+    words: () => ({ title: 'Low Orbit', artist: 'The Satellites', album: 'Night' }),
+    queue: async () => ({ items: [{ title: 'Static Bloom', artist: 'Mira Vale', dur: 187 }] }),
+    playlists: async () => ({ code: 200, body: { items: [{ id: 'PL1', title: 'Late Night', count: 84 }] } }),
+    command: async b => { const c = parseCommand(b); if (c.error) return { code: 400, body: { error: c.error } }; got.push(c); return c.action === 'save' ? { code: 200, body: { status: 'ok', playlist: { id: c.playlist, title: 'Late Night' } } } : { code: 204 }; } };
+}
+
+test('media: without the media service the routes are a 404 (the wallpaper falls back to the sysmon keys)', async () => {
+  const { br } = await boot();
+  assert.equal((await req(br.port, { path: '/ai/media/playlists' })).status, 404);
+  assert.equal((await send(br.port, { body: '{"action":"toggle"}' })).status, 405);
+  await br.close();
+});
+
+test('media: words, queue and playlists answer the wallpaper (file:// sends Origin null)', async () => {
+  const { br } = await boot({ media: stubMedia() });
+  const h = { Origin: 'null' };
+  const w = await req(br.port, { path: '/ai/media', headers: h });
+  assert.deepEqual([w.status, JSON.parse(w.body).title, w.headers['access-control-allow-origin']], [200, 'Low Orbit', 'null']);
+  assert.deepEqual(JSON.parse((await req(br.port, { path: '/ai/media/queue', headers: h })).body).items[0].dur, 187);
+  assert.equal(JSON.parse((await req(br.port, { path: '/ai/media/playlists', headers: h })).body).items[0].id, 'PL1');
+  await br.close();
+});
+
+test('media: each listed action is accepted, unknown actions and bad numbers are 400, bad JSON too', async () => {
+  const m = stubMedia();
+  const { br } = await boot({ media: m, mediaRate: { perSec: 1000, burst: 100 } });
+  for (const a of ['toggle', 'play', 'pause', 'next', 'prev', 'like', 'shuffle', 'repeat']) assert.equal((await send(br.port, { body: JSON.stringify({ action: a }) })).status, 204, a);
+  assert.equal((await send(br.port, { body: '{"action":"seek","to":93}' })).status, 204);
+  const s = await send(br.port, { body: '{"action":"save","playlist":"PL1","expect":{"title":"Low Orbit"}}' });
+  assert.deepEqual([s.status, JSON.parse(s.body).status], [200, 'ok']);
+  for (const bad of ['{"action":"rm -rf"}', '{"action":"seek","to":"x"}', '{"action":"repeat","mode":"twice"}', '{"action":"save","playlist":"no spaces"}', 'not json']) assert.equal((await send(br.port, { body: bad })).status, 400, bad);
+  assert.equal((await send(br.port, { body: JSON.stringify({ action: 'toggle', pad: 'x'.repeat(2000) }) })).status, 413);
+  await br.close();
+});
+
+test('media: the rate limit answers 429 after the burst', async () => {
+  const { br } = await boot({ media: stubMedia(), mediaRate: { perSec: 1, burst: 3 } });
+  const codes = [];
+  for (let i = 0; i < 5; i++) codes.push((await send(br.port, { body: '{"action":"next"}' })).status);
+  assert.deepEqual(codes, [204, 204, 204, 429, 429]);
+  await br.close();
+});
+
+test('media: a foreign origin is refused; the wallpaper\'s preflight is answered', async () => {
+  const m = stubMedia();
+  const { br } = await boot({ media: m });
+  assert.equal((await send(br.port, { body: '{"action":"next"}', headers: { Origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await req(br.port, { path: '/ai/media', headers: { Origin: 'https://evil.example' } })).status, 403);
+  assert.equal(m.got.length, 0);
+  const p = await req(br.port, { method: 'OPTIONS', path: '/ai/media', headers: { Origin: 'null', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' } });
+  assert.deepEqual([p.status, p.headers['access-control-allow-origin'], p.headers['access-control-allow-methods'], p.headers['access-control-allow-headers']], [204, 'null', 'POST', 'Content-Type']);
+  await br.close();
+});
+
+test('public stream: the media event carries numbers and a state, never the song; the last one is replayed to a late wallpaper', async () => {
+  const out = await publicOf([['media', { state: 'playing', pos: 12.5, dur: 214, track: 3, title: SECRET, artist: SECRET }], ['media', { state: 'dancing', pos: 1 }]]);
+  const m = out.filter(e => e.event === 'media').map(e => e.data);
+  assert.deepEqual([m[0].state, m[0].pos, m[0].dur, m[0].track], ['playing', 12.5, 214, 3]);
+  assert.ok(!JSON.stringify(m).includes(SECRET));
+  assert.ok(!('state' in m[1]));
+  const { bus, br } = await boot();
+  bus.emit('media', { state: 'paused', pos: 40, dur: 214, track: 7 });
+  const { events } = await stream(br.port, evs => evs.some(e => e.event === 'media'));
+  assert.deepEqual(events.find(e => e.event === 'media').data.track, 7);
+  await br.close();
+});
