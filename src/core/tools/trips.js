@@ -64,7 +64,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- the car
   const vehicleSet = {
-    name: 'vehicle_set', risk: 'safe', effect: 'write',
+    name: 'vehicle_set', risk: 'safe', effect: 'write', idempotent: true, needsClean: true, journalRedact: ['vin'],   // a VIN names one car: not kept in the action journal
     examples: ['my car is a 2019 Honda Accord', 'set my vehicle to a 2021 Toyota Camry', 'my tank holds 14 gallons', 'use this VIN for my car'],
     hint: "vehicle_set / vehicle_show: the user's car, for fuel use and fuel stops. Give year, make and model (or a VIN). If more than one version exists it asks which; pass the answer as trim. Say where the tank size came from.",
     description: "Set the user's car so trips can work out fuel use and fuel stops. Looks up the trims and MPG from the EPA (fueleconomy.gov), and the tank size when two web pages agree on it. Saves it as the default car. With only tankGal it sets the tank size of the current car.",
@@ -145,10 +145,10 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- saved places
   const placeSave = {
-    name: 'place_save', risk: 'safe',
-    // Declared a read on purpose: the tool ledger journals a write call with its arguments in actions.log, which would copy the home address
-    // out of trips.json. Saving the same place twice does the same thing, so nothing is lost by it.
-    effect: 'read', idempotent: true,
+    name: 'place_save', risk: 'safe', effect: 'write', idempotent: true,
+    // What decides where every later trip starts, so a turn that read outside text (trip results carry provider text) cannot run it. The address
+    // is kept out of the action journal (journalRedact) and the turn is untrusted so the chat-summary extractor drops the assistant's read-back.
+    needsClean: true, untrusted: true, journalRedact: ['address'],
     examples: ['my home address is 12 Oak Street, Abilene', 'save the office as 500 Main Street', 'remember the gym at 9 Elm Road'],
     hint: 'place_save / place_list / place_forget: named places for trips. The name "home" is the home address. Say the address it matched, so the user can correct it.',
     description: 'Save a named place (home, work, gym...) from an address. The name "home" sets the home address trips start from. Reads back the address it matched.',
@@ -180,7 +180,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   };
 
   const placeForget = {
-    name: 'place_forget', risk: 'safe', effect: 'write',
+    name: 'place_forget', risk: 'safe', effect: 'write', idempotent: true, needsClean: true,
     hint: 'place_forget: see place_save.',
     description: 'Forget a saved place by name ("home" removes the home address).',
     params: obj({ name: str('the saved place to forget') }, ['name']),
@@ -195,7 +195,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
 
   // ---- trips
   const tripPlan = {
-    name: 'trip_plan', risk: 'safe', effect: 'write', untrusted: true,
+    name: 'trip_plan', risk: 'safe', effect: 'write', untrusted: true, journalRedact: ['to', 'via', 'stopAt'],   // where the user goes is not kept in the action journal
     examples: ['how long to drive to Dallas', 'plan a trip to Austin leaving at 3', 'route to the airport avoiding tolls', 'where should I stop for gas on the way to Houston', 'I need to be in Lubbock by 9 am tomorrow'],
     hint: 'trip_plan / trip_status / trip_show / trip_cancel / trip_history: drive plans from home with live traffic, stops and fuel. Speak from the facts it returns, never add numbers. Times are local ISO date-times you work out from the Now line.',
     description: 'Plan a drive from home (or the current location) to a place with live traffic: drive time, when to leave or arrive, stops for gas, food and breaks, fuel use and cost, weather and road warnings. Returns the facts and the written plan. The plan is kept and kept fresh until departure.',

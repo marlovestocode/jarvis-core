@@ -61,16 +61,22 @@ Once a trip is planned JARVIS keeps it fresh (every 15 minutes, every 5 in the l
 | Google Places (optional) | The route line **minus its first 5 km** (so your home is not in it), to search for stops along it | Your home address, your start point |
 | Open-Meteo and the National Weather Service | Route points **minus the first 5 km** from home, to read the weather and alerts along the way. The weather at the start of the trip is read for the city in Settings, as before | Your home address |
 | EIA | The state from your city in Settings, for a fuel price | Anything else |
-| fueleconomy.gov (EPA) and NHTSA vPIC | The year, make and model of your car (a VIN only if you give one, and only to NHTSA; it is not saved) | Anything else |
+| fueleconomy.gov (EPA) and NHTSA vPIC | The year, make and model of your car (a VIN only if you give one, and only to NHTSA; it is not stored in `trips.json` or written to the action journal) | Anything else |
 
 All of these hosts are on JARVIS's network allow-list under one source, `maps` (`online.maps`, on by default); turning that off stops every trips request.
 
-Where things are kept:
+Where things are kept, precisely:
 
-- Your home address and saved places are in `trips.json` in JARVIS's data folder, and nowhere else: not in memory, the cortex, the log, events or anything sent to the wallpaper (the wallpaper gets the route, not your address). When you save a place, JARVIS reads the matched address back to you once.
-- Map tiles are cached on disk under `<data>/tiles/` (the road map for a day, the traffic layer for two minutes) and tiles older than two days are removed at start.
-- Keys are never logged or returned. Errors shown to you are fixed phrases, never a provider's own message.
-- Trip history keeps the place name and the planned time and distance of each trip you planned. "You planned Dallas 3 times this year" counts plans; JARVIS never claims how long a drive actually took.
+- **`trips.json`** (JARVIS's data folder) is the one store of your home address, saved places, cars, the current plan, trip history, the geocode cache and the request counters. Nothing else is written by the trips code.
+- **Not sent to the wallpaper or the bus.** Events carry only an operation, a trip id and a revision. The wallpaper reads the plan from the local bridge (`/ai/trip`), which only the wallpaper may read.
+- **Action journal (`actions.log`).** `place_save`, `vehicle_set` and `trip_plan` are logged like any action that changes something, but the address, the VIN and the destination, via and stop names are written as `[redacted]` and their results are not logged at all. `place_forget` logs the place name you gave.
+- **Memory and the cortex.** A turn in which you save a place is marked as untrusted, so the chat-summary extractor leaves JARVIS's reply (which repeats the matched address) out of that chat's summary, and no fact is taken from it. The residual: the extractor still reads what you typed. A line like "my home is 742 Evergreen Terrace" can be summarised, or proposed as a fact for you to approve, as any sentence you say can. Say it once, and expect the summary to be able to hold it.
+- **Chat history.** The conversation transcript (your line, the tool result that reads the matched address back, JARVIS's reply) is kept in the session history on disk like every conversation. Clear the chat to remove it. `place_list` never reads the home address out again, but a plan to a destination names the destination, and a trip to your own address is called "Home".
+- **Logs.** Keys, addresses and provider messages never go into a log line; errors are logged by code only.
+- **Tiles** are cached on disk under `<data>/tiles/` (the road map for a day, the traffic layer for two minutes); tiles older than two days are removed at start. They hold no key and no address.
+- **Trip history** keeps the place name and the planned time and distance of each trip you planned. "You planned Dallas 3 times this year" counts plans; JARVIS never claims how long a drive actually took.
+- **Keys** are never logged or returned. Errors shown to you are fixed phrases, never a provider's own message.
+- `place_save`, `place_forget` and `vehicle_set` refuse to run on a turn that has read outside text (a web page, a file, trip results), because they decide where every later trip starts. Ask again in a fresh message.
 
 ## Limits and honesty
 

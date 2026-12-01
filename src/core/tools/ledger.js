@@ -1,17 +1,20 @@
 'use strict';
 // Execution ledger: what this session's tools already did, across turns. It stops a repeated write ("send it again" heard
 // twice, a retry after a timeout) from acting twice, and lets a repeated read reuse its result. exec() asks it, never the model.
-// Reads are valid only until the next successful write/external in the same session (the epoch), because a write may have
-// changed what the read would see. A write that timed out is 'unknown': it may have happened, so a non-idempotent repeat is refused.
+// Reads, and idempotent writes (which set a state), are valid only until the next successful write/external in the same session (the epoch),
+// because a write may have changed what the read would see or set. A write that timed out is 'unknown': it may have happened, so a non-idempotent repeat is refused.
 // With a journal (pc/actions-log.js, the one append-only file for effectful calls) every non-read entry is also written there and
 // loaded back at start, so an 'unknown' survives a restart (and is kept for unknownTtlMs, not the 60 s a done write is).
 // A task step passes ctx.stepKey (taskId:stepId:attempt): such a call is looked up by that key only, never by name and args, and the
 // same key never runs twice. Reads are not journaled.
+// A tool may declare journalRedact: ['address', ...]: those arguments are written to the journal as [redacted] and its result text is not
+// written at all (an address the user gave must not be copied out of the store that owns it). The in-memory entries keep the real values.
 const crypto = require('node:crypto');
 const { toolContract } = require('../skills/toolcards');
 const { softFail, NEEDS_OK } = require('../brain/guard');
 
 const TEXT_CAP = 2000;
+const REDACTED = '[redacted]';
 const KEY_CAP = 300;   // a longer call key is stored as its hash
 
 // Strings are trimmed; they are lower-cased only for reads ("Paris" and "paris" ask the same question), never for writes
@@ -25,6 +28,9 @@ function stable(v, fold, top) {
   }
   return JSON.stringify(v) ?? 'null';
 }
+
+// the call's arguments with the named top-level ones hidden, for the journal
+const redactArgs = (args, names) => (args && typeof args === 'object' && !Array.isArray(args) ? Object.fromEntries(Object.entries(args).map(([k, v]) => [k, names.includes(k) && v !== undefined ? REDACTED : v])) : args);
 
 function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Date.now, maxPerSession = 100, maxSessions = 64, maxKeyed = 500, journal = null } = {}) {
   const sessions = new Map();   // id -> { epoch, entries: Map(key -> entry) }; Map order = age, oldest first
@@ -80,6 +86,8 @@ function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Da
       return { hit: 'cached', ...out };
     }
     if (e.unknown) return idempotent ? null : { hit: 'unknown', ...out };
+    // an idempotent write sets a state ('home is A'): after any other write in the session that state may be different, so it runs again (A, B, A)
+    if (idempotent && e.epoch !== s.epoch) return null;
     return { hit: 'done', ...out };
   }
 
@@ -91,7 +99,7 @@ function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Da
     return { hit: e.unknown ? 'unknown' : 'done', ...answer(e, now() - e.at) };
   }
 
-  function record(sid, name, args, { effect = 'write', ok = true, text = '', untrusted = false, unknown = false, turnId = undefined, stepKey = undefined } = {}) {
+  function record(sid, name, args, { effect = 'write', ok = true, text = '', untrusted = false, unknown = false, turnId = undefined, stepKey = undefined, redact = null } = {}) {
     const s = session(sid);
     if (effect !== 'read') s.epoch++;
     const ref = 'l' + (++seq);
@@ -100,7 +108,8 @@ function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Da
     put(s, k, e);
     if (stepKey) putKeyed(stepKey, e);
     if (effect !== 'read') {
-      try { journal?.call?.({ sid, name, k, effect, ok, unknown, untrusted, turnId, stepKey, text }); } catch { /* the journal must not break a call */ }
+      const hide = Array.isArray(redact) && redact.length > 0;
+      try { journal?.call?.({ sid, name, k: hide ? key(name, redactArgs(args, redact), effect) : k, effect, ok, unknown, untrusted, turnId, stepKey, text: hide ? REDACTED : text }); } catch { /* the journal must not break a call */ }
     }
     return ref;
   }
@@ -126,7 +135,7 @@ function ledgerGate(tool, name, args, ctx) {
   const led = ctx.ledger && ctx.sessionId && (stepKey || !ctx.turn?.speaker) ? ctx.ledger : null;
   if (!led) return { led: null };
   const c = toolContract(tool);
-  const g = { led, c };
+  const g = { led, c, redact: Array.isArray(tool.journalRedact) ? tool.journalRedact : null };
   if (stepKey) {
     if (c.effect === 'read') return { led: null };
     const hit = led.checkKey?.(stepKey, { idempotent: c.idempotent });
@@ -143,12 +152,12 @@ function ledgerGate(tool, name, args, ctx) {
 // so a retry must run again.
 function ledgerRecord(g, ctx, name, args, text, untrusted) {
   if (!g.led || text.startsWith(NEEDS_OK) || softFail(text) || /^error/i.test(text)) return;
-  g.led.record(ctx.sessionId, name, args, { effect: g.c.effect, ok: true, text, untrusted, turnId: ctx.turnId, stepKey: ctx.stepKey });
+  g.led.record(ctx.sessionId, name, args, { effect: g.c.effect, ok: true, text, untrusted, turnId: ctx.turnId, stepKey: ctx.stepKey, redact: g.redact });
 }
 
 // a write that timed out may still have happened: remember it as unknown
 function ledgerTimeout(g, ctx, name, args, err) {
-  if (g.led && err?.timedOut && g.c.effect !== 'read') g.led.record(ctx.sessionId, name, args, { effect: g.c.effect, ok: false, unknown: true, text: String(err.message), turnId: ctx.turnId, stepKey: ctx.stepKey });
+  if (g.led && err?.timedOut && g.c.effect !== 'read') g.led.record(ctx.sessionId, name, args, { effect: g.c.effect, ok: false, unknown: true, text: String(err.message), turnId: ctx.turnId, stepKey: ctx.stepKey, redact: g.redact });
 }
 
 module.exports = { createLedger, ledgerGate, ledgerRecord, ledgerTimeout };

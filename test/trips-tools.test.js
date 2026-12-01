@@ -14,6 +14,11 @@ const { DEFAULT_MONITORS } = require('../src/core/proactive/monitor-config');
 const { selectGroups } = require('../src/core/skills/select');
 const { loadGroups, buildCatalog } = require('../src/core/skills');
 const { toolDeps } = require('./helpers/tool-deps');
+const { createLedger } = require('../src/core/tools/ledger');
+const { createToolRunner } = require('../src/core/tools/registry');
+const { isUntrustedTool } = require('../src/core/brain/guard');
+const { createExtractor } = require('../src/core/memory/extract');
+const { createTripService } = require('../src/core/trips/service');
 
 const MIN = 60000, HOUR = 3600000;
 const T0 = Date.UTC(2026, 11, 1, 14, 0);
@@ -171,7 +176,7 @@ test('place_save home reads back the matched address, and place_list does not re
   assert.match(list, /home \(saved\)/);
   assert.match(list, /work \(500 Main Street, Abilene, TX\)/);
   assert.doesNotMatch(list, /Evergreen/);
-  assert.equal(tools.place_save.effect, 'read');   // declared on purpose: a write would be journaled with its address (see the comment in the tool)
+  assert.equal(tools.place_save.effect, 'write');
 });
 
 test('place_save fails loudly when the place did not end up saved, and place_forget forgets', async () => {
@@ -344,4 +349,127 @@ test('main.js lists the trips plugin and both monitors', () => {
   assert.match(src, /\.use\(require\('\.\.\/core\/trips\/plugin'\)\.tripsPlugin\)/);
   assert.match(src, /createLeaveByMonitor\(\{ take: \(\) => ctx\.trips\?\.queue\.take\('leave:'\) \?\? null \}\)/);
   assert.match(src, /createTripWatchMonitor\(\{ take: \(\) => ctx\.trips\?\.queue\.take\('trip:'\) \?\? null \}\)/);
+});
+
+// ---- fix round 1: journal redaction, needsClean, the summary extractor, and watches for switched-off monitors
+const HOME_TEXT = '742 Evergreen Terrace, Abilene, TX 79601, United States';
+
+test('ledger: a tool without journalRedact journals its arguments and text exactly as before', async () => {
+  const journal = [];
+  const runner = createToolRunner([{ name: 'send', description: 's', params: {}, effect: 'write', async run() { return 'sent to bob'; } }]);
+  await runner.run('send', { to: 'bob' }, { turn: { tainted: false }, ledger: createLedger({ journal: { call: e => journal.push(e) } }), sessionId: 's1', turnId: 't1' });
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].k, 'send|{"to":"bob"}');
+  assert.equal(journal[0].text, 'sent to bob');
+});
+
+test('ledger: journalRedact writes the named arguments as [redacted] and no result text, while the live ledger still works', async () => {
+  const journal = [];
+  const ran = { n: 0 };
+  const runner = createToolRunner([{ name: 'save', description: 's', params: {}, effect: 'write', idempotent: true, journalRedact: ['address'], async run() { ran.n++; return `saved ${HOME_TEXT}`; } }]);
+  const ledger = createLedger({ journal: { call: e => journal.push(e) } });
+  const ctx = { turn: { tainted: false }, ledger, sessionId: 's1', turnId: 't1' };
+  const r = await runner.run('save', { name: 'home', address: '742 evergreen ter' }, ctx);
+  assert.match(r.text, /Evergreen/);   // the model still gets the real answer
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].k, 'save|{"address":"[redacted]","name":"home"}');
+  assert.equal(journal[0].text, '[redacted]');
+  assert.doesNotMatch(JSON.stringify(journal), /evergreen/i);
+  const again = await runner.run('save', { name: 'home', address: '742 evergreen ter' }, ctx);   // an immediate repeat is still recognised
+  assert.match(again.text, /^Already done/);
+  assert.equal(ran.n, 1);
+});
+
+test('the trips tools declare what they hide from the journal and need a clean turn', () => {
+  const { tools } = rig();
+  assert.deepEqual(tools.place_save.journalRedact, ['address']);
+  assert.deepEqual(tools.vehicle_set.journalRedact, ['vin']);
+  assert.deepEqual(tools.trip_plan.journalRedact, ['to', 'via', 'stopAt']);
+  for (const n of ['place_save', 'place_forget', 'vehicle_set']) { assert.equal(tools[n].effect, 'write', n); assert.equal(tools[n].needsClean, true, n); }
+});
+
+test('a tainted turn cannot run place_save, vehicle_set or place_forget', async () => {
+  const { tools, calls } = rig({ lookup: { models: async () => [ACCORD_TRIMS[0]], tankSize: async () => null } });
+  const runner = createToolRunner([tools.place_save, tools.vehicle_set, tools.place_forget]);
+  const tainted = { turn: { tainted: true }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
+  for (const [name, args] of [['place_save', { name: 'home', address: '1 Attacker Way' }], ['vehicle_set', { year: 2019, make: 'Honda', model: 'Accord' }], ['place_forget', { name: 'home' }]]) {
+    const r = await runner.run(name, args, tainted);
+    assert.equal(r.ok, false, name);
+    assert.equal(r.denied, true, name);
+  }
+  assert.deepEqual(calls, [], 'nothing ran');
+  const clean = await runner.run('place_save', { name: 'home', address: '12 Oak Street' }, { ...tainted, turn: { tainted: false } });
+  assert.equal(clean.ok, true);
+});
+
+test('place_save A, B, A runs all three times (a write bumps the epoch)', async () => {
+  const { tools, calls } = rig();
+  const runner = createToolRunner([tools.place_save]);
+  const ctx = { turn: { tainted: false }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
+  for (const a of ['A street', 'B street', 'A street']) assert.equal((await runner.run('place_save', { name: 'home', address: a }, ctx)).ok, true);
+  assert.deepEqual(calls.map(c => c[2]), ['A street', 'B street', 'A street']);
+});
+
+test('the chat-summary extractor drops the assistant read-back of a place_save turn', async () => {
+  const catalog = buildCatalog(loadGroups(toolDeps()));
+  assert.equal(isUntrustedTool('place_save', catalog), true);   // the callback main.js hands the extractor
+  const seen = [];
+  const extractor = createExtractor({ complete: async messages => { seen.push(messages.map(m => m.content).join('\n')); return ''; }, memory: { propose: () => ({}) }, chats: { markTried() {}, upsertSummary: () => null, mentions() {} }, isUntrusted: name => isUntrustedTool(name, catalog) });
+  await extractor.run({ id: 's', title: 't', messages: [
+    { role: 'user', content: 'my home address is 742 Evergreen Terrace' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'place_save', args: { name: 'home', address: '742 Evergreen Terrace' } }] },
+    { role: 'tool', name: 'place_save', content: `Saved your home. I matched it to: ${HOME_TEXT}.` },
+    { role: 'assistant', content: `Done. I matched your home to ${HOME_TEXT}.` },
+  ] });
+  assert.equal(seen.length > 0, true);
+  assert.doesNotMatch(seen.join('\n'), /matched your home/);
+  assert.doesNotMatch(seen.join('\n'), /United States/);
+});
+
+test('tick runs only what its monitors listen for', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trips-tick-'));
+  const store = createTripStore({ file: path.join(dir, 'trips.json'), now: () => T0 });
+  const seen = [];
+  const tomtom = { route: async () => { seen.push('route'); throw new Error('no route in this test'); }, geocode: async () => [], alongRoute: async () => [], tile: async () => null };
+  store.places.put({ name: 'home', address: 'x', lat: 32.5, lon: -99.8 });
+  const svc = createTripService({ store, tomtom, getConfig: () => ({ location: { city: 'Abilene, TX', lat: 32.4, lon: -99.7, units: 'F' } }), readCalendar: async () => { seen.push('calendar'); return []; }, now: () => T0 });
+  await svc.tick(T0, { plan: false, commute: false });
+  assert.deepEqual(seen, [], 'nothing asked for a switched-off feature');
+  await svc.tick(T0, { plan: false, commute: true });
+  assert.deepEqual(seen, ['calendar']);
+  seen.length = 0;
+  await svc.tick(T0 + 11 * MIN);   // defaults: both on
+  assert.deepEqual(seen, ['calendar']);
+});
+
+test('plugin start hands the monitor switches to the service tick, and defers the tile prune', async () => {
+  const realSet = global.setInterval, realImmediate = global.setImmediate;
+  const timers = [], later = [];
+  global.setInterval = (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; };
+  global.setImmediate = fn => { later.push(fn); return {}; };
+  try {
+    const got = [];
+    let pruned = 0;
+    const mk = monitors => ({ log: () => {}, getConfig: () => ({ proactive: { monitors } }), trips: { hasKey: () => true, tiles: { prune() { pruned++; } }, queue: createQueue(), service: { tick: async (at, o) => { got.push(o); return []; } } } });
+    tripsPlugin.start(mk({ tripWatch: { enabled: true }, leaveBy: { enabled: false } }));
+    assert.equal(pruned, 0, 'the prune waits for a later turn of the loop');
+    later.forEach(f => f());
+    assert.equal(pruned, 1);
+    await timers[0].fn();
+    tripsPlugin.start(mk({ tripWatch: { enabled: false }, leaveBy: { enabled: true } }));
+    await timers[1].fn();
+    assert.deepEqual(got, [{ plan: true, commute: false }, { plan: false, commute: true }]);
+  } finally { global.setInterval = realSet; global.setImmediate = realImmediate; }
+});
+
+test('ledger: a repeated non-idempotent write is still "Already done" after another write (only idempotent writes re-run)', async () => {
+  const ran = [];
+  const mk = idempotent => createToolRunner([{ name: 'w', description: 'w', params: {}, effect: 'write', idempotent, async run(a) { ran.push(a.v); return `did ${a.v}`; } }]);
+  for (const [idempotent, want] of [[false, ['A', 'B']], [true, ['A', 'B', 'A']]]) {
+    ran.length = 0;
+    const runner = mk(idempotent);
+    const ctx = { turn: { tainted: false }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
+    for (const v of ['A', 'B', 'A']) await runner.run('w', { v }, ctx);
+    assert.deepEqual(ran, want, `idempotent ${idempotent}`);
+  }
 });

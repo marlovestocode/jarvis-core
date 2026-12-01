@@ -328,12 +328,12 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     items.push({ key, text });
   }
 
-  async function watchPlan(t, items) {
+  async function watchPlan(t, items, replan) {
     const plan = stored();
     if (!plan) return;
     const leaveNow = !!plan._req?.leaveNow;
     if (t >= (leaveNow ? plan.createdAt + KEEP_LEAVE_NOW_MS : plan.depart.at)) { cancel(); return; }   // the departure has passed
-    if (!plan._req) return;   // not made by this service: nothing to re-plan from
+    if (!plan._req || !replan) return;   // not made by this service (nothing to re-plan from), or nobody listens for changes
     const until = leaveNow ? 0 : plan.depart.at - t;
     if (until > WATCH_MS) return;
     if (t - (lastRefreshAt ?? plan.checkedAt ?? 0) < (until <= HOUR ? PLAN_LAST_HOUR_EVERY_MS : PLAN_EVERY_MS)) return;
@@ -355,16 +355,18 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     if (t >= n.leaveAt && t < n.start) offer(items, `leave:${n.start}:now`, `Time to leave for ${what} now — ${drive}.`);
   }
 
-  async function tick(at = now()) {
+  // plan: false skips re-planning the trip, commute: false skips the calendar and drive-time checks and the leave-by items; for a feature that is switched off
+  // (no TomTom call is spent on it). Clearing a plan whose departure has passed always runs.
+  async function tick(at = now(), { plan = true, commute: watchTheCommute = true } = {}) {
     if (busy) return [];
     busy = true;
     clockOverride = at;
     const items = [];
     try {
-      for (const step of [() => watchPlan(at, items), () => watchCommute(at)]) {
+      for (const step of [() => watchPlan(at, items, plan), () => (watchTheCommute ? watchCommute(at) : null)]) {
         try { await step(); } catch (err) { log('trips watch failed:', codeOf(err), err?.status ?? ''); }
       }
-      leaveItems(at, items);
+      if (watchTheCommute) leaveItems(at, items);
     } catch (err) { log('trips watch failed:', codeOf(err)); }
     finally { busy = false; clockOverride = null; }
     return items;

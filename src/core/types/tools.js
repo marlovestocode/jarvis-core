@@ -62,6 +62,7 @@
  * @property {boolean} [untrusted]          the result is outside text: taints the turn, never backs an action claim
  * @property {ToolRisk} [risk]
  * @property {boolean} [needsClean]         durable-state tool: refuses a turn known to be tainted
+ * @property {string[]} [journalRedact]     argument names written as [redacted] (and no result text) in the action journal
  * @property {ToolEffect} [effect]
  * @property {ToolSideEffects} [sideEffects]
  * @property {string} [category]

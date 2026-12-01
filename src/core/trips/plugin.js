@@ -76,12 +76,16 @@ const tripsPlugin = Object.freeze({
   start(ctx) {
     const t = ctx.trips;
     if (!t || !t.hasKey()) return;
-    t.tiles.prune();
+    setImmediate(() => t.tiles.prune());   // a walk of the tile folder is not part of boot
     let running = false;
     ctx.tripsTimer = setInterval(async () => {
       if (running) return;
       running = true;
-      try { t.queue.push(await t.service.tick(Date.now())); } catch (err) { ctx.log('trips watch failed:', err?.code || err?.name || 'error'); } finally { running = false; }
+      try {
+        // a monitor that is switched off hears nothing, so what it would announce is not worked out (no TomTom call spent on it)
+        const on = ctx.getConfig?.()?.proactive?.monitors || {};
+        t.queue.push(await t.service.tick(Date.now(), { plan: !!on.tripWatch?.enabled, commute: !!on.leaveBy?.enabled }));
+      } catch (err) { ctx.log('trips watch failed:', err?.code || err?.name || 'error'); } finally { running = false; }
     }, TICK_MS);
     ctx.tripsTimer.unref?.();
   },
