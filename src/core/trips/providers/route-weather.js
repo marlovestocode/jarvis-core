@@ -36,7 +36,8 @@ function nearestHour(times, atMs) {
   return gap <= MAX_HOUR_GAP_MS ? best : -1;
 }
 
-function read(loc, sample, units) {
+// age = { stale, ageMs } from the fetcher: a copy it kept after a failed request must not pass as current.
+function read(loc, sample, units, age) {
   const h = loc?.hourly || {};
   const i = nearestHour(h.time || [], toMs(sample.at));
   const at = k => (i < 0 ? null : num(h[k]?.[i]));
@@ -47,6 +48,7 @@ function read(loc, sample, units) {
     tempF: round(temp), precipProb: round(at('precipitation_probability')), code, gustMph: round(gust), visibilityMi,
     words: code === null ? null : weatherWords(code),
     severe: isSevere(code, gust, vis === null ? null : vis / METERS_PER_MILE),
+    stale: age.stale, ageMs: age.ageMs,
   };
   if (String(units).toUpperCase() === 'C') out.tempC = temp === null ? null : Math.round((temp - 32) * 5 / 9);   // converted from the °F reading
   return out;
@@ -54,30 +56,40 @@ function read(loc, sample, units) {
 
 /**
  * samples: [{ lat, lon, at }] with at in epoch ms. Always asked for in °F and mph (the field names say so); units 'C' also adds tempC.
- * Each result keeps its sample's lat, lon and at, plus tz (IANA zone of that point, from Open-Meteo).
+ * Each result keeps its sample's lat, lon and at, plus tz (IANA zone of that point, from Open-Meteo), stale (the fetcher answered from
+ * an old copy) and ageMs. A sample whose `at` is not a time is left out of the request and comes back with nulls.
+ * The request is never written to the fetcher's disk cache: its first point can be the home address.
  */
 async function weatherAlong(fetcher, samples, units = 'F') {
-  if (!samples.length) return [];
-  const latest = Math.max(...samples.map(s => toMs(s.at)));
+  const valid = samples.filter(s => Number.isFinite(toMs(s.at)));
+  const none = { stale: false, ageMs: null };
+  if (!valid.length) return samples.map(s => read(null, s, units, none));
+  const latest = Math.max(...valid.map(s => toMs(s.at)));
   const days = Math.max(2, Math.min(MAX_FORECAST_DAYS, Math.ceil((latest - Date.now()) / 86400000) + 1));
-  const url = `${FORECAST}?latitude=${samples.map(s => coord(s.lat)).join(',')}&longitude=${samples.map(s => coord(s.lon)).join(',')}`
+  const url = `${FORECAST}?latitude=${valid.map(s => coord(s.lat)).join(',')}&longitude=${valid.map(s => coord(s.lon)).join(',')}`
     + `&hourly=${HOURLY}&temperature_unit=fahrenheit&wind_speed_unit=mph&timeformat=unixtime&timezone=auto&forecast_days=${days}`;
-  const r = await fetcher.getJson('weather', url, { ttlMs: TTL_MS });
+  const r = await fetcher.getJson('weather', url, { ttlMs: TTL_MS, disk: false });
   // One location comes back as an object, several as an array in request order.
   const locs = Array.isArray(r.data) ? r.data : [r.data];
-  if (locs.length !== samples.length) throw new Error('the weather answer did not match the points asked for');
-  return samples.map((s, i) => read(locs[i], s, units));
+  if (locs.length !== valid.length) throw new Error('the weather answer did not match the points asked for');
+  const age = { stale: !!r.stale, ageMs: r.ageMs ?? null };
+  const byPoint = new Map(valid.map((s, i) => [s, locs[i]]));
+  return samples.map(s => (byPoint.has(s) ? read(byPoint.get(s), s, units, age) : read(null, s, units, none)));
 }
 
 /**
  * samples: [{ lat, lon, km }] along the route, in order. Looks up at most 8 of them, evenly spaced, ends included, and returns each
  * alert once (by headline) with the km where it was first met. One failed point is skipped; all of them failing throws the first error.
+ * Each alert carries stale (its point answered from an old copy); the array also has stale (any point did) and ageMs (the oldest),
+ * because a stale answer can hide an alert as well as show a lifted one. Nothing is written to the fetcher's disk cache: a point
+ * can be the home address.
  */
 async function alertsAlong(fetcher, samples) {
   if (!samples.length) return [];
   const n = Math.min(ALERT_POINTS, samples.length);
   const picked = Array.from({ length: n }, (_, k) => samples[n === 1 ? 0 : Math.round(k * (samples.length - 1) / (n - 1))]);
-  const results = await Promise.allSettled(picked.map(s => getAlerts(fetcher, { lat: s.lat, lon: s.lon, country: 'US', name: 'route' })));
+  const memoryOnly = { getJson: (source, url, opts) => fetcher.getJson(source, url, { ...opts, disk: false }) };
+  const results = await Promise.allSettled(picked.map(s => getAlerts(memoryOnly, { lat: s.lat, lon: s.lon, country: 'US', name: 'route' })));
   if (results.every(r => r.status === 'rejected')) throw results[0].reason;
   const seen = new Set(), out = [];
   results.forEach((r, k) => {
@@ -86,9 +98,12 @@ async function alertsAlong(fetcher, samples) {
       const id = a.headline || a.event;
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({ event: a.event, severity: a.severity, headline: a.headline, km: num(picked[k].km) });
+      out.push({ event: a.event, severity: a.severity, headline: a.headline, km: num(picked[k].km), stale: !!r.value.stale });
     }
   });
+  const answered = results.filter(r => r.status === 'fulfilled').map(r => r.value);
+  out.stale = answered.some(a => a.stale);
+  out.ageMs = Math.max(...answered.map(a => a.ageMs ?? 0));
   return out;
 }
 

@@ -13,12 +13,12 @@ const T0 = 1796126400 * 1000;   // 2026-12-01 12:00 UTC, the first hour in open-
 const MIN = 60000;
 
 // A fetcher that never touches the network: it records every call and answers with what the test hands it.
-function fakeFetcher({ get, post } = {}) {
+function fakeFetcher({ get, post, stale = false, ageMs = 0 } = {}) {
   const calls = [];
   const run = async (kind, handler, args) => {
     calls.push({ kind, source: args[0], url: args[1], body: kind === 'post' ? args[2] : undefined, opts: kind === 'post' ? args[3] : args[2] });
     if (!handler) throw new Error(`unexpected ${kind}`);
-    return { data: await handler(args[1], args[2]), cached: false, ageMs: 0 };
+    return { data: await handler(args[1], args[2]), cached: false, ageMs, ...(stale ? { stale: true } : {}) };
   };
   return { calls, getJson: (...a) => run('get', get, a), postJson: (...a) => run('post', post, a) };
 }
@@ -158,7 +158,7 @@ test('weatherAlong makes one request for many points and picks the nearest hour'
   assert.match(url, /temperature_unit=fahrenheit/);
   assert.match(url, /wind_speed_unit=mph/);
   assert.equal(out.length, 3);
-  assert.deepEqual(out[0], { lat: 32.45, lon: -99.75, at: T0 + 20 * MIN, tz: 'America/Chicago', tempF: 48, precipProb: 5, code: 1, gustMph: 14, visibilityMi: 15, words: 'mostly clear', severe: false });
+  assert.deepEqual(out[0], { lat: 32.45, lon: -99.75, at: T0 + 20 * MIN, tz: 'America/Chicago', tempF: 48, precipProb: 5, code: 1, gustMph: 14, visibilityMi: 15, words: 'mostly clear', severe: false, stale: false, ageMs: 0 });
   assert.equal(out[1].code, 95);
   assert.equal(out[1].tempF, 54);
   assert.equal(out[1].words, 'thunderstorm');
@@ -232,7 +232,7 @@ test('alertsAlong dedupes and caps at 8 points', async () => {
   assert.match(f.calls[7].url, /point=32\.29,-97\.55$/);
   assert.equal(out.length, 2);     // the same two alerts at every point: two entries, not sixteen
   assert.deepEqual(out.map(a => a.event), ['Dense Fog Advisory', 'Wind Advisory']);
-  assert.deepEqual(Object.keys(out[0]).sort(), ['event', 'headline', 'km', 'severity']);
+  assert.deepEqual(Object.keys(out[0]).sort(), ['event', 'headline', 'km', 'severity', 'stale']);
   assert.equal(out[0].km, 0);      // first seen at the start of the route
 });
 
@@ -255,4 +255,46 @@ test('alertsAlong survives one failed point but not all of them', async () => {
   const none = fakeFetcher({ get: () => { throw new Error('HTTP 500 from api.weather.gov'); } });
   await assert.rejects(alertsAlong(none, samples), /500/);
   assert.deepEqual(await alertsAlong(fakeFetcher(), []), []);
+});
+
+// ---------------------------------------------------------------- privacy and freshness
+
+test('weather and alert requests stay out of the fetcher disk cache (the first point can be the home address)', async () => {
+  const w = fakeFetcher({ get: () => fixture('open-meteo-multi.json') });
+  await weatherAlong(w, OM_POINTS.map(p => ({ ...p, at: T0 })), 'F');
+  assert.equal(w.calls[0].opts.disk, false);
+  const a = fakeFetcher({ get: () => fixture('nws-alerts-point.json') });
+  await alertsAlong(a, [{ lat: 32, lon: -99, km: 0 }, { lat: 32.5, lon: -98, km: 80 }]);
+  assert.equal(a.calls.length, 2);
+  assert.ok(a.calls.every(c => c.opts.disk === false && c.opts.ttlMs > 0 && c.opts.headers.Accept === 'application/geo+json'));   // the caller's own options survive
+});
+
+test('weatherAlong and alertsAlong say when the answer came from an old copy', async () => {
+  const w = fakeFetcher({ get: () => fixture('open-meteo-multi.json'), stale: true, ageMs: 7200000 });
+  const out = await weatherAlong(w, OM_POINTS.map(p => ({ ...p, at: T0 })), 'F');
+  assert.ok(out.every(r => r.stale === true && r.ageMs === 7200000));
+  const a = fakeFetcher({ get: () => fixture('nws-alerts-point.json'), stale: true, ageMs: 600000 });
+  const alerts = await alertsAlong(a, [{ lat: 32, lon: -99, km: 0 }]);
+  assert.equal(alerts.stale, true);
+  assert.equal(alerts.ageMs, 600000);
+  assert.ok(alerts.every(x => x.stale === true));
+  const fresh = await alertsAlong(fakeFetcher({ get: () => fixture('nws-alerts-point.json') }), [{ lat: 32, lon: -99, km: 0 }]);
+  assert.equal(fresh.stale, false);
+  assert.equal((await alertsAlong(fakeFetcher(), [])).length, 0);
+});
+
+test('weatherAlong skips a sample whose time is not a time and keeps the rest', async () => {
+  const f = fakeFetcher({ get: () => [fixture('open-meteo-multi.json')[0], fixture('open-meteo-multi.json')[2]] });
+  const out = await weatherAlong(f, [{ ...OM_POINTS[0], at: T0 }, { ...OM_POINTS[1], at: 'soon' }, { ...OM_POINTS[2], at: T0 + 80 * MIN }], 'F');
+  assert.equal(f.calls.length, 1);
+  assert.doesNotMatch(f.calls[0].url, /NaN/);
+  assert.match(f.calls[0].url, /latitude=32.45,32.78&longitude=-99.75,-96.8/);   // the bad sample is not asked about
+  assert.equal(out.length, 3);
+  assert.equal(out[0].code, 1);
+  assert.deepEqual([out[1].tempF, out[1].code, out[1].words, out[1].tz, out[1].severe, out[1].lat], [null, null, null, null, false, 32.55]);
+  assert.equal(out[2].code, 66);
+  const none = fakeFetcher({ get: () => { throw new Error('should not be called'); } });
+  const all = await weatherAlong(none, [{ ...OM_POINTS[0], at: undefined }, { ...OM_POINTS[1], at: NaN }], 'F');
+  assert.equal(none.calls.length, 0);
+  assert.deepEqual(all.map(r => r.code), [null, null]);
 });
