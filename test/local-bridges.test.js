@@ -120,7 +120,7 @@ test('each bridge allows exactly the paths in the spec §1.1 table, and no other
     flights: ['/flights', '/flights/route', '/flights/aircraft', '/flights/state', '/flights/health'],
     ships: ['/ships', '/ships/info', '/ships/health'],
     lightning: ['/lightning', '/lightning/health'],
-    world: ['/world', '/world/health'],
+    world: ['/world', '/world/health', '/world/layer'],
     ocean: ['/x/sst', '/x/health'],
     smoke: ['/smoke', '/smoke/health'],
   };
@@ -538,4 +538,36 @@ test('the module has no URL input: it exports the factory and the frozen ROUTES 
   assert.ok(Object.isFrozen(require('../src/core/net/local-bridges').ROUTES), 'ROUTES is read-only');
   const b = createLocalBridges({ fetch: fake(), enabled: () => true });
   assert.deepEqual(Object.keys(b).sort(), ['get', 'health']);
+});
+
+test('/world/layer: only the launches layer, with exactly one query key, and the URL is always the same', async () => {
+  const { bridges, f } = make({ '/world/layer': json({ ok: true, launches: [] }) });
+  assert.ok(ROUTES.world.includes('/world/layer'));
+  const bad = [
+    ['world', '/world/layer', undefined],                                   // name is required
+    ['world', '/world/layer', {}],
+    ['world', '/world/layer', { name: '' }],
+    ['world', '/world/layer', { name: 'cyclones' }],
+    ['world', '/world/layer', { name: 'perimeters' }],
+    ['world', '/world/layer', { name: 'quakes' }],
+    ['world', '/world/layer', { name: 'launches2' }],
+    ['world', '/world/layer', { name: 'xlaunches' }],
+    ['world', '/world/layer', { name: 'launches\n' }],
+    ['world', '/world/layer', { name: 'Launches' }],
+    ['world', '/world/layer', { name: 'launches&lat=1' }],
+    ['world', '/world/layer', { name: ['launches'] }],
+    ['world', '/world/layer', { name: null }],
+    ['world', '/world/layer', { name: 'launches', lat: 32.4 }],              // no other key, so no coordinates can ride along
+    ['world', '/world/layer', { name: 'launches', home: '1' }],
+    ['world', '/world/layer', 'name=launches'],
+  ];
+  for (const [n, p, q] of bad) assert.deepEqual(await bridges.get(n, p, q), { ok: false, reason: 'bad query' }, JSON.stringify(q));
+  assert.equal(dataCalls(f).length, 0, 'a refused query makes no request');
+  assert.deepEqual(await bridges.get('world', '/world/layer', { name: 'launches' }), { ok: true, body: { ok: true, launches: [] } });
+  assert.deepEqual(dataCalls(f).map(c => c.url), ['http://127.0.0.1:47814/world/layer?name=launches']);
+  // no other bridge has the path
+  for (const n of ['flights', 'ships', 'lightning', 'ocean', 'smoke']) assert.equal((await bridges.get(n, '/world/layer', { name: 'launches' })).reason, 'path not allowed', n);
+  // and a 404 from an older bridge is only its status
+  const old = make({ '/world/layer': json({ error: 'unknown layer: secret text' }, { status: 404 }) });
+  assert.deepEqual(await old.bridges.get('world', '/world/layer', { name: 'launches' }), { ok: false, status: 404, reason: 'HTTP 404' });
 });

@@ -53,7 +53,7 @@ const BRIDGES = new Map([
   ['world', {
     port: 47814, health: '/world/health',
     shape: b => shape({ paused: isBool, sources: isObj })(b) && has(b.sources, 'quakes') && has(b.sources, 'news'),
-    routes: { '/world': {}, '/world/health': {} },
+    routes: { '/world': {}, '/world/health': {}, '/world/layer': { query: { name: { re: /^launches$/ } } } },   // the lazy launches source only (globe_launches); no other layer name
   }],
   ['ocean', {
     port: 47812, health: '/x/health',

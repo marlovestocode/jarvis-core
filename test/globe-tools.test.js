@@ -49,9 +49,9 @@ const body = t => t.replace(/^SOURCE DATA \([^)]*\)\. Quoted facts for your answ
 
 // ---- shape of the tools ----
 
-test('four tools: read, volatile, untrusted, 15 s, examples and a hint, not remote, schemas within 7,500 characters', () => {
+test('five tools: read, volatile, untrusted, 15 s, examples and a hint, not remote, schemas within 7,500 characters', () => {
   const { tools } = setup();
-  assert.deepEqual(tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this']);
+  assert.deepEqual(tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches']);
   for (const t of tools) {
     assert.equal(t.effect, 'read'); assert.equal(t.volatile, true); assert.equal(t.untrusted, true); assert.equal(t.timeoutMs, 15000);
     assert.ok(t.examples.length >= 5 && t.examples.length <= 6, `${t.name} examples`);
@@ -84,7 +84,7 @@ test('the group: loads with a localBridges dependency, not without; after knowle
   assert.ok(!buildCatalog(loadGroups(bare)).ids.includes('globe'));
   assert.ok(buildCatalog(loadGroups(bare)).missing.some(m => m.id === 'globe' && !m.error));
   const g = cat.groups.find(x => x.id === 'globe');
-  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this']);
+  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches']);
   assert.ok(g.tools.every(t => t.untrusted === true));
   // GLOBE_THIS counts only with a selection; GLOBE_VIEW needs none
   assert.ok(g.triggers.some(t => t.re === GLOBE_THIS && t.w === 3 && t.when === 'selection'));

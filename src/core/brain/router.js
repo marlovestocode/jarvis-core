@@ -63,6 +63,26 @@ const GLOBE_Q = new RegExp(
 const SUPERLATIVE = '(?:closest|nearest|highest|lowest|fastest|slowest|biggest|newest)';
 const GLOBE_FOLLOW = new RegExp(
   `^\\W*(?:which (?:of those|of them|one|is)(?: is)?(?: the)? ${SUPERLATIVE}(?: (?:one|is it))?|(?:what about|and) the ${SUPERLATIVE}(?: (?:one|is it))?|the ${SUPERLATIVE} one|show me (?:that one|the ${SUPERLATIVE}(?: one)?))\\W*$`, 'i');
+// Asking when rockets launch (globe_launches): a rocket or space word with "launch", "the next launch", "launches today", "what's launching this week". A bare "launch"
+// is the app or product kind far more often ("launch Chrome", "product launch"), so it needs one of these. Left out on purpose: the same NOT_LIVE history and
+// remark cases, a product, app or game launch, a launch button or code, "first" and "last" launch, and what a launch costs.
+const NOT_LAUNCH = [
+  /[\s\S]*\b(?:products?|apps?|games?|albums?|campaigns?|websites?|startups?|iphones?|android|software|brands?|podcasts?|phones?|buttons?|codes?|chrome|spotify|steam|youtube)\b/,
+  /[\s\S]*\b(?:first|last|history|historic|cost|costs|price)\b/,
+].map(r => r.source).join('|');
+const ROCKETISH = '(?:rockets?|space|orbital|spacex|nasa|starship|falcon ?(?:9|heavy)|satellites?|ula|blue origin|rocket lab|arianespace|isro|roscosmos)';
+const SOON = '(?:today|tonight|tomorrow|this (?:week|weekend|evening|morning|afternoon)|next week|soon|coming up|scheduled|planned|upcoming)';
+const LAUNCH_Q = new RegExp(
+  `^(?!${NOT_LIVE}|${NOT_LAUNCH})[\\s\\S]*?(?:`
+  + [
+    String.raw`\b${ROCKETISH}['’]?s? (?:launch|launches|liftoff|lift-off)\b`,
+    String.raw`\b(?:rockets?|spacex|starship|falcon ?(?:9|heavy)) (?:is |are )?(?:launching|lifting off|going up|taking off)\b`,
+    String.raw`\bnext (?:rocket |space |spacex |orbital )?(?:launch|liftoff)\b`,
+    String.raw`\b(?:launch(?:es)?|liftoffs?) (?:are |is )?${SOON}\b`,
+    String.raw`\b(?:launching|lifting off) ${SOON}\b`,
+    String.raw`\b(?:any|upcoming) (?:upcoming )?launches\b`,
+  ].join('|')
+  + ')', 'i');
 // "What's this?" about the thing selected on the globe (globe_whats_this), and "what's on the globe?". Both are WHOLE-utterance matches: a leading "jarvis",
 // "hey jarvis", "and", "so" or "okay" and a trailing "please", "sir" or punctuation are allowed, nothing else. Anchoring at both ends keeps "what's it like in Paris",
 // "what is this song", "how high is it going to get tomorrow" and "where is it going to rain" out. GLOBE_THIS counts only when the turn has a fresh selection
@@ -96,10 +116,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && GLOBE_THIS.test(t));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -111,4 +131,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

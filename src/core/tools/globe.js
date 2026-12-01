@@ -1,5 +1,5 @@
-// "How many planes are over Texas?" and "what's this?": the four tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
-// globe_whats_this).
+// "How many planes are over Texas?" and "what's this?": the tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
+// globe_whats_this, globe_launches).
 // They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
 // engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
 // docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10; globe_whats_this: 2026-12-01-entity-context-design.md §4 to §6.
@@ -17,12 +17,15 @@
 //     wallpaper posts back: 'selected' only when the page says so within 3 s, else 'can't confirm' (never a claim it worked).
 //   - globe_whats_this reads only ctx.globe, the snapshot the orchestrator took when the question was asked (never the live view state, except when a
 //     tool is called outside a turn: no ctx.turn). The snapshot holds the exact view centre, so it is never put in a result.
+//   - globe_launches reads the world bridge's /world/layer?name=launches (launches spec, Voice) and nothing else: no home, no coordinates, no distance in the
+//     answer. Names are cut down to safe words; times are the PC's local time; "NET" is always said as "no earlier than".
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
 const entityDefault = require('../globe/entity');
-const { cleanText, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
+const { cleanText, safeWords, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
+const launchWords = require('../globe/launches');
 const { wrapSource } = require('./knowledge');
 
 const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
@@ -64,7 +67,6 @@ const plural = (n, layerNoun) => (n === 1 ? layerNoun[0] : layerNoun[1]);
 const CALLSIGN_RE = /^[A-Z0-9]{1,8}$/;
 const SHIP_NAME_RE = /^[A-Za-z0-9 .'&\/-]{1,20}$/;
 const DEST_RE = /^[A-Z0-9 .'&\/-]{1,20}$/;
-const safeWords = (s, n = 40) => String(s == null ? '' : s).replace(/[^A-Za-z0-9 .'&\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---- the filter: one table, key -> type, range or enum, layers, and the engine field it becomes ----
 const SHIP_CLASSES = ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'military', 'other'];
@@ -353,7 +355,7 @@ const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
 const feedLine = (feed, why) => missingLine({ kind: FEED_KIND[feed.bridge], why });
 const failureLine = (feed, res) => feedLine(feed, whyOf(res));
 
-function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault } = {}) {
+function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault, timeZone } = {}) {
   const memory = followUp || createFollowUp({ now });
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
 
@@ -591,6 +593,27 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     } catch { return LOOKUP_FAILED; }
   }
 
+  // ---- globe_launches (launches spec, Voice): the launch list on the world bridge, in words. Reads only; home, coordinates and the globe are never touched ----
+  const LAUNCH_WHEN = ['next', 'today', 'week'];
+  async function launches(rawArgs) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (k !== 'when') return apply(`${keyName(k)} is not something I can ask about.`);
+    const when = args.when === undefined || args.when === null ? 'next' : args.when;
+    if (typeof when !== 'string' || !LAUNCH_WHEN.includes(when)) return apply('when must be next, today or week.');
+    if (!online()) return OFF_LINE;
+    let res;
+    try { res = await localBridges.get('world', '/world/layer', { name: 'launches' }); } catch { res = { ok: false, reason: 'failed' }; }
+    if (!res || !res.ok) return missingLine({ kind: 'launch', why: whyOf(res) });
+    const body = res.body;
+    if (!isObj(body) || body.ok !== true) return missingLine({ kind: 'launch', why: 'bad' });
+    if (body.launches === null) return 'Could not read the launch list yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.';
+    if (!Array.isArray(body.launches)) return missingLine({ kind: 'launch', why: 'bad' });
+    const t = now();
+    const ageMs = finite(body.at) ? t - body.at : null;
+    const out = launchWords.compose({ launches: body.launches, when, now: t, tz: timeZone, stale: body.stale === true, ageMs, capped: body.capped === true });
+    return out.wrap ? wrapSource('live launch feed', out.text) : out.text;
+  }
+
   return [
     {
       name: 'globe_count', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
@@ -623,6 +646,14 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       description: "What is selected on the globe (a plane, ship, satellite, point or planet), or what the view shows. For 'what's this', 'where is it going', 'how high is it', 'what am I looking at'.",
       params: { type: 'object', properties: { about: { type: 'string', enum: ['selection', 'view'], description: 'selection (default): what is highlighted; view: what the globe is showing' } }, additionalProperties: false },
       run: (args, ctx) => whatsThis(args, ctx),
+    },
+    {
+      name: 'globe_launches', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
+      examples: ["when's the next launch", 'any rocket launches today', "what's launching this week", 'when is the next SpaceX launch', 'is there a rocket launch tonight'],
+      hint: 'globe_launches: when the next rocket launch is, or which launches are today or this week; use it, never lookup_knowledge, for launches',
+      description: 'The rocket launches on the live launch list: the next ones (default), the ones today, or the ones in the next 7 days, with the rocket, mission, site, time (local) and status. Launch times are NET (no earlier than) and move. Read-only; it does not move the globe.',
+      params: { type: 'object', properties: { when: { type: 'string', enum: LAUNCH_WHEN, description: 'next (default): the next launches; today; week: the next 7 days' } }, additionalProperties: false },
+      run: args => launches(args),
     },
   ];
 }
