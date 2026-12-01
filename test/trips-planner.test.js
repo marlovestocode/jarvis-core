@@ -440,3 +440,70 @@ test('a time zone change shows zone names in the written plan', () => {
   assert.ok(plan.warnings.some(w => w.kind === 'tz'));
   assert.match(planText(plan), /arrive about \d{1,2}:\d{2} [AP]M M[SD]T/);
 });
+
+test('planFuel skips a trivial top-up at a slightly cheaper station right after the start', () => {
+  const r = planFuel({ ...FUEL, startGal: 12, stations: [
+    { id: 'a', km: 1, detourKm: 0, priceUsd: 2.0, priceSource: 'pump' },
+    { id: 'b', km: 200, detourKm: 0, priceUsd: 2.5, priceSource: 'pump' },
+  ] });
+  assert.deepEqual(r.stops.map(s => s.id), ['b']);
+  assert.ok(r.stops.every(s => s.buyGal >= 1));
+  assert.equal(r.infeasible.length, 0);
+});
+
+test('planFuel keeps a small purchase when the car could not go on without it', () => {
+  // 9.2 gal at km 0 with a 3 gal reserve reaches km 155; the only station is at km 150 and the trip needs 0.5 gal more than it has
+  const r = planFuel({ routeKm: 175, tankGal: 12, reserveGal: 3, mpg: 25, startGal: 9.2, stations: [{ id: 'a', km: 150, detourKm: 0, priceUsd: 2.5, priceSource: 'pump' }] });
+  assert.deepEqual(r.stops.map(s => s.id), ['a']);
+  assert.ok(r.stops[0].buyGal > 0 && r.stops[0].buyGal < 1);
+  assert.ok(r.arriveGal >= 3 - 1e-9);
+});
+
+test('glare is found when the heading and the sun straddle north (0/360)', () => {
+  // Midsummer midnight sun at 68 N: low and due north. Heading about 354 degrees, sun azimuth either side of 0.
+  const base = Date.UTC(2026, 5, 21, 21, 0);
+  let departAt = null;
+  for (let m = 0; m < 180 && departAt === null; m += 5) {
+    const s = sun.sunPosition(base + m * 60000, 68, 20);
+    if (s.elevation > 0.3 && (s.azimuth > 340 || s.azimuth < 20)) departAt = base + m * 60000;
+  }
+  assert.ok(departAt, 'no low northern sun found');
+  const points = Array.from({ length: 60 }, (_, i) => ({ lat: 68 + i * 0.02, lon: 20 - i * 0.0025 }));
+  const lengthKm = geo.cumulative(points).at(-1);
+  const route = { lengthKm, travelMin: lengthKm, noTrafficMin: lengthKm, delayMin: 0, departAt, points, legs: [{ lengthKm, travelMin: lengthKm }], traffic: [], tolls: [] };
+  const h = routeAxis(route).headingAt(0);
+  assert.ok(h > 340 && h < 360, `heading ${h}`);
+  const w = warnings({ route, clock: driveClock(route, departAt), dest: { name: 'Nordkapp', lat: 69, lon: 20, tz: 'Europe/Oslo' }, origin: { tz: 'Europe/Oslo' } });
+  assert.match(w.find(x => x.kind === 'glare').text, /^Sun glare heading north /);
+});
+
+test('pickDeparture compares the unrounded saving: 4.6 min is null, exactly 5 is kept', () => {
+  const t0 = local(2026, 12, 1, 7, 0);
+  assert.equal(pickDeparture([{ departAt: t0, travelMin: 100 }, { departAt: t0 + 1800000, travelMin: 95.4 }], t0), null);
+  const five = pickDeparture([{ departAt: t0, travelMin: 100 }, { departAt: t0 + 1800000, travelMin: 95 }], t0);
+  assert.equal(five.savingMin, 5);
+  assert.equal(five.bestAt, t0 + 1800000);
+});
+
+test('diffPlans reports an arrival change of exactly 10 min but not 9.9', () => {
+  const { inputs } = trip();
+  const prev = composePlan(inputs);
+  const later = min => composePlan({ ...inputs, route: { ...inputs.route, arriveAt: inputs.route.arriveAt + min * 60000 } });
+  assert.deepEqual(diffPlans(prev, later(10)).map(d => [d.kind, d.deltaMin]), [['eta', 10]]);
+  assert.deepEqual(diffPlans(prev, later(9.9)), []);
+  assert.deepEqual(diffPlans(prev, later(-10)).map(d => [d.kind, d.deltaMin]), [['eta', -10]]);
+});
+
+test('with no zone from the origin or the weather the plan says times use this PC zone', () => {
+  const { inputs } = trip({ origin: { name: 'Abilene', lat: 32.4, lon: -100, exact: true } });
+  assert.ok(composePlan(inputs).missing.includes("time zone (times shown in this PC's zone)"));
+  const viaWeather = composePlan({ ...inputs, weather: [{ lat: 32.4, lon: -100, at: inputs.route.departAt, tz: TZ, words: 'Clear', severe: false }] });
+  assert.ok(!viaWeather.missing.some(m => m.startsWith('time zone')));
+  assert.ok(!composePlan(trip().inputs).missing.some(m => m.startsWith('time zone')));
+});
+
+test('plan.weather numbers are null, never undefined, when a sample lacks them', () => {
+  const { inputs } = trip();
+  const plan = composePlan({ ...inputs, weather: [{ words: 'Clear', tz: TZ }] });
+  assert.deepEqual(plan.weather[0], { lat: null, lon: null, at: null, words: 'Clear', code: null, severe: false });
+});

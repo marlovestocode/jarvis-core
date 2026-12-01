@@ -5,6 +5,8 @@ const { num } = require('./format');
 
 const EPS = 1e-6;
 const MAX_OFF_KM = 8;          // a station farther than this off the route is not a candidate
+const MIN_BUY_GAL = 1;
+const MIN_BUY_FRAC = 0.05;
 const SAME_PLACE_KM = 0.15;    // two candidates this close are one station
 
 const pos = v => (num(v) !== null && v > 0 ? v : null);
@@ -30,6 +32,7 @@ function effectiveMpg(vehicle, { hwyShare = 0.8, cruiseMph = 60 } = {}) {
  *  - With prices that differ, go to the station with the lowest effective price among those reachable (price plus the detour's fuel
  *    spread over the gallons bought); there, buy just enough to reach a cheaper station ahead (or to finish the trip), else fill up.
  *  - Without differing prices, go to the farthest reachable station and fill up.
+ *  - A purchase under 1 gal or 5% of the tank is skipped unless the car could not go on without it.
  *  - A stretch no station can cover with the reserve kept goes in infeasible; the plan carries on from the next station.
  * Returns { stops: [{ id, km, buyGal, costUsd|null, arriveGal, why }], arriveGal, infeasible: [{ fromKm, toKm }] }.
  */
@@ -41,6 +44,7 @@ function planFuel({ routeKm, startGal, tankGal, reserveGal, mpg, stations = [] }
   const price = s => (num(s.priceUsd) !== null && s.priceUsd > 0 ? s.priceUsd : null);
   const differ = new Set(st.map(price).filter(p => p !== null)).size > 1;
   const nominal = Math.max(1, tankGal - reserve);
+  const minBuy = Math.max(MIN_BUY_GAL, MIN_BUY_FRAC * tankGal);   // smaller purchases are not worth a stop
   const eff = s => { const p = price(s); return p === null ? Infinity : p + p * detourGal(s) / nominal; };
   const stops = [], infeasible = [];
   let at = 0, gal = Math.max(0, Math.min(num(startGal) ?? tankGal, tankGal));
@@ -66,7 +70,13 @@ function planFuel({ routeKm, startGal, tankGal, reserveGal, mpg, stations = [] }
       const k = st.find(s => s.km > j.km + EPS && (s.km - j.km) / mpg + detourGal(s) <= full + EPS && eff(s) < eff(j));
       if (k) { target = reserve + (k.km - j.km) / mpg + detourGal(k); why = 'cheaper-ahead'; } else { target = tankGal; why = 'fill'; }
     }
-    const buy = Math.max(0, Math.min(target, tankGal) - arrive);
+    let buy = Math.max(0, Math.min(target, tankGal) - arrive);
+    // A trivial purchase is skipped unless the car could not go on without it.
+    if (buy > EPS && buy < minBuy) {
+      const left = arrive - reserve;
+      const goesOn = (routeKm - j.km) / mpg <= left + EPS || st.some(s => s.km > j.km + EPS && (s.km - j.km) / mpg + detourGal(s) <= left + EPS);
+      if (goesOn) buy = 0;
+    }
     if (buy > EPS) stops.push({ id: j.id, km: j.km, buyGal: buy, costUsd: price(j) === null ? null : buy * price(j), arriveGal: arrive, why });
     gal = arrive + buy;
     at = j.km;

@@ -102,6 +102,7 @@ function composePlan(inp) {
   const costUsd = gallons !== null && price !== null ? round(gallons * price, 2) : null;
   const infeasible = (fuelPlan?.infeasible || []).map(i => ({ fromKm: round(i.fromKm, 1), toKm: round(i.toKm, 1) }));
 
+  if (!originTz) missing.push("time zone (times shown in this PC's zone)");
   if (!mpg) missing.push('fuel use (no MPG for this car)');
   if (!tankGal) missing.push('tank size not confirmed');
   if (mpg && costUsd === null) missing.push('fuel cost (no price source)');
@@ -127,7 +128,7 @@ function composePlan(inp) {
     route: { points: rs.points, traffic: rs.traffic, tolls: rs.tolls },
     stops: stops.map(s => ({ kinds: s.kinds, name: s.name, lat: s.lat, lon: s.lon, km: round(s.km, 1), at: s.at, reason: s.reason, fuel: s.fuel, rating: s.rating })),
     fuel: { gallons, costUsd, priceSource, reserveOk: tankGal && mpg ? infeasible.length === 0 : null, infeasible },
-    weather: weather.map(w => ({ lat: w.lat, lon: w.lon, at: w.at, words: w.words ?? null, code: w.code ?? null, severe: !!w.severe })),
+    weather: weather.map(w => ({ lat: num(w.lat), lon: num(w.lon), at: num(w.at), words: w.words ?? null, code: w.code ?? null, severe: !!w.severe })),
     warnings: warns, missing,
   };
 }
@@ -142,17 +143,17 @@ function pickDeparture(samples, requestedAt, opts = {}) {
   const gap = s => Math.abs(s.departAt - requestedAt);
   const base = ok.reduce((b, s) => (gap(s) < gap(b) ? s : b));
   const best = ok.reduce((b, s) => (s.travelMin < b.travelMin || (s.travelMin === b.travelMin && gap(s) < gap(b)) ? s : b));
-  const saving = Math.round(base.travelMin - best.travelMin);
+  const saving = base.travelMin - best.travelMin;
   if (best === base || saving < MIN_SAVING_MIN) return null;
   const t = ms => fmtTime(ms, opts);
-  return { bestAt: best.departAt, savingMin: saving, text: `Leaving at ${t(best.departAt)} instead of ${t(base.departAt)} saves about ${fmtDur(saving)} of driving` };
+  return { bestAt: best.departAt, savingMin: Math.round(saving), text: `Leaving at ${t(best.departAt)} instead of ${t(base.departAt)} saves about ${fmtDur(saving)} of driving` };
 }
 
 /** What changed between two plans of the same trip, only when worth saying: arrival by 10 min or more, a faster alternative of 10 min or more, a new closure or alert. */
 function diffPlans(prev, next, opts = {}) {
   const out = [];
-  const shift = Math.round((next.arrive.at - prev.arrive.at) / 60000);
-  if (Math.abs(shift) >= MIN_CHANGE_MIN) {
+  const shiftRaw = (next.arrive.at - prev.arrive.at) / 60000, shift = Math.round(shiftRaw);
+  if (Math.abs(shiftRaw) >= MIN_CHANGE_MIN) {
     out.push({ kind: 'eta', deltaMin: shift, text: `Arrival moved ${shift > 0 ? 'later' : 'earlier'} by ${fmtDur(Math.abs(shift))}, now about ${fmtTime(next.arrive.at, { tz: next.dest.tz || undefined, clock24: opts.clock24 })}` });
   }
   const saving = p => Math.max(0, ...p.alternatives.map(a => -a.deltaMin));
