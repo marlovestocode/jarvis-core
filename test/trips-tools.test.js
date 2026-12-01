@@ -16,7 +16,14 @@ const { loadGroups, buildCatalog } = require('../src/core/skills');
 const { toolDeps } = require('./helpers/tool-deps');
 const { createLedger } = require('../src/core/tools/ledger');
 const { createToolRunner } = require('../src/core/tools/registry');
-const { isUntrustedTool } = require('../src/core/brain/guard');
+const { isUntrustedTool, isSummaryExcluded, unbackedClaim, UNBACKED_FIX } = require('../src/core/brain/guard');
+const { createOrchestrator } = require('../src/core/orchestrator');
+const { createBus } = require('../src/core/bus');
+const { createSessionStore } = require('../src/core/session');
+const { createRegistry } = require('../src/core/providers/provider');
+const { NullProvider } = require('../src/core/providers/null-provider');
+const { DEFAULTS } = require('../src/core/config');
+const { createFakeProvider } = require('./helpers/fake-provider');
 const { createExtractor } = require('../src/core/memory/extract');
 const { createTripService } = require('../src/core/trips/service');
 
@@ -383,6 +390,8 @@ test('ledger: journalRedact writes the named arguments as [redacted] and no resu
 test('the trips tools declare what they hide from the journal and need a clean turn', () => {
   const { tools } = rig();
   assert.deepEqual(tools.place_save.journalRedact, ['address']);
+  assert.equal(tools.place_save.summaryExclude, true);
+  assert.notEqual(tools.place_save.untrusted, true);
   assert.deepEqual(tools.vehicle_set.journalRedact, ['vin']);
   assert.deepEqual(tools.trip_plan.journalRedact, ['to', 'via', 'stopAt']);
   for (const n of ['place_save', 'place_forget', 'vehicle_set']) { assert.equal(tools[n].effect, 'write', n); assert.equal(tools[n].needsClean, true, n); }
@@ -412,9 +421,11 @@ test('place_save A, B, A runs all three times (a write bumps the epoch)', async 
 
 test('the chat-summary extractor drops the assistant read-back of a place_save turn', async () => {
   const catalog = buildCatalog(loadGroups(toolDeps()));
-  assert.equal(isUntrustedTool('place_save', catalog), true);   // the callback main.js hands the extractor
+  assert.equal(isUntrustedTool('place_save', catalog), false, 'not untrusted: it would not count as done');
+  assert.equal(isSummaryExcluded('place_save', catalog), true);
+  assert.equal(isSummaryExcluded('place_list', catalog), false);
   const seen = [];
-  const extractor = createExtractor({ complete: async messages => { seen.push(messages.map(m => m.content).join('\n')); return ''; }, memory: { propose: () => ({}) }, chats: { markTried() {}, upsertSummary: () => null, mentions() {} }, isUntrusted: name => isUntrustedTool(name, catalog) });
+  const extractor = createExtractor({ complete: async messages => { seen.push(messages.map(m => m.content).join('\n')); return ''; }, memory: { propose: () => ({}) }, chats: { markTried() {}, upsertSummary: () => null, mentions() {} }, isUntrusted: name => isUntrustedTool(name, catalog) || isSummaryExcluded(name, catalog) });   // the callback main.js hands the extractor
   await extractor.run({ id: 's', title: 't', messages: [
     { role: 'user', content: 'my home address is 742 Evergreen Terrace' },
     { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'place_save', args: { name: 'home', address: '742 Evergreen Terrace' } }] },
@@ -471,5 +482,31 @@ test('ledger: a repeated non-idempotent write is still "Already done" after anot
     const ctx = { turn: { tainted: false }, ledger: createLedger({}), sessionId: 's1', turnId: 't1' };
     for (const v of ['A', 'B', 'A']) await runner.run('w', { v }, ctx);
     assert.deepEqual(ran, want, `idempotent ${idempotent}`);
+  }
+});
+
+test('a place_save success counts as done: the natural confirmation is not rewritten, through the real orchestrator', async () => {
+  for (const sentence of ['I saved your home as 742 Evergreen Terrace, Abilene.', 'I have set your home address.', 'Done. I matched your home to 742 Evergreen Terrace.']) {
+    const { tools } = rig();
+    const fp = createFakeProvider([
+      [{ type: 'tool_call', id: 'a', name: 'place_save', args: { name: 'home', address: '742 Evergreen Terrace' } }, { type: 'done' }],
+      [{ type: 'token', text: sentence }, { type: 'done' }],
+    ]);
+    const providers = createRegistry();
+    providers.add(NullProvider); providers.add(fp);
+    const sessions = createSessionStore(fs.mkdtempSync(path.join(os.tmpdir(), 'trips-orch-')));
+    const o = createOrchestrator({ bus: createBus(), sessions, providers, tools: createToolRunner([tools.place_save]), ledger: createLedger({}), getConfig: () => ({ ...DEFAULTS, provider: fp.id }) });
+    const sess = sessions.create(); sessions.save(sess);
+    const res = await o.send(sess.id, 'my home address is 742 Evergreen Terrace', { source: 'text' });
+    assert.equal(res.reply, sentence);
+    assert.ok(!res.reply.includes(UNBACKED_FIX), sentence);
+  }
+});
+
+test('typical trip_plan confirmations are not read as an unbacked claim, and trip_plan keeps its untrusted flag', () => {
+  const { tools } = rig();
+  assert.equal(tools.trip_plan.untrusted, true);   // its stop names come from outside, so the turn is tainted; such a result does not count toward okTools (0 below)
+  for (const reply of ["I've planned your drive to Dallas — about 3 hours 10 minutes.", 'Your trip is planned: leave by 6:40.', 'The drive to Dallas takes about 3 hours 10 minutes. Leave by 6:40.']) {
+    assert.equal(unbackedClaim(reply, 0), false, reply);
   }
 });

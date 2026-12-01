@@ -120,7 +120,7 @@ const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
 const { createMemorySystem } = require('../core/memory/system');
-const { isUntrustedTool } = require('../core/brain/guard');
+const { isUntrustedTool, isSummaryExcluded } = require('../core/brain/guard');
 const { createMemorySkill } = require('../core/memory/skill');
 const { clarify } = require('../core/skills/clarify');
 const { resolve: resolveDialect } = require('../core/voice/dialect');
@@ -317,7 +317,7 @@ async function completeQuick(messages, { signal } = {}) {
 ctx.memorySystem = createMemorySystem({
   dataDir: DATA_DIR, log: ctx.log, bus: ctx.bus, sessions: ctx.sessions, getConfig: ctx.getConfig, isIdle: memoryIdle, complete: completeQuick,
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body, silent: true }).show(); },
-  isUntrusted: name => isUntrustedTool(name, ctx.catalog),
+  isUntrusted: name => isUntrustedTool(name, ctx.catalog) || isSummaryExcluded(name, ctx.catalog),   // the extractor drops the assistant's words of such a turn
 });
 ctx.cortex = ctx.memorySystem.cortex;
 ctx.memory = ctx.memorySystem.memory;

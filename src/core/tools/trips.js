@@ -147,8 +147,9 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   const placeSave = {
     name: 'place_save', risk: 'safe', effect: 'write', idempotent: true,
     // What decides where every later trip starts, so a turn that read outside text (trip results carry provider text) cannot run it. The address
-    // is kept out of the action journal (journalRedact) and the turn is untrusted so the chat-summary extractor drops the assistant's read-back.
-    needsClean: true, untrusted: true, journalRedact: ['address'],
+    // is kept out of the action journal (journalRedact), and summaryExclude keeps the assistant's read-back out of the chat summary. Not `untrusted`: the
+    // result is the user's own data, and an untrusted result would not count as done, so the reply "I saved your home" would be rewritten as "I haven't done that".
+    needsClean: true, summaryExclude: true, journalRedact: ['address'],
     examples: ['my home address is 12 Oak Street, Abilene', 'save the office as 500 Main Street', 'remember the gym at 9 Elm Road'],
     hint: 'place_save / place_list / place_forget: named places for trips. The name "home" is the home address. Say the address it matched, so the user can correct it.',
     description: 'Save a named place (home, work, gym...) from an address. The name "home" sets the home address trips start from. Reads back the address it matched.',
