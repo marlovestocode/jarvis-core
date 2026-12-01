@@ -129,6 +129,8 @@ test('an unknown quota name is refused and not counted', () => {
   assert.equal(s.quota.used('bogus'), 0);
 });
 
+const tryParse = file => { try { JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { return err.message; } return ''; };
+
 test('home address never reaches the log', () => {
   const file = tmpFile();
   const calls = [];
@@ -140,7 +142,8 @@ test('home address never reaches the log', () => {
   const again = createTripStore({ file, log });
   assert.deepEqual(again.places.get('home'), HOME);
   // a corrupt file that quotes the address in its parse error must not leak it either
-  fs.writeFileSync(file, `{"places":{"home":{"address":"${HOME.address}", "lat": ${HOME.lat}} oops`);
+  fs.writeFileSync(file, `Evergreen Terrace, ${HOME.address} (${HOME.lat}, ${HOME.lon})`);   // V8 quotes the first characters of the text in this parse error
+  assert.ok(String(tryParse(file)).includes('Evergreen'), 'precondition: the raw parse error does quote the file');
   createTripStore({ file, log }).places.get('home');
   assert.ok(calls.length >= 1, 'the corrupt file was logged');
   const text = JSON.stringify(calls);
@@ -186,4 +189,43 @@ test('writes leave no temp file behind', () => {
   const s = createTripStore({ file });
   s.places.put({ name: 'Work', address: 'x', lat: 1, lon: 2 });
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['trips.json']);
+});
+
+test('a valid file with a wrong-shape field keeps the good fields, empties the bad ones, logs once and self-heals', () => {
+  const t = at(2026, 12, 1);
+  for (const bad of [{ quota: null }, { places: null }, { history: 'x' }, { geocache: null }, { vehicles: {} }, { plan: 5 },
+    { quota: { tomtom: { period: 'p', n: -1 } } }, { quota: { tomtom: { period: 'p', n: 'many' } } }, { places: { home: 'x' } }]) {
+    const file = tmpFile();
+    fs.writeFileSync(file, JSON.stringify({ ...bad, places: bad.places === undefined ? { work: { name: 'Work', address: 'x', lat: 1, lon: 2 } } : bad.places }));
+    const calls = [];
+    const s = createTripStore({ file, log: (...a) => calls.push(a.join(' ')), now: () => t });
+    const label = JSON.stringify(bad);
+    assert.doesNotThrow(() => {
+      assert.equal(s.quota.take('tomtom'), true);
+      s.places.get('home');
+      s.places.put({ name: 'Home', address: 'h', lat: 3, lon: 4 });
+      s.history.add({ at: 1, dest: 'd', km: 1, travelMin: 1, stops: 0 });
+      s.geocache.put('x', null);
+      s.vehicles.list();
+      s.plans.set({ id: 'p' });
+    }, label);
+    assert.equal(calls.length, 1, `logged once for ${label}`);
+    assert.ok(!calls[0].includes('"'), 'fixed phrase only');
+    const again = createTripStore({ file, now: () => t });
+    assert.equal(again.places.get('home').address, 'h', label);
+    assert.equal(again.quota.used('tomtom'), 1, label);
+  }
+  // good fields survive next to a bad one
+  const file = tmpFile();
+  fs.writeFileSync(file, JSON.stringify({ quota: null, vehicles: [{ id: 'v1', label: 'Truck', isDefault: true }] }));
+  assert.equal(createTripStore({ file, log: () => {} }).vehicles.current().id, 'v1');
+});
+
+test('a failed rename removes the temp file and rethrows', () => {
+  const file = tmpFile();
+  const s = createTripStore({ file });
+  const realRename = fs.renameSync;
+  fs.renameSync = () => { throw Object.assign(new Error('nope'), { code: 'EPERM' }); };
+  try { assert.throws(() => s.places.put({ name: 'Work', address: 'x', lat: 1, lon: 2 }), /nope/); } finally { fs.renameSync = realRename; }
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
 });

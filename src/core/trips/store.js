@@ -11,6 +11,19 @@ const HIT_MS = 30 * 86400e3, MISS_MS = 86400e3;
 const LIMITS = { tomtom: { max: 2000, per: 'day' }, 'tomtom-tiles': { max: 40000, per: 'day' }, google: { max: 300, per: 'month' } };
 const BATCHED = { 'tomtom-tiles': 16 };   // a burst of tile fetches writes the counter every 16th take; any other save flushes it too
 
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const mapOf = ok => v => isObj(v) && Object.values(v).every(ok);
+const listOf = ok => v => Array.isArray(v) && v.every(ok);
+// Shape check per field of the file; a field that fails is replaced by its empty value, the rest is kept.
+const VALID = {
+  vehicles: listOf(isObj),
+  places: mapOf(isObj),
+  plan: v => v === null || isObj(v),
+  history: listOf(isObj),
+  geocache: mapOf(e => isObj(e) && Number.isFinite(e.at) && (e.hit === null || isObj(e.hit))),
+  quota: mapOf(e => isObj(e) && typeof e.period === 'string' && Number.isFinite(e.n) && e.n >= 0),
+};
+
 const copy = v => (v === undefined ? v : structuredClone(v));
 const key = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const pad = n => String(n).padStart(2, '0');
@@ -27,7 +40,13 @@ function createTripStore({ file, log = () => {}, now = Date.now }) {
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('shape');
-      data = { ...empty(), ...parsed };
+      data = empty();
+      let bad = false;
+      for (const [f, ok] of Object.entries(VALID)) {
+        if (!(f in parsed)) continue;
+        if (ok(parsed[f])) data[f] = parsed[f]; else bad = true;
+      }
+      if (bad) log('trips store unreadable, starting empty:', 'unexpected content in some fields');
     } catch (err) {
       // JSON.parse errors can quote a snippet of the file (which may hold the home address), so only a fixed phrase is logged.
       log('trips store unreadable, starting empty:', err instanceof SyntaxError ? 'invalid JSON' : 'unexpected content');
@@ -44,7 +63,7 @@ function createTripStore({ file, log = () => {}, now = Date.now }) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(d, null, 1));
-    fs.renameSync(tmp, file);
+    try { fs.renameSync(tmp, file); } catch (err) { try { fs.unlinkSync(tmp); } catch { /* already gone */ } throw err; }
   }
 
   // ---- vehicles
