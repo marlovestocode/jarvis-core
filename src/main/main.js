@@ -85,6 +85,7 @@ const { createPolicy } = require('../core/net/policy');
 const { createDiscordAlerts } = require('../core/net/discord');
 const { createFetcher } = require('../core/net/fetcher');
 const { createPublicFetch } = require('../core/net/public-fetch');
+const { createLocalBridges } = require('../core/net/local-bridges');
 const { createWebAudit } = require('../core/web/audit');
 const { createWeb } = require('../core/web/service');
 const { createKiwix } = require('../core/knowledge/kiwix');
@@ -255,6 +256,8 @@ async function jarvisStatus() {
   };
 }
 ctx.fetcher = createFetcher({ policy: createPolicy(ctx.getConfig), bus: ctx.bus, cacheDir: path.join(DATA_DIR, 'cache') });
+// core's read path to the wallpaper's own bridges on 127.0.0.1 (globe questions); the public fetcher refuses loopback by design
+ctx.localBridges = createLocalBridges({ enabled: () => ctx.getConfig().online?.enabled !== false });
 // phone alerts (CL-0099): failures and the daily summary to the user's own Discord channel; needs online.alerts true AND JARVIS_DISCORD_WEBHOOK in the environment
 ctx.alerts = createDiscordAlerts({ policy: createPolicy(ctx.getConfig), log: ctx.log });
 ctx.alertNow = async text => (ctx.getConfig().online?.alerts === true && ctx.alerts.configured() ? ctx.alerts.send(text) : { ok: false, reason: 'alerts are off' });
@@ -412,7 +415,7 @@ const visionResize = async png => {
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
-ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
+ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, localBridges: ctx.localBridges, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)

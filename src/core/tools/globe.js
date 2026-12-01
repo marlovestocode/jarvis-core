@@ -1,0 +1,598 @@
+// "How many planes are over Texas?": the three tools that ask the globe's live feeds (globe_count, globe_list, globe_followup).
+// They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
+// engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
+// docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10.
+//
+// Rules this file keeps:
+//   - the result is a string: the whole answer (lead and lines) is quoted as source data, because it holds outside text (callsigns, ship names,
+//     destinations, quake and fire text). Each text field is cut down to what it needs before use (sanitising, §10). Failure lines are plain, and
+//     all start "Could not", so the guard reads them as soft failures.
+//   - a filter the feed cannot answer is an error naming the reason; it is never dropped. The tool validates the nested filter itself
+//     (the registry checks only that it is an object).
+//   - home never goes into a result, an event or a URL. Near me says "within 60 miles of home"; at most ONE distance figure is spoken, for the
+//     first item only, and only when the list is about distance (rounded to 5 miles, "within 30 miles of home" when closer). Distances from a
+//     named place are public and each is spoken.
+//   - reading never touches the wallpaper. Only show: true emits one `select` (flights and ships), and the answer says honestly that the
+//     globe can't highlight a single plane or ship yet (plan 03 changes SELECT_NOTE, one constant).
+const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
+const { resolveArea, refPoint } = require('../globe/area');
+const { normaliseDestination } = require('../globe/destination');
+const { describeAge } = require('../knowledge/age');
+const { wrapSource } = require('./knowledge');
+
+const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
+const LAYER_WORD = { flights: 'planes', ships: 'ships', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
+const NOUN = { flights: ['plane', 'planes'], ships: ['ship', 'ships'], quakes: ['quake', 'quakes'], fires: ['fire', 'fires'], disasters: ['disaster alert', 'disaster alerts'] };
+const SOURCE = { flights: 'live flights feed', ships: 'live ships feed', quakes: 'live quake feed', fires: 'live fire feed', disasters: 'live disaster feed' };
+const FEED = { flights: { bridge: 'flights', path: '/flights', label: 'flights feed' }, ships: { bridge: 'ships', path: '/ships', label: 'ships feed' } };
+const WORLD = { bridge: 'world', path: '/world', label: 'world feed' };
+const NOT_LOADED = { quakes: 'quake', fires: 'fire', disasters: 'disaster' };
+
+const OFF_LINE = 'Could not check: online lookups are off.';
+const NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the globe did NOT move. Tell the user plainly.';
+// Plan 01 left `select` inert in the wallpaper until plan 03 lands; plan 03 changes this one line.
+const SELECT_NOTE = "I sent the request, but the globe can't highlight a single plane or ship yet, so you won't see it change.";
+const CANT_POINT = "I can't point the globe at a quake, fire or alert yet.";
+const CANT_POINT_ONE = "I can't point the globe at that one (its id is not usable).";
+const NO_LIST = "Could not follow up: I don't have a recent list; ask me again.";
+const COUNT_ONLY = 'Could not follow up: I only gave a count, not a list. Ask me for the list first.';
+const QUAKE_FLOOR = 'The quake feed only holds M4.5 and up from the last 48 hours.';
+const NIFC = '(NIFC covers US fires only)';
+const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
+
+const apply = msg => `Could not apply that: ${msg}`;
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const finite = v => typeof v === 'number' && Number.isFinite(v);
+const plural = (n, layerNoun) => (n === 1 ? layerNoun[0] : layerNoun[1]);
+
+// ---- sanitising: outside text is cut down to what it needs ----
+const CALLSIGN_RE = /^[A-Z0-9]{1,8}$/;
+const SHIP_NAME_RE = /^[A-Za-z0-9 .'&\/-]{1,20}$/;
+const DEST_RE = /^[A-Z0-9 .'&\/-]{1,20}$/;
+const cleanText = (s, n = 80) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const safeWords = (s, n = 40) => String(s == null ? '' : s).replace(/[^A-Za-z0-9 .'&\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+// ---- the filter: one table, key -> type, range or enum, layers, and the engine field it becomes ----
+const SHIP_CLASSES = ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'military', 'other'];
+const EVENT_TYPES = ['EQ', 'TC', 'FL', 'VO', 'DR', 'WF'];
+const F = (layers, field, op, t, extra = {}) => ({ layers, field, op, t, ...extra });
+const FILTER = {
+  altitude_above_ft: F(['flights'], 'altitudeFt', 'gt', 'num', { min: 0 }),
+  altitude_below_ft: F(['flights'], 'altitudeFt', 'lt', 'num', { min: 0 }),
+  speed_above_kt: F(['flights', 'ships'], 'speedKt', 'gt', 'num', { min: 0 }),
+  speed_below_kt: F(['flights', 'ships'], 'speedKt', 'lt', 'num', { min: 0 }),
+  vertical_rate_above_fpm: F(['flights'], 'verticalFpm', 'gt', 'num', { min: 0 }),
+  vertical_rate_below_fpm: F(['flights'], 'verticalFpm', 'lt', 'num', { min: 0 }),
+  airline: F(['flights'], 'airlinePrefix', 'eq', 'airline'),
+  callsign_starts_with: F(['flights'], 'callsign', 'prefix', 'str'),
+  military: F(['flights'], 'military', 'eq', 'bool'),
+  squawk: F(['flights'], 'squawk', 'eq', 'squawk'),
+  type_code: F(['flights'], 'typeCode', 'eq', 'str'),
+  ship_class: F(['ships'], 'shipClass', 'eq', 'enum', { values: SHIP_CLASSES }),
+  destination: F(['ships'], 'destination', 'eq', 'str'),
+  flag: F(['ships'], 'flag', 'eq', 'flag'),
+  magnitude_above: F(['quakes'], 'mag', 'gt', 'num', { min: 0, max: 10 }),
+  newer_than_hours: F(['quakes', 'disasters'], 'ageMin', 'lt', 'num', { over: 0 }),
+  acres_above: F(['fires'], 'acres', 'gt', 'num', { min: 0 }),
+  contained_below_pct: F(['fires'], 'contained', 'lt', 'num', { min: 0, max: 100 }),
+  alert_level: F(['disasters'], 'alertLevel', 'eq', 'enum', { values: ['red', 'orange', 'green'] }),
+  event_type: F(['disasters'], 'eventType', 'eq', 'enum', { values: EVENT_TYPES, upper: true }),
+};
+const FILTER_KEYS = Object.keys(FILTER);
+
+// Major airlines: name (without "airlines"/"airways") -> ICAO code. A name that is not here and is not three letters asks for the code (plan 11 owns a larger table).
+const AIRLINES = Object.freeze({
+  delta: 'DAL', united: 'UAL', american: 'AAL', southwest: 'SWA', jetblue: 'JBU', alaska: 'ASA', spirit: 'NKS', frontier: 'FFT', 'air canada': 'ACA', westjet: 'WJA',
+  british: 'BAW', lufthansa: 'DLH', 'air france': 'AFR', klm: 'KLM', ryanair: 'RYR', easyjet: 'EZY', turkish: 'THY', emirates: 'UAE', qatar: 'QTR', etihad: 'ETD',
+  qantas: 'QFA', singapore: 'SIA', cathay: 'CPA', 'cathay pacific': 'CPA', fedex: 'FDX', 'federal express': 'FDX', ups: 'UPS',
+});
+const airlineCode = v => {
+  const t = v.trim();
+  if (/^[A-Za-z]{3}$/.test(t)) return t.toUpperCase();
+  const k = t.toLowerCase().replace(/\b(?:air ?lines?|airways)\b/g, '').replace(/\s+/g, ' ').trim();
+  return Object.hasOwn(AIRLINES, k) ? AIRLINES[k] : null;
+};
+
+const forWords = layers => layers.map(l => LAYER_WORD[l]).join(' and ');
+const MEANING = { 7700: 'general emergency', 7600: 'radio failure', 7500: 'unlawful interference' };   // what the code is, as in the squawk-watch spec: never "in distress" or "hijacked"
+
+// one value -> { value } | { error }   (coerces numbers and booleans sent as text)
+function checkValue(key, spec, v) {
+  switch (spec.t) {
+    case 'num': {
+      const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+      if (!finite(n)) return { error: `${key} must be a number.` };
+      if (spec.over !== undefined && !(n > spec.over)) return { error: `${key} must be more than ${spec.over}.` };
+      if (spec.max !== undefined && (n < spec.min || n > spec.max)) return { error: `${key} must be from ${spec.min} to ${spec.max}.` };
+      if (spec.min !== undefined && n < spec.min) return { error: `${key} must be ${spec.min} or more.` };
+      return { value: n };
+    }
+    case 'bool': {
+      const b = typeof v === 'string' ? ({ true: true, false: false })[v.trim().toLowerCase()] : v;
+      return typeof b === 'boolean' ? { value: b } : { error: `${key} must be true or false.` };
+    }
+    case 'enum': {
+      const s = typeof v === 'string' ? (spec.upper ? v.trim().toUpperCase() : v.trim().toLowerCase()) : null;
+      return s !== null && spec.values.includes(s) ? { value: s } : { error: `${key} must be one of ${spec.values.join(', ')}.` };
+    }
+    case 'squawk': {
+      const s = finite(v) && Number.isInteger(v) ? String(v).padStart(4, '0') : typeof v === 'string' ? v.trim() : null;
+      return s !== null && /^[0-7]{4}$/.test(s) ? { value: s } : { error: `${key} must be four digits from 0 to 7.` };
+    }
+    case 'flag': {
+      const s = typeof v === 'string' ? v.trim() : null;
+      return s !== null && /^[A-Za-z]{2}$/.test(s) ? { value: s.toUpperCase() } : { error: `${key} must be two letters.` };
+    }
+    default: {                                                                      // 'str' and 'airline'
+      const s = typeof v === 'string' ? v.trim() : null;
+      if (s === null || s.length < 1 || s.length > 40) return { error: `${key} must be text of 1 to 40 characters.` };
+      if (spec.t === 'airline') { const c = airlineCode(s); return c ? { value: c } : { error: 'give me the three-letter code of the airline, like DAL.' }; }
+      return { value: s };
+    }
+  }
+}
+
+// args + the tool's own top-level keys -> { entries: [{ key, spec, value }] } | { error }
+// A stray top-level filter key ("altitude_above_ft" beside "layer") is lifted into the filter; anything else unknown is refused: nothing is ignored.
+function collectFilter(layer, args, topKeys, lift) {
+  let filter = {};
+  if (lift && args.filter !== undefined && args.filter !== null) {
+    if (!isObj(args.filter)) return { error: 'filter must be an object.' };
+    filter = { ...args.filter };
+  }
+  const lifted = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (topKeys.has(k)) continue;
+    if (!lift || !Object.hasOwn(FILTER, k)) return { error: `${k} is not something I can filter on.` };
+    lifted[k] = v;
+  }
+  for (const [k, v] of Object.entries(lifted)) {
+    if (!Object.hasOwn(filter, k)) { filter[k] = v; continue; }
+    const a = Object.hasOwn(FILTER, k) ? checkValue(k, FILTER[k], filter[k]) : {}, b = checkValue(k, FILTER[k], v);
+    if (a.value !== undefined && b.value !== undefined && a.value !== b.value) return { error: `${k} was given twice with different values.` };
+  }
+  const entries = [];
+  for (const [key, v] of Object.entries(filter)) {
+    if (!Object.hasOwn(FILTER, key)) return { error: `${key} is not something I can filter on.` };
+    const spec = FILTER[key];
+    if (!spec.layers.includes(layer)) return { error: `${key} is for ${forWords(spec.layers)}.` };
+    const c = checkValue(key, spec, v);
+    if (c.error) return { error: c.error };
+    entries.push({ key, spec, value: c.value });
+  }
+  return { entries };
+}
+
+const toWhere = entries => entries.map(({ key, spec, value }) => ({ field: spec.field, op: spec.op, value: key === 'newer_than_hours' ? value * 60 : value }));
+
+// ---- sort words (§6): one vocabulary for globe_list's sort and globe_followup's refine ----
+const SORTS = {
+  closest: { layers: LAYERS },
+  highest: { layers: ['flights'], by: { flights: ['altitudeFt', 'desc'] } },
+  lowest: { layers: ['flights'], by: { flights: ['altitudeFt', 'asc'] } },
+  fastest: { layers: ['flights', 'ships'], by: { flights: ['speedKt', 'desc'], ships: ['speedKt', 'desc'] } },
+  slowest: { layers: ['flights', 'ships'], by: { flights: ['speedKt', 'asc'], ships: ['speedKt', 'asc'] } },
+  biggest: { layers: ['quakes', 'fires'], by: { quakes: ['mag', 'desc'], fires: ['acres', 'desc'] } },
+  newest: { layers: ['quakes', 'disasters'], by: { quakes: ['ageMin', 'asc'], disasters: ['ageMin', 'asc'] } },
+};
+const SORT_WORDS = Object.keys(SORTS);
+const DEFAULT_SORT = { flights: 'highest', ships: 'fastest', quakes: 'biggest', fires: 'biggest', disasters: 'newest' };
+const CLOSEST_WHERE = 'closest to where? say near me or name a city.';
+
+// word + layer + reference point -> { sort } | { error }
+function sortFor(word, layer, ref) {
+  const s = SORTS[word];
+  if (!s) return { error: `${word} is not a way I can sort.` };
+  if (!s.layers.includes(layer)) return { error: `${word} is for ${forWords(s.layers)}.` };
+  if (word === 'closest') return ref ? { sort: { field: 'distance', from: ref } } : { error: CLOSEST_WHERE };
+  const [field, dir] = s.by[layer];
+  return { sort: { field, dir } };
+}
+
+// ---- wording ----
+const miles = d => (d < 3 ? 'under 5 miles' : `${Math.round(d / 5) * 5} miles`);
+
+// what the filter says, after the noun and the area ("above 39,000 ft")
+function filterPhrases(entries) {
+  const out = [];
+  for (const { key, value } of entries) {
+    switch (key) {
+      case 'altitude_above_ft': out.push(`above ${fmt(value)} ft`); break;
+      case 'altitude_below_ft': out.push(`below ${fmt(value)} ft`); break;
+      case 'speed_above_kt': out.push(`faster than ${fmt(value)} kt`); break;
+      case 'speed_below_kt': out.push(`slower than ${fmt(value)} kt`); break;
+      case 'squawk': out.push(`squawking ${value}${MEANING[value] ? ` (${MEANING[value]})` : ''}`); break;
+      case 'airline': out.push(`with the airline code ${value}`); break;
+      case 'callsign_starts_with': out.push(`with callsigns starting ${safeWords(value, 20).toUpperCase()}`); break;
+      case 'destination': out.push(`reporting ${safeWords(value, 20) || 'that place'} as their destination, by name or code`); break;
+      case 'flag': out.push(`with the ${value} flag`); break;
+      case 'magnitude_above': out.push(`above magnitude ${value}`); break;
+      case 'newer_than_hours': out.push(value === 1 ? 'in the last hour' : `in the last ${value} hours`); break;
+      case 'acres_above': out.push(`over ${fmt(value)} acres`); break;
+      case 'contained_below_pct': out.push(`less than ${value}% contained`); break;
+      default: break;                                                                // classes, levels and types change the noun
+    }
+  }
+  return out;
+}
+const CLASS_NOUN = { cargo: ['cargo ship', 'cargo ships'], tanker: ['tanker', 'tankers'], passenger: ['passenger ship', 'passenger ships'], fishing: ['fishing vessel', 'fishing vessels'], pleasure: ['pleasure craft', 'pleasure craft'], tug: ['tug', 'tugs'], military: ['military-type ship', 'military-type ships'], other: ['other ship', 'other ships'] };
+const EVENT_NAME = { EQ: 'earthquake', TC: 'tropical cyclone', FL: 'flood', VO: 'volcano', DR: 'drought', WF: 'wildfire' };
+function nounFor(layer, entries, n) {
+  const get = k => entries.find(e => e.key === k)?.value;
+  if (layer === 'ships' && get('ship_class')) return plural(n, CLASS_NOUN[get('ship_class')]);
+  if (layer === 'disasters' && (get('alert_level') || get('event_type'))) {
+    const type = get('event_type') ? `${EVENT_NAME[get('event_type')]} alert` : 'disaster alert';
+    return `${get('alert_level') ? `${get('alert_level')} ` : ''}${n === 1 ? type : `${type}s`}`;
+  }
+  return plural(n, NOUN[layer]);
+}
+
+// one clause per filtered field some in-area records do not report: "4 ships report no destination yet"
+const MISSING = {
+  altitudeFt: (n, inArea) => `${n} ${n === 1 ? 'plane has' : 'planes have'} no altitude reported`,
+  speedKt: (n, inArea, layer) => (layer === 'ships' ? `${n} ${n === 1 ? 'ship has' : 'ships have'} no speed reported` : `${n} ${n === 1 ? 'plane has' : 'planes have'} no ground speed reported`),
+  shipClass: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no type yet`,
+  destination: n => `${n} ${n === 1 ? 'ship reports' : 'ships report'} no destination yet`,
+  flag: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no flag on record`,
+  mag: n => `${n} ${n === 1 ? 'quake has' : 'quakes have'} no magnitude`,
+  ageMin: n => `${n} ${n === 1 ? 'record has' : 'records have'} no time`,
+  acres: n => `${n} ${n === 1 ? 'fire has' : 'fires have'} no size reported`,
+  contained: n => `${n} ${n === 1 ? 'fire does' : 'fires do'} not report containment`,
+  alertLevel: n => `${n} ${n === 1 ? 'alert has' : 'alerts have'} no level`,
+  eventType: n => `${n} ${n === 1 ? 'alert has' : 'alerts have'} no type`,
+};
+function missingClauses(layer, entries, missing, area) {
+  const out = [], seen = new Set();
+  for (const { spec } of entries) {
+    const n = missing && missing[spec.field];
+    if (!(n > 0) || seen.has(spec.field) || !MISSING[spec.field]) continue;
+    seen.add(spec.field);
+    const c = MISSING[spec.field](n, 0, layer);
+    out.push(area && area.type !== 'world' ? c.replace(/^(\d+ \w+)/, '$1 in that area') : c);
+  }
+  return out;
+}
+
+const callsignOf = it => (typeof it.callsign === 'string' && CALLSIGN_RE.test(it.callsign) ? it.callsign : null);
+const planeName = it => callsignOf(it) || (typeof it.id === 'string' && /^[0-9a-f]{6}$/i.test(it.id) ? `plane ${it.id.toLowerCase()}` : 'an unidentified plane');
+
+// the spoken parts of one item (no distance: the caller adds it)
+function itemParts(layer, it) {
+  const parts = [];
+  if (layer === 'flights') {
+    parts.push(planeName(it));
+    if (finite(it.altitudeFt)) parts.push(`${fmt(Math.round(it.altitudeFt / 100) * 100)} ft`);
+    if (finite(it.speedKt)) parts.push(`${fmt(it.speedKt)} kt`);
+    if (it.squawk) parts.push(`squawking ${it.squawk} (${MEANING[it.squawk] || 'emergency code'})`);
+  } else if (layer === 'ships') {
+    parts.push(typeof it.name === 'string' && SHIP_NAME_RE.test(it.name) ? it.name : 'unnamed');
+    if (it.shipClass) parts.push(it.shipClass);
+    if (finite(it.speedKt)) parts.push(`${fmt(it.speedKt)} kt`);
+    if (it.destination) parts.push(`reports ${DEST_RE.test(it.destination) ? it.destination : "a destination I can't read"}`);
+    if (typeof it.flag === 'string' && /^[A-Z]{2}$/.test(it.flag)) parts.push(`flag ${it.flag}`);
+  } else if (layer === 'quakes') {
+    if (finite(it.mag)) parts.push(`magnitude ${it.mag.toFixed(1)}`);
+    const place = cleanText(it.place); if (place) parts.push(place);
+    if (finite(it.ageMin)) parts.push(describeAge(it.ageMin * 60000));
+  } else if (layer === 'fires') {
+    parts.push(cleanText(it.name, 60) || 'unnamed fire');
+    const county = cleanText(it.county, 40), state = cleanText(it.state, 20);
+    if (county) parts.push(`${county} County`);
+    if (state) parts.push(state);
+    parts.push(finite(it.acres) ? `${fmt(it.acres)} acres` : 'size not reported');
+    parts.push(finite(it.contained) ? `${fmt(it.contained)}% contained` : 'containment not reported');
+  } else {
+    const title = cleanText(it.title, 80) || 'an alert';
+    parts.push(title);
+    const country = cleanText(it.country, 40);
+    if (country && !title.toLowerCase().includes(country.toLowerCase())) parts.push(country);
+    if (it.alertLevel) parts.push(`${cleanText(it.alertLevel, 10)} alert`);
+    if (finite(it.ageMin)) parts.push(describeAge(it.ageMin * 60000));
+  }
+  return parts;
+}
+
+// numbered lines, with the distance rules of §6 and §10
+function itemLines(layer, items, area, sortWord) {
+  const ref = area && area.type === 'radius' ? refPoint(area) : null;
+  const home = !!ref && area.ref === 'home';
+  return items.map((it, i) => {
+    const parts = itemParts(layer, it);
+    if (ref && home) {
+      if (sortWord === 'closest') {
+        if (i === 0) { const d = finite(it.distMi) ? it.distMi : haversineMi(ref.lat, ref.lon, it.lat, it.lon); parts.push(d < 30 ? 'within 30 miles of home' : `${miles(d)} from home`); }
+        else parts.push('next closest');
+      } else if (i > 0 && sortWord) parts.push(`next ${sortWord}`);
+    } else if (ref) {
+      const d = finite(it.distMi) ? it.distMi : haversineMi(ref.lat, ref.lon, it.lat, it.lon);
+      parts.push(`${miles(d)} from ${cleanText(area.name, 80)}`);
+    }
+    return `${i + 1}. ${parts.join(', ')}`;
+  });
+}
+
+// ---- feed health ----
+
+// the bridge's own age says how old the snapshot is; a world source says so itself (§5.4). Plan 25 replaces this with provenance envelopes.
+function freshness(layer, body) {
+  const b = isObj(body) ? body : {};
+  let ageMs = null, stale = false;
+  if (layer === 'flights' || layer === 'ships') { ageMs = finite(b.age) ? b.age : null; stale = ageMs !== null && ageMs > STALE_MS[layer]; }
+  else {
+    const s = isObj(b.sources) ? b.sources[layer === 'disasters' ? 'gdacs' : layer] : null;
+    ageMs = s && finite(s.at) && finite(b.t) ? b.t - s.at : null;
+    stale = !!(s && s.stale === true);
+  }
+  return { state: stale ? 'stale' : 'ok', ageMs };
+}
+const staleClause = f => (f.state !== 'stale' ? '' : f.ageMs !== null && f.ageMs >= 0 ? ` (this is from ${describeAge(f.ageMs)})` : ' (this may be out of date)');
+
+const warming = label => `Could not read the ${label} yet: it is still warming up. Say it is warming up and to try again in a minute; do not say there are none.`;
+const unreachable = label => `Could not read the ${label} (it is not running). Say plainly that you can't see the ${label} right now.`;
+const badAnswer = label => `Could not read the ${label} (it answered badly).`;
+
+// the plan-01 client's refusal -> the line the model says
+function failureLine(feed, res) {
+  const reason = res && res.reason;
+  if (reason === 'online lookups are off') return OFF_LINE;
+  if (reason === 'not running' || reason === 'not ours' || reason === 'unknown bridge') return unreachable(feed.label);
+  if (reason === 'timed out' || (res && (res.status === 503 || res.status === 502))) return warming(feed.label);
+  return badAnswer(feed.label);
+}
+
+function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now } = {}) {
+  const memory = followUp || createFollowUp({ now });
+  let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
+
+  const cfg = () => { try { return (getConfig && getConfig()) || {}; } catch { return {}; } };
+  const online = () => cfg().online?.enabled !== false;
+  const homePoint = () => { const l = cfg().location; return finite(l?.lat) && finite(l?.lon) ? { lat: l.lat, lon: l.lon } : null; };
+
+  async function readFeed(layer) {
+    const feed = FEED[layer] || WORLD;
+    let res;
+    try { res = await localBridges.get(feed.bridge, feed.path); } catch { res = { ok: false, reason: 'failed' }; }
+    if (!res || !res.ok) return { line: failureLine(feed, res) };
+    const body = res.body;
+    if (!isObj(body)) return { line: badAnswer(feed.label) };
+    if (layer === 'flights' || layer === 'ships') {
+      const rows = layer === 'flights' ? body.planes : body.ships;
+      if (body.configured === false) return { line: layer === 'flights' ? 'Could not read the flights feed: it is not set up (no OpenSky login).' : 'Could not read the ships feed: it is not set up (no AIS key).' };
+      if (!Array.isArray(rows)) return { line: badAnswer(feed.label) };
+      if (rows.length === 0) return { line: warming(feed.label) };
+    } else {
+      const list = layer === 'quakes' ? body.quakes : layer === 'fires' ? body.fires : body.gdacs;
+      if (list === null) return { line: `Could not read the ${NOT_LOADED[layer]} feed yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.` };
+      if (!isObj(list) && !Array.isArray(list)) return { line: badAnswer(feed.label) };
+    }
+    let a;
+    try { a = adapt(layer, body); } catch { return { line: badAnswer(feed.label) }; }
+    return { a, fresh: freshness(layer, body) };
+  }
+
+  // an engine error -> the line the model says
+  function errorLine(res, args) {
+    if (res.error === 'FIELD_UNAVAILABLE') {
+      let offer = '';
+      if (res.field === 'destination') {
+        const place = safeWords(typeof args.place === 'string' ? args.place : isObj(args.filter) ? args.filter.destination : args.destination, 40);
+        if (place) offer = ` I can list ships near ${place} instead.`;
+      }
+      return `Could not answer: ${res.reason}.${offer}`;
+    }
+    return apply(`${res.detail || 'that does not work'}.`);
+  }
+
+  // area phrase as spoken after the noun: a sea reads "in the" for ships, quakes and fires
+  function areaWords(layer, phrase) {
+    if (!phrase) return 'worldwide';
+    return layer === 'flights' ? phrase : phrase.replace(/^over the /, 'in the ');
+  }
+
+  function extraSentences(layer, entries) {
+    const out = [];
+    const get = k => entries.find(e => e.key === k)?.value;
+    if (layer === 'quakes' && ((finite(get('magnitude_above')) && get('magnitude_above') < 4.5) || get('newer_than_hours') > 48)) out.push(QUAKE_FLOOR);
+    if (layer === 'ships' && finite(get('speed_below_kt')) && get('speed_below_kt') > 0) out.push('(a speed of 0 can mean not moving or no speed reported)');
+    if (layer === 'ships' && entries.some(e => e.key === 'destination')) out.push('Destinations are typed in by the crew and can be old or wrong.');
+    return out;
+  }
+
+  // lead + (a list head and lines) -> the quoted answer
+  function compose({ layer, res, entries, phrase, fresh, op, sortWord, limit }) {
+    const area = res.area;
+    const where = areaWords(layer, phrase);
+    const filters = filterPhrases(entries);
+    const tail = `${where}${filters.length ? ` ${filters.join(' ')}` : ''}`;
+    const atLeast = res.capped ? 'at least ' : '';
+    const fire = layer === 'fires' && !(area && area.type === 'polygon' && area.code === 'US') ? ` ${NIFC}` : '';
+    const clauses = missingClauses(layer, entries, res.missing, area);
+    const stale = staleClause(fresh);
+    let lead;
+    if (res.total === 0) {
+      const unfiltered = entries.length ? ` (I can see ${atLeast}${fmt(res.inArea)} ${plural(res.inArea, NOUN[layer])} ${where})` : '';
+      const nothing = layer === 'fires' && fire ? `I can't see any fires there${fire}; the NIFC feed covers US incidents only, so that says nothing about fires outside the US.` : `I can't see any ${nounFor(layer, entries, 2)} ${tail}${res.inArea > 0 ? unfiltered : ''}${fire}`;
+      lead = `${nothing}${clauses.length ? `; ${clauses.join('; ')}` : ''}${stale}`;
+      if (!lead.endsWith('.')) lead += '.';
+    } else {
+      lead = `I can see ${atLeast}${fmt(res.total)} ${nounFor(layer, entries, res.total)} ${tail}${fire}${clauses.length ? `; ${clauses.join('; ')}` : ''}${stale}.`;
+    }
+    const extra = extraSentences(layer, entries);
+    const sentences = [lead, ...extra];
+    if (op === 'list' && res.total > 0 && res.items.length) {
+      const k = res.items.length;
+      const head = k === 1 ? `The ${sortWord}:` : k === res.total ? `Listed ${sortWord} first:` : `The ${k} ${sortWord}:`;
+      return `${sentences.join(' ')} ${head}\n${itemLines(layer, res.items, area, sortWord).join('\n')}`;
+    }
+    return sentences.join(' ');
+  }
+
+  // show: true -> one select for the first item, and the honest line
+  function showLine(layer, item) {
+    if (!item) return '';
+    if (layer !== 'flights' && layer !== 'ships') return CANT_POINT;
+    const key = String(item.id);
+    if (!KEY_RE.test(key)) return CANT_POINT_ONE;
+    bus?.emit('globe', { op: 'select', kind: layer === 'flights' ? 'flight' : 'ship', key });
+    return wallpaperClients() === 0 ? NOT_CONNECTED : SELECT_NOTE;
+  }
+
+  const withShow = (layer, wrapped, item, show) => (show === true ? `${wrapped}\n${showLine(layer, item) || 'There is nothing to show.'}` : wrapped);
+
+  const LIMIT_LINE = apply('limit must be a number from 1 to 10.');
+  const readLimit = args => {
+    if (args.limit === undefined || args.limit === null) return {};
+    const n = typeof args.limit === 'string' && args.limit.trim() !== '' ? Number(args.limit) : args.limit;
+    return finite(n) ? { limit: Math.min(10, Math.max(1, Math.floor(n))) } : { error: LIMIT_LINE };
+  };
+
+  // globe_count and globe_list share everything but the engine op and the sort
+  async function ask(op, rawArgs) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    const layer = typeof args.layer === 'string' && LAYERS.includes(args.layer) ? args.layer : null;
+    if (!layer) return "Could not answer: I can't ask the globe about that yet.";
+    if (!online()) return OFF_LINE;
+    const topKeys = new Set(op === 'count' ? ['layer', 'place', 'near_me', 'radius_mi', 'filter'] : ['layer', 'place', 'near_me', 'radius_mi', 'filter', 'sort', 'limit', 'show']);
+    const f = collectFilter(layer, args, topKeys, true);
+    if (f.error) return apply(f.error);
+    let wantSort = null;
+    if (op === 'list' && args.sort !== undefined && args.sort !== null) {
+      if (typeof args.sort !== 'string' || !SORT_WORDS.includes(args.sort)) return apply(`sort must be one of ${SORT_WORDS.join(', ')}.`);
+      const fit = SORTS[args.sort].layers.includes(layer);
+      if (!fit) return apply(`${args.sort} is for ${forWords(SORTS[args.sort].layers)}.`);
+      wantSort = args.sort;
+    }
+    const lim = op === 'list' ? readLimit(args) : {};
+    if (lim.error) return lim.error;
+
+    const feed = await readFeed(layer);
+    if (feed.line) return feed.line;
+    const resolved = await resolveArea({ place: args.place, near_me: args.near_me, radius_mi: args.radius_mi, layer }, { fetcher, home: homePoint() });
+    if (resolved.error) return resolved.message;
+    const area = resolved.area;
+
+    let sort, sortWord;
+    if (op === 'list') {
+      const ref = refPoint(area);
+      sortWord = wantSort || (ref ? 'closest' : DEFAULT_SORT[layer]);
+      const s = sortFor(sortWord, layer, ref);
+      if (s.error) return apply(s.error);
+      sort = s.sort;
+    }
+    const res = runQuery(feed.a.records, { layer, area, where: toWhere(f.entries), op, sort, limit: lim.limit }, feed.a.ctx);
+    if (res.error) return errorLine(res, args);
+
+    const kept = memory.keep(res);
+    memo = kept ? { layer, tail: `${nounFor(layer, f.entries, 2)} ${areaWords(layer, resolved.phrase)}${filterPhrases(f.entries).length ? ` ${filterPhrases(f.entries).join(' ')}` : ''}` } : null;
+    const answer = wrapSource(SOURCE[layer], compose({ layer, res, entries: f.entries, phrase: resolved.phrase, fresh: feed.fresh, op, sortWord, limit: lim.limit }));
+    return op === 'list' ? withShow(layer, answer, res.items[0], args.show) : answer;
+  }
+
+  async function followup(rawArgs) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (!['refine', 'limit', 'show'].includes(k)) return apply(`${k} is not something I can filter on.`);
+    if (!online()) return OFF_LINE;
+    const word = args.refine === undefined || args.refine === null ? null : args.refine;
+    if (word === null && args.show !== true) return apply('say what to find (closest, highest, fastest ...) or show: true.');
+    if (word !== null && !(typeof word === 'string' && (SORT_WORDS.includes(word) || word === 'only_military'))) return apply(`refine must be one of ${[...SORT_WORDS, 'only_military'].join(', ')}.`);
+    const lim = readLimit(args);
+    if (lim.error) return lim.error;
+
+    if (word === null) {                                                            // show alone: the first item last spoken
+      const f = memory.first();
+      if (f.error) return f.reason === 'nothing spoken' ? COUNT_ONLY : NO_LIST;
+      return showLine(f.layer, f.item) || NO_LIST;
+    }
+    const pk = memory.peek();
+    if (pk.error) return NO_LIST;
+    const layer = pk.layer;
+    let query, sortWord = word;
+    if (word === 'only_military') {
+      if (layer !== 'flights') return apply(`only_military is for planes.`);
+      query = { where: [{ field: 'military', op: 'eq', value: true }], limit: lim.limit ?? 5 };
+      sortWord = null;
+    } else {
+      const s = sortFor(word, layer, refPoint(pk.area));
+      if (s.error) return apply(s.error);
+      query = { sort: s.sort, limit: lim.limit ?? 1 };
+    }
+    const res = memory.refine(query);
+    if (res.error) return res.error === 'NO_FOLLOWUP' ? NO_LIST : errorLine(res, args);
+
+    const tail = memo && memo.layer === layer ? memo.tail : `${NOUN[layer][1]} in that list`;
+    const age = res.listAgeMs > 60000 ? ` (from the list I read ${Math.round(res.listAgeMs / 60000)} ${Math.round(res.listAgeMs / 60000) === 1 ? 'minute' : 'minutes'} ago)` : '';
+    const ctx = res.ctx || {};
+    const stale = staleClause({ state: ctx.stale ? 'stale' : 'ok', ageMs: finite(ctx.ageMs) ? ctx.ageMs + (res.listAgeMs || 0) : null });
+    let out;
+    if (res.total === 0) out = `None of those match.`;
+    else {
+      const k = res.items.length;
+      const head = sortWord === null ? `${k === 1 ? 'the one' : `${k} of them`}` : k === 1 ? `the ${sortWord}` : k === res.total ? `listed ${sortWord} first` : `the ${k} ${sortWord}`;
+      const lines = itemLines(layer, res.items, res.area, sortWord).join('\n');
+      out = `Of the ${fmt(res.total)} ${tail}${stale}${age}, ${head}:\n${lines}`;
+    }
+    const answer = wrapSource(SOURCE[layer], out);
+    return withShow(layer, answer, res.items[0], args.show);
+  }
+
+  return [
+    {
+      name: 'globe_count', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
+      examples: ['how many planes are over Texas', 'how many planes are in the air right now', 'how many ships are in the Gulf of Mexico', 'any planes squawking 7700', 'how many tankers are near me', 'how many earthquakes in the last day'],
+      hint: 'globe_count: how many planes, ships, quakes, fires or disasters are in a place right now; use it, never lookup_knowledge, for live counts',
+      description: 'Count what the live globe feeds show right now: planes, ships, quakes (M4.5 and up, 48 hours), US wildfires or disaster alerts, in a country, US state, sea or city (place), near the user (near_me), or worldwide when neither is given. Optional filter. Read-only; it does not move the globe.',
+      params: schema(['layer'], 'count'),
+      run: args => ask('count', args),
+    },
+    {
+      name: 'globe_list', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
+      examples: ['which planes are above 40,000 feet near me', 'which ships are heading to Houston', 'what was the biggest earthquake today', 'any wildfires over 10,000 acres', 'list the planes over Texas', 'show me the fastest ships near me'],
+      hint: 'globe_list: which planes, ships, quakes or fires (biggest, highest, fastest, nearest) in a place right now',
+      description: 'List the top planes, ships, quakes, fires or disaster alerts in a place right now, sorted (default: nearest for a city or near me, else highest planes, fastest ships, biggest quakes and fires, newest alerts). Optional filter; limit 1 to 10 (default 5). Set show true only when the user asks to see the first one on the globe.',
+      params: schema(['layer'], 'list'),
+      run: args => ask('list', args),
+    },
+    {
+      name: 'globe_followup', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
+      examples: ['which of those is the closest', 'which one is the highest', 'which of those is the fastest', 'show me that one', 'show me the fastest one'],
+      hint: "globe_followup: 'which of those is the closest / highest / fastest', or 'show me that one', right after a globe_count or globe_list",
+      description: 'Refine the last count or list without asking the feeds again (kept for 5 minutes): the closest, highest, lowest, fastest, slowest, biggest or newest of them. show true selects the first one on the globe.',
+      params: schema([], 'followup'),
+      run: args => followup(args),
+    },
+  ];
+}
+
+// ---- schemas: tight on purpose (flat named keys with the unit in the name, small enums, one phrase each) ----
+const n = d => ({ type: 'number', description: d });
+const s = d => ({ type: 'string', description: d });
+const FILTER_SCHEMA = {
+  type: 'object', description: 'optional; only keys that fit the layer', additionalProperties: false,
+  properties: {
+    altitude_above_ft: n('planes, feet'), altitude_below_ft: n('planes, feet'),
+    speed_above_kt: n('planes, ships, knots'), speed_below_kt: n('planes, ships, knots'),
+    vertical_rate_above_fpm: n('planes, feet per minute'), vertical_rate_below_fpm: n('planes, feet per minute'),
+    airline: s('planes: name or 3-letter code, e.g. Delta, DAL'), callsign_starts_with: s('planes'),
+    military: { type: 'boolean', description: 'planes' }, squawk: s('planes: 7700'), type_code: s('planes: B738'),
+    ship_class: { type: 'string', enum: SHIP_CLASSES, description: 'ships' }, destination: s('ships: port name'), flag: s('ships: 2 letters'),
+    magnitude_above: n('quakes'), newer_than_hours: n('quakes, disasters'),
+    acres_above: n('fires'), contained_below_pct: n('fires'),
+    alert_level: { type: 'string', enum: ['red', 'orange', 'green'], description: 'disasters' }, event_type: { type: 'string', enum: EVENT_TYPES, description: 'disasters' },
+  },
+};
+function schema(required, kind) {
+  const sortEnum = SORT_WORDS;
+  const area = {
+    place: s('country, US state, sea or city, e.g. Texas, Gulf of Mexico, Houston; omit for the whole world'),
+    near_me: { type: 'boolean', description: 'near me, overhead, here' },
+    radius_mi: n('miles, with a city or near_me'),
+  };
+  const properties = kind === 'followup'
+    ? { refine: { type: 'string', enum: [...sortEnum, 'only_military'], description: 'which of the last list' }, limit: { type: 'integer', description: '1 to 10' }, show: { type: 'boolean', description: 'true ONLY if the user asked to see it on the globe' } }
+    : { layer: { type: 'string', enum: LAYERS, description: 'what to ask about' }, ...area, filter: FILTER_SCHEMA,
+      ...(kind === 'list' ? { sort: { type: 'string', enum: sortEnum, description: 'default depends on the layer' }, limit: { type: 'integer', description: '1 to 10, default 5' }, show: { type: 'boolean', description: 'true ONLY if the user asked to see it on the globe' } } : {}) };
+  return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
+}
+
+module.exports = { createGlobeTools, freshness, SELECT_NOTE, NOT_CONNECTED, FILTER_KEYS, LAYERS };

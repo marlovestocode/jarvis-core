@@ -551,3 +551,17 @@ test('a near-me result has no home digits anywhere in its JSON', async () => {
   assert.ok(!/41\.2345|87\.6543|41\.23|87\.65/.test(json), 'no home coordinates in the result');
   assert.equal(r.area.lat, home.lat, 'but the engine and the follow-up can still read them');
 });
+
+test('follow-up: peek says what is kept (layer, area, size) without touching it, and follows the same expiry rules', () => {
+  const a = adapt('flights', fx('flights'));
+  let now = a.ctx.t;
+  const fu = createFollowUp({ now: () => now });
+  assert.deepEqual(fu.peek(), { error: 'NO_FOLLOWUP', reason: 'empty' });
+  const tx = outline('Texas');
+  assert.equal(fu.keep(runQuery(a.records, { layer: 'flights', area: tx, op: 'count' }, a.ctx)), true);
+  const p = fu.peek();
+  assert.equal(p.layer, 'flights'); assert.equal(p.area, tx); assert.equal(p.size, 7); assert.equal(p.ctx, a.ctx);
+  assert.equal(fu.first().error, 'NO_FOLLOWUP', 'a count spoke no item, and peek did not change that');
+  now += 5 * 60000 + 1;
+  assert.deepEqual(fu.peek(), { error: 'NO_FOLLOWUP', reason: 'expired' });
+});

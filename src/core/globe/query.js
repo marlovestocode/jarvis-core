@@ -4,7 +4,7 @@
 //
 //   adapt(layer, body)                     -> { records, ctx, unavailable, capped, ageMs, source }     (the bridge body as the engine reads it)
 //   runQuery(records, query, ctx)          -> Result | { error: 'BAD_QUERY', detail } | { error: 'FIELD_UNAVAILABLE', field, reason }
-//   createFollowUp({ now })                -> { keep(result, nowMs), refine(q, nowMs), first(nowMs) }
+//   createFollowUp({ now })                -> { keep(result, nowMs), refine(q, nowMs), first(nowMs), peek(nowMs) }
 //
 // ctx (from adapt, and kept with a result for follow-ups): t (the bridge's answer time, what ageMin counts from), dataAt (when the data itself was
 // read: the flights/ships snapshot time, or a world source's own `at`; the follow-up's 10-minute rule counts from this, so a world source that
@@ -464,7 +464,14 @@ function createFollowUp({ now } = {}) {
     return { item: kept.first, layer: kept.layer, ctx: kept.ctx };
   }
 
-  return { keep, refine, first };
+  // what is kept, without touching it: for a follow-up that needs the layer and the area before it can build its query
+  function peek(nowMs = clock()) {
+    const u = usable(nowMs);
+    if (u) return u;
+    return { layer: kept.layer, area: kept.area, approx: kept.approx, ctx: kept.ctx, inArea: kept.inArea, size: kept.matched.length };
+  }
+
+  return { keep, refine, first, peek };
 }
 
-module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, shipClassOf, MANIFESTS };
+module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, shipClassOf, MANIFESTS, STALE_MS };

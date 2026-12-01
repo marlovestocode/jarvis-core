@@ -23,6 +23,22 @@ const ACTION = /\b(resume|unpause|skip|replay|rewind|mute|unmute|louder|quieter|
 const STATEMENT = /^(?:hey|hi|hello|yo|good (?:morning|evening|afternoon|night)|i['’]?m|i am|i feel|i['’]?ve|i was|i have been|that['’]?s|this is|it['’]?s been|what a)\b/i;
 // Moving the desktop globe (globe_focus): a request for a tool even when it is short ("take me to Israel", "zoom into Kenya").
 const GLOBE = /\b(?:globe|zoom(?:ed|ing)?(?: (?:in|out|into|on|to))?|fly(?:ing)? (?:me |us )?(?:to|over|into)|take me to|show me (?:\w+ ){0,3}on (?:the )?(?:globe|map)|(?:show me|go to|take me to|fly to|zoom (?:in )?(?:on|to|into)) (?:the )?(?:moon|sun|solar system|planets?|mercury|venus|mars|jupiter|saturn|uranus|neptune|galilean moons|io|europa|ganymede|callisto|mimas|enceladus|tethys|dione|rhea|titan|iapetus|miranda|ariel|umbriel|titania|oberon|triton|phobos|deimos|halley'?s? comet|haley'?s? comet|comet halley|encke|67p|swift[- ]?tuttle|hale[- ]?bopp|comets?)|solar system|(?:world )?map of|(?:rewind|fast[- ]?forward|time[- ]?lapse) (?:the )?(?:planets|solar system|time)|(?:planets?|solar system|orbits?) (?:in|on|as (?:they|it) (?:were|was|will be)) (?:the )?(?:year )?(?:-?\d{3,5}|(?:\d+|a|one) (?:years?|centuries|decades|millennia) (?:ago|from now))|(?:run|speed up|slow down) (?:the )?(?:planets|time)|planets? (?:move|moving|orbit(?:ing)?) (?:faster|forward|backward))\b/i;
+// Asking the globe's live feeds (globe_count, globe_list): a live-data noun together with a question or area word, so a short question with no FACT word
+// still becomes a tool turn ("how many planes are over Texas"). "flights" and "fires" count only with a counting or area word, and "jets" only in the
+// plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too.
+const LIVE_NOUN = '(?:planes?|aircraft|airplanes?|jets|helicopters?|ships?|vessels?|tankers?|quakes?|earthquakes?|wild ?fires?|disasters?)';
+const LIVE_ASK = '(?:how many|which|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest|over|above|below|near|nearby|overhead|in the air|airborne|flying|sailing|burning|heading|bound for|squawking)';
+const GLOBE_Q = new RegExp(
+  `^(?=[\\s\\S]*\\b${LIVE_NOUN}\\b)(?=[\\s\\S]*\\b${LIVE_ASK}\\b)`
+  + '|\\b(?:above|below|over|under|higher than|lower than) [\\w,.-]+(?: thousand)? (?:feet|foot|ft)\\b'
+  + '|\\bhow many (?:flights|fires)\\b'
+  + '|\\bany (?:flights|fires) (?:are )?(?:over|above|near|in|burning)\\b'
+  + '|\\b(?:flights|fires) (?:are |is )?(?:over|above|near|in the air|overhead|burning)\\b', 'i');
+// A follow-up with no noun and no FACT word ("which of those is the closest?", "show me the fastest"). Anchored, so a noun after the superlative, or no
+// superlative at all, does not match; it loads the group only with the +1 for a group used last turn (skills/globe).
+const SUPERLATIVE = '(?:closest|nearest|highest|lowest|fastest|slowest|biggest|newest)';
+const GLOBE_FOLLOW = new RegExp(
+  `^\\W*(?:which (?:of those|of them|one|is)(?: is)?(?: the)? ${SUPERLATIVE}(?: (?:one|is it))?|(?:what about|and) the ${SUPERLATIVE}(?: (?:one|is it))?|the ${SUPERLATIVE} one|show me (?:that one|the ${SUPERLATIVE}(?: one)?))\\W*$`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -30,10 +46,10 @@ function route(text, { source = 'text' } = {}) {
   const t = String(text || '').trim();
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t);
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t);
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t);
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || GLOBE_FOLLOW.test(t);
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -45,4 +61,4 @@ function route(text, { source = 'text' } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, GLOBE_FOLLOW, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

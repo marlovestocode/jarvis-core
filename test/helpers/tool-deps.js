@@ -11,6 +11,13 @@ const { createActionLog } = require('../../src/core/pc/actions-log');
 const { createFakePcHost } = require('./fake-pc-host');
 const { createTokens } = require('../../src/core/routines/close-tool');
 
+// A stand-in for the plan-01 loopback client: serves the globe fixtures (trimmed real bridge answers) for the three routes the globe tools read.
+function stubLocalBridges() {
+  const fx = n => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'globe', n + '.json'), 'utf8'));
+  const bodies = { '/flights': 'flights', '/ships': 'ships', '/world': 'world' };
+  return { get: async (name, p) => (Object.hasOwn(bodies, p) ? { ok: true, body: fx(bodies[p]) } : { ok: false, reason: 'path not allowed' }), health: async () => ({ ok: false, reason: 'not running' }) };
+}
+
 function toolDeps() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jtd-'));
   const any = new Proxy({}, { get: (t, k) => (k === 'then' ? undefined : () => ({})) });
@@ -20,7 +27,7 @@ function toolDeps() {
   const browserLink = { connected: false, request: async () => { throw new Error('no extension in tests'); } };
   const analytics = { metrics: { summary: () => 'ok', query: () => ({}) }, openDashboard: async () => 'http://127.0.0.1:47801/ai/dashboard' };
   const self = { getChecks: () => [], about: () => ({ version: '0.0.0', startedAt: 0 }), logFile: path.join(dir, 'jarvis.log'), dataDir: dir };
-  return { self, analytics, browserLink, getStatus: async () => ({}), fetch: async () => ({}), fetcher: any, web: any, kiwix: any, getConfig: () => DEFAULTS, applySettings: () => [], bus: createBus(), media: any, ytm: any, lyrics: any, ytPlaylists: any, memory: any, chats: any, cortex: any, playLog: any, scheduler, lists: require('../../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') }), pc, vision: { client: { describe: async () => 'a screen' } }, routines: { tokens: createTokens() }, stockman: require('../../src/core/stockman').createStockman({ env: {}, dataDir: dir, provider: require('../../src/core/stockman').createMockProvider() }) };
+  return { localBridges: stubLocalBridges(), self, analytics, browserLink, getStatus: async () => ({}), fetch: async () => ({}), fetcher: any, web: any, kiwix: any, getConfig: () => DEFAULTS, applySettings: () => [], bus: createBus(), media: any, ytm: any, lyrics: any, ytPlaylists: any, memory: any, chats: any, cortex: any, playLog: any, scheduler, lists: require('../../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') }), pc, vision: { client: { describe: async () => 'a screen' } }, routines: { tokens: createTokens() }, stockman: require('../../src/core/stockman').createStockman({ env: {}, dataDir: dir, provider: require('../../src/core/stockman').createMockProvider() }) };
 }
 
 // the real tool objects for some names, as the prompt now takes them (its guidance line is the tool's own hint)

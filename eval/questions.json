@@ -75,6 +75,7 @@
   { "id": "m-ram-remember", "group": "tools", "q": "Check how much RAM I am using and remember that number for later.", "pick": "get_system_stats" },
   { "id": "m-search-remember", "group": "tools", "q": "Search the web for when the next Rust edition comes out, then remember the date.", "pick": "web_search" },
   { "id": "m-convert-timer", "group": "tools", "q": "Convert 1.5 hours to minutes, then set a timer for that many minutes.", "pick": "set_timer" },
+  { "id": "globe-count-planes", "group": "tools", "q": "How many planes are over Texas right now?", "pick": "globe_count" },
   { "id": "f-pause", "group": "followup", "q": "Pause.", "pick": "media_control" },
   { "id": "f-skip", "group": "followup", "q": "Skip it.", "pick": "media_control" },
   { "id": "f-resume", "group": "followup", "q": "Okay, resume.", "pick": "media_control" },
