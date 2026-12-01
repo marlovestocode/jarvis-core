@@ -67,6 +67,8 @@ const BRIDGES = new Map([
   }],
 ]);
 for (const def of BRIDGES.values()) def.routes = new Map(Object.entries(def.routes));
+// The allowed paths per bridge, read-only, so a test can hold them against the spec §1.1 table.
+const ROUTES = Object.freeze(Object.fromEntries([...BRIDGES].map(([name, def]) => [name, Object.freeze([...def.routes.keys()])])));
 
 const fail = (reason, status) => (status === undefined ? { ok: false, reason } : { ok: false, status, reason });
 const OFF = 'online lookups are off';
@@ -120,7 +122,7 @@ function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a),
           parts.push(Buffer.from(value));
         }
         try { return { ok: true, body: JSON.parse(Buffer.concat(parts).toString('utf8')) }; } catch { return fail('not JSON'); }
-      } catch { return fail(ac.signal.aborted ? 'timed out' : 'not running'); }
+      } catch { return fail(ac.signal.aborted ? 'timed out' : 'failed'); }   // the port answered, so an error here is not "not running"
     }
     try { return await Promise.race([work(), timeout]); } catch { return fail('timed out'); } finally { clearTimeout(timer); }
   }
@@ -167,6 +169,7 @@ function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a),
         const h = await probe(name, def);
         if (!h.ok) return h;
       }
+      if (!on()) return fail(OFF);   // the switch may have been turned off while /health was in flight
       return await request(`http://${HOST}:${def.port}${path}${qs}`, route.cap || CAP_DEFAULT);
     } catch { return fail('failed'); }
   }
@@ -174,4 +177,4 @@ function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a),
   return { get, health };
 }
 
-module.exports = { createLocalBridges };
+module.exports = { createLocalBridges, ROUTES };

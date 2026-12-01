@@ -1,9 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createLocalBridges } = require('../src/core/net/local-bridges');
+const { createLocalBridges, ROUTES } = require('../src/core/net/local-bridges');
 
 const PORTS = { flights: 47807, ships: 47808, lightning: 47809, world: 47814, ocean: 47812, smoke: 47813 };
 const HEALTH_PATH = { flights: '/flights/health', ships: '/ships/health', lightning: '/lightning/health', world: '/world/health', ocean: '/x/health', smoke: '/smoke/health' };
+const DATA_PATH = { flights: '/flights', ships: '/ships', lightning: '/lightning', world: '/world', ocean: '/x/sst', smoke: '/smoke' };
 const KB = 1024;
 
 // What each bridge's /health answers (spec §1.2), with the extra keys the client must ignore.
@@ -101,6 +102,39 @@ test('a path not on that bridge\'s list is refused with no request', async () =>
   assert.equal((await bridges.get('ships', '/flights')).reason, 'path not allowed');
   assert.equal((await bridges.get('world', '/ships')).reason, 'path not allowed');
   assert.equal((await bridges.get('smoke', '/x/sst')).reason, 'path not allowed');
+  assert.equal(f.calls.length, 0);
+});
+
+test('the sleep routes are banned on every bridge that has one, with no request', async () => {
+  const { bridges, f } = make();
+  for (const [name, p] of [['ships', '/ships/sleep'], ['lightning', '/lightning/sleep'], ['flights', '/flights/sleep'],
+    ['world', '/world/sleep'], ['smoke', '/smoke/sleep'], ['ocean', '/x/sleep']]) {
+    assert.deepEqual(await bridges.get(name, p), { ok: false, reason: 'path not allowed' }, `${name} ${p}`);
+    assert.deepEqual(await bridges.get(name, p, { x: 1 }), { ok: false, reason: 'path not allowed' }, `${name} ${p} with a query`);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('each bridge allows exactly the paths in the spec §1.1 table, and no others', async () => {
+  const TABLE = {
+    flights: ['/flights', '/flights/route', '/flights/aircraft', '/flights/state', '/flights/health'],
+    ships: ['/ships', '/ships/info', '/ships/health'],
+    lightning: ['/lightning', '/lightning/health'],
+    world: ['/world', '/world/health'],
+    ocean: ['/x/sst', '/x/health'],
+    smoke: ['/smoke', '/smoke/health'],
+  };
+  assert.deepEqual(Object.keys(ROUTES).sort(), Object.keys(TABLE).sort());
+  for (const name of Object.keys(TABLE)) assert.deepEqual([...ROUTES[name]].sort(), [...TABLE[name]].sort(), name);
+  assert.ok(Object.isFrozen(ROUTES) && Object.values(ROUTES).every(Object.isFrozen));
+  // and the client agrees with that list: every path of every other bridge, and the sleep routes, are refused
+  const everything = [...new Set([...Object.values(TABLE).flat(), '/ships/sleep', '/lightning/sleep', '/flights/sleep'])];
+  const { bridges, f } = make();
+  for (const name of Object.keys(TABLE)) {
+    for (const p of everything.filter(p => !TABLE[name].includes(p))) {
+      assert.equal((await bridges.get(name, p)).reason, 'path not allowed', `${name} ${p}`);
+    }
+  }
   assert.equal(f.calls.length, 0);
 });
 
@@ -225,9 +259,7 @@ for (const name of Object.keys(PORTS)) {
     for (const bad of wrong) {
       const { bridges: b2, f } = make({ [HEALTH_PATH[name]]: json(bad) });
       assert.deepEqual(await b2.health(name), { ok: false, reason: 'not ours' }, JSON.stringify(bad));
-      const data = Object.fromEntries([['/flights', 1], ['/ships', 1], ['/lightning', 1], ['/world', 1], ['/x/sst', 1], ['/smoke', 1]]);
-      const path = Object.keys(data).find(p => (name === 'ocean' ? p === '/x/sst' : p === `/${name}`));
-      assert.deepEqual(await b2.get(name, path), { ok: false, reason: 'not ours' });
+      assert.deepEqual(await b2.get(name, DATA_PATH[name]), { ok: false, reason: 'not ours' });
       assert.equal(dataCalls(f).length, 0, 'the data path is not called after a wrong shape');
     }
   });
@@ -410,11 +442,58 @@ test('timeout: 2000 ms, for the answer and for a body that stalls', async t => {
   assert.deepEqual(await p, { ok: false, reason: 'timed out' });
 });
 
-test('a fast answer clears its timer (nothing left pending)', async t => {
+test('the timeout aborts the request\'s signal; a fast answer does not', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signals = [];
+  const hang = (_u, init) => { signals.push(init.signal); return new Promise(() => {}); };
+  const { bridges } = make({}, { fetch: hang });
+  const p = bridges.health('flights');
+  await flush();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, false);
+  t.mock.timers.tick(1999);
+  assert.equal(signals[0].aborted, false, 'not yet at 1999 ms');
+  t.mock.timers.tick(1);
+  assert.equal(signals[0].aborted, true, 'aborted at 2000 ms');
+  assert.deepEqual(await p, { ok: false, reason: 'timed out' });
+
+  const seen = [];
+  const quick = fake({ ...healthRoutes(), '/world': json({ a: 1 }) });
+  const ok = createLocalBridges({ fetch: (u, init) => { seen.push(init.signal); return quick(u, init); }, now: () => 0, enabled: () => true });
+  assert.equal((await ok.get('world', '/world')).ok, true);
+  t.mock.timers.tick(5000);
+  assert.ok(seen.length === 2 && seen.every(s => s.aborted === false), 'a finished request is not aborted later');
+});
+
+test('a fast answer clears its timer', async t => {
+  const set = t.mock.method(globalThis, 'setTimeout');
+  const cleared = t.mock.method(globalThis, 'clearTimeout');
   const { bridges } = make({ '/world': json({ a: 1 }) });
   assert.equal((await bridges.get('world', '/world')).ok, true);
-  t.mock.timers.tick(5000);   // a leftover timer would abort something now; nothing to observe but no throw
+  const ours = set.mock.calls.filter(c => c.arguments[1] === 2000).map(c => c.result);
+  assert.equal(ours.length, 2, 'one timer for /health, one for the data call');
+  const gone = cleared.mock.calls.map(c => c.arguments[0]);
+  assert.ok(ours.every(id => gone.includes(id)), 'each timer was cleared');
+});
+
+test('the master switch is read again after /health, before the data request', async () => {
+  let on = true;
+  const f = fake({ ...healthRoutes(), '/world': json({ a: 1 }) });
+  const fetch = (u, init) => { if (new URL(u).pathname === '/world/health') on = false; return f(u, init); };   // turned off while /health is in flight
+  const { bridges } = make({}, { fetch, enabled: () => on });
+  assert.deepEqual(await bridges.get('world', '/world'), { ok: false, reason: 'online lookups are off' });
+  assert.deepEqual(f.calls.map(c => new URL(c.url).pathname), ['/world/health'], 'the data path was never requested');
+});
+
+test('an error while reading the body of an answer that came is "failed", not "not running"', async () => {
+  const f = fake(healthRoutes());
+  const broken = async (u, init) => {
+    if (new URL(u).pathname.endsWith('/health')) return f(u, init);
+    const body = new ReadableStream({ start(c) { c.enqueue(Buffer.from('{"a":')); c.error(new Error('socket reset')); } });
+    return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const { bridges } = make({}, { fetch: broken });
+  assert.deepEqual(await bridges.get('world', '/world'), { ok: false, reason: 'failed' });
 });
 
 test('never throws: a refusing, throwing or odd fetch gives { ok:false, reason }', async () => {
@@ -455,7 +534,7 @@ test('a refused connection on the data call is "not running"', async () => {
 });
 
 test('the module has no URL input: the only exports are the factory', () => {
-  assert.deepEqual(Object.keys(require('../src/core/net/local-bridges')), ['createLocalBridges']);
+  assert.deepEqual(Object.keys(require('../src/core/net/local-bridges')).sort(), ['ROUTES', 'createLocalBridges']);
   const b = createLocalBridges({ fetch: fake(), enabled: () => true });
   assert.deepEqual(Object.keys(b).sort(), ['get', 'health']);
 });
