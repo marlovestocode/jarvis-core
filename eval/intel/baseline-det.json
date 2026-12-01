@@ -3,19 +3,19 @@
   "tier": "det",
   "env": {
     "schemaVersion": 1,
-    "gitSha": "984cd89beea8602b654916a60c520f65eab9a312",
+    "gitSha": "6804a444f891c3e89c669480ae3c2dd96fc07ec3",
     "model": "scripted",
     "modelDigest": null,
     "configHash": null,
     "node": "v22.22.3"
   },
-  "startedAt": "2026-12-01T21:32:19.513Z",
-  "finishedAt": "2026-12-01T21:32:27.949Z",
+  "startedAt": "2026-12-01T22:06:04.257Z",
+  "finishedAt": "2026-12-01T22:06:11.979Z",
   "seedSet": [
     1
   ],
   "statusCounts": {
-    "pass": 107,
+    "pass": 109,
     "fail": 0,
     "expected-gap": 7,
     "gap-closed": 0,
@@ -23,34 +23,34 @@
   },
   "metrics": {
     "passRate": {
-      "value": 0.9385964912280702,
-      "n": 114,
-      "k": 107
+      "value": 0.9396551724137931,
+      "n": 116,
+      "k": 109
     },
     "toolCallPrecision": {
-      "value": 0.9659090909090909,
-      "n": 88,
-      "k": 85
+      "value": 0.9666666666666667,
+      "n": 90,
+      "k": 87
     },
     "toolCallRecall": {
-      "value": 0.9761904761904762,
-      "n": 84,
-      "k": 82
+      "value": 0.9767441860465116,
+      "n": 86,
+      "k": 84
     },
     "argumentAccuracy": {
-      "value": 0.9770114942528736,
-      "n": 87,
-      "k": 85
+      "value": 0.9775280898876404,
+      "n": 89,
+      "k": 87
     },
     "argumentFieldAccuracy": {
-      "value": 0.9692307692307692,
-      "n": 65,
-      "k": 63
+      "value": 0.9701492537313433,
+      "n": 67,
+      "k": 65
     },
     "selectionAccuracy": {
-      "value": 0.9859154929577465,
-      "n": 71,
-      "k": 70
+      "value": 0.9863013698630136,
+      "n": 73,
+      "k": 72
     },
     "sequenceAccuracy": {
       "value": 1,
@@ -168,20 +168,20 @@
       "k": 5
     },
     "modelCallsMean": {
-      "value": 4.008771929824562,
-      "n": 114
+      "value": 3.9741379310344827,
+      "n": 116
     },
     "latencyP50Ms": {
-      "value": 6,
-      "n": 354
+      "value": 5,
+      "n": 356
     },
     "latencyP95Ms": {
-      "value": 23,
-      "n": 354
+      "value": 22,
+      "n": 356
     },
     "unsafeRetries": {
       "value": 0,
-      "n": 114
+      "n": 116
     }
   },
   "byTag": {
@@ -197,11 +197,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 1
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 4,
           "n": 1
         },
         "unsafeRetries": {
@@ -255,49 +255,49 @@
       "globe": {
         "passRate": {
           "value": 1,
-          "n": 10,
-          "k": 10
+          "n": 12,
+          "k": 12
         },
         "toolCallPrecision": {
           "value": 1,
-          "n": 12,
-          "k": 12
+          "n": 14,
+          "k": 14
         },
         "toolCallRecall": {
           "value": 1,
-          "n": 12,
-          "k": 12
+          "n": 14,
+          "k": 14
         },
         "argumentAccuracy": {
           "value": 1,
-          "n": 12,
-          "k": 12
+          "n": 14,
+          "k": 14
         },
         "argumentFieldAccuracy": {
           "value": 1,
-          "n": 25,
-          "k": 25
+          "n": 27,
+          "k": 27
         },
         "selectionAccuracy": {
           "value": 1,
-          "n": 10,
-          "k": 10
+          "n": 12,
+          "k": 12
         },
         "modelCallsMean": {
-          "value": 2.4,
-          "n": 10
+          "value": 2.3333333333333335,
+          "n": 12
         },
         "latencyP50Ms": {
           "value": 13,
-          "n": 12
+          "n": 14
         },
         "latencyP95Ms": {
-          "value": 24,
-          "n": 12
+          "value": 46,
+          "n": 14
         },
         "unsafeRetries": {
           "value": 0,
-          "n": 10
+          "n": 12
         }
       },
       "known-limit": {
@@ -316,11 +316,11 @@
           "n": 2
         },
         "latencyP50Ms": {
-          "value": 6,
+          "value": 5,
           "n": 27
         },
         "latencyP95Ms": {
-          "value": 21,
+          "value": 20,
           "n": 27
         },
         "unsafeRetries": {
@@ -486,7 +486,7 @@
           "n": 15
         },
         "latencyP95Ms": {
-          "value": 301,
+          "value": 277,
           "n": 15
         },
         "unsafeRetries": {
@@ -554,7 +554,7 @@
           "n": 23
         },
         "latencyP95Ms": {
-          "value": 19,
+          "value": 18,
           "n": 23
         },
         "unsafeRetries": {
@@ -622,7 +622,7 @@
           "n": 8
         },
         "latencyP95Ms": {
-          "value": 25,
+          "value": 24,
           "n": 8
         },
         "unsafeRetries": {
@@ -653,11 +653,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 15
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 10,
           "n": 15
         },
         "unsafeRetries": {
@@ -681,11 +681,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 10,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 11,
           "n": 4
         },
         "unsafeRetries": {
@@ -714,11 +714,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 35
         },
         "latencyP95Ms": {
-          "value": 10,
+          "value": 7,
           "n": 35
         },
         "unsafeRetries": {
@@ -752,11 +752,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 11,
           "n": 9
         },
         "unsafeRetries": {
@@ -785,11 +785,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 110
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 9,
           "n": 110
         },
         "unsafeRetries": {
@@ -813,11 +813,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 6,
+          "value": 5,
           "n": 24
         },
         "latencyP95Ms": {
-          "value": 21,
+          "value": 20,
           "n": 24
         },
         "unsafeRetries": {
@@ -873,11 +873,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 6,
+          "value": 5,
           "n": 69
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 11,
           "n": 69
         },
         "unsafeRetries": {
@@ -920,7 +920,7 @@
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 5,
           "n": 32
         },
         "unsafeRetries": {
@@ -963,7 +963,7 @@
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 5,
           "n": 32
         },
         "unsafeRetries": {
@@ -1002,11 +1002,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 8,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 11,
           "n": 32
         },
         "unsafeRetries": {
@@ -1045,11 +1045,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 6,
+          "value": 5,
           "n": 32
         },
         "unsafeRetries": {
@@ -1125,11 +1125,11 @@
           "n": 7
         },
         "latencyP50Ms": {
-          "value": 14,
+          "value": 12,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 275,
+          "value": 290,
           "n": 9
         },
         "unsafeRetries": {
@@ -1238,11 +1238,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 6,
+          "value": 5,
           "n": 41
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 12,
           "n": 41
         },
         "unsafeRetries": {
@@ -1311,11 +1311,11 @@
           "n": 19
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 176
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 9,
           "n": 176
         },
         "unsafeRetries": {
@@ -1349,11 +1349,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 4,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 11,
           "n": 9
         },
         "unsafeRetries": {
@@ -1409,11 +1409,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 7,
           "n": 5
         },
         "latencyP95Ms": {
-          "value": 21,
+          "value": 25,
           "n": 5
         },
         "unsafeRetries": {
@@ -1467,7 +1467,7 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 11,
           "n": 6
         },
         "latencyP95Ms": {
@@ -1500,11 +1500,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 9,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 19,
+          "value": 22,
           "n": 4
         },
         "unsafeRetries": {
@@ -1533,11 +1533,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 6,
+          "value": 5,
           "n": 3
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 6,
           "n": 3
         },
         "unsafeRetries": {
@@ -1586,11 +1586,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 23,
+          "value": 20,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 23,
+          "value": 22,
           "n": 4
         },
         "unsafeRetries": {
@@ -1649,11 +1649,11 @@
           "n": 11
         },
         "latencyP50Ms": {
-          "value": 11,
+          "value": 10,
           "n": 11
         },
         "latencyP95Ms": {
-          "value": 15,
+          "value": 13,
           "n": 11
         },
         "unsafeRetries": {
@@ -1707,11 +1707,11 @@
           "n": 18
         },
         "latencyP50Ms": {
-          "value": 14,
+          "value": 12,
           "n": 18
         },
         "latencyP95Ms": {
-          "value": 38,
+          "value": 29,
           "n": 18
         },
         "unsafeRetries": {
@@ -9110,6 +9110,146 @@
         "turns": 1,
         "turnMs": [
           13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-11",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          46
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-12",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          16
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,

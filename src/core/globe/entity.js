@@ -411,7 +411,8 @@ async function describePoint(sel, d) {
     if (best) {
       const t = finite(w.t) ? w.t : d.now();
       const age = finite(best.time) ? `, ${describeAge(Math.max(0, t - best.time))}` : '';
-      const depth = finite(best.depthKm) && best.depthKm >= 0 ? ` and ${fmt(Math.round(best.depthKm * MI_PER_KM))} miles deep` : '';
+      const depthMi = finite(best.depthKm) && best.depthKm >= 0 ? Math.round(best.depthKm * MI_PER_KM) : null;
+      const depth = depthMi === null ? '' : depthMi === 0 ? ' and very shallow' : ` and ${fmt(depthMi)} ${depthMi === 1 ? 'mile' : 'miles'} deep`;   // never "0 miles deep"
       const place = clean(best.place);
       sentence = `The nearest earthquake in the last 48 hours was magnitude ${best.mag.toFixed(1)}${age}, ${milesNear(bestD)} away${depth}${place ? ` ("${place}")` : ''}${staleNote}.`;
       facts.push(['quake', `magnitude ${best.mag.toFixed(1)}, ${milesNear(bestD)} away`]);

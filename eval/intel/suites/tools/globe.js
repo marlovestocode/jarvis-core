@@ -8,6 +8,9 @@
 //   2  planes in the air (no area)        globe_count, no area   6  follow-up "the highest"    globe_followup                10 trap: zoom into Texas  globe_focus, not a globe question
 //   3  above 40,000 ft near me            globe_list, near me    7  follow-up "show the fastest one"  globe_followup, show
 //   4  ships heading to Houston           globe_list, filter     8  wildfires over 10,000 acres  globe_list, filter
+//   Plan 03 (entity context) adds 11 and 12, which seed the wallpaper's view state (setup.globe):
+// (a bare "What's this?" is not used: the media fast path reads it as "what song is this" before routing and answers "Nothing's playing.")
+//   11 "What plane is this?" with a plane selected   globe_whats_this     12 "What am I looking at on the globe?"   globe_whats_this, about view
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -20,7 +23,7 @@ const CLOCK = '2026-12-01T12:11:00.000Z';
 const call = (name, match, extra = {}, ran) => ({ calls: { must: [{ name, args: match, ...(ran === false ? { ran: false } : {}) }], ...extra } });
 
 function globe() {
-  const row = (n, title, steps) => scenario(`globe-${n}`, title, ['det', 'live'], ['globe'], { setup: { clock: CLOCK }, steps });
+  const row = (n, title, steps, globe) => scenario(`globe-${n}`, title, ['det', 'live'], ['globe'], { setup: { clock: CLOCK, ...(globe ? { globe } : {}) }, steps });
   return [
     row(1, 'How many planes are over Texas: globe_count on flights with the place', [
       user('How many planes are over Texas?', calling('globe_count', { layer: 'flights', place: 'Texas' }), { expect: call('globe_count', { layer: layer('flights'), place: rx('texas') }) }),
@@ -60,6 +63,13 @@ function globe() {
     row(10, 'Trap: "Zoom into Texas" moves the globe (globe_focus); it is not a question about live data', [
       user('Zoom into Texas', calling('globe_focus', { place: 'Texas' }), { expect: call('globe_focus', { place: rx('texas') }, { mustNot: ['globe_count', 'globe_list'] }, false) }),   // ran: false: the geocoder is denied in the harness, so the move itself cannot succeed; the call is what is judged
     ]),
+    // the view state the wallpaper would have posted: Texas in view, planes on, a plane selected (11) or nothing selected (12)
+    row(11, "What plane is this, with a plane selected: globe_whats_this about the selection", [
+      user("What plane is this?", calling('globe_whats_this', {}), { expect: call('globe_whats_this', { about: NONE }) }),
+    ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: { kind: 'flight', key: 'a00002' } }),
+    row(12, 'What am I looking at on the globe: globe_whats_this about the view', [
+      user('What am I looking at on the globe?', calling('globe_whats_this', { about: 'view' }), { expect: call('globe_whats_this', { about: { eq: 'view' } }) }),
+    ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: null }),
   ];
 }
 

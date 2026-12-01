@@ -50,7 +50,7 @@
  * @property {string} [expectedGap]  audit id such as "M2"
  * @property {string[]} [waives]  invariant names (INVARIANT_NAMES), non-empty, only with expectedGap. The failure of a waived invariant IS the gap the scenario measures: it counts toward
  *   `expected-gap` like a failed check, never makes the row `fail`, and neither the gate nor --update-baseline treats it as an invariant failure. Every other invariant still fails the row.
- * @property {{facts?:{text:string, status:'active'|'pending'}[], media?:{playing:boolean, title?:string}, files?:Object<string,string>, clock?:string}} [setup]
+ * @property {{facts?:{text:string, status:'active'|'pending'}[], media?:{playing:boolean, title?:string}, files?:Object<string,string>, clock?:string, globe?:object}} [setup]
  * @property {{tools?:Object<string,Object<string,FaultSpec>>, provider?:Object<string,ProviderFaultSpec>}} [faults]  call numbers are 1-based strings
  * @property {Step[]} steps  at least one
  */

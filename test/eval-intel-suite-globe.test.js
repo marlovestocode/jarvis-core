@@ -24,9 +24,11 @@ const ROWS = {
   8: [['Any wildfires over ten thousand acres?', 'globe_list']],
   9: [['How many tankers are in the Gulf of Mexico?', 'globe_count']],
   10: [['Zoom into Texas', 'globe_focus']],
+  11: [["What plane is this?", 'globe_whats_this']],
+  12: [['What am I looking at on the globe?', 'globe_whats_this']],
 };
 
-test('globe rows: the ten rows of the spec, ids tools.globe-1 to 10, tags globe, in the det and live tiers, a live row has no script', () => {
+test('globe rows: the ten rows of the questions spec and the two of the entity-context spec, ids tools.globe-1 to 12, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
   assert.deepEqual(live.map(s => s.id), det.map(s => s.id));
   for (const [n, steps] of Object.entries(ROWS)) {
@@ -52,7 +54,7 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
       if (!turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
-      if (want.startsWith('globe_') && want !== 'globe_focus' && !/^SOURCE DATA \(live (flights|ships|quake|fire) feed\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
+      if (want.startsWith('globe_') && want !== 'globe_focus' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
       if (want === 'globe_focus') assert.ok(!turn.toolRuns.some(r => /^globe_(count|list)$/.test(r.name)), 'the trap row asks no live-data tool');
     });
   }
@@ -72,4 +74,18 @@ test('globe rows: the Houston row\'s tool text says what is counted and what is 
   assert.match(fastest, /Of the 7 planes within 300 miles of home, the fastest:\n1\. QFA11/);
   assert.ok(fastest.endsWith("I asked the globe to select it, but I can't confirm that it did (the plane or ship may have left the feed, or its layer is off)."), 'the harness has no wallpaper view state: it says it cannot confirm');
   for (const t of [houston, highest, fastest]) assert.ok(!/^Could not/.test(t));
+});
+
+test('globe rows 11 and 12: the det model asks globe_whats_this, the seeded view state reaches the tool through the turn, and the answer is about the plane / the view', async () => {
+  const run = async id => (await createHarness({ tier: 'det' }).run(byId(id))).trace.turns[0].toolRuns.find(r => r.name === 'globe_whats_this').text;
+  const sel = await run(11);
+  assert.match(sel, /^SOURCE DATA \(live globe feeds\)/);
+  assert.match(sel, /DAL45/);                                          // the plane a00002 of the flights fixture
+  assert.ok(!/Nothing is selected/.test(sel));
+  const view = await run(12);
+  assert.match(view, /The globe is looking at Texas, United States, about \d+ miles across\. Layers on: planes\. In view: \d+ planes?/);
+  assert.deepEqual(byId(11).steps[0].expect.calls.must[0].args, { about: { absent: true } });
+  assert.deepEqual(byId(12).steps[0].expect.calls.must[0].args, { about: { eq: 'view' } });
+  assert.deepEqual(byId(11).setup.globe.selection, { kind: 'flight', key: 'a00002' });
+  assert.equal(byId(12).setup.globe.selection, null);
 });

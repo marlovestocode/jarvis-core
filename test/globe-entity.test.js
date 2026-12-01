@@ -872,3 +872,14 @@ test('the module reads no files and makes no requests of its own', () => {
   assert.ok(!/\bfetch\s*\(|XMLHttpRequest|setTimeout|setInterval/.test(src), 'no requests of its own and no timers');
   assert.ok(!/console\./.test(src));
 });
+
+test('point: a quake shallower than a mile is "very shallow", never "0 miles deep"', async () => {
+  for (const depthKm of [0, 0.5, 0.8]) {
+    const w = clone(WO); w.quakes = [{ id: 'q', mag: 4.6, place: 'Here', lat: 1.58, lon: 121.5, depthKm, time: 1796127021000 }];
+    const t = entityText(await describeEntity(POINT(1.58, 121.5), deps(bridges(worldRoutes({ 'world /world': w })))));
+    assert.match(t, /under 5 miles away and very shallow \("Here"\)\./, `depth ${depthKm}`);
+    assert.ok(!/\b0 miles deep/.test(t), t);
+  }
+  const w = clone(WO); w.quakes = [{ id: 'q', mag: 4.6, place: 'Here', lat: 1.58, lon: 121.5, depthKm: 1.6, time: 1796127021000 }];
+  assert.match(entityText(await describeEntity(POINT(1.58, 121.5), deps(bridges(worldRoutes({ 'world /world': w }))))), /and 1 mile deep/);
+});

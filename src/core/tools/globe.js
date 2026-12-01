@@ -16,7 +16,7 @@
 //   - reading never touches the wallpaper. Only show: true emits one `select` (flights and ships), and the answer is checked against the view state the
 //     wallpaper posts back: 'selected' only when the page says so within 3 s, else 'can't confirm' (never a claim it worked).
 //   - globe_whats_this reads only ctx.globe, the snapshot the orchestrator took when the question was asked (never the live view state, except when a
-//     tool is called outside a turn: ctx.globe undefined). The snapshot holds the exact view centre, so it is never put in a result.
+//     tool is called outside a turn: no ctx.turn). The snapshot holds the exact view centre, so it is never put in a result.
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
@@ -442,19 +442,19 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
 
   // did the wallpaper's own view state show this selection within 3 s? Same kind and the same key, compared without regard to case (an icao24 is lower case
   // in the bridge and may be upper case in a model's call). The page posts a selection change at once; the wait covers a slow frame and a flight store being repacked.
-  async function confirmSelect(kind, key) {
+  async function confirmSelect(kind, key, signal) {
     if (!viewState) return false;
     const want = key.toLowerCase();
     const seen = () => { try { const sel = viewState.current()?.selection; return !!sel && sel.kind === kind && typeof sel.key === 'string' && sel.key.toLowerCase() === want; } catch { return false; } };
     for (let waited = 0; ; waited += SELECT_POLL_MS) {
       if (seen()) return true;
-      if (waited >= SELECT_WAIT_MS) return false;
+      if (waited >= SELECT_WAIT_MS || signal?.aborted) return false;
       await sleep(SELECT_POLL_MS);
     }
   }
 
   // show: true -> one select for the first item, then the line the view state allows
-  async function showLine(layer, item) {
+  async function showLine(layer, item, signal) {
     if (!item) return '';
     if (layer !== 'flights' && layer !== 'ships') return CANT_POINT;
     const key = String(item.id);
@@ -462,10 +462,10 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const kind = layer === 'flights' ? 'flight' : 'ship';
     bus?.emit('globe', { op: 'select', kind, key });
     if (wallpaperClients() === 0) return NOT_CONNECTED;
-    return (await confirmSelect(kind, key)) ? SELECT_SEEN : SELECT_UNSURE;
+    return (await confirmSelect(kind, key, signal)) ? SELECT_SEEN : SELECT_UNSURE;
   }
 
-  const withShow = async (layer, wrapped, item, show) => (show === true ? `${wrapped}\n${(await showLine(layer, item)) || 'There is nothing to show.'}` : wrapped);
+  const withShow = async (layer, wrapped, item, show, signal) => (show === true ? `${wrapped}\n${(await showLine(layer, item, signal)) || 'There is nothing to show.'}` : wrapped);
 
   const LIMIT_LINE = apply('limit must be a number from 1 to 10.');
   const readLimit = args => {
@@ -475,7 +475,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   };
 
   // globe_count and globe_list share everything but the engine op and the sort
-  async function ask(op, rawArgs) {
+  async function ask(op, rawArgs, signal) {
     const args = isObj(rawArgs) ? rawArgs : {};
     const layer = typeof args.layer === 'string' && LAYERS.includes(args.layer) ? args.layer : null;
     if (!layer) return "Could not answer: I can't ask the globe about that yet.";
@@ -514,10 +514,10 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const kept = memory.keep(res);
     memo = kept ? { layer, tail: `${nounFor(layer, f.entries, 2)} ${areaWords(layer, resolved.phrase)}${filterPhrases(f.entries, layer).length ? ` ${filterPhrases(f.entries, layer).join(' ')}` : ''}` } : null;
     const answer = wrapSource(SOURCE[layer], compose({ layer, res, entries: f.entries, phrase: resolved.phrase, fresh: feed.fresh, op, sortWord, limit: lim.limit }));
-    return op === 'list' ? await withShow(layer, answer, res.items[0], args.show) : answer;
+    return op === 'list' ? await withShow(layer, answer, res.items[0], args.show, signal) : answer;
   }
 
-  async function followup(rawArgs) {
+  async function followup(rawArgs, signal) {
     const args = isObj(rawArgs) ? rawArgs : {};
     for (const k of Object.keys(args)) if (!['refine', 'limit', 'show'].includes(k)) return apply(k === 'sort' ? 'globe_followup has no sort; use refine.' : notFilterable(k));
     if (!online()) return OFF_LINE;
@@ -530,7 +530,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (word === null) {                                                            // show alone: the first item last spoken
       const f = memory.first();
       if (f.error) return f.reason === 'nothing spoken' ? COUNT_ONLY : NO_LIST;
-      return (await showLine(f.layer, f.item)) || NO_LIST;
+      return (await showLine(f.layer, f.item, signal)) || NO_LIST;
     }
     const pk = memory.peek();
     if (pk.error) return NO_LIST;
@@ -561,7 +561,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       out = `Of the ${fmt(res.total)} ${tail}${stale}${age}, ${head}:\n${lines}`;
     }
     const answer = wrapSource(SOURCE[layer], out);
-    return await withShow(layer, answer, res.items[0], args.show);
+    return await withShow(layer, answer, res.items[0], args.show, signal);
   }
 
   // ---- globe_whats_this (entity-context spec §4): the thing selected on the globe, or what the view shows, from the snapshot the turn took ----
@@ -571,9 +571,10 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const about = args.about === undefined || args.about === null ? 'selection' : args.about;
     if (about !== 'selection' && about !== 'view') return apply('about must be selection or view.');
     // ctx.globe is what the orchestrator took when the question was asked, so a click while this runs changes nothing. undefined = never captured (a call
-    // outside a turn): the live view state is read once, here. null = captured, and there was no state: no fallback, even if one has arrived since.
+    // outside a turn, no ctx.turn): the live view state is read once, here. null = captured, and there was no state: no fallback, even if one has arrived since.
     let globe = ctx && ctx.globe;
-    if (globe === undefined) { try { globe = (viewState && viewState.current()) || null; } catch { globe = null; } }
+    // an unsure speaker is not captured either, and the registry lets it run this read tool: inside a turn, undefined is "no state", never the live view
+    if (globe === undefined && !(ctx && ctx.turn !== undefined)) { try { globe = (viewState && viewState.current()) || null; } catch { globe = null; } }
     if (!isObj(globe)) return NO_STATE;
     try {
       const deps = { localBridges, home: homePoint(), now };
@@ -597,7 +598,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       hint: 'globe_count: how many planes, ships, quakes, fires or disasters are in a place right now; use it, never lookup_knowledge, for live counts',
       description: 'Count what the live globe feeds show right now: planes, ships, quakes (M4.5 and up, 48 hours), US wildfires or disaster alerts, in a country, US state, sea or city (place), near the user (near_me), or worldwide when neither is given. Optional filter. Read-only; it does not move the globe.',
       params: schema(['layer'], 'count'),
-      run: args => ask('count', args),
+      run: (args, ctx) => ask('count', args, ctx?.signal),
     },
     {
       name: 'globe_list', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
@@ -605,7 +606,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       hint: 'globe_list: which planes, ships, quakes or fires (biggest, highest, fastest, nearest) in a place right now',
       description: 'List the top planes, ships, quakes, fires or disaster alerts in a place right now, sorted (default: nearest for a city or near me, else highest planes, fastest ships, biggest quakes and fires, newest alerts). Optional filter; limit 1 to 10 (default 5). Set show true only when the user asks to see the first one on the globe.',
       params: schema(['layer'], 'list'),
-      run: args => ask('list', args),
+      run: (args, ctx) => ask('list', args, ctx?.signal),
     },
     {
       name: 'globe_followup', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
@@ -613,7 +614,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       hint: "globe_followup: 'which of those is the closest / highest / fastest', or 'show me that one', right after a globe_count or globe_list",
       description: 'Refine the last count or list without asking the feeds again (kept for 5 minutes): the closest, highest, lowest, fastest, slowest, biggest or newest of them. show true selects the first one on the globe.',
       params: schema([], 'followup'),
-      run: args => followup(args),
+      run: (args, ctx) => followup(args, ctx?.signal),
     },
     {
       name: 'globe_whats_this', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,

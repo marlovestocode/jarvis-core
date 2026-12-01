@@ -1195,3 +1195,35 @@ test('tools/globe.js uses the shared feed words: no copy of cleanText, the failu
   assert.ok(!/const cleanText\s*=/.test(src), 'cleanText is imported');
   assert.ok(!/still warming up|it is not running|it answered badly|this is from|may be out of date/.test(src), 'the words live in feed-words.js');
 });
+
+// ---- review of Task 3, fix round 1 ----
+
+test('whats_this: inside a turn, ctx.globe undefined is "could not tell" and the live view state is never read (an unsure speaker is not captured)', async () => {
+  const live = fakeLive(STATE({ selection: FLIGHT_SEL }));
+  const s = thisSetup({ viewState: live });
+  const line = 'Could not tell what is on the globe: the wallpaper has not told me its view in the last 30 seconds (it may be closed or paused).';
+  assert.equal(await s.run({}, { turn: { source: 'voice', tainted: true, speaker: 'unsure' } }), line);
+  assert.equal(await s.run({}, { turn: { source: 'text', tainted: false } }), line);
+  assert.equal(live.reads, 0);
+  assert.equal(s.calls.length, 0);
+  // the registry runs an unsure speaker's read tool: nothing is read there either
+  const cat = buildCatalog(loadGroups({ ...toolDeps(), viewState: live }));
+  const r = await createToolRunner(cat.tools).run('globe_whats_this', {}, { turn: { source: 'voice', tainted: true, speaker: 'unsure' } });
+  assert.equal(live.reads, 0);
+  assert.ok(!/AAL750|Mars/.test(r.text));
+});
+
+test('select confirm: a cancelled turn stops the polling', async () => {
+  const c = waitClock();
+  const ac = new AbortController();
+  const sleepThenAbort = async ms => { await c.sleep(ms); if (c.ms >= 300) ac.abort(); };
+  const s = setup({ viewState: flipView(c, Infinity, null), sleep: sleepThenAbort });
+  const t = await s.byName('globe_list').run({ layer: 'flights', place: 'Texas', show: true }, { signal: ac.signal });
+  assert.ok(t.endsWith(SELECT_UNSURE));
+  assert.equal(c.ms, 300, 'stopped at the abort, not at 3,000 ms');
+  const c2 = waitClock(); const ac2 = new AbortController();
+  const g = setup({ viewState: flipView(c2, Infinity, null), sleep: async ms => { await c2.sleep(ms); if (c2.ms >= 200) ac2.abort(); } });
+  await g.byName('globe_list').run({ layer: 'flights', place: 'Texas' });
+  await g.byName('globe_followup').run({ show: true }, { signal: ac2.signal });
+  assert.equal(c2.ms, 200, 'followup show honours it too');
+});

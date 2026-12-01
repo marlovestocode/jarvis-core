@@ -228,7 +228,8 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: ctx.embedTexts, eligible: eligibility });
   ctx.tools = createToolRunner([...wrapped.values()], { groups: runnerGroups, toolIndex: ctx.toolIndex });
 
-  ctx.viewState = createViewState();   // the wallpaper never posts in a run: every owner turn captures "no state" (main.js passes the real one)
+  ctx.viewState = createViewState();   // the wallpaper never posts in a run, unless a scenario seeds it (setup.globe): else every owner turn captures "no state" (main.js passes the real one)
+  if (setup.globe && !ctx.viewState.set(setup.globe).ok) throw new Error('setup.globe is not a valid view state');
   const orchestratorOptions = wireOrchestrator({ ctx, groups: ctx.catalog.groups, timeoutMs: modelTimeoutMs, log });
   const orc = createOrchestrator(orchestratorOptions);
   ctx.orc = orc;
