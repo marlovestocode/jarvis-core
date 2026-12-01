@@ -20,7 +20,7 @@ function fakeWeb(results) {
   const queries = [];
   return { queries, search: async q => { queries.push(q); return results; } };
 }
-const hit = (url, snippet, title = 'Tank') => ({ title, url, host: new URL(url).hostname, snippet });
+const hit = (url, snippet, title = 'Specs') => ({ title, url, host: new URL(url).hostname, snippet });
 const lookup = (web, fetcher = fakeFetcher(() => ({}))) => createVehicleLookup({ fetcher, web });
 
 test('models returns each trim with EPA mpg and fuel grade', async () => {
@@ -104,29 +104,83 @@ test('tankSize needs two agreeing results', async () => {
   assert.deepEqual(await lookup(web).tankSize('2019 Honda Accord'), { gallons: 14.8, sourceUrl: 'https://www.example-cars.test/2019-honda-accord/specs' });
   assert.deepEqual(web.queries, ['2019 Honda Accord fuel tank capacity gallons']);
 
-  const alone = fakeWeb([hit('https://a.test/x', 'Holds 14.8 gallons'), hit('https://b.test/y', 'No numbers here')]);
+  const alone = fakeWeb([hit('https://a.test/x', 'Fuel tank holds 14.8 gallons'), hit('https://b.test/y', 'No numbers here')]);
   assert.equal(await lookup(alone).tankSize('2019 Honda Accord'), null);
 
-  const disagree = fakeWeb([hit('https://a.test/x', '14.8 gallons'), hit('https://b.test/y', '17.2 gallons')]);
+  const disagree = fakeWeb([hit('https://a.test/x', 'Fuel tank: 14.8 gallons'), hit('https://b.test/y', 'Fuel tank: 17.2 gallons')]);
   assert.equal(await lookup(disagree).tankSize('2019 Honda Accord'), null);
 });
 
 test('tankSize accepts values within 0.5 gal and not beyond', async () => {
-  const mk = (a, b) => lookup(fakeWeb([hit('https://a.test/x', `${a} gal`), hit('https://b.test/y', `${b} gallons`)]));
+  const mk = (a, b) => lookup(fakeWeb([hit('https://a.test/x', `Fuel tank ${a} gal`), hit('https://b.test/y', `Fuel tank ${b} gallons`)]));
   assert.equal((await mk('18.0', '18.5').tankSize('2020 Ford Edge')).gallons, 18);
   assert.equal(await mk('18.0', '18.6').tankSize('2020 Ford Edge'), null);
 });
 
 test('tankSize ignores numbers outside 5-60', async () => {
-  const web = fakeWeb([hit('https://a.test/x', 'reserve 2 gal'), hit('https://b.test/y', 'reserve 2 gallons'), hit('https://c.test/z', 'a 75 gallon tank'), hit('https://d.test/w', 'a 75 gallons tank')]);
+  const web = fakeWeb([hit('https://a.test/x', 'fuel reserve 2 gal'), hit('https://b.test/y', 'fuel reserve 2 gallons'), hit('https://c.test/z', 'a tank of 75 gallons'), hit('https://d.test/w', 'a tank of 75 gallons')]);
   assert.equal(await lookup(web).tankSize('2019 Honda Accord'), null);
 });
 
 test('tankSize counts one page once, and returns null when search is refused or finds nothing', async () => {
-  const same = fakeWeb([hit('https://a.test/x', '14.8 gallons or 14.8 gal'), hit('https://a.test/x', '14.8 gallons')]);
+  const same = fakeWeb([hit('https://a.test/x', 'Fuel tank 14.8 gallons or 14.8 gal'), hit('https://a.test/x#specs', 'Fuel tank 14.8 gallons')]);
   assert.equal(await lookup(same).tankSize('2019 Honda Accord'), null);
 
   const refused = { search: async () => { throw Object.assign(new Error('web search is switched off in settings'), { code: 'REFUSED' }); } };
   assert.equal(await lookup(refused).tankSize('2019 Honda Accord'), null);
   assert.equal(await lookup(fakeWeb([])).tankSize('2019 Honda Accord'), null);
+});
+
+test('tankSize ignores gallons that are not about the fuel tank', async () => {
+  const web = fakeWeb([hit('https://a.test/x', 'Cargo space holds 15 gallons of liquid.'), hit('https://b.test/y', 'A sprayer with 15 gallons of mix.')]);
+  assert.equal(await lookup(web).tankSize('2019 Honda Accord'), null);
+  // the keyword must be in the same sentence as the number
+  const apart = fakeWeb([hit('https://a.test/x', 'Fuel economy is great. Cargo holds 15 gallons.'), hit('https://b.test/y', 'The gas pedal is light. It holds 15 gallons of water.')]);
+  assert.equal(await lookup(apart).tankSize('2019 Honda Accord'), null);
+  const ok = fakeWeb([hit('https://a.test/x', 'Roomy. The tank holds 15 gallons.'), hit('https://b.test/y', 'Gas capacity is 15 gal.')]);
+  assert.equal((await lookup(ok).tankSize('2019 Honda Accord')).gallons, 15);
+});
+
+test('tankSize needs a clean boundary before the number and reads the hyphenated form', async () => {
+  const lead = fakeWeb([hit('https://a.test/x', 'Fuel tank 114.8 gal'), hit('https://b.test/y', 'Fuel tank 2019 gallons')]);
+  assert.equal(await lookup(lead).tankSize('2019 Honda Accord'), null);
+  const hyphen = fakeWeb([hit('https://a.test/x', 'It has a 14.8-gallon fuel tank'), hit('https://b.test/y', 'Fuel tank: 14.8 gallons')]);
+  assert.equal((await lookup(hyphen).tankSize('2019 Honda Accord')).gallons, 14.8);
+});
+
+test('tankSize counts a page once across fragment, query and trailing slash, and skips a blank label', async () => {
+  const same = fakeWeb([hit('https://www.a.test/x/', 'Fuel tank 14.8 gallons'), hit('https://a.test/x?ref=1#top', 'Fuel tank 14.8 gal')]);
+  assert.equal(await lookup(same).tankSize('2019 Honda Accord'), null);
+  const web = fakeWeb(fixture('ddg-tank-results.json'));
+  assert.equal(await lookup(web).tankSize('   '), null);
+  assert.deepEqual(web.queries, []);
+});
+
+test('models never invents an mpg: missing or zero figures are null, empty trims are dropped', async () => {
+  const base = fixture('epa-vehicle-40640.json');
+  const records = {
+    1: { ...base, city08: null, highway08: '', comb08: 0 },            // no figures at all: dropped
+    2: { ...base, city08: 30, highway08: undefined, comb08: 'n/a' },   // one real figure: kept, others null
+    3: null,                                                           // empty record: dropped
+    4: base,
+  };
+  const menu = { menuItem: [1, 2, 3, 4].map(i => ({ text: 'trim ' + i, value: String(i) })) };
+  const f = fakeFetcher(url => url.includes('/menu/options') ? menu : records[url.match(/(\d+)$/)[1]]);
+  const r = await lookup(fakeWeb([]), f).models({ year: 2019, make: 'Honda', model: 'Accord' });
+  assert.deepEqual(r.map(t => t.epaId), ['2', '4']);
+  assert.deepEqual([r[0].cityMpg, r[0].hwyMpg, r[0].combMpg], [30, null, null]);
+  assert.deepEqual([r[1].cityMpg, r[1].hwyMpg, r[1].combMpg], [30, 38, 33]);
+});
+
+test('models keeps the other trims when one detail request fails, and throws when all fail', async () => {
+  const menu = { menuItem: [{ text: 'a', value: '1' }, { text: 'b', value: '2' }] };
+  const some = fakeFetcher(url => { if (url.endsWith('/1')) throw new Error('HTTP 500 from www.fueleconomy.gov'); return url.includes('/menu/') ? menu : fixture('epa-vehicle-40640.json'); });
+  assert.deepEqual((await lookup(fakeWeb([]), some).models({ year: 2019, make: 'Honda', model: 'Accord' })).map(t => t.epaId), ['2']);
+  const all = fakeFetcher(url => { if (url.includes('/menu/')) return menu; throw new Error('HTTP 500 from www.fueleconomy.gov'); });
+  await assert.rejects(() => lookup(fakeWeb([]), all).models({ year: 2019, make: 'Honda', model: 'Accord' }), /HTTP 500/);
+});
+
+test('decodeVin treats a blank model year as not found', async () => {
+  const f = fakeFetcher(() => ({ Results: [{ ModelYear: '', Make: 'HONDA', Model: 'Accord', ErrorCode: '0' }] }));
+  await assert.rejects(() => lookup(fakeWeb([]), f).decodeVin(VIN), { code: 'NOT_FOUND' });
 });
