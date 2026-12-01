@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createViewState, LAYER_IDS, SELECTION_KINDS, MAX_AGE_MS } = require('../src/core/globe/view-state');
+const { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, MAX_AGE_MS } = require('../src/core/globe/view-state');
 
 const good = (o = {}) => ({ mode: 'explore', center: { lat: 35.1, lon: 139.7 }, spanDeg: 14, layers: ['borders', 'flights', 'ships'], selection: { kind: 'flight', key: 'a835af' }, ...o });
 function clock(t0 = 1000) { const c = { t: t0, now: () => c.t }; return c; }
@@ -123,7 +123,8 @@ test('selection: null, or { kind, key } with a listed kind and a key matching th
   assert.deepEqual(vs.set(good({ selection: null })), { ok: true });
   assert.equal(vs.current().selection, null);
   assert.deepEqual(SELECTION_KINDS, ['flight', 'ship', 'point', 'body', 'satellite', 'memory']);
-  for (const kind of SELECTION_KINDS) assert.deepEqual(vs.set(good({ selection: { kind, key: 'ok_1-A' } })), { ok: true }, kind);
+  // a point is only its position (spec §1): key exactly "point" plus "at"; every other kind takes any key matching the pattern
+  for (const kind of SELECTION_KINDS) assert.deepEqual(vs.set(good({ selection: kind === 'point' ? { kind, key: 'point', at: { lat: 1, lon: 2 } } : { kind, key: 'ok_1-A' } })), { ok: true }, kind);
   assert.equal(vs.set(good({ selection: { kind: 'plane', key: 'abc' } })).field, 'selection');
   assert.equal(vs.set(good({ selection: undefined })).field, 'selection');
   for (const s of ['flight', 7, [], true]) assert.equal(vs.set(good({ selection: s })).field, 'selection', JSON.stringify(s));
@@ -168,4 +169,105 @@ test('privacy: the module has no method that formats the centre as text, and no 
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'globe', 'view-state.js'), 'utf8');
   assert.ok(!/require\(\s*['"](node:)?(fs|net|http|https|child_process)['"]\s*\)/.test(src), 'no fs or network');
   assert.ok(!/console\.|\.log\(|toFixed|toString|JSON\.stringify|`/.test(src.replace(/\/\/.*$/gm, '')), 'no logging, no text formatting');
+});
+
+// ---- the selection's position and orbit blocks (entity-context spec §1) ----
+
+const sel = (o = {}) => good({ selection: { kind: 'flight', key: 'a835af', ...o } });
+const SAT = { group: 'starlink', altKm: 551.2, speedKmS: 7.6, periodMin: 95.4, inclDeg: 53 };
+
+test('at: required for a point, with the key exactly "point"; a point without a valid at is a 400', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(sel({ kind: 'point', key: 'point', at: { lat: 12.3, lon: -150.2 } })), { ok: true });
+  assert.deepEqual(vs.current().selection, { kind: 'point', key: 'point', at: { lat: 12.3, lon: -150.2 } });
+  for (const at of [undefined, null, {}, { lat: 12 }, { lat: '1', lon: 2 }, { lat: 91, lon: 0 }, { lat: 0, lon: 181 }, { lat: NaN, lon: 0 }, [1, 2], 5]) {
+    assert.equal(vs.set(sel({ kind: 'point', key: 'point', at })).field, 'selection', 'point at ' + JSON.stringify(at));
+  }
+  for (const key of ['Point', 'pt', 'p1', '35.1_139.7', 'earth']) assert.equal(vs.set(sel({ kind: 'point', key, at: { lat: 1, lon: 2 } })).field, 'selection', 'point key ' + key);
+});
+
+test('at: refused on a flight, a ship and a memory; allowed on a satellite and on the body earth only', () => {
+  const { vs } = fresh();
+  const at = { lat: 1.5, lon: 2.5 };
+  for (const kind of ['flight', 'ship', 'memory']) assert.equal(vs.set(sel({ kind, key: 'abc123', at })).field, 'selection', kind + ' with at');
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '44713', at })), { ok: true });
+  assert.deepEqual(vs.current().selection.at, at);
+  assert.deepEqual(vs.set(sel({ kind: 'body', key: 'earth', at })), { ok: true });
+  assert.deepEqual(vs.current().selection, { kind: 'body', key: 'earth', at });
+  for (const key of ['luna', 'mars', 'Earth', 'earth2']) assert.equal(vs.set(sel({ kind: 'body', key, at })).field, 'selection', 'body ' + key + ' with at');
+  assert.deepEqual(vs.set(sel({ kind: 'body', key: 'luna' })), { ok: true });
+  assert.deepEqual(vs.set(sel({ kind: 'body', key: 'earth' })), { ok: true });
+});
+
+test('at and sat: null means not known and is stored absent', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '44713', at: null, sat: null })), { ok: true });
+  assert.deepEqual(vs.current().selection, { kind: 'satellite', key: '44713' });
+  assert.ok(!('at' in vs.current().selection) && !('sat' in vs.current().selection));
+  assert.deepEqual(vs.set(sel({ at: null, sat: null })), { ok: true });
+  assert.deepEqual(vs.current().selection, { kind: 'flight', key: 'a835af' });
+  assert.deepEqual(vs.set(sel({ kind: 'body', key: 'earth', at: null })), { ok: true });
+});
+
+test('at: ranges are inclusive and extra keys inside it are dropped', () => {
+  const { vs } = fresh();
+  for (const at of [{ lat: 90, lon: 180 }, { lat: -90, lon: -180 }]) assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '1', at })), { ok: true });
+  vs.set(sel({ kind: 'satellite', key: '1', at: { lat: 1, lon: 2, name: 'Home sweet home' } }));
+  assert.deepEqual(vs.current().selection.at, { lat: 1, lon: 2 });
+  for (const at of [{ lat: 90.01, lon: 0 }, { lat: 0, lon: -180.01 }, { lat: Infinity, lon: 0 }, 'x', true]) assert.equal(vs.set(sel({ kind: 'satellite', key: '1', at })).field, 'selection', JSON.stringify(at));
+});
+
+test('sat: only on a satellite, all five fields in range, group one of starlink gps weather', () => {
+  const { vs } = fresh();
+  assert.deepEqual(SAT_GROUPS, ['starlink', 'gps', 'weather']);
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '44713', sat: SAT })), { ok: true });
+  assert.deepEqual(vs.current().selection, { kind: 'satellite', key: '44713', sat: SAT });
+  for (const group of SAT_GROUPS) assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '1', sat: { ...SAT, group } })), { ok: true });
+  for (const kind of ['flight', 'ship', 'point', 'body', 'memory']) {
+    assert.equal(vs.set(sel({ kind, key: kind === 'point' ? 'point' : 'abc', at: kind === 'point' ? { lat: 1, lon: 2 } : undefined, sat: SAT })).field, 'selection', kind + ' with sat');
+  }
+  const lows = { altKm: 0, speedKmS: 0, periodMin: 1, inclDeg: 0 }, highs = { altKm: 100000, speedKmS: 20, periodMin: 100000, inclDeg: 180 };
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '1', sat: { ...SAT, ...lows } })), { ok: true }, 'lower bounds');
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '1', sat: { ...SAT, ...highs } })), { ok: true }, 'upper bounds');
+  const bad = [{ altKm: -1 }, { altKm: 100001 }, { speedKmS: -0.1 }, { speedKmS: 20.1 }, { periodMin: 0.9 }, { periodMin: 100001 }, { inclDeg: -1 }, { inclDeg: 180.1 }, { group: 'iss' }, { group: 'Starlink' },
+    { group: 5 }, { altKm: '551' }, { speedKmS: NaN }, { periodMin: null }];
+  for (const b of bad) assert.equal(vs.set(sel({ kind: 'satellite', key: '1', sat: { ...SAT, ...b } })).field, 'selection', JSON.stringify(b));
+  for (const drop of Object.keys(SAT)) { const s = { ...SAT }; delete s[drop]; assert.equal(vs.set(sel({ kind: 'satellite', key: '1', sat: s })).field, 'selection', 'missing ' + drop); }
+  for (const s of ['x', 5, [], true]) assert.equal(vs.set(sel({ kind: 'satellite', key: '1', sat: s })).field, 'selection', JSON.stringify(s));
+});
+
+test('sat: extra keys inside it are dropped, and a bad post stores nothing', () => {
+  const { vs } = fresh();
+  vs.set(good());
+  vs.set(sel({ kind: 'satellite', key: '44713', sat: { ...SAT, name: 'STARLINK-1007' } }));
+  assert.deepEqual(vs.current().selection.sat, SAT);
+  assert.equal(vs.set(sel({ kind: 'satellite', key: '44713', at: { lat: 1, lon: 2 }, sat: { ...SAT, altKm: -5 } })).field, 'selection');
+  assert.deepEqual(vs.current().selection.sat, SAT, 'the previous state is kept');
+  assert.equal(vs.current().selection.at, undefined);
+});
+
+test('current() copies at and sat: changing a result changes nothing', () => {
+  const { vs } = fresh();
+  vs.set(sel({ kind: 'satellite', key: '44713', at: { lat: 1, lon: 2 }, sat: SAT }));
+  const a = vs.current();
+  a.selection.at.lat = 50; a.selection.sat.altKm = 1; a.selection.sat.group = 'gps';
+  const b = vs.current();
+  assert.deepEqual(b.selection.at, { lat: 1, lon: 2 });
+  assert.deepEqual(b.selection.sat, SAT);
+  assert.notEqual(a.selection.at, b.selection.at);
+  assert.notEqual(a.selection.sat, b.selection.sat);
+});
+
+test('an old-shape selection (kind and key only) still passes and stays that shape', () => {
+  const { vs } = fresh();
+  for (const s of [{ kind: 'flight', key: 'a835af' }, { kind: 'ship', key: '366000001' }, { kind: 'satellite', key: '44713' }, { kind: 'body', key: 'mars' }, { kind: 'memory', key: 'n_12' }]) {
+    assert.deepEqual(vs.set(good({ selection: s })), { ok: true });
+    assert.deepEqual(vs.current().selection, s);
+  }
+});
+
+test('a point or earth body whose key is a coordinate pair is still a 400 (the key pattern does not loosen)', () => {
+  const { vs } = fresh();
+  assert.equal(vs.set(sel({ kind: 'point', key: '12.3,-150.2', at: { lat: 12.3, lon: -150.2 } })).field, 'selection');
+  assert.equal(vs.set(sel({ kind: 'body', key: 'earth@12.3,-150.2', at: { lat: 12.3, lon: -150.2 } })).field, 'selection');
 });

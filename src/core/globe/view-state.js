@@ -4,7 +4,10 @@
 //
 // Rules this file keeps:
 //   - only numbers, enums and ids get in: the strings that survive are the mode, layer ids from LAYER_IDS, a selection kind from
-//     SELECTION_KINDS and a key matching KEY_RE. Any other field is dropped; a known field that is wrong makes the whole post a 400
+//     SELECTION_KINDS, a key matching KEY_RE and a satellite group from SAT_GROUPS. Any other field is dropped; a known field that is wrong
+//     makes the whole post a 400
+//   - a selection may carry `at` ({ lat, lon }: required for a point, whose key is exactly "point"; optional for a satellite and for the
+//     body "earth") and `sat` (a satellite's five orbit numbers). Spec: entity-context design §1
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -15,6 +18,7 @@ const MODES = ['home', 'explore', 'system', 'memory'];
 const NO_EARTH_MODES = ['system', 'memory'];      // no Earth view: center and spanDeg are null
 const SELECTION_KINDS = Object.freeze(['flight', 'ship', 'point', 'body', 'satellite', 'memory']);
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
+const SAT_GROUPS = Object.freeze(['starlink', 'gps', 'weather']);     // the three satellite sets the wallpaper draws
 const MAX_LAYERS = 40;
 // the 24 distinct data-layer ids of the wallpaper's buttons; a layer a later plan adds is added here, with its test
 const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'graticule', 'labels', 'arcs', 'flights', 'ships', 'storms', 'radar', 'quakes',
@@ -23,6 +27,40 @@ const LAYER_SET = new Set(LAYER_IDS);
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+
+// A position block: { lat, lon } in range, or null when it is not valid. Extra keys are dropped.
+const place = v => (isObj(v) && num(v.lat, -90, 90) && num(v.lon, -180, 180) ? { lat: v.lat, lon: v.lon } : null);
+// An orbit block: all five fields in range, or null. Extra keys are dropped.
+const orbit = v => (isObj(v) && typeof v.group === 'string' && SAT_GROUPS.includes(v.group) && num(v.altKm, 0, 100000) && num(v.speedKmS, 0, 20)
+  && num(v.periodMin, 1, 100000) && num(v.inclDeg, 0, 180)
+  ? { group: v.group, altKm: v.altKm, speedKmS: v.speedKmS, periodMin: v.periodMin, inclDeg: v.inclDeg } : null);
+const given = v => v !== undefined && v !== null;      // undefined and null both mean "not known" for the optional blocks
+
+// A selection → { kind, key, at?, sat? } | null (wrong). `at` is required for a point, allowed for a satellite and for the Earth body only;
+// `sat` only for a satellite. A block that is present must be valid: nothing partial is kept (entity-context spec §1).
+function validSelection(s) {
+  if (!isObj(s) || typeof s.kind !== 'string' || !SELECTION_KINDS.includes(s.kind) || typeof s.key !== 'string' || !KEY_RE.test(s.key)) return null;
+  const out = { kind: s.kind, key: s.key };
+  const wantsAt = given(s.at), wantsSat = given(s.sat);
+  if (s.kind === 'point') {
+    if (s.key !== 'point') return null;
+    const at = place(s.at);
+    if (!at) return null;                       // a point is only its position
+    out.at = at;
+  } else if (wantsAt) {
+    if (!(s.kind === 'satellite' || (s.kind === 'body' && s.key === 'earth'))) return null;
+    const at = place(s.at);
+    if (!at) return null;
+    out.at = at;
+  }
+  if (wantsSat) {
+    if (s.kind !== 'satellite') return null;
+    const sat = orbit(s.sat);
+    if (!sat) return null;
+    out.sat = sat;
+  }
+  return out;
+}
 
 // body → { ok: true, state } | { ok: false, field }; `field` names the first thing that is wrong
 function validate(body) {
@@ -44,12 +82,14 @@ function validate(body) {
   const layers = [...new Set(body.layers.filter(l => LAYER_SET.has(l)))];
   let selection = null;
   if (body.selection !== null) {
-    const s = body.selection;
-    if (!isObj(s) || typeof s.kind !== 'string' || !SELECTION_KINDS.includes(s.kind) || typeof s.key !== 'string' || !KEY_RE.test(s.key)) return { ok: false, field: 'selection' };
-    selection = { kind: s.kind, key: s.key };
+    selection = validSelection(body.selection);
+    if (!selection) return { ok: false, field: 'selection' };
   }
   return { ok: true, state: { mode, center, spanDeg, layers, selection } };
 }
+
+// the nested blocks are copied too, so nothing a caller changes reaches the stored state
+const copySelection = s => ({ ...s, ...(s.at && { at: { ...s.at } }), ...(s.sat && { sat: { ...s.sat } }) });
 
 // now() is core's own clock: the wallpaper's is never used
 function createViewState({ now = Date.now } = {}) {
@@ -67,9 +107,9 @@ function createViewState({ now = Date.now } = {}) {
       if (!cur) return null;
       const age = now() - cur.at;
       if (age < 0 || age > MAX_AGE_MS) return null;
-      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && { ...cur.selection } };
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection) };
     },
   };
 }
 
-module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, KEY_RE, MAX_AGE_MS };
+module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, KEY_RE, MAX_AGE_MS };
