@@ -15,6 +15,9 @@
 //   GET  /ai/media/queue, /ai/media/playlists   what plays next; the playlists the song can be saved to
 //   POST /ai/media                    { action, ... } control the player or save the song (core/media/wallpaper.js; JSON ≤ 1 KB,
 //                                     10 a second, burst 5). The wallpaper's music player: jarvis-desktop docs/jarvis-core-media-routes.md
+//   POST /ai/globe/state              the wallpaper's view: mode, camera centre, layers on, selection (core/globe/view-state.js; JSON ≤ 2 KB,
+//                                     5 a second, burst 10; 204, or 400 with the field name). Numbers, enums and ids only. Kept in memory for
+//                                     30 s: never written, logged or re-broadcast. jarvis-desktop docs/jarvis-core-globe-link-routes.md §2
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
 
@@ -45,8 +48,21 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 // brain = { view(opts), labels(ids), labelsOn(), skills() } | null: the cortex picture for the wallpaper (skills() = the skill groups, so tools can fire their neuron)
 // media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
 // activity = { list({ words }), explain(id) → Promise<string | null>, wordsOn() } | null: the Activity panel's journal (core/activity/journal.js)
+// viewState = { set(body) → { ok: true } | { ok: false, field } } | null: where POST /ai/globe/state puts what the wallpaper shows (core/globe/view-state.js)
 const MEDIA_BODY_MAX = 1024;
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, mediaRate = { perSec: 10, burst: 5 } }) {
+const GLOBE_BODY_MAX = 2048;
+// a token bucket: take() is true while there is a token left
+function bucket({ perSec, burst }) {
+  let tokens = burst, at = Date.now();
+  return () => {
+    const t = Date.now();
+    tokens = Math.min(burst, tokens + (t - at) / 1000 * perSec); at = t;
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  };
+}
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, viewState = null, mediaRate = { perSec: 10, burst: 5 }, globeRate = { perSec: 5, burst: 10 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
@@ -54,7 +70,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
   let lastProvider = null;
   let lastWeather = null;      // replayed to a wallpaper that connects later, so the threat level and warning outlines are there at once
   let lastMedia = null;        // the same for the music player: what YouTube Music is doing, without waiting for the next read
-  let tokens = mediaRate.burst, tokensAt = Date.now();   // POST /ai/media: a token bucket
+  const takeMedia = bucket(mediaRate), takeGlobe = bucket(globeRate);   // POST /ai/media and POST /ai/globe/state each have their own
   let explaining = false;   // one explanation at a time: each is a model call
   const lastLevel = new Map(); // source -> time sent
   const BOOT_REPLAY_MS = 20000;
@@ -170,6 +186,12 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       return res.end();
     }
     if (media && url === '/ai/media' && req.method === 'POST') return mediaPost(req, res, cors);
+    if (viewState && url === '/ai/globe/state') {
+      // the wallpaper's JSON POST is preflighted (a file:// page sends Origin "null"); okOrigin above already decided who may get this far
+      if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' }); return res.end(); }
+      if (req.method === 'POST') return globePost(req, res, cors);
+      res.writeHead(405, cors); return res.end();
+    }
     if (req.method !== 'GET') { res.writeHead(405, cors); return res.end(); }
 
     if (url === '/ai/hello') {
@@ -297,22 +319,34 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     res.writeHead(404, cors); res.end();
   }
 
-  // POST /ai/media: rate-limited, a small JSON body, then core/media/wallpaper.js checks the action against its allow-list
-  function mediaPost(req, res, cors) {
+  // a rate-limited POST with a small JSON body; `run(body, json)` answers it (every answer carries the CORS headers)
+  function jsonPost(req, res, cors, { take, max, run }) {
     const json = (code, body) => { res.writeHead(code, body ? { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } : cors); res.end(body ? JSON.stringify(body) : undefined); };
-    const t = Date.now();
-    tokens = Math.min(mediaRate.burst, tokens + (t - tokensAt) / 1000 * mediaRate.perSec); tokensAt = t;
-    if (tokens < 1) { req.resume(); return json(429); }
-    tokens -= 1;
+    if (!take()) { req.resume(); return json(429); }
     const chunks = []; let size = 0, over = false;
-    req.on('data', d => { if (over) return; size += d.length; if (size > MEDIA_BODY_MAX) { over = true; json(413); req.resume(); } else chunks.push(d); });
+    req.on('data', d => { if (over) return; size += d.length; if (size > max) { over = true; json(413); req.resume(); } else chunks.push(d); });
     req.on('error', () => {});
     req.on('end', () => {
       if (over) return;
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(400, { error: 'json' }); }
-      Promise.resolve().then(() => media.command(body)).then(r => json(r.code, r.body), () => json(503, { error: 'failed' }));
+      run(body, json);
     });
+  }
+  // POST /ai/media: then core/media/wallpaper.js checks the action against its allow-list
+  function mediaPost(req, res, cors) {
+    jsonPost(req, res, cors, { take: takeMedia, max: MEDIA_BODY_MAX,
+      run: (body, json) => Promise.resolve().then(() => media.command(body)).then(r => json(r.code, r.body), () => json(503, { error: 'failed' })) });
+  }
+  // POST /ai/globe/state: core/globe/view-state.js validates field by field. Nothing from the body is logged, emitted or echoed
+  // (the 400 names only the field that was wrong).
+  function globePost(req, res, cors) {
+    jsonPost(req, res, cors, { take: takeGlobe, max: GLOBE_BODY_MAX,
+      run: (body, json) => {
+        let r;
+        try { r = viewState.set(body); } catch { return json(503, { error: 'failed' }); }
+        return r && r.ok ? json(204) : json(400, { error: String(r?.field || 'body').slice(0, 20) });
+      } });
   }
 
   const server = http.createServer(handle);

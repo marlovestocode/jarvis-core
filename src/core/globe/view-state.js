@@ -1,0 +1,75 @@
+// What the wallpaper is showing right now: its mode, where the camera looks, which layers are on, what is selected.
+// The wallpaper posts it to POST /ai/globe/state (core/bridge.js); core code reads it through current().
+// Spec: jarvis-desktop docs/jarvis-core-globe-link-routes.md §2 and §5.
+//
+// Rules this file keeps:
+//   - only numbers, enums and ids get in: the strings that survive are the mode, layer ids from LAYER_IDS, a selection kind from
+//     SELECTION_KINDS and a key matching KEY_RE. Any other field is dropped; a known field that is wrong makes the whole post a 400
+//   - held in memory only: no disk, no log, no event on the bus, gone when core exits
+//   - older than 30 s counts as "I do not know what is on screen" (current() is null)
+//   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
+//     (spec §5: a named place, whole degrees, or "near home")
+
+const MAX_AGE_MS = 30000;
+const MODES = ['home', 'explore', 'system', 'memory'];
+const NO_EARTH_MODES = ['system', 'memory'];      // no Earth view: center and spanDeg are null
+const SELECTION_KINDS = Object.freeze(['flight', 'ship', 'point', 'body', 'satellite', 'memory']);
+const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
+const MAX_LAYERS = 40;
+// the 24 distinct data-layer ids of the wallpaper's buttons; a layer a later plan adds is added here, with its test
+const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'graticule', 'labels', 'arcs', 'flights', 'ships', 'storms', 'radar', 'quakes',
+  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory']);
+const LAYER_SET = new Set(LAYER_IDS);
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+
+// body → { ok: true, state } | { ok: false, field }; `field` names the first thing that is wrong
+function validate(body) {
+  if (!isObj(body)) return { ok: false, field: 'json' };
+  const mode = body.mode;
+  if (typeof mode !== 'string' || !MODES.includes(mode)) return { ok: false, field: 'mode' };
+  let center = null, spanDeg = null;
+  if (NO_EARTH_MODES.includes(mode)) {
+    if (body.center !== null) return { ok: false, field: 'center' };
+    if (body.spanDeg !== null) return { ok: false, field: 'spanDeg' };
+  } else {
+    const c = body.center;
+    if (!isObj(c) || !num(c.lat, -90, 90) || !num(c.lon, -180, 180)) return { ok: false, field: 'center' };
+    if (!num(body.spanDeg, 0.1, 360)) return { ok: false, field: 'spanDeg' };
+    center = { lat: c.lat, lon: c.lon };
+    spanDeg = body.spanDeg;
+  }
+  if (!Array.isArray(body.layers) || body.layers.length > MAX_LAYERS || body.layers.some(l => typeof l !== 'string')) return { ok: false, field: 'layers' };
+  const layers = [...new Set(body.layers.filter(l => LAYER_SET.has(l)))];
+  let selection = null;
+  if (body.selection !== null) {
+    const s = body.selection;
+    if (!isObj(s) || typeof s.kind !== 'string' || !SELECTION_KINDS.includes(s.kind) || typeof s.key !== 'string' || !KEY_RE.test(s.key)) return { ok: false, field: 'selection' };
+    selection = { kind: s.kind, key: s.key };
+  }
+  return { ok: true, state: { mode, center, spanDeg, layers, selection } };
+}
+
+// now() is core's own clock: the wallpaper's is never used
+function createViewState({ now = Date.now } = {}) {
+  let cur = null;     // { at, mode, center, spanDeg, layers, selection }
+  return {
+    // → { ok: true } | { ok: false, field }. A bad body leaves the previous state (and its age) as it was.
+    set(body) {
+      const v = validate(body);
+      if (!v.ok) return { ok: false, field: v.field };
+      cur = { at: now(), ...v.state };
+      return { ok: true };
+    },
+    // a copy of the state, or null when there is none or the newest is older than 30 s
+    current() {
+      if (!cur) return null;
+      const age = now() - cur.at;
+      if (age < 0 || age > MAX_AGE_MS) return null;
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && { ...cur.selection } };
+    },
+  };
+}
+
+module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, KEY_RE, MAX_AGE_MS };

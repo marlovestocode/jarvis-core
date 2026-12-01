@@ -114,6 +114,7 @@ const { loadOrCreateLinkKey } = require('../core/media/link-key');
 const { createYtMusic } = require('../core/media/ytmusic');
 const { createYtPlaylists } = require('../core/media/ytplaylists');
 const { createWallpaperMedia } = require('../core/media/wallpaper');
+const { createViewState } = require('../core/globe/view-state');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
@@ -295,6 +296,8 @@ ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylist
 // the wallpaper's music player: YouTube Music's state as 'media' events while a wallpaper listens, its controls, queue and save
 // to playlist (served by the bridge; started once the bridge is up, below)
 ctx.wallpaperMedia = createWallpaperMedia({ bus: ctx.bus, ytm: ctx.ytm, media: ctx.media, ytPlaylists: ctx.ytPlaylists, log: ctx.log });
+// what the wallpaper is showing (mode, camera centre, layers, selection), posted to the bridge: in memory only, null once 30 s old
+ctx.viewState = createViewState();
 if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message));   // warm up: the first read compiles Core Audio (~0.8 s)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
@@ -707,6 +710,7 @@ app.whenReady().then(async () => {
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
     ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
     media: ctx.wallpaperMedia,
+    viewState: ctx.viewState,
     // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
     activity: {
       list: o => ctx.activity.list(o),

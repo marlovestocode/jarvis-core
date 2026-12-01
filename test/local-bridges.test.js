@@ -533,8 +533,9 @@ test('a refused connection on the data call is "not running"', async () => {
   assert.deepEqual(await bridges.get('flights', '/flights'), { ok: false, reason: 'not running' });
 });
 
-test('the module has no URL input: the only exports are the factory', () => {
+test('the module has no URL input: it exports the factory and the frozen ROUTES table, nothing else', () => {
   assert.deepEqual(Object.keys(require('../src/core/net/local-bridges')).sort(), ['ROUTES', 'createLocalBridges']);
+  assert.ok(Object.isFrozen(require('../src/core/net/local-bridges').ROUTES), 'ROUTES is read-only');
   const b = createLocalBridges({ fetch: fake(), enabled: () => true });
   assert.deepEqual(Object.keys(b).sort(), ['get', 'health']);
 });
