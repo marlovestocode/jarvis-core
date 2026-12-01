@@ -354,3 +354,36 @@ test('public stream: the media event carries numbers and a state, never the song
   assert.deepEqual(events.find(e => e.event === 'media').data.track, 7);
   await br.close();
 });
+
+test('activity: the journal goes only to a page with no Origin or file://, words only while allowed', async () => {
+  let words = true;
+  const activity = { list: o => [{ id: 'x', words: o.words }], wordsOn: () => words, explain: async id => (id === 'x' ? 'I checked the weather.' : null) };
+  const { br } = await boot({ activity });
+  let r = await req(br.port, { path: '/ai/activity' });
+  assert.equal(r.status, 200); assert.deepEqual(JSON.parse(r.body), { words: true, items: [{ id: 'x', words: true }] });
+  assert.equal((await req(br.port, { path: '/ai/activity', headers: { origin: 'http://localhost:3000' } })).status, 403);
+  assert.equal((await req(br.port, { path: '/ai/activity', headers: { origin: 'null' } })).status, 403);
+  r = await req(br.port, { path: '/ai/activity/explain?id=x' });
+  assert.equal(r.status, 200); assert.equal(JSON.parse(r.body).text, 'I checked the weather.');
+  assert.equal((await req(br.port, { path: '/ai/activity/explain?id=nope' })).status, 404);
+  words = false;
+  r = await req(br.port, { path: '/ai/activity' });
+  assert.deepEqual(JSON.parse(r.body), { words: false, items: [{ id: 'x', words: false }] });
+  assert.equal((await req(br.port, { path: '/ai/activity/explain?id=x' })).status, 403);
+  await br.close();
+});
+
+test('public stream: a fetch or tool call no turn caused is marked bg; one a turn caused is not', async () => {
+  const p = await freePort();
+  const bus = createBus();
+  const br = await startBridge({ bus, version: '1', ports: [p] });
+  const got = stream(br.port, ev => ev.filter(e => e.event === 'net' || e.event === 'tool').length >= 3);
+  await new Promise(r => setTimeout(r, 50));
+  bus.emit('net', { source: 'weather', ok: true });
+  bus.withCorr('s:1', () => { bus.emit('net', { source: 'weather', ok: true }); bus.emit('tool', { id: 'a', name: 'get_weather', phase: 'start' }); });
+  const { events } = await got;
+  await br.close();
+  const nets = events.filter(e => e.event === 'net').map(e => e.data.bg);
+  assert.deepEqual(nets, [true, undefined]);
+  assert.equal(events.find(e => e.event === 'tool').data.bg, undefined);
+});

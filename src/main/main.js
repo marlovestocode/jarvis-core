@@ -89,6 +89,7 @@ const { createWebAudit } = require('../core/web/audit');
 const { createWeb } = require('../core/web/service');
 const { createKiwix } = require('../core/knowledge/kiwix');
 const { startBridge } = require('../core/bridge');
+const { createActivityJournal, explainMessages } = require('../core/activity/journal');
 const { createEngineRegistries } = require('../core/voice/engines');
 const { createSpeechHost, windowsTts, windowsStt, windowsWake } = require('../core/voice/windows-speech');
 const { createVoiceController } = require('../core/voice/controller');
@@ -221,6 +222,8 @@ ctx.openStockman = async () => {
 };
 // deleting a chat (or the prune of the oldest files) also removes its summary from the cortex
 ctx.sessions = createSessionStore(DATA_DIR, { onRemove: id => ctx.memorySystem?.onChatRemoved(id) });
+// what JARVIS did, turn by turn, for the wallpaper's Activity panel (bridge GET /ai/activity); in memory only
+ctx.activity = createActivityJournal({ bus: ctx.bus, sessions: ctx.sessions });
 ctx.providers = createRegistry();
 ctx.providers.add(NullProvider);
 ctx.providers.add(createOllamaProvider({ getConfig: () => ctx.config, log: ctx.log }));
@@ -704,6 +707,19 @@ app.whenReady().then(async () => {
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
     ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
     media: ctx.wallpaperMedia,
+    // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
+    activity: {
+      list: o => ctx.activity.list(o),
+      wordsOn: () => ctx.getConfig().cortex?.wallpaperLabels !== false,
+      explain: async id => {
+        const e = ctx.activity.get(id);
+        if (!e) return null;
+        if (e.explained) return e.explained;
+        const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 45000);
+        try { const text = (await completeQuick(explainMessages(e), { signal: ac.signal })).trim(); if (text) e.explained = text; return text || 'I could not put that into words just now.'; }
+        finally { clearTimeout(timer); }
+      },
+    },
     onOpen: mode => { ctx.log(`open from wallpaper: ${mode}`); if (mode === 'voice') ctx.startVoice(); else ctx.windows?.showChat(); },
   });
   bridgeStarting.catch(() => {});
