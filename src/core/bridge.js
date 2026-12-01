@@ -7,6 +7,10 @@
 //   GET  /ai/radar/conus, /ai/radar/conus/<n>.png   the US composite: fixed EPSG:4326 box, frame times, PNGs (same origin rule)
 //   GET  /ai/brain/labels?ids=1,2     a few words per node: only when the user allows it, and only to a page with no Origin
 //                                     or file:// (never a localhost web page or a sandboxed frame, which sends Origin: null)
+//   GET  /ai/activity                 the activity journal (core/activity/journal.js): what JARVIS did, turn by turn, and background
+//                                     fetches. Same origin rule as labels; the words (what was asked, arguments, results, the reply)
+//                                     only while cortex.wallpaperLabels is on, else the structure alone ({ words: false })
+//   GET  /ai/activity/explain?id=     JARVIS explains one entry in a few sentences ({ text }); words on only, one at a time
 //   GET  /ai/media                    the playing song's title, artist and album ({} when YouTube Music has nothing)
 //   GET  /ai/media/queue, /ai/media/playlists   what plays next; the playlists the song can be saved to
 //   POST /ai/media                    { action, ... } control the player or save the song (core/media/wallpaper.js; JSON ≤ 1 KB,
@@ -40,8 +44,9 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 // radar = { frames() → { halfKm, times } | null, frame(i) → Buffer | null } | null: NOAA radar frames around home for the globe. Only times and the box size go out, never where home is.
 // brain = { view(opts), labels(ids), labelsOn(), skills() } | null: the cortex picture for the wallpaper (skills() = the skill groups, so tools can fire their neuron)
 // media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
+// activity = { list({ words }), explain(id) → Promise<string | null>, wordsOn() } | null: the Activity panel's journal (core/activity/journal.js)
 const MEDIA_BODY_MAX = 1024;
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, mediaRate = { perSec: 10, burst: 5 } }) {
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, mediaRate = { perSec: 10, burst: 5 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
@@ -50,6 +55,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
   let lastWeather = null;      // replayed to a wallpaper that connects later, so the threat level and warning outlines are there at once
   let lastMedia = null;        // the same for the music player: what YouTube Music is doing, without waiting for the next read
   let tokens = mediaRate.burst, tokensAt = Date.now();   // POST /ai/media: a token bucket
+  let explaining = false;   // one explanation at a time: each is a model call
   const lastLevel = new Map(); // source -> time sent
   const BOOT_REPLAY_MS = 20000;
   let bootEvents = [];         // replayed to clients that connect during boot (the wallpaper often starts later)
@@ -117,6 +123,9 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       out.text = '';
       if (Array.isArray(ev.alts)) out.alts = ev.alts.slice(0, 8).map(a => ({ prob: num(a?.prob) ?? 0 }));
     }
+    // a fetch or tool call that no turn caused (no corr: the radar frames, the weather watch, a scheduled task) is marked, so the
+    // wallpaper never draws it as JARVIS working on something the user asked
+    if ((type === 'net' || type === 'tool') && ev.corr === undefined) out.bg = true;
     if (ev.type === 'boot' && ev.stage === 'done' && /^\d+ of \d+ ready$/.test(ev.detail)) out.detail = ev.detail;
     return out;
   }
@@ -206,6 +215,24 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       if (url === '/ai/media') { let w = null; try { w = media.words(); } catch { /* nothing to name */ } return json(200, w || {}); }
       Promise.resolve().then(() => (url === '/ai/media/queue' ? media.queue().then(b => ({ code: 200, body: b })) : media.playlists()))
         .then(r => json(r.code, r.body), () => json(503, { error: 'failed' }));
+      return;
+    }
+    if (activity && (url === '/ai/activity' || url === '/ai/activity/explain')) {
+      if (!okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }
+      const json = (code, body) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body ?? {})); };
+      let words = false;
+      try { words = !!activity.wordsOn(); } catch { /* structure only */ }
+      if (url === '/ai/activity') {
+        try { return json(200, { words, items: activity.list({ words }) }); } catch { return json(503, { error: 'failed' }); }
+      }
+      if (!words) return json(403, { error: 'words off' });
+      const id = new URLSearchParams(query).get('id') || '';
+      if (!id || id.length > 160) return json(400, { error: 'id' });
+      if (explaining) return json(429, { error: 'busy' });
+      explaining = true;
+      Promise.resolve().then(() => activity.explain(id))
+        .then(text => (text == null ? json(404, { error: 'unknown' }) : json(200, { text: String(text).slice(0, 2000) })), () => json(503, { error: 'failed' }))
+        .finally(() => { explaining = false; });
       return;
     }
     if (url === '/ai/brain/labels' && brain) {
