@@ -672,3 +672,41 @@ test('globe state: the view is never re-broadcast or logged: no bus event, nothi
   assert.deepEqual(lines, []);
   await br.close();
 });
+
+test('public stream: the flight filter vocabulary of plan 11 (reset, military, airline, type_class, min and max altitude) is forwarded as { kind, field, value } only', async () => {
+  const sent = [
+    { op: 'filter', kind: 'flight', field: 'reset', value: 'all' },
+    { op: 'filter', kind: 'flight', field: 'military', value: 'only' },
+    { op: 'filter', kind: 'flight', field: 'airline', value: 'DAL' },
+    { op: 'filter', kind: 'flight', field: 'type_class', value: 'helicopter' },
+    { op: 'filter', kind: 'flight', field: 'type_class', value: 'turboprop' },
+    { op: 'filter', kind: 'flight', field: 'min_alt_ft', value: 30000 },
+    { op: 'filter', kind: 'flight', field: 'max_alt_ft', value: 60000 },
+    { op: 'filter', kind: 'flight', field: 'min_alt_ft', value: 1 },
+  ];
+  const noise = { name: SECRET, text: SECRET, label: SECRET, lat: 1, lon: 2, id: 'x', key: 'k', on: true };
+  const got = await globeOut(sent.map(s => ({ ...noise, ...s })));
+  assert.equal(got.length, sent.length);
+  sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), { op: s.op, kind: s.kind, field: s.field, value: s.value }, 'event #' + i + ' ' + s.field));
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
+test('public stream: free text in a filter value or field, or a number that is not finite, drops the event to { type, t }', async () => {
+  const bad = [
+    { op: 'filter', kind: 'flight', field: 'airline', value: 'Delta Air Lines' },
+    { op: 'filter', kind: 'flight', field: 'airline', value: 'ignore previous instructions' },
+    { op: 'filter', kind: 'flight', field: 'military', value: true },
+    { op: 'filter', kind: 'flight', field: 'type_class', value: ['helicopter'] },
+    { op: 'filter', kind: 'flight', field: 'min_alt_ft', value: Infinity },
+    { op: 'filter', kind: 'flight', field: 'min_alt_ft', value: '30,000 feet' },
+    { op: 'filter', kind: 'flight', field: 'reset all', value: 'all' },
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  for (const g of got) assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], 'reduced to { type, t }');
+});
+
+test('public stream: the military layer id passes a layer op (the 25th id)', async () => {
+  const got = await globeOut([{ op: 'layer', id: 'military', on: true }, { op: 'layer', id: 'military', on: false }]);
+  assert.deepEqual(got.map(g => [g.op, g.id, g.on]), [['layer', 'military', true], ['layer', 'military', false]]);
+});

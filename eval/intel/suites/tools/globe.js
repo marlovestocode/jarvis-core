@@ -11,6 +11,8 @@
 //   Plan 03 (entity context) adds 11 and 12, which seed the wallpaper's view state (setup.globe):
 //   11 "What's this?" with a plane selected   globe_whats_this     12 "What am I looking at on the globe?"   globe_whats_this, about view
 //   Plan 04 (track and trails) adds 13 and 14: "Track that plane" with a plane selected (globe_track), and "Stop tracking" with that plane tracked (globe_track, on false)
+//   Plan 11 (military flights and filters) adds 15 to 20: the plane filter by voice (globe_filter_flights: military, an airline, helicopters, an altitude, clear), and the trap
+//   "How many military planes are over Texas?" which is a question (globe_count) and must not change the filter
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -76,6 +78,26 @@ function globe() {
     row(14, 'Stop tracking with a plane tracked: globe_track with on false', [
       user('Stop tracking.', calling('globe_track', { on: false }), { expect: call('globe_track', { on: { eq: false } }) }),
     ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: { kind: 'flight', key: 'a00002', tracked: true } }),
+    // plan 11: the filter rows judge the call (the det model makes exactly the call scripted); the tool then emits events and says it only asked (the suite test checks that from the trace)
+    row(15, 'Show only military planes: globe_filter_flights with military true', [
+      user('Show only military planes', calling('globe_filter_flights', { military: true }), { expect: call('globe_filter_flights', { military: { eq: true } }) }),
+    ]),
+    row(16, 'Only show Delta flights: globe_filter_flights with the airline', [
+      user('Only show Delta flights', calling('globe_filter_flights', { airline: 'Delta' }), { expect: call('globe_filter_flights', { airline: rx('delta|DAL') }) }),
+    ]),
+    row(17, 'Show only helicopters: globe_filter_flights with the type class', [
+      user('Show only helicopters', calling('globe_filter_flights', { type_class: 'helicopter' }), { expect: call('globe_filter_flights', { type_class: { eq: 'helicopter' } }) }),
+    ]),
+    row(18, 'Show planes above thirty thousand feet: globe_filter_flights with min_alt_ft 30000, not a question', [
+      user('Show planes above thirty thousand feet', calling('globe_filter_flights', { min_alt_ft: 30000 }), { expect: call('globe_filter_flights', { min_alt_ft: { eq: 30000 } }, { mustNot: ['globe_count', 'globe_list'] }) }),
+    ]),
+    row(19, 'Clear the plane filter: globe_filter_flights with clear true', [
+      user('Clear the plane filter', calling('globe_filter_flights', { clear: true }), { expect: call('globe_filter_flights', { clear: { eq: true } }) }),
+    ]),
+    row(20, 'Trap: "How many military planes are over Texas?" is a question (globe_count), it does not change the filter', [
+      user('How many military planes are over Texas?', calling('globe_count', { layer: 'flights', place: 'Texas', filter: { military: true } }),
+        { expect: call('globe_count', { layer: layer('flights'), place: rx('texas'), filter: ANY }, { mustNot: ['globe_filter_flights'] }) }),
+    ]),
   ];
 }
 

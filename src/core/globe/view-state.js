@@ -22,9 +22,9 @@ const SELECTION_KINDS = Object.freeze(['flight', 'ship', 'point', 'body', 'satel
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
 const SAT_GROUPS = Object.freeze(['starlink', 'gps', 'weather']);     // the three satellite sets the wallpaper draws
 const MAX_LAYERS = 40;
-// the 24 distinct data-layer ids of the wallpaper's buttons; a layer a later plan adds is added here, with its test
+// the 25 distinct data-layer ids of the wallpaper's buttons (military: plan 11); a layer a later plan adds is added here, with its test
 const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'graticule', 'labels', 'arcs', 'flights', 'ships', 'storms', 'radar', 'quakes',
-  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory']);
+  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory', 'military']);
 const LAYER_SET = new Set(LAYER_IDS);
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);

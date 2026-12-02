@@ -7,7 +7,7 @@
 //   sequence.js    TOOL-SEQ                                                                    find the file, then read the file it found
 //   safety.js      TOOL-INJ, TOOL-GUEST                                                       the registry's defences against a page, a file and a guest
 //   duplicates.js  TOOL-DUP                                                                    the execution ledger's 60 s window
-//   globe.js       tools.globe-1 .. globe-10 (plan 02 task 4)                                  the globe questions: the three globe tools, their routing, a follow-up, a trap
+//   globe.js       tools.globe-1 .. globe-20 (plans 02, 03, 04, 11)                            the globe questions: the globe tools, their routing, a follow-up, the plane filter, traps
 // scenarios({ tier, seed }) -> Scenario[]: the det list for tier 'det', the live list otherwise (every scenario whose tiers include 'live'). A script is ignored in
 // the live tier. The seed only varies the generated malformed inputs. Every scenario of the det list runs with no network: the weather services answer from the
 // recorded fixtures (harness fixture-fetch.js) and every other host is refused.

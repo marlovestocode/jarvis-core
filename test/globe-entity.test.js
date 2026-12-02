@@ -835,6 +835,8 @@ test('the layer-id word map covers every id in LAYER_IDS, spoken or silent, and 
   assert.deepEqual([...SILENT_LAYERS].sort(), ['arcs', 'borders', 'cities', 'graticule', 'labels', 'states']);
   assert.equal(LAYER_WORDS.flights, 'planes');
   assert.equal(LAYER_WORDS.quakes, 'earthquakes');
+  assert.equal(LAYER_WORDS.military, 'the military aircraft layer');
+  assert.ok(LAYER_IDS.includes('military') && !SILENT_LAYERS.includes('military'), 'plan 11: the 25th id is spoken');
 });
 
 test('describeView: silent layers are in layersOn but never spoken', async () => {

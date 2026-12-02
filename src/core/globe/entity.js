@@ -55,7 +55,7 @@ const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest'
 // what a layer is called when the view is described; the layers a view does not describe are silent (a test holds the two to LAYER_IDS)
 const LAYER_WORDS = Object.freeze({ flights: 'planes', ships: 'ships', quakes: 'earthquakes', fires: 'wildfires', storms: 'storms', radar: 'weather radar', lightning: 'lightning', smoke: 'smoke',
   air: 'air quality', wind: 'wind', ocean: 'sea temperature', clouds: 'clouds', aurora: 'the aurora', volcanoes: 'volcanoes', iss: 'the space station', eclipse: 'eclipse paths',
-  satellites: 'satellites', memory: 'memory' });
+  satellites: 'satellites', memory: 'memory', military: 'the military aircraft layer' });
 const SILENT_LAYERS = Object.freeze(['borders', 'states', 'cities', 'graticule', 'labels', 'arcs']);
 const COUNTABLE = ['flights', 'ships', 'quakes', 'fires'];
 const COUNT_WORDS = { flights: ['plane', 'planes', 'Planes', 'flights feed'], ships: ['ship', 'ships', 'Ships', 'ships feed'], quakes: ['earthquake', 'earthquakes', 'Earthquakes', 'quake feed'], fires: ['wildfire', 'wildfires', 'Wildfires', 'fire feed'] };

@@ -126,6 +126,27 @@ const GLOBE_TRACK = new RegExp(`${SAY_LEAD}${TRACK_LEAD}(?:` + [
   String.raw`(?:unfollow|untrack)(?: (?:it|that|this|that one|this one))?`,
 ].join('|') + `)${SAY_TAIL}`, 'i');
 const GLOBE_TRACK_THIS = new RegExp(`${SAY_LEAD}${TRACK_LEAD}${TRACK_VERB} (?:it|that|this|that one|this one)(?: for me)?${SAY_TAIL}`, 'i');
+// "Show only military planes" (globe_filter_flights): narrow the planes the globe draws, or clear that. A WHOLE-utterance match like GLOBE_TRACK (same leading and trailing allowances and
+// "can you" / "please" in front). The subject must be a plane word: military, a class (helicopters, jets, turboprops, piston planes), an airline from the table (src/core/globe/airlines.js),
+// or planes with an altitude band that says feet or thousand ("planes above 30,000 feet"). A class or an airline needs "only" or "just" ("only Delta", "only helicopters"), or "show" with
+// "military" or a plane word after it ("show Delta flights", "show military planes"); a bare "show Delta" is no command. "clear / remove / reset the filter" is the way out.
+// Left out on purpose, because the subject is not the planes or the sentence is a question or not a command: "anything above 40,000 feet near me" and "how many military planes are over
+// Texas" (GLOBE_Q), "only me", "show only the unread emails", "clear the cache", "filter my inbox", "only play jazz", "military history of Rome", "show me the planes over Texas".
+const NUMBER_WORDS = '(?:\\d[\\d,.]*|[a-z]+(?:-[a-z]+)? thousand)';
+const FT = '(?:\\d[\\d,.]* ?(?:feet|foot|ft)|[a-z]+(?:-[a-z]+)? thousand(?: ?(?:feet|foot|ft))?)';
+const ALT_BAND = `(?:(?:above|over|below|under|higher than|lower than|more than|less than|at least|at most) ${FT}|between ${NUMBER_WORDS} (?:and|to) ${FT})`;
+const PLANE_WORD = '(?:planes?|aircraft|airplanes?|flights?|jets)';
+const MIL_CLASS = '(?:military(?: (?:planes?|aircraft|airplanes?|flights?|jets|helicopters?|choppers?|turboprops?))?|helicopters?|choppers?|turboprops?|jets|piston (?:planes|aircraft))';
+const AIRLINE_SAID = `(?:${require('../globe/airlines').SPOKEN.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?:\\s+(?:air ?lines?|airways))?`;
+const ONLY_LEAD = '(?:(?:show|display|keep|give)(?: me)?\\s+(?:only|just)|(?:only|just)(?:\\s+(?:show|display)(?: me)?)?)(?:\\s+the)?';
+const SHOW_LEAD = '(?:show|display)(?: me)?(?:\\s+the)?';
+const GLOBE_FILTER = new RegExp(`${SAY_LEAD}${TRACK_LEAD}(?:` + [
+  `${ONLY_LEAD}\\s+(?:${MIL_CLASS}|${AIRLINE_SAID}(?:\\s+${PLANE_WORD})?)(?:\\s+${ALT_BAND})?`,
+  `${ONLY_LEAD}\\s+(?:the\\s+)?${PLANE_WORD}\\s+${ALT_BAND}`,
+  `${SHOW_LEAD}\\s+(?:${MIL_CLASS}|${AIRLINE_SAID}\\s+${PLANE_WORD})(?:\\s+${ALT_BAND})?`,
+  `${SHOW_LEAD}\\s+${PLANE_WORD}\\s+${ALT_BAND}`,
+  '(?:clear|remove|reset|drop|cancel|turn off|get rid of)(?: (?:the|all|my))?(?: (?:plane|planes|flight|flights|aircraft|airline|military|globe|map))? filters?(?: (?:on|from) the (?:globe|map))?',
+].join('|') + `)${SAY_TAIL}`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -134,10 +155,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -149,4 +170,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

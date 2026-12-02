@@ -1,5 +1,5 @@
 // "How many planes are over Texas?" and "what's this?": the tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
-// globe_whats_this, globe_launches, globe_track).
+// globe_whats_this, globe_launches, globe_track, globe_filter_flights).
 // They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
 // engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
 // docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10; globe_whats_this: 2026-12-01-entity-context-design.md §4 to §6.
@@ -20,12 +20,17 @@
 //   - globe_track is TRUSTED (not untrusted): it echoes only ids it validated itself (a callsign or an MMSI the model gave, matched against a pattern) and fixed
 //     sentences, never a bridge field. It reads /flights (to find the icao24 of a callsign) and /ships/info (to check an MMSI exists), says nothing from them, emits
 //     one `track` op and says "tracking" only when the view state's selection shows the same kind and key with tracked true (track-trails design, voice).
+//   - globe_filter_flights is TRUSTED too and reads no bridge: it emits one `reset` then one `filter` op per argument (ids and numbers only, validated here; the airline is resolved to its
+//     callsign prefix in core), and says only that it ASKED the globe: the events are not atomic and the page does not report a filter back, so it never claims the globe shows it. Plan 11.
+//   - a military question (`military` true) is read from the bridge's military feed (body.mil): its freshness is body.mil.age, and while the bridge serves only that feed
+//     (source 'adsb.lol-mil-only': no OpenSky login or OpenSky down) every other plane question says it cannot see civil planes. Plan 11, spec §4 "The question field and the source".
 //   - globe_launches reads the world bridge's /world/layer?name=launches (launches spec, Voice) and nothing else: no home, no coordinates, no distance in the
 //     answer. Names are cut down to safe words; times are the PC's local time; "NET" is always said as "no earlier than".
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
+const { airlineCode, airlineName } = require('../globe/airlines');
 const entityDefault = require('../globe/entity');
 const { cleanText, safeWords, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
 const launchWords = require('../globe/launches');
@@ -74,6 +79,21 @@ const COUNT_ONLY = 'Could not follow up: I only gave a count, not a list. Ask me
 const QUAKE_FLOOR = 'The quake feed only holds M4.5 and up from the last 48 hours.';
 const NIFC = '(NIFC covers US fires only)';
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
+// the flights bridge serves only the military feed (no OpenSky login, or OpenSky is down): a plane question that is not about military planes cannot be answered (plan 11 spec §4)
+const MIL_ONLY = 'adsb.lol-mil-only';
+const MIL_ONLY_LINE = 'Could not answer: OpenSky is not answering, so I can only see military planes right now. Ask about military planes.';
+const MIL_STALE_MS = 4 * 60000;                                                      // the bridge fetches the military list every 3 minutes
+const MIL_COVERAGE = 'This covers the military planes the open ADS-B network can hear, which is not every military aircraft.';
+// globe_filter_flights: fixed lines; the only variable parts are validated codes, enum words and numbers
+const PLANE_CLASSES = ['helicopter', 'jet', 'turboprop', 'piston'];
+const CLASS_PLURAL = { helicopter: 'helicopters', jet: 'jets', turboprop: 'turboprops', piston: 'piston planes' };
+const ALT_LO = 1, ALT_HI = 60000;
+const FLT_ARGS = ['military', 'airline', 'type_class', 'min_alt_ft', 'max_alt_ft', 'clear'];
+const filt = msg => `Could not filter: ${msg}`;
+const FILTER_WHAT = filt('say what to filter by.');
+const FILTER_CODE = filt('give me the three-letter code, like DAL.');
+const FILTER_NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the globe did NOT change. Tell the user plainly.';
+const FILTER_UNSURE = "I can't see from here whether it applied.";
 
 const apply = msg => `Could not apply that: ${msg}`;
 // a key the model made up is echoed back only after it is cut down to letters, digits and underscores (30 at most): it is outside text
@@ -117,19 +137,8 @@ const FILTER = {
 };
 const FILTER_KEYS = Object.keys(FILTER);
 
-// Major airlines: name (without "airlines"/"airways") -> ICAO code. A name that is not here and is not three letters asks for the code (plan 11 owns a larger table).
-const AIRLINES = Object.freeze({
-  delta: 'DAL', united: 'UAL', american: 'AAL', southwest: 'SWA', jetblue: 'JBU', alaska: 'ASA', spirit: 'NKS', frontier: 'FFT', 'air canada': 'ACA', westjet: 'WJA',
-  british: 'BAW', lufthansa: 'DLH', 'air france': 'AFR', klm: 'KLM', ryanair: 'RYR', easyjet: 'EZY', turkish: 'THY', emirates: 'UAE', qatar: 'QTR', etihad: 'ETD',
-  qantas: 'QFA', singapore: 'SIA', cathay: 'CPA', 'cathay pacific': 'CPA', fedex: 'FDX', 'federal express': 'FDX', ups: 'UPS',
-});
-const airlineCode = v => {
-  const t = v.trim();
-  if (/^[A-Za-z]{3}$/.test(t)) return t.toUpperCase();
-  const k = t.toLowerCase().replace(/\b(?:air ?lines?|airways)\b/g, '').replace(/\s+/g, ' ').trim();
-  return Object.hasOwn(AIRLINES, k) ? AIRLINES[k] : null;
-};
-
+// An airline name or a three-letter code becomes the callsign prefix: src/core/globe/airlines.js (the 56-entry table of the wallpaper's flight filter; a name that is not in it
+// and is not three letters asks for the code).
 const forWords = layers => layers.map(l => LAYER_WORD[l]).join(' and ');
 const MEANING = { 7700: 'general emergency', 7600: 'radio failure', 7500: 'unlawful interference' };   // what the code is, as in the squawk-watch spec: never "in distress" or "hijacked"
 
@@ -264,6 +273,7 @@ const EVENT_NAME = { EQ: 'earthquake', TC: 'tropical cyclone', FL: 'flood', VO: 
 function nounFor(layer, entries, n) {
   const get = k => entries.find(e => e.key === k)?.value;
   if (layer === 'ships' && get('ship_class')) return plural(n, CLASS_NOUN[get('ship_class')]);
+  if (layer === 'flights' && typeof get('military') === 'boolean') return get('military') ? plural(n, ['military plane', 'military planes']) : 'non-military planes';
   if (layer === 'disasters' && (get('alert_level') || get('event_type'))) {
     const type = get('event_type') ? `${EVENT_NAME[get('event_type')]} alert` : 'disaster alert';
     return `${get('alert_level') ? `${get('alert_level')} ` : ''}${n === 1 ? type : `${type}s`}`;
@@ -278,6 +288,7 @@ const MISSING = {
   shipClass: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no type yet`,
   destination: n => `${n} ${n === 1 ? 'ship reports' : 'ships report'} no destination yet`,
   flag: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no flag on record`,
+  military: n => `${n} ${n === 1 ? 'plane has' : 'planes have'} no military flag`,
   mag: n => `${n} ${n === 1 ? 'quake has' : 'quakes have'} no magnitude`,
   ageMin: n => `${n} ${n === 1 ? 'record has' : 'records have'} no time`,
   acres: n => `${n} ${n === 1 ? 'fire has' : 'fires have'} no size reported`,
@@ -369,7 +380,13 @@ function freshness(layer, body) {
   }
   return { state: stale ? 'stale' : 'ok', ageMs };
 }
-const staleClause = f => (f.state === 'stale' ? ageClause(f.ageMs) : '');
+// a military answer is as old as the military list (body.mil.age, ms), not the OpenSky snapshot; older than 4 minutes it says so
+function milFreshness(body) {
+  const age = isObj(body) && isObj(body.mil) && finite(body.mil.age) && body.mil.age >= 0 ? body.mil.age : null;
+  const stale = age !== null && age > MIL_STALE_MS;
+  return { state: stale ? 'stale' : 'ok', ageMs: age, clause: stale ? ` (the military list is from ${describeAge(age)})` : '' };
+}
+const staleClause = f => (f.state === 'stale' ? (typeof f.clause === 'string' ? f.clause : ageClause(f.ageMs)) : '');
 
 // the plan-01 client's refusal, or a body that is not usable -> the line the model says (the words are globe/feed-words.js, shared with the entity code)
 const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
@@ -384,7 +401,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   const online = () => cfg().online?.enabled !== false;
   const homePoint = () => { const l = cfg().location; return finite(l?.lat) && finite(l?.lon) ? { lat: l.lat, lon: l.lon } : null; };
 
-  async function readFeed(layer) {
+  async function readFeed(layer, { military = false } = {}) {
     const feed = FEED[layer] || WORLD;
     let res;
     try { res = await localBridges.get(feed.bridge, feed.path); } catch { res = { ok: false, reason: 'failed' }; }
@@ -393,7 +410,10 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (!isObj(body)) return { line: feedLine(feed, 'bad') };
     if (layer === 'flights' || layer === 'ships') {
       const rows = layer === 'flights' ? body.planes : body.ships;
-      if (body.configured === false) return { line: feedLine(feed, 'unconfigured') };
+      // the source decides, not `configured`: a bridge with no OpenSky login that serves the military feed is up, for military questions
+      const milOnly = layer === 'flights' && body.source === MIL_ONLY;
+      if (milOnly && !military) return { line: MIL_ONLY_LINE };
+      if (body.configured === false && !milOnly) return { line: feedLine(feed, 'unconfigured') };
       if (!Array.isArray(rows)) return { line: feedLine(feed, 'bad') };
       if (rows.length === 0) return { line: feedLine(feed, 'warming') };
     } else {
@@ -403,7 +423,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     }
     let a;
     try { a = adapt(layer, body); } catch { return { line: feedLine(feed, 'bad') }; }
-    return { a, fresh: freshness(layer, body) };
+    return { a, fresh: layer === 'flights' && military ? milFreshness(body) : freshness(layer, body) };
   }
 
   // an engine error -> the line the model says
@@ -429,6 +449,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const out = [];
     const get = k => entries.find(e => e.key === k)?.value;
     if (layer === 'quakes' && ((finite(get('magnitude_above')) && get('magnitude_above') < 4.5) || get('newer_than_hours') > 48)) out.push(QUAKE_FLOOR);
+    if (layer === 'flights' && get('military') === true) out.push(MIL_COVERAGE);
     if (layer === 'ships' && finite(get('speed_below_kt')) && get('speed_below_kt') > 0) out.push('(a speed of 0 can mean not moving or no speed reported)');
     if (layer === 'ships' && entries.some(e => e.key === 'destination')) out.push('Destinations are typed in by the crew and can be old or wrong.');
     return out;
@@ -519,7 +540,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const lim = op === 'list' ? readLimit(args) : {};
     if (lim.error) return lim.error;
 
-    const feed = await readFeed(layer);
+    const feed = await readFeed(layer, { military: layer === 'flights' && f.entries.some(e => e.key === 'military' && e.value === true) });
     if (feed.line) return feed.line;
     const resolved = await resolveArea({ place: args.place, near_me: args.near_me, radius_mi: args.radius_mi, layer }, { fetcher, home: homePoint() });
     if (resolved.error) return resolved.message;
@@ -632,7 +653,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       if (typeof args.callsign !== 'string' || !CALLSIGN_ARG.test(args.callsign)) return TRACK_BAD_CALLSIGN;
       if (!online()) return OFF_LINE;                                                  // only the lookup through the bridge needs online lookups; the selection path and a stop make no request
       const cs = args.callsign.toUpperCase();
-      const feed = await readFeed('flights');
+      const feed = await readFeed('flights', { military: true });                      // a callsign is looked up in whatever planes the bridge serves, military-only included (nothing is counted or said about them)
       if (feed.line) return feed.line;
       const hits = feed.a.records.filter(r => Array.isArray(r) && typeof r[1] === 'string' && r[1].trim().toUpperCase() === cs);       // a row is [icao24, callsign, ...]
       if (hits.length > 1) return `Could not track that: more than one plane is using the callsign ${cs}; click the one you mean.`;
@@ -695,6 +716,55 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     return out.wrap ? wrapSource('live launch feed', out.text) : out.text;
   }
 
+  // ---- globe_filter_flights (military-filters spec §4): narrow the planes the globe draws. A command REPLACES the filter: a `reset` event first, then one event per field ----
+  function filterFlights(rawArgs) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (!FLT_ARGS.includes(k)) return filt(`${keyName(k)} is not something I can filter by.`);
+    const has = v => v !== undefined && v !== null;
+    const flag = k => {
+      if (!has(args[k])) return { value: false };
+      const b = typeof args[k] === 'string' ? ({ true: true, false: false })[args[k].trim().toLowerCase()] : args[k];
+      return typeof b === 'boolean' ? { value: b } : { error: filt(`${k} must be true or false.`) };
+    };
+    const mil = flag('military'); if (mil.error) return mil.error;                   // only true counts: false is "nothing to do"
+    const clr = flag('clear'); if (clr.error) return clr.error;
+    let code = null;
+    if (has(args.airline)) {
+      code = typeof args.airline === 'string' && args.airline.length <= 40 ? airlineCode(args.airline) : null;
+      if (!code) return FILTER_CODE;
+    }
+    let cls = null;
+    if (has(args.type_class)) {
+      cls = typeof args.type_class === 'string' ? args.type_class.trim().toLowerCase() : null;
+      if (!PLANE_CLASSES.includes(cls)) return filt(`type_class must be one of ${PLANE_CLASSES.join(', ')}.`);
+    }
+    const alt = k => {
+      if (!has(args[k])) return {};
+      const v = typeof args[k] === 'string' && args[k].trim() !== '' ? Number(args[k]) : args[k];
+      return finite(v) && v >= ALT_LO && v <= ALT_HI ? { value: Math.round(v) } : { error: filt(`${k} must be a number from ${ALT_LO} to ${ALT_HI}.`) };
+    };
+    const lo = alt('min_alt_ft'); if (lo.error) return lo.error;
+    const hi = alt('max_alt_ft'); if (hi.error) return hi.error;
+    if (lo.value !== undefined && hi.value !== undefined && lo.value > hi.value) return filt('min_alt_ft cannot be more than max_alt_ft.');
+
+    const fields = [{ field: 'reset', value: 'all' }];                              // always first: a command replaces the filter
+    if (mil.value) fields.push({ field: 'military', value: 'only' });
+    if (code) fields.push({ field: 'airline', value: code });
+    if (cls) fields.push({ field: 'type_class', value: cls });
+    if (lo.value !== undefined) fields.push({ field: 'min_alt_ft', value: lo.value });
+    if (hi.value !== undefined) fields.push({ field: 'max_alt_ft', value: hi.value });
+    if (fields.length === 1 && !clr.value) return FILTER_WHAT;
+    for (const f of fields) bus?.emit('globe', { op: 'filter', kind: 'flight', ...f });
+    if (wallpaperClients() === 0) return FILTER_NOT_CONNECTED;
+    if (fields.length === 1) return `I asked the globe to clear the plane filter. ${FILTER_UNSURE}`;
+
+    const noun = cls ? CLASS_PLURAL[cls] : 'planes';
+    const who = [mil.value ? 'military' : null, code ? `${airlineName(code) ? `${airlineName(code)} (${code})` : code}` : null].filter(Boolean);
+    const band = lo.value !== undefined && hi.value !== undefined ? `between ${fmt(lo.value)} and ${fmt(hi.value)} ft` : lo.value !== undefined ? `above ${fmt(lo.value)} ft` : hi.value !== undefined ? `below ${fmt(hi.value)} ft` : '';
+    const what = [...who, noun].join(' ') + (band ? ` ${band}` : '');
+    return `I asked the globe to show only ${what}. This replaces any filter that was set. ${FILTER_UNSURE}${mil.value ? ' That needs the MILITARY layer, which the globe turns on itself.' : ''}`;
+  }
+
   return [
     {
       name: 'globe_count', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
@@ -744,6 +814,15 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       description: 'Follow a plane, ship or satellite on the globe: keeps it selected, keeps the camera on it, draws its trail. With no callsign or mmsi it uses what is selected. on false stops following.',
       params: { type: 'object', properties: { callsign: s('plane callsign, e.g. AAL750'), mmsi: s('ship MMSI, 9 digits'), on: { type: 'boolean', description: 'false to stop' } }, additionalProperties: false },
       run: (args, ctx) => track(args, ctx),
+    },
+    {
+      // trusted on purpose, like globe_track: the result is a fixed sentence built from validated arguments, never a bridge field (the group leaves it out of its untrusted map)
+      name: 'globe_filter_flights', effect: 'read', volatile: true, untrusted: false, timeoutMs: 15000,
+      examples: ['show only military planes', 'only Delta flights', 'only helicopters', 'show planes above 30,000 feet', 'clear the filter'],
+      hint: "globe_filter_flights: 'show only military', 'only Delta', 'only helicopters', 'planes above 30,000 feet', 'clear the filter'; use it, never lookup_knowledge",
+      description: 'Show only some planes on the globe: military, an airline, a type of aircraft or an altitude band. clear true removes the filter.',
+      params: { type: 'object', properties: { military: { type: 'boolean', description: 'only military planes' }, airline: s('name or 3-letter code, e.g. Delta, DAL'), type_class: { type: 'string', enum: PLANE_CLASSES, description: 'kind of aircraft' }, min_alt_ft: n('feet'), max_alt_ft: n('feet'), clear: { type: 'boolean', description: 'true removes the filter' } }, additionalProperties: false },
+      run: args => filterFlights(args),
     },
   ];
 }

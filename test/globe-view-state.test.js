@@ -111,10 +111,13 @@ test('layers: duplicates collapse; a non-string or a non-array is a 400; more th
   assert.equal(vs.set(good({ layers: Array(41).fill('flights') })).field, 'layers');
 });
 
-test('the layer list is the 24 ids of the wallpaper buttons', () => {
-  assert.equal(LAYER_IDS.length, 24);
-  assert.equal(new Set(LAYER_IDS).size, 24);
-  for (const id of ['borders', 'flights', 'ships', 'lightning', 'wind', 'ocean', 'memory', 'satellites']) assert.ok(LAYER_IDS.includes(id), id);
+test('the layer list is the 25 ids of the wallpaper buttons (military is the 25th, plan 11)', () => {
+  assert.equal(LAYER_IDS.length, 25);
+  assert.equal(new Set(LAYER_IDS).size, 25);
+  for (const id of ['borders', 'flights', 'ships', 'lightning', 'wind', 'ocean', 'memory', 'satellites', 'military']) assert.ok(LAYER_IDS.includes(id), id);
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good({ layers: ['flights', 'military', 'hologram'] })), { ok: true });
+  assert.deepEqual(vs.current().layers, ['flights', 'military'], 'the new id is kept, an unlisted one is dropped');
   assert.ok(Object.isFrozen(LAYER_IDS));
 });
 

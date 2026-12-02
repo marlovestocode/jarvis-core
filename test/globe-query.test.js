@@ -29,7 +29,7 @@ test('adapt: reads the bridge body without copying rows; normalises the destinat
   assert.deepEqual(as.ctx.dests[1], { name: null, locode: 'USHOU' });
   assert.equal(as.ctx.dests[2], null, 'FOR ORDERS is no destination');
   assert.deepEqual(as.ctx.dests[3], { name: 'HOUSTON', locode: null }, 'a route keeps its last leg');
-  assert.equal(af.ctx.unavailable.size, 0, 'a body with emergencies can answer squawk');
+  assert.deepEqual([...af.ctx.unavailable], ['military'], 'a body with emergencies can answer squawk; with no mil key it cannot answer military');
   assert.equal(as.ctx.unavailable.size, 0);
   assert.equal(adapt('ships', s).unavailable.size, 0);
 });
@@ -153,7 +153,7 @@ test('quakes, fires and disasters', () => {
 
 test('FIELD_UNAVAILABLE for every absence in the spec, with no partial answer', () => {
   const f = fx('flights'), s = fx('ships');
-  for (const field of ['verticalFpm', 'typeCode', 'military']) {
+  for (const field of ['verticalFpm', 'typeCode']) {
     const w = run('flights', f, { where: [{ field, op: 'gt', value: 1 }, { field: 'altitudeFt', op: 'gt', value: 1 }] });
     assert.equal(w.error, 'FIELD_UNAVAILABLE', field); assert.equal(w.field, field); assert.ok(w.reason.length > 5);
     assert.equal(w.total, undefined, 'no partial answer');
@@ -163,7 +163,8 @@ test('FIELD_UNAVAILABLE for every absence in the spec, with no partial answer', 
   }
   assert.match(run('flights', f, { where: [{ field: 'verticalFpm', op: 'gt', value: 1 }] }).reason, /climb and descent rates come one plane at a time/);
   assert.match(run('flights', f, { where: [{ field: 'typeCode', op: 'eq', value: 'B738' }] }).reason, /aircraft types come one plane at a time/);
-  assert.match(run('flights', f, { where: [{ field: 'military', op: 'eq', value: true }] }).reason, /does not say which planes are military/);
+  const m = run('flights', f, { where: [{ field: 'military', op: 'eq', value: true }] });          // the fixture has no `mil` key: the layer is off
+  assert.equal(m.error, 'FIELD_UNAVAILABLE'); assert.equal(m.reason, 'the military feed is off: the MILITARY layer has to be on in the globe');
   const u = run('flights', f, { where: [{ field: 'banana', op: 'eq', value: 1 }] });
   assert.equal(u.error, 'FIELD_UNAVAILABLE'); assert.equal(u.field, 'banana');
   assert.equal(run('ships', s, { where: [{ field: 'altitudeFt', op: 'gt', value: 1 }] }).error, 'FIELD_UNAVAILABLE', 'a flights field on ships');
@@ -564,4 +565,112 @@ test('follow-up: peek says what is kept (layer, area, size) without touching it,
   assert.equal(fu.first().error, 'NO_FOLLOWUP', 'a count spoke no item, and peek did not change that');
   now += 5 * 60000 + 1;
   assert.deepEqual(fu.peek(), { error: 'NO_FOLLOWUP', reason: 'expired' });
+});
+
+// ---- military: a field of its own per body (plan 11 Task 4; spec §4 "The question field and the source") ----
+
+const MIL_IDS = new Set(['a00002', 'a00006', 'a00012']);
+// the flights fixture as the bridge sends it while the MILITARY layer is on: 10-column rows (row[8] mil 1 or 0, row[9] class), `source` and `mil`
+function milBody(over = {}) {
+  const f = fx('flights');
+  f.source = 'opensky';
+  f.planes = f.planes.map(r => r.concat([MIL_IDS.has(r[0]) ? 1 : 0, '']));
+  f.mil = { state: 'ok', t: f.t, age: 60000, count: 3, remaining: 400 };
+  return Object.assign(f, over);
+}
+const milReason = { off: 'the military feed is off: the MILITARY layer has to be on in the globe', stale: 'the military feed is not answering right now' };
+const MIL_TRUE = { field: 'military', op: 'eq', value: true };
+
+test('military: answered while body.mil.state is ok: true counts the flagged rows, false the others; the fixture is 15 planes', () => {
+  const b = milBody();
+  assert.equal(run('flights', b, { op: 'count', where: [MIL_TRUE] }).total, 3);
+  assert.equal(run('flights', b, { op: 'count', where: [{ field: 'military', op: 'eq', value: false }] }).total, 12);
+  assert.deepEqual(ids(run('flights', b, { where: [MIL_TRUE], sort: { field: 'altitudeFt', dir: 'desc' } })), ['a00002', 'a00006', 'a00012']);
+  assert.equal(run('flights', b, { where: [MIL_TRUE], limit: 1 }).items[0].military, true);
+  const a = adapt('flights', b);
+  assert.equal(a.unavailable.size, 0);
+  assert.equal(a.ctx.bridgeSource, 'opensky'); assert.equal(a.ctx.milState, 'ok'); assert.equal(a.ctx.milAgeMs, 60000);
+});
+
+test('military: it combines with the other filters and an area', () => {
+  const b = milBody();
+  assert.equal(run('flights', b, { op: 'count', where: [MIL_TRUE, { field: 'altitudeFt', op: 'gt', value: 36000 }] }).total, 3);
+  assert.equal(run('flights', b, { op: 'count', where: [MIL_TRUE, { field: 'altitudeFt', op: 'gt', value: 37000 }] }).total, 1);
+  assert.equal(run('flights', b, { op: 'count', area: outline('Texas'), where: [MIL_TRUE] }).total, 1);
+});
+
+test('military: rows with 8 columns never match it, either way, and are counted as missing (never as "not military")', () => {
+  const b = fx('flights'); b.mil = { state: 'ok', age: 1000 };                  // a bridge that says ok but sent old rows: row[8] is undefined
+  const yes = run('flights', b, { op: 'count', where: [MIL_TRUE] });
+  const no = run('flights', b, { op: 'count', where: [{ field: 'military', op: 'eq', value: false }] });
+  assert.equal(yes.total, 0); assert.equal(no.total, 0);
+  assert.equal(yes.missing.military, 15);
+  const mixed = milBody(); mixed.planes[0] = mixed.planes[0].slice(0, 8);
+  const r = run('flights', mixed, { op: 'count', where: [{ field: 'military', op: 'eq', value: false }] });
+  assert.equal(r.total, 11, 'the one 8-column row is in neither count');
+  assert.equal(r.missing.military, 1);
+});
+
+test('military: FIELD_UNAVAILABLE with the layer-off reason when there is no mil key, with the not-answering reason for every other state; no partial answer', () => {
+  const off = run('flights', fx('flights'), { where: [MIL_TRUE] });
+  assert.equal(off.error, 'FIELD_UNAVAILABLE'); assert.equal(off.field, 'military'); assert.equal(off.reason, milReason.off);
+  assert.equal(off.items, undefined);
+  for (const state of ['waiting', 'stale', 'rate-limited', 'failed', 'something-new']) {
+    const r = run('flights', milBody({ mil: { state, age: 1000 } }), { where: [MIL_TRUE] });
+    assert.equal(r.error, 'FIELD_UNAVAILABLE', state); assert.equal(r.reason, milReason.stale, state);
+  }
+  assert.equal(run('flights', milBody({ mil: 'ok' }), { where: [MIL_TRUE] }).reason, milReason.off, 'a mil that is not an object is no mil');
+  assert.equal(run('flights', milBody({ mil: { age: 1 } }), { where: [MIL_TRUE] }).reason, milReason.stale, 'a mil with no state is not ok');
+  assert.equal(run('flights', fx('flights'), { limit: 1 }).items[0].military, null, 'an item carries null for it while it is unavailable');
+});
+
+test('military: ctx.unavailableReasons is read before the field\'s own reason', () => {
+  const recs = milBody().planes;
+  const q = { layer: 'flights', area: WORLD, op: 'count', where: [MIL_TRUE] };
+  assert.equal(runQuery(recs, q, { unavailable: new Set(['military']), unavailableReasons: { military: 'a reason from this body' } }).reason, 'a reason from this body');
+  assert.equal(runQuery(recs, q, { unavailable: new Set(['military']) }).reason, 'the military feed is not answering right now', 'the field\'s own reason is the fallback');
+  assert.equal(runQuery(recs, q, { unavailable: new Set(['military']), unavailableReasons: {} }).reason, 'the military feed is not answering right now');
+  const noSq = fx('flights'); delete noSq.emergencies;
+  assert.match(run('flights', noSq, { where: [{ field: 'squawk', op: 'eq', value: '7700' }] }).reason, /not sending squawk codes yet/, 'squawk keeps its own reason');
+});
+
+test('military: eq only, a boolean value, and never a sort, aggregate or group key', () => {
+  const b = milBody();
+  assert.equal(run('flights', b, { where: [{ field: 'military', op: 'gt', value: true }] }).error, 'BAD_QUERY');
+  assert.equal(run('flights', b, { where: [{ field: 'military', op: 'eq', value: 'yes' }] }).error, 'BAD_QUERY');
+  assert.equal(run('flights', b, { where: [{ field: 'military', op: 'eq', value: 1 }] }).error, 'BAD_QUERY');
+  assert.equal(run('flights', b, { sort: { field: 'military', dir: 'desc' } }).error, 'BAD_QUERY');
+  assert.equal(run('flights', b, { op: 'max', field: 'military' }).error, 'BAD_QUERY');
+  assert.equal(run('flights', b, { groupBy: 'military' }).error, 'BAD_QUERY');
+});
+
+test('military: a kept list can be narrowed to the military planes (only_military); the layer-off reason comes back when the list had no flags', () => {
+  const b = milBody();
+  const a = adapt('flights', b);
+  const mem = createFollowUp({ now: () => b.t });
+  assert.ok(mem.keep(runQuery(a.records, { layer: 'flights', area: WORLD, op: 'list', limit: 5 }, a.ctx), b.t));
+  assert.equal(mem.refine({ where: [MIL_TRUE], limit: 5 }, b.t).total, 3);
+  const off = adapt('flights', fx('flights'));
+  const mem2 = createFollowUp({ now: () => b.t });
+  mem2.keep(runQuery(off.records, { layer: 'flights', area: WORLD, op: 'list', limit: 5 }, off.ctx), b.t);
+  const r = mem2.refine({ where: [MIL_TRUE] }, b.t);
+  assert.equal(r.error, 'FIELD_UNAVAILABLE'); assert.equal(r.reason, milReason.off);
+});
+
+test('military: typeCode and climb rate stay unavailable, and the other layers are untouched', () => {
+  const b = milBody();
+  assert.equal(run('flights', b, { where: [{ field: 'typeCode', op: 'eq', value: 'B738' }] }).error, 'FIELD_UNAVAILABLE');
+  assert.equal(run('flights', b, { where: [{ field: 'verticalFpm', op: 'gt', value: 1 }] }).error, 'FIELD_UNAVAILABLE');
+  assert.equal(run('ships', fx('ships'), { where: [MIL_TRUE] }).error, 'FIELD_UNAVAILABLE', 'ships have no such field');
+  assert.equal(adapt('ships', fx('ships')).ctx.unavailable.has('military'), false);
+});
+
+test('adapt: the body\'s source and the military age are carried; a body with neither is an old bridge', () => {
+  const old = adapt('flights', fx('flights')).ctx;
+  assert.equal(old.bridgeSource, null); assert.equal(old.milState, null); assert.equal(old.milAgeMs, null);
+  const only = adapt('flights', milBody({ source: 'adsb.lol-mil-only', configured: false, mil: { state: 'ok', age: 125000 } })).ctx;
+  assert.equal(only.bridgeSource, 'adsb.lol-mil-only'); assert.equal(only.milAgeMs, 125000);
+  assert.equal(adapt('flights', milBody({ source: 5 })).ctx.bridgeSource, null);
+  assert.equal(adapt('flights', milBody({ mil: { state: 'ok', age: -5 } })).ctx.milAgeMs, null);
+  assert.equal(adapt('flights', milBody({ mil: { state: 'ok', age: 'old' } })).ctx.milAgeMs, null);
 });

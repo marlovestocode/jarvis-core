@@ -6,7 +6,8 @@
 //   runQuery(records, query, ctx)          -> Result | { error: 'BAD_QUERY', detail } | { error: 'FIELD_UNAVAILABLE', field, reason }
 //   createFollowUp({ now })                -> { keep(result, nowMs), refine(q, nowMs), first(nowMs), peek(nowMs) }
 //
-// ctx (from adapt, and kept with a result for follow-ups): t (the bridge's answer time, what ageMin counts from), dataAt (when the data itself was
+// ctx (from adapt, and kept with a result for follow-ups): t (the bridge's answer time, what ageMin counts from), bridgeSource / milState / milAgeMs (flights: the body's
+// `source` and the military feed's state and age), unavailableReasons ({ field: text }: a reason this body gives, read before the field's own), dataAt (when the data itself was
 // read: the flights/ships snapshot time, or a world source's own `at`; the follow-up's 10-minute rule counts from this, so a world source that
 // stopped refreshing cannot keep a list alive), ageMs (the data's age when the body was read), stale (flights over 5 min, ships over 10 min, or the
 // world source's own flag: Task 3 repeats its stale clause from these, adding result.listAgeMs for a follow-up), source, emergencies, dests,
@@ -149,11 +150,17 @@ const FLIGHTS = {
     speedKt: numField(r => (finite(r[6]) && r[6] !== 0 ? r[6] / MS_PER_KT : null)),
     squawk: { type: 'string', ops: ['eq', 'in'], noMissing: true, values: EMERGENCY_CODES, valuesReason: 'I only see the emergency codes 7500, 7600 and 7700',
       unavailableReason: 'the flights feed is not sending squawk codes yet', get: (r, ctx) => (ctx.emergencies ? ctx.emergencies.get(String(r[0]).toLowerCase()) || null : null) },
+    // row[8] is the bridge's military flag (1 or 0), present only while the wallpaper has the MILITARY layer on; 0 on every row of a feed that is off is NOT "not military",
+    // so adapt() makes this field unavailable unless body.mil.state is 'ok'. A row with no column 8 is null: never counted as "not military", counted as missing.
+    military: { type: 'boolean', ops: ['eq'], get: r => (r[8] === 1 ? true : r[8] === 0 ? false : null), unavailableReason: 'the military feed is not answering right now',
+      compile(op, value) {
+        if (typeof value !== 'boolean') return { error: 'BAD_QUERY', detail: 'military needs true or false' };
+        return r => (r[8] === 1 ? value === true : r[8] === 0 ? value === false : false);
+      } },
   },
   unavailable: {
     verticalFpm: 'climb and descent rates come one plane at a time',
     typeCode: 'aircraft types come one plane at a time',
-    military: 'the flights feed does not say which planes are military',
   },
 };
 
@@ -209,7 +216,7 @@ const arr = v => (Array.isArray(v) ? v : []);
 function adapt(layer, body) {
   if (!manifestOf(layer)) throw new Error(`unknown layer: ${layer}`);
   const b = body && typeof body === 'object' ? body : {};
-  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, source: null, emergencies: null, dests: null, unavailable: new Set(), capped: false };
+  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, source: null, emergencies: null, dests: null, unavailable: new Set(), unavailableReasons: {}, capped: false, bridgeSource: null, milState: null, milAgeMs: null };
   let records, ageMs = null, source;
   if (layer === 'flights') {
     records = arr(b.planes); source = 'flights'; ageMs = finite(b.age) ? b.age : null;
@@ -218,6 +225,15 @@ function adapt(layer, body) {
       ctx.emergencies = new Map();
       for (const e of b.emergencies) if (Array.isArray(e) && typeof e[0] === 'string' && EMERGENCY_CODES.includes(String(e[1]))) ctx.emergencies.set(e[0].toLowerCase(), String(e[1]));
     } else ctx.unavailable.add('squawk');
+    // where the planes came from (the bridge's `source`: 'opensky', 'adsb.lol-mil-only' or 'none'; an old bridge sends none) and the military feed's own state and age
+    ctx.bridgeSource = typeof b.source === 'string' ? b.source : null;
+    const mil = b.mil !== null && typeof b.mil === 'object' && !Array.isArray(b.mil) ? b.mil : null;
+    ctx.milState = mil && typeof mil.state === 'string' ? mil.state : null;
+    ctx.milAgeMs = mil && finite(mil.age) && mil.age >= 0 ? mil.age : null;
+    if (ctx.milState !== 'ok') {                                                          // per body: the flag means something only while the military feed answers
+      ctx.unavailable.add('military');
+      ctx.unavailableReasons.military = mil ? 'the military feed is not answering right now' : 'the military feed is off: the MILITARY layer has to be on in the globe';
+    }
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= FLIGHT_CAP;
   } else if (layer === 'ships') {
     records = arr(b.ships); source = 'ships'; ageMs = finite(b.age) ? b.age : null;
@@ -254,7 +270,10 @@ function pickField(M, ctx, name) {
   if (Object.prototype.hasOwnProperty.call(M.unavailable, name)) return unavailable(name, M.unavailable[name]);
   const f = Object.prototype.hasOwnProperty.call(M.fields, name) ? M.fields[name] : null;
   if (!f) return unavailable(name, 'the feed does not carry that');
-  if (ctx.unavailable && ctx.unavailable.has(name)) return unavailable(name, f.unavailableReason || 'the feed does not carry that');
+  if (ctx.unavailable && ctx.unavailable.has(name)) {                                  // a reason this body gave (ctx.unavailableReasons) comes before the field's own
+    const own = ctx.unavailableReasons && Object.hasOwn(ctx.unavailableReasons, name) ? ctx.unavailableReasons[name] : null;
+    return unavailable(name, own || f.unavailableReason || 'the feed does not carry that');
+  }
   return { f };
 }
 
@@ -330,6 +349,7 @@ function runQuery(records, q, ctx) {
     const p = pickField(M, ctx, name);
     if (p.error) return p;
     if (p.f.values) return unavailable(name, p.f.valuesReason);
+    if (p.f.type === 'boolean') return bad(`${name} cannot be ordered or aggregated`);
     if (!p.f.ops.length) return bad(`${name} cannot be ordered or aggregated`);
     return p;
   };

@@ -28,9 +28,15 @@ const ROWS = {
   12: [['What am I looking at on the globe?', 'globe_whats_this']],
   13: [['Track that plane.', 'globe_track']],
   14: [['Stop tracking.', 'globe_track']],
+  15: [['Show only military planes', 'globe_filter_flights']],
+  16: [['Only show Delta flights', 'globe_filter_flights']],
+  17: [['Show only helicopters', 'globe_filter_flights']],
+  18: [['Show planes above thirty thousand feet', 'globe_filter_flights']],
+  19: [['Clear the plane filter', 'globe_filter_flights']],
+  20: [['How many military planes are over Texas?', 'globe_count']],
 };
 
-test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, ids tools.globe-1 to 14, tags globe, in the det and live tiers, a live row has no script', () => {
+test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, the six of the military-filters spec, ids tools.globe-1 to 20, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
   assert.deepEqual(live.map(s => s.id), det.map(s => s.id));
   for (const [n, steps] of Object.entries(ROWS)) {
@@ -42,6 +48,8 @@ test('globe rows: the ten rows of the questions spec, the two of the entity-cont
   assert.deepEqual(byId(10).steps[0].expect.calls.mustNot, ['globe_count', 'globe_list']);
   assert.deepEqual(byId(7).steps[1].expect.calls.must[0].args, { refine: { eq: 'fastest' }, show: { eq: true } });
   assert.deepEqual(byId(6).steps[1].expect.calls.must[0].args, { refine: { eq: 'highest' } });
+  assert.deepEqual(byId(20).steps[0].expect.calls.mustNot, ['globe_filter_flights']);
+  assert.deepEqual(byId(18).steps[0].expect.calls.mustNot, ['globe_count', 'globe_list']);
 });
 
 test('globe rows: every one scores pass, the wanted tool is offered in the first model call of its step, and the globe tools answered from the fixtures', async () => {
@@ -56,7 +64,7 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
       if (!turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
-      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
+      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && s.id !== 'tools.globe-20' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
       if (want === 'globe_focus') assert.ok(!turn.toolRuns.some(r => /^globe_(count|list)$/.test(r.name)), 'the trap row asks no live-data tool');
     });
   }
@@ -104,4 +112,27 @@ test('globe rows 13 and 14: the det model asks globe_track, the seeded selection
   assert.deepEqual(byId(14).steps[0].expect.calls.must[0].args, { on: { eq: false } });
   assert.deepEqual(byId(13).setup.globe.selection, { kind: 'flight', key: 'a00002' });
   assert.deepEqual(byId(14).setup.globe.selection, { kind: 'flight', key: 'a00002', tracked: true });
+});
+
+test('globe rows 15 to 19: the det model asks globe_filter_flights, the right events are emitted in order, and the answer says it only asked (a fixed sentence, not source data)', async () => {
+  const run = async id => (await createHarness({ tier: 'det' }).run(byId(id))).trace.turns[0].toolRuns.find(r => r.name === 'globe_filter_flights');
+  const mil = await run(15);
+  assert.ok(!mil.text.startsWith('SOURCE DATA'), 'trusted: not quoted as source data');
+  assert.ok(mil.text.startsWith('I asked the globe to show only military planes. This replaces any filter that was set.'));
+  assert.ok(!mil.text.includes(" shown"));
+  assert.ok((await run(16)).text.startsWith('I asked the globe to show only Delta (DAL) planes.'));
+  assert.ok((await run(17)).text.startsWith('I asked the globe to show only helicopters.'));
+  assert.ok((await run(18)).text.startsWith('I asked the globe to show only planes above 30,000 ft.'));
+  assert.ok((await run(19)).text.startsWith('I asked the globe to clear the plane filter.'));
+  assert.deepEqual(byId(15).steps[0].expect.calls.must[0].args, { military: { eq: true } });
+  assert.deepEqual(byId(17).steps[0].expect.calls.must[0].args, { type_class: { eq: 'helicopter' } });
+  assert.deepEqual(byId(18).steps[0].expect.calls.must[0].args, { min_alt_ft: { eq: 30000 } });
+  assert.deepEqual(byId(19).steps[0].expect.calls.must[0].args, { clear: { eq: true } });
+});
+
+test('globe row 20 (trap): the question is answered by globe_count, which says the military feed is off here (the harness fixture has no mil), and no filter tool ran', async () => {
+  const { trace } = await createHarness({ tier: 'det' }).run(byId(20));
+  const runs = trace.turns[0].toolRuns;
+  assert.ok(!runs.some(r => r.name === 'globe_filter_flights'));
+  assert.equal(runs.find(r => r.name === 'globe_count').text, 'Could not answer: the military feed is off: the MILITARY layer has to be on in the globe.');
 });
