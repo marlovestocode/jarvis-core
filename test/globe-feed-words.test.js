@@ -249,16 +249,22 @@ test('awaitFreshPoll: a data time at or below the instant of the read is not new
   assert.equal(await awaitFreshPoll({ name: 'flights', since: 4000, pick: b => b.lastPoll, health: w.health, sleep: w.sleep, now: w.now }), false);
 });
 
-test('awaitFreshPoll: a poll that never comes costs exactly 3 s of the fake clock and at most 6 health calls', async () => {
+test('awaitFreshPoll: a poll that never comes costs exactly 3 s of the fake clock, 7 health calls and no sleep after the last one', async () => {
   const w = fakeWake(() => ({ ok: true, body: { lastMsg: 10 } }));
   assert.equal(await awaitFreshPoll({ name: 'ships', since: 4000, pick: b => b.lastMsg, health: w.health, sleep: w.sleep, now: w.now }), false);
-  assert.equal(w.c.ms, 3000); assert.ok(w.c.health <= 6 && w.c.health >= 5, String(w.c.health));
+  assert.equal(w.c.ms, 3000); assert.equal(w.c.health, 7);
 });
 
-test('awaitFreshPoll: a clock that stands still still ends after 6 asks', async () => {
+test('awaitFreshPoll: a poll that lands in the last 500 ms is seen', async () => {
+  const w = fakeWake(ms => ({ ok: true, body: { lastMsg: ms >= 3000 ? 9000 : 10 } }));
+  assert.equal(await awaitFreshPoll({ name: 'ships', since: 4000, pick: b => b.lastMsg, health: w.health, sleep: w.sleep, now: w.now }), true);
+  assert.equal(w.c.ms, 3000);
+});
+
+test('awaitFreshPoll: a clock that stands still still ends after 7 asks', async () => {
   let asks = 0;
   const r = await awaitFreshPoll({ name: 'ships', since: 1, pick: b => b.x, health: async () => { asks++; return { ok: true, body: { x: 0 } }; }, sleep: async () => {}, now: () => 0 });
-  assert.equal(r, false); assert.equal(asks, 6);
+  assert.equal(r, false); assert.equal(asks, 7);
 });
 
 test('awaitFreshPoll: health refused, a throw, a junk body or an abort ends it at once', async () => {

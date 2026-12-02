@@ -2010,7 +2010,7 @@ test('wake and wait, planes: the poll never comes: one data read, the clause, an
   start = s.clock.t;
   assert.match(body(await text(s, 'globe_count', { layer: 'flights' })), /^I can see 15 planes worldwide \(this is from 20 min ago\)\.$/);
   assert.equal(s.calls.filter(c => c === 'flights/flights').length, 1);
-  assert.equal(s.clock.t - start, 3000); assert.ok(s.healthCalls.length <= 6);
+  assert.equal(s.clock.t - start, 3000); assert.ok(s.healthCalls.length === 7);
 });
 
 test('wake and wait, ships (lastMsg) and quakes (sources.quakes.at) work the same; a fresh read waits for nothing', async () => {

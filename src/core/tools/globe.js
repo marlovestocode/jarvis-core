@@ -39,7 +39,7 @@ const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
 const { airlineCode, airlineName } = require('../globe/airlines');
 const entityDefault = require('../globe/entity');
-const { cleanText, safeWords, whyOf, missingLine, envelope, clause, tooOldLine, milOnlyLine, awaitFreshPoll } = require('../globe/feed-words');
+const { cleanText, safeWords, whyOf, missingLine, envelope, clause, tooOldLine, milOnlyLine, awaitFreshPoll, WAKE_PICK } = require('../globe/feed-words');
 const launchWords = require('../globe/launches');
 const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
@@ -375,11 +375,6 @@ function itemLines(layer, items, area, sortWord) {
 // ---- feed health ----
 
 // How old a feed's answer is (thresholds, ages and the one clause) is globe/feed-words.js (plan 25, spec §13): envelope() on each body, clause() on the answer. This file keeps none of it.
-// The bridge field that moves when the bridge polls (its /health body), per layer, for the wake-and-wait
-const WAKE_PICK = {
-  flights: h => h.lastPoll, ships: h => h.lastMsg,
-  quakes: h => h.sources?.quakes?.at, fires: h => h.sources?.fires?.at, disasters: h => h.sources?.gdacs?.at,
-};
 
 // the plan-01 client's refusal, or a body that is not usable -> the line the model says (the words are globe/feed-words.js, shared with the entity code)
 const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
@@ -501,10 +496,14 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const envOf = g => (layer === 'flights' && (lookup ? g.body.source === MIL_ONLY : military) ? g.a.ctx.milEnv : g.a.ctx.env);
     let env = envOf(got);
     const wakeable = env && env.stale && Object.hasOwn(WAKE_PICK, env.feed) && !(env.failing && env.feed !== 'ships') && finite(env.answeredAt) && typeof localBridges.health === 'function';
+    let waited = false;
     if (wakeable) {
+      waited = true;
       const moved = await awaitFreshPoll({ name: (FEED[layer] || WORLD).bridge, since: env.answeredAt, pick: WAKE_PICK[env.feed], health: n => localBridges.health(n), sleep, now, signal });
       if (moved) { const again = await fetchFeed(layer, military); if (!again.line) { got = again; env = envOf(got); } }
     }
+    // the wake wait is over (R4): only now may a disconnected, still-old ships feed be called "not updating"
+    if (waited && layer === 'ships' && env && env.feed === 'ships') { env = envelope('ships', got.body, { settled: true }); got.a.ctx.env = env; }
     if (env && env.tooOld) return { line: tooOldLine(env) };
     return { a: got.a, env };
   }
@@ -803,7 +802,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (globe === undefined && !(ctx && ctx.turn !== undefined)) { try { globe = (viewState && viewState.current()) || null; } catch { globe = null; } }
     if (!isObj(globe)) return NO_STATE;
     try {
-      const deps = { localBridges, home: homePoint(), now };
+      const deps = { localBridges, home: homePoint(), now, sleep, signal: ctx && ctx.signal };
       const sel = isObj(globe.selection) ? globe.selection : null;
       let out;
       if (about === 'selection' && sel) {

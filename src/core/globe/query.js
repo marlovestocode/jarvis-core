@@ -222,7 +222,7 @@ function adapt(layer, body) {
   let records, ageMs = null, source;
   if (layer === 'flights') {
     records = arr(b.planes); source = 'flights';
-    ctx.env = envelope('flights', b, { settled: true }); ctx.milEnv = envelope('military', b);
+    ctx.env = envelope('flights', b); ctx.milEnv = envelope('military', b);
     ageMs = ctx.env.ageMs; ctx.dataAt = ctx.t; ctx.stale = ctx.env.stale;
     if (Array.isArray(b.emergencies)) {
       ctx.emergencies = new Map();
@@ -240,7 +240,7 @@ function adapt(layer, body) {
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= FLIGHT_CAP;
   } else if (layer === 'ships') {
     records = arr(b.ships); source = 'ships';
-    ctx.env = envelope('ships', b, { settled: true });
+    ctx.env = envelope('ships', b);
     ageMs = ctx.env.ageMs; ctx.dataAt = ctx.t; ctx.stale = ctx.env.stale;
     if (Array.isArray(b.dests)) ctx.dests = b.dests.map(normaliseDestination);          // once, here, not once per row
     else { ctx.unavailable.add('destination'); ctx.unavailable.add('flag'); }

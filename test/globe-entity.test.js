@@ -978,3 +978,79 @@ test('point: a quake shallower than a mile is "very shallow", never "0 miles dee
   const w = clone(WO); w.quakes = [{ id: 'q', mag: 4.6, place: 'Here', lat: 1.58, lon: 121.5, depthKm: 1.6, time: 1796127021000 }];
   assert.match(entityText(await describeEntity(POINT(1.58, 121.5), deps(bridges(worldRoutes({ 'world /world': w }))))), /and 1 mile deep/);
 });
+
+// ---- plan 25 review fixes: the ships bridge asleep is not "not updating" before the wake wait; whats_this wakes and waits ----
+
+const stampOf = b => b.t + b.age;
+const wakeDeps = (b, health, extra = {}) => { const sleeps = []; return { sleeps, d: deps(b, { sleep: async ms => { sleeps.push(ms); }, health: undefined, ...extra }) }; };
+
+test('view: ships 20 minutes old and connected:false, with no way to wake the bridge, says its age and never "not updating" (R4: failing is set after the wake wait)', async () => {
+  const dead = clone(SH.snapshot); dead.age = 20 * 60000; dead.connected = false;
+  const v = await describeView(STATE({ layers: ['ships'] }), deps(bridges(viewRoutes({ 'ships /ships': dead }))));
+  const t = viewText(v);
+  assert.match(t, /is from 20 min ago/);
+  assert.ok(!/not updating/.test(t), t);
+});
+
+test('view: ships connected:false that the wake wait did not move say "not updating" with the age', async () => {
+  const dead = clone(SH.snapshot); dead.age = 20 * 60000; dead.connected = false;
+  const b = bridges(viewRoutes({ 'ships /ships': dead }));
+  b.health = async () => ok({ ok: true, lastMsg: 1 });
+  const { d } = wakeDeps(b);
+  assert.match(viewText(await describeView(STATE({ layers: ['ships'] }), d)), /the ships feed is not updating; this is from 20 min ago/);
+});
+
+test('view: planes 20 minutes old and a bridge that polls: waits, re-reads once, and says nothing about age', async () => {
+  const stale = clone(FL.snapshot); stale.age = 20 * 60000;
+  const fresh = clone(FL.snapshot); fresh.t = stampOf(stale) + 3000; fresh.age = 1000;
+  let reads = 0, healths = 0;
+  const b = bridges(viewRoutes({ 'flights /flights': () => (++reads === 2 ? fresh : stale) }));
+  b.health = async name => { assert.equal(name, 'flights'); return ok({ ok: true, lastPoll: ++healths >= 2 ? stampOf(stale) + 1500 : stampOf(stale) - 1 }); };
+  const { d, sleeps } = wakeDeps(b);
+  const t = viewText(await describeView(STATE({ layers: ['flights'] }), d));
+  assert.ok(!/this is from|not updating/.test(t), t);
+  assert.equal(reads, 2); assert.deepEqual(sleeps, [500]);
+});
+
+test('plane: a stale snapshot wakes the bridge, waits and re-reads once; a poll that never comes keeps the clause', async () => {
+  const stale = clone(FL.snapshot); stale.age = 20 * 60000;
+  const fresh = clone(FL.snapshot); fresh.t = stampOf(stale) + 3000; fresh.age = 1000;
+  let reads = 0;
+  const b = bridges(flightRoutes({ 'flights /flights': () => (++reads === 2 ? fresh : stale) }));
+  b.health = async () => ok({ ok: true, lastPoll: stampOf(stale) + 1000 });
+  const e = await describeEntity(FLIGHT('a0b1c2'), wakeDeps(b).d);
+  assert.equal(reads, 2); assert.ok(!/this is from/.test(entityText(e)));
+  const b2 = bridges(flightRoutes({ 'flights /flights': stale }));
+  b2.health = async () => ok({ ok: true, lastPoll: stampOf(stale) - 5 });
+  const w = wakeDeps(b2);
+  assert.match(entityText(await describeEntity(FLIGHT('a0b1c2'), w.d)), /this is from 20 min ago/);
+  assert.equal(w.sleeps.length, 6);
+});
+
+test('ship: a stale snapshot wakes the bridge (lastMsg) and re-reads once; connected:false that stays old says "not updating"', async () => {
+  const stale = clone(SH.snapshot); stale.age = 20 * 60000;
+  const fresh = clone(SH.snapshot); fresh.t = stampOf(stale) + 3000; fresh.age = 100;
+  let reads = 0;
+  const b = bridges(shipRoutes({ 'ships /ships': () => (++reads === 2 ? fresh : stale) }));
+  b.health = async name => { assert.equal(name, 'ships'); return ok({ ok: true, lastMsg: stampOf(stale) + 800 }); };
+  const e = await describeShip9(b);
+  assert.equal(reads, 2); assert.ok(!/this is from|not updating/.test(entityText(e)));
+  const dead = clone(stale); dead.connected = false;
+  const b2 = bridges(shipRoutes({ 'ships /ships': dead }));
+  b2.health = async () => ok({ ok: true, lastMsg: 1 });
+  assert.match(entityText(await describeShip9(b2)), /the ships feed is not updating; this is from 20 min ago/);
+});
+async function describeShip9(b) { const key = SH.snapshot.ships[0][0]; return describeEntity(SHIP(String(key)), wakeDeps(b).d); }
+
+test('whats_this wake: no health call for a fresh read, a cancelled turn or a deps object without sleep', async () => {
+  const b = bridges(viewRoutes());
+  b.health = async () => { throw new Error('no health call'); };
+  await describeView(STATE(), wakeDeps(b).d);
+  const stale = clone(FL.snapshot); stale.age = 20 * 60000;
+  const b2 = bridges(viewRoutes({ 'flights /flights': stale })); let n = 0;
+  b2.health = async () => { n++; return ok({ ok: true, lastPoll: 0 }); };
+  const ac = new AbortController(); ac.abort();
+  await describeView(STATE({ layers: ['flights'] }), wakeDeps(b2, null, { signal: ac.signal }).d);
+  await describeView(STATE({ layers: ['flights'] }), deps(b2));
+  assert.equal(n, 0);
+});

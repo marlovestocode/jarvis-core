@@ -142,19 +142,25 @@ async function awaitFreshPoll({ name, since, pick, health, sleep, now, signal } 
   if (typeof health !== 'function' || typeof sleep !== 'function' || typeof pick !== 'function' || !num(since)) return false;
   const clock = typeof now === 'function' ? now : () => 0;
   const start = clock();
-  for (let i = 0; i < WAKE_WAIT_MS / WAKE_POLL_MS; i++) {
+  for (let i = 0; i <= WAKE_WAIT_MS / WAKE_POLL_MS; i++) {            // one more check than sleeps: a poll in the last 500 ms is seen and the last sleep is not wasted
     if (signal && signal.aborted) return false;
-    if (i > 0 && clock() - start >= WAKE_WAIT_MS) return false;
     try {
       const r = await health(name);
       if (!r || r.ok !== true || !isObj(r.body)) return false;
       const at = pick(r.body);
       if (num(at) && at > since) return true;
+      if (clock() - start >= WAKE_WAIT_MS || i >= WAKE_WAIT_MS / WAKE_POLL_MS) return false;
       await sleep(WAKE_POLL_MS);
     } catch { return false; }
   }
   return false;
 }
+
+// the bridge field that moves when the bridge polls (its /health body), per layer, for the wake-and-wait
+const WAKE_PICK = Object.freeze({
+  flights: h => h.lastPoll, ships: h => h.lastMsg,
+  quakes: h => h.sources?.quakes?.at, fires: h => h.sources?.fires?.at, disasters: h => h.sources?.gdacs?.at,
+});
 
 const FEED_OF = { flight: { label: 'flights feed', thing: 'plane', setup: 'no OpenSky login' }, ship: { label: 'ships feed', thing: 'ship', setup: 'no AIS key' },
   point: { label: 'world feed', thing: null, setup: null }, launch: { label: 'launch list', thing: null, setup: null }, radio: { label: 'radio list', thing: null, setup: null } };
@@ -176,4 +182,4 @@ function missingLine(m) {
   }
 }
 
-module.exports = { cleanText, safeWords, titleCase, whyOf, staleClause, missingLine, MAX_TEXT, envelope, clause, aged, tooOldLine, milOnlyLine, awaitFreshPoll, FRESH_MS, CEILING_MS, QUIET_MS, WAKE_WAIT_MS };
+module.exports = { cleanText, safeWords, titleCase, whyOf, staleClause, missingLine, MAX_TEXT, envelope, clause, aged, tooOldLine, milOnlyLine, awaitFreshPoll, WAKE_PICK, FRESH_MS, CEILING_MS, QUIET_MS, WAKE_WAIT_MS };

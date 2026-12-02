@@ -26,7 +26,7 @@ const { placeOf, countryName } = require('./place');
 const { bodyOf } = require('./bodies');
 const { LAYER_IDS } = require('./view-state');
 const { describeAge } = require('../knowledge/age');
-const { cleanText: clean, titleCase, whyOf, missingLine, envelope, clause } = require('./feed-words');
+const { cleanText: clean, titleCase, whyOf, missingLine, envelope, clause, awaitFreshPoll, WAKE_PICK } = require('./feed-words');
 
 const M_PER_FT = 0.3048;
 const MS_PER_KT = 0.514444;
@@ -86,7 +86,8 @@ function overPhrase(p, word = 'over') {
 const normDeps = d => {
   const x = isObj(d) ? d : {};
   const h = x.home;
-  return { localBridges: x.localBridges, home: isObj(h) && finite(h.lat) && finite(h.lon) ? { lat: h.lat, lon: h.lon } : null, now: typeof x.now === 'function' ? x.now : Date.now };
+  return { localBridges: x.localBridges, home: isObj(h) && finite(h.lat) && finite(h.lon) ? { lat: h.lat, lon: h.lon } : null, now: typeof x.now === 'function' ? x.now : Date.now,
+    sleep: typeof x.sleep === 'function' ? x.sleep : null, signal: x.signal || null };
 };
 
 // one client call; the client never throws, but a broken or missing one must not either
@@ -100,24 +101,37 @@ async function read(d, name, path, query) {
 const FEEDS = { flights: { bridge: 'flights', path: '/flights', rows: 'planes' }, ships: { bridge: 'ships', path: '/ships', rows: 'ships' } };
 
 // the flights or ships snapshot -> { body, rows, ageMs, stale, env } | { why }. A snapshot past the ceiling (globe/feed-words.js CEILING_MS) is a failed read: { why: 'old' }.
-// No wake-and-wait here: one read, and what it says about its age is the feed's envelope.
+// A stale read wakes the bridge: with a sleep and a health route in the deps it waits up to 3 s for the bridge's own data time to move and reads once more (R7, as the count and list tools do).
+// A stale read with no known age never wakes (there is no instant to wait past). Only after that wait may a disconnected ships feed be called "not updating" (R4).
 async function snapshot(d, layer) {
   const f = FEEDS[layer];
-  const res = await read(d, f.bridge, f.path);
-  if (!res.ok) return { why: whyOf(res) };
-  const b = res.body;
-  if (!isObj(b)) return { why: 'bad' };
-  if (b.configured === false) return { why: 'unconfigured' };
-  const rows = b[f.rows];
-  if (!Array.isArray(rows)) return { why: 'bad' };
-  if (rows.length === 0) return { why: 'warming' };               // configured and empty: the first poll has not finished
-  const env = envelope(layer, b);
+  const load = async () => {
+    const res = await read(d, f.bridge, f.path);
+    if (!res.ok) return { why: whyOf(res) };
+    const b = res.body;
+    if (!isObj(b)) return { why: 'bad' };
+    if (b.configured === false) return { why: 'unconfigured' };
+    const rows = b[f.rows];
+    if (!Array.isArray(rows)) return { why: 'bad' };
+    if (rows.length === 0) return { why: 'warming' };               // configured and empty: the first poll has not finished
+    return { body: b, rows };
+  };
+  let got = await load();
+  if (got.why) return got;
+  let env = envelope(layer, got.body);
+  let waited = false;
+  if (env.stale && finite(env.answeredAt) && d.sleep && d.localBridges && typeof d.localBridges.health === 'function') {
+    waited = true;
+    const moved = await awaitFreshPoll({ name: f.bridge, since: env.answeredAt, pick: WAKE_PICK[layer], health: n => d.localBridges.health(n), sleep: d.sleep, now: d.now, signal: d.signal });
+    if (moved) { const again = await load(); if (!again.why) { got = again; env = envelope(layer, got.body); } }
+  }
+  if (layer === 'ships' && waited) env = envelope('ships', got.body, { settled: true });
   if (env.tooOld) return { why: 'old' };
-  return { body: b, rows, ageMs: env.ageMs, stale: env.stale, env };
+  return { body: got.body, rows: got.rows, ageMs: env.ageMs, stale: env.stale, env, settled: waited };
 }
 
 // how old one contact's data is: the feed's age plus the row's own age (its seconds are the 8th column of a plane's and a ship's row)
-const contactEnv = (layer, snap, row) => (snap.body ? (row ? envelope(layer, snap.body, { ageS: row[7] }) : snap.env) : null);
+const contactEnv = (layer, snap, row) => (snap.body ? (row ? envelope(layer, snap.body, { ageS: row[7], settled: snap.settled === true }) : snap.env) : null);
 
 const entity = (kind, title, parts) => ({ kind, title, facts: [], notes: [], sources: [], ageMs: null, stale: false, env: null, lead: '', ...parts });
 
@@ -501,7 +515,7 @@ async function countView(state, on, d, view) {
       if (res.error) { view.notes.push(layerNote(layer, 'bad')); continue; }
       counts[layer] = res.total;
       if (res.capped) view.capped.push(layer);
-      envs.push(a.ctx.env);
+      envs.push(got.env || a.ctx.env);
     } catch { view.notes.push(layerNote(layer, 'bad')); }
   }
   view.counts = Object.keys(counts).length ? counts : null;
