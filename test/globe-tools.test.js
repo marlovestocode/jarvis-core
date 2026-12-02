@@ -1453,10 +1453,19 @@ test('globe_track: on false with a callsign stops that plane only when it is the
   assert.deepEqual(other.events, []);
 });
 
-test('globe_track: online lookups off: the exact line, no bridge read, no op', async () => {
+test('globe_track: online lookups off: only the callsign and MMSI lookups refuse (no bridge read, no op); the selection path and a stop need no request and still work', async () => {
   const s = setup({ online: false, sleep: async () => {} });
-  for (const a of [{}, { callsign: 'UAL123' }, { mmsi: '366999712' }, { on: false }]) assert.equal(await text(s, 'globe_track', a, { globe: GSTATE({ selection: FL_SEL }) }), 'Could not check: online lookups are off.');
+  for (const a of [{ callsign: 'UAL123' }, { mmsi: '366999712' }]) assert.equal(await text(s, 'globe_track', a, { globe: GSTATE({ selection: FL_SEL }) }), 'Could not check: online lookups are off.');
   assert.deepEqual(s.calls, []); assert.deepEqual(s.events, []);
+  const c = waitClock();
+  const sel = setup({ online: false, viewState: trackView(c, 100, trackedOf(FL_SEL)), sleep: c.sleep });
+  assert.equal(await text(sel, 'globe_track', {}, { globe: GSTATE({ selection: FL_SEL }) }), 'The globe is now tracking that plane.');
+  assert.deepEqual(OPS(sel), [{ op: 'track', kind: 'flight', key: 'a00002', on: true }]);
+  const c2 = waitClock();
+  const stop = setup({ online: false, viewState: { current: () => GSTATE({ selection: c2.ms >= 200 ? FL_SEL : trackedOf(FL_SEL) }) }, sleep: c2.sleep });
+  assert.equal(await text(stop, 'globe_track', { on: false }, { globe: GSTATE({ selection: trackedOf(FL_SEL) }) }), 'The globe has stopped tracking it.');
+  assert.deepEqual(OPS(stop), [{ op: 'track', kind: 'flight', key: 'a00002', on: false }]);
+  assert.deepEqual([...sel.calls, ...stop.calls], [], 'no bridge request');
 });
 
 test('globe_track: bad arguments: an unknown key, a non-boolean on; "true" and "false" as text are read; a model-made key is cleaned before it is echoed', async () => {

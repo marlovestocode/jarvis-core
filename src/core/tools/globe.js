@@ -623,7 +623,6 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const onRaw = args.on === undefined || args.on === null ? true : typeof args.on === 'string' ? ({ true: true, false: false })[args.on.trim().toLowerCase()] : args.on;
     if (typeof onRaw !== 'boolean') return apply('on must be true or false.');
     const on = onRaw;
-    if (!online()) return OFF_LINE;
     const has = v => v !== undefined && v !== null;
     if (has(args.callsign) && has(args.mmsi)) return TRACK_BOTH;
 
@@ -631,6 +630,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     let kind, key, label;
     if (has(args.callsign)) {
       if (typeof args.callsign !== 'string' || !CALLSIGN_ARG.test(args.callsign)) return TRACK_BAD_CALLSIGN;
+      if (!online()) return OFF_LINE;                                                  // only the lookup through the bridge needs online lookups; the selection path and a stop make no request
       const cs = args.callsign.toUpperCase();
       const feed = await readFeed('flights');
       if (feed.line) return feed.line;
@@ -641,6 +641,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       kind = 'flight'; key = id.toLowerCase(); label = cs;
     } else if (has(args.mmsi)) {
       if (typeof args.mmsi !== 'string' || !MMSI_ARG.test(args.mmsi)) return TRACK_BAD_MMSI;
+      if (!online()) return OFF_LINE;
       let res;
       try { res = await localBridges.get('ships', '/ships/info', { mmsi: args.mmsi }); } catch { res = { ok: false, reason: 'failed' }; }
       if (!res || !res.ok) return failureLine(FEED.ships, res);
