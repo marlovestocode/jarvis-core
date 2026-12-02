@@ -271,3 +271,41 @@ test('a point or earth body whose key is a coordinate pair is still a 400 (the k
   assert.equal(vs.set(sel({ kind: 'point', key: '12.3,-150.2', at: { lat: 12.3, lon: -150.2 } })).field, 'selection');
   assert.equal(vs.set(sel({ kind: 'body', key: 'earth@12.3,-150.2', at: { lat: 12.3, lon: -150.2 } })).field, 'selection');
 });
+
+// ---- plan 04 Task 5: selection.tracked (track-trails spec, "What the view state says") ----
+
+test('tracked: true is kept on a flight, a ship and a satellite, and copied out', () => {
+  const { vs } = fresh();
+  for (const s of [{ kind: 'flight', key: 'a835af', tracked: true }, { kind: 'ship', key: '366000001', tracked: true }, { kind: 'satellite', key: '44713', tracked: true }]) {
+    assert.deepEqual(vs.set(good({ selection: s })), { ok: true });
+    assert.deepEqual(vs.current().selection, s);
+  }
+  assert.deepEqual(vs.set(sel({ kind: 'satellite', key: '44713', at: { lat: 1, lon: 2 }, sat: SAT, tracked: true })), { ok: true });
+  assert.equal(vs.current().selection.tracked, true);
+  assert.deepEqual(vs.current().selection.sat, SAT);
+  const a = vs.current(); a.selection.tracked = false;
+  assert.equal(vs.current().selection.tracked, true, 'a copy');
+});
+
+test('tracked: false, null and absent mean not tracked and are stored absent', () => {
+  const { vs } = fresh();
+  for (const t of [false, null, undefined]) {
+    assert.deepEqual(vs.set(good({ selection: { kind: 'flight', key: 'a835af', tracked: t } })), { ok: true }, String(t));
+    assert.deepEqual(vs.current().selection, { kind: 'flight', key: 'a835af' }, String(t));
+    assert.ok(!('tracked' in vs.current().selection));
+  }
+});
+
+test('tracked: on a point, a body or a memory node any value that is not absent or null is a 400, false included', () => {
+  const { vs } = fresh();
+  vs.set(good());
+  const bases = [{ kind: 'point', key: 'point', at: { lat: 1, lon: 2 } }, { kind: 'body', key: 'mars' }, { kind: 'body', key: 'earth', at: { lat: 1, lon: 2 } }, { kind: 'memory', key: 'n_12' }];
+  for (const b of bases) for (const t of [true, false, 'true', 1, 0, {}, []]) assert.equal(vs.set(good({ selection: { ...b, tracked: t } })).field, 'selection', `${b.kind} ${JSON.stringify(t)}`);
+  for (const b of bases) for (const t of [null, undefined]) assert.deepEqual(vs.set(good({ selection: { ...b, tracked: t } })), { ok: true }, `${b.kind} ${t}`);
+  assert.deepEqual(vs.current().selection, { kind: 'memory', key: 'n_12' }, 'nothing stored by the bad posts; the last good one is in place');
+});
+
+test('tracked: a string, a number or an object is a 400 on every kind', () => {
+  const { vs } = fresh();
+  for (const kind of ['flight', 'ship', 'satellite']) for (const t of ['true', 'yes', 1, 0, {}, [], 'false']) assert.equal(vs.set(good({ selection: { kind, key: 'a835af', tracked: t } })).field, 'selection', `${kind} ${JSON.stringify(t)}`);
+});

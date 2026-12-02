@@ -26,9 +26,11 @@ const ROWS = {
   10: [['Zoom into Texas', 'globe_focus']],
   11: [["What's this?", 'globe_whats_this']],
   12: [['What am I looking at on the globe?', 'globe_whats_this']],
+  13: [['Track that plane.', 'globe_track']],
+  14: [['Stop tracking.', 'globe_track']],
 };
 
-test('globe rows: the ten rows of the questions spec and the two of the entity-context spec, ids tools.globe-1 to 12, tags globe, in the det and live tiers, a live row has no script', () => {
+test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, ids tools.globe-1 to 14, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
   assert.deepEqual(live.map(s => s.id), det.map(s => s.id));
   for (const [n, steps] of Object.entries(ROWS)) {
@@ -54,7 +56,7 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
       if (!turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
-      if (want.startsWith('globe_') && want !== 'globe_focus' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
+      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
       if (want === 'globe_focus') assert.ok(!turn.toolRuns.some(r => /^globe_(count|list)$/.test(r.name)), 'the trap row asks no live-data tool');
     });
   }
@@ -88,4 +90,18 @@ test('globe rows 11 and 12: the det model asks globe_whats_this, the seeded view
   assert.deepEqual(byId(12).steps[0].expect.calls.must[0].args, { about: { eq: 'view' } });
   assert.deepEqual(byId(11).setup.globe.selection, { kind: 'flight', key: 'a00002' });
   assert.equal(byId(12).setup.globe.selection, null);
+});
+
+test('globe rows 13 and 14: the det model asks globe_track, the seeded selection reaches the tool through the turn, the tool is trusted and its answer is one fixed sentence', async () => {
+  const run = async id => (await createHarness({ tier: 'det' }).run(byId(id))).trace.turns[0].toolRuns.find(r => r.name === 'globe_track');
+  const go = await run(13);
+  // the harness's view state never reports tracked (no wallpaper), so the honest answer is "can't confirm"; the op itself was sent for the selected plane
+  assert.match(go.text, /^I asked the globe to track it, but I can't confirm that it did/);
+  assert.ok(!go.text.startsWith('SOURCE DATA'), 'trusted: not quoted as source data');
+  const stop = await run(14);
+  assert.match(stop.text, /^I asked the globe to stop tracking it, but I can't confirm that it did/);
+  assert.deepEqual(byId(13).steps[0].expect.calls.must[0].args, { callsign: { absent: true }, mmsi: { absent: true }, on: { absent: true } });
+  assert.deepEqual(byId(14).steps[0].expect.calls.must[0].args, { on: { eq: false } });
+  assert.deepEqual(byId(13).setup.globe.selection, { kind: 'flight', key: 'a00002' });
+  assert.deepEqual(byId(14).setup.globe.selection, { kind: 'flight', key: 'a00002', tracked: true });
 });

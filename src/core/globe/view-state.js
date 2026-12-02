@@ -8,6 +8,8 @@
 //     makes the whole post a 400
 //   - a selection may carry `at` ({ lat, lon }: required for a point, whose key is exactly "point"; optional for a satellite and for the
 //     body "earth") and `sat` (a satellite's five orbit numbers). Spec: entity-context design §1
+//   - a selection may carry `tracked` (true only; absent means not tracked) on a flight, ship or satellite: the globe is following it. On any other kind, any
+//     value but absent or null is a 400, so "tracked" never appears on something that cannot be followed. Spec: track-trails design, "What the view state says"
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -36,11 +38,17 @@ const orbit = v => (isObj(v) && typeof v.group === 'string' && SAT_GROUPS.includ
   ? { group: v.group, altKm: v.altKm, speedKmS: v.speedKmS, periodMin: v.periodMin, inclDeg: v.inclDeg } : null);
 const given = v => v !== undefined && v !== null;      // undefined and null both mean "not known" for the optional blocks
 
-// A selection → { kind, key, at?, sat? } | null (wrong). `at` is required for a point, allowed for a satellite and for the Earth body only;
+const FOLLOWABLE = Object.freeze(['flight', 'ship', 'satellite']);
+
+// A selection → { kind, key, at?, sat?, tracked? } | null (wrong). `at` is required for a point, allowed for a satellite and for the Earth body only;
 // `sat` only for a satellite. A block that is present must be valid: nothing partial is kept (entity-context spec §1).
 function validSelection(s) {
   if (!isObj(s) || typeof s.kind !== 'string' || !SELECTION_KINDS.includes(s.kind) || typeof s.key !== 'string' || !KEY_RE.test(s.key)) return null;
   const out = { kind: s.kind, key: s.key };
+  if (given(s.tracked)) {
+    if (!FOLLOWABLE.includes(s.kind) || typeof s.tracked !== 'boolean') return null;     // not followable, or not a boolean: the whole post is wrong
+    if (s.tracked) out.tracked = true;                                                 // false means not tracked, stored absent
+  }
   const wantsAt = given(s.at), wantsSat = given(s.sat);
   if (s.kind === 'point') {
     if (s.key !== 'point') return null;

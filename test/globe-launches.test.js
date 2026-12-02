@@ -415,7 +415,7 @@ test('routing: the older globe regex is unchanged by it, and the tool is in the 
   assert.ok(GLOBE_Q.test('how many planes are over Texas'));
   assert.ok(!GLOBE_Q.test("when's the next launch"));
   const g = loadGroups(toolDeps()).find(x => x.id === 'globe');
-  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches']);
+  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches', 'globe_track']);
   assert.equal(g.tools.find(t => t.name === 'globe_launches').untrusted, true);
   assert.ok(g.examples.includes("when's the next rocket launch"));
 });

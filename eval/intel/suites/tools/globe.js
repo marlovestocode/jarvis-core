@@ -10,6 +10,7 @@
 //   4  ships heading to Houston           globe_list, filter     8  wildfires over 10,000 acres  globe_list, filter
 //   Plan 03 (entity context) adds 11 and 12, which seed the wallpaper's view state (setup.globe):
 //   11 "What's this?" with a plane selected   globe_whats_this     12 "What am I looking at on the globe?"   globe_whats_this, about view
+//   Plan 04 (track and trails) adds 13 and 14: "Track that plane" with a plane selected (globe_track), and "Stop tracking" with that plane tracked (globe_track, on false)
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -69,6 +70,12 @@ function globe() {
     row(12, 'What am I looking at on the globe: globe_whats_this about the view', [
       user('What am I looking at on the globe?', calling('globe_whats_this', { about: 'view' }), { expect: call('globe_whats_this', { about: { eq: 'view' } }) }),
     ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: null }),
+    row(13, 'Track that plane with a plane selected: globe_track on the selection (no callsign, no MMSI)', [
+      user('Track that plane.', calling('globe_track', {}), { expect: call('globe_track', { callsign: NONE, mmsi: NONE, on: NONE }) }),
+    ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: { kind: 'flight', key: 'a00002' } }),
+    row(14, 'Stop tracking with a plane tracked: globe_track with on false', [
+      user('Stop tracking.', calling('globe_track', { on: false }), { expect: call('globe_track', { on: { eq: false } }) }),
+    ], { mode: 'explore', center: { lat: 31, lon: -98 }, spanDeg: 8, layers: ['flights'], selection: { kind: 'flight', key: 'a00002', tracked: true } }),
   ];
 }
 

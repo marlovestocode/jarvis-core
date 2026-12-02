@@ -1,5 +1,5 @@
 // "How many planes are over Texas?" and "what's this?": the tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
-// globe_whats_this, globe_launches).
+// globe_whats_this, globe_launches, globe_track).
 // They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
 // engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
 // docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10; globe_whats_this: 2026-12-01-entity-context-design.md §4 to §6.
@@ -17,6 +17,9 @@
 //     wallpaper posts back: 'selected' only when the page says so within 3 s, else 'can't confirm' (never a claim it worked).
 //   - globe_whats_this reads only ctx.globe, the snapshot the orchestrator took when the question was asked (never the live view state, except when a
 //     tool is called outside a turn: no ctx.turn). The snapshot holds the exact view centre, so it is never put in a result.
+//   - globe_track is TRUSTED (not untrusted): it echoes only ids it validated itself (a callsign or an MMSI the model gave, matched against a pattern) and fixed
+//     sentences, never a bridge field. It reads /flights (to find the icao24 of a callsign) and /ships/info (to check an MMSI exists), says nothing from them, emits
+//     one `track` op and says "tracking" only when the view state's selection shows the same kind and key with tracked true (track-trails design, voice).
 //   - globe_launches reads the world bridge's /world/layer?name=launches (launches spec, Voice) and nothing else: no home, no coordinates, no distance in the
 //     answer. Names are cut down to safe words; times are the PC's local time; "NET" is always said as "no earlier than".
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
@@ -43,6 +46,24 @@ const SELECT_SEEN = 'The globe now has it selected.';
 const SELECT_UNSURE = "I asked the globe to select it, but I can't confirm that it did (the plane or ship may have left the feed, or its layer is off).";
 const SELECT_WAIT_MS = 3000;
 const SELECT_POLL_MS = 100;
+// globe_track (track-trails spec, "The tool"): fixed lines; the only variable parts are a validated callsign or MMSI
+const TRACK_ONLY = 'Could not track that: only a plane, ship or satellite can be followed.';
+const TRACK_NOTHING = 'Could not track anything: nothing is selected on the globe. Click a plane first, or give me a callsign.';
+const TRACK_BOTH = 'Could not track that: give me a callsign or an MMSI, not both.';
+const TRACK_BAD_CALLSIGN = 'Could not track that: a callsign is 3 to 8 letters and digits, like AAL750.';
+const TRACK_BAD_MMSI = 'Could not track that: an MMSI is 9 digits.';
+const TRACK_BAD_KEY = 'Could not track that: its id is not usable.';
+const TRACK_UNSURE = "I asked the globe to track it, but I can't confirm that it did (the plane or ship may have left the feed, or its layer is off, or the wallpaper is out of date).";
+const TRACK_NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the globe did NOT track it. Tell the user plainly.';
+const STOP_SEEN = 'The globe has stopped tracking it.';
+const STOP_UNSURE = "I asked the globe to stop tracking it, but I can't confirm that it did (the wallpaper may be an old version).";
+const STOP_NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the globe did NOT stop tracking. Tell the user plainly.';
+const NOTHING_TRACKED = 'Nothing is being tracked right now.';
+const FOLLOWABLE = ['flight', 'ship', 'satellite'];
+const THAT = { flight: 'that plane', ship: 'that ship', satellite: 'that satellite' };
+const CALLSIGN_ARG = /^[A-Z0-9]{3,8}$/i;
+const ICAO_RE = /^[0-9a-f]{6}$/i;
+const MMSI_ARG = /^\d{9}$/;
 const NO_STATE = 'Could not tell what is on the globe: the wallpaper has not told me its view in the last 30 seconds (it may be closed or paused).';
 const NOTHING_SELECTED = 'Nothing is selected on the globe, so here is what the view shows.';
 const LOOKUP_FAILED = 'Could not look that up.';
@@ -444,16 +465,18 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
 
   // did the wallpaper's own view state show this selection within 3 s? Same kind and the same key, compared without regard to case (an icao24 is lower case
   // in the bridge and may be upper case in a model's call). The page posts a selection change at once; the wait covers a slow frame and a flight store being repacked.
-  async function confirmSelect(kind, key, signal) {
+  async function confirmView(seen, signal) {
     if (!viewState) return false;
-    const want = key.toLowerCase();
-    const seen = () => { try { const sel = viewState.current()?.selection; return !!sel && sel.kind === kind && typeof sel.key === 'string' && sel.key.toLowerCase() === want; } catch { return false; } };
     for (let waited = 0; ; waited += SELECT_POLL_MS) {
-      if (seen()) return true;
+      let ok = false;
+      try { ok = seen(viewState.current()?.selection); } catch { ok = false; }
+      if (ok) return true;
       if (waited >= SELECT_WAIT_MS || signal?.aborted) return false;
       await sleep(SELECT_POLL_MS);
     }
   }
+  const sameSel = (sel, kind, want) => !!sel && sel.kind === kind && typeof sel.key === 'string' && sel.key.toLowerCase() === want;
+  const confirmSelect = (kind, key, signal) => { const want = key.toLowerCase(); return confirmView(sel => sameSel(sel, kind, want), signal); };
 
   // show: true -> one select for the first item, then the line the view state allows
   async function showLine(layer, item, signal) {
@@ -593,6 +616,60 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     } catch { return LOOKUP_FAILED; }
   }
 
+  // ---- globe_track (track-trails spec, "The tool"): follow the selected plane, ship or satellite, or a plane by callsign or a ship by MMSI ----
+  async function track(rawArgs, ctx) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (!['callsign', 'mmsi', 'on'].includes(k)) return apply(`${keyName(k)} is not something I can track by.`);
+    const onRaw = args.on === undefined || args.on === null ? true : typeof args.on === 'string' ? ({ true: true, false: false })[args.on.trim().toLowerCase()] : args.on;
+    if (typeof onRaw !== 'boolean') return apply('on must be true or false.');
+    const on = onRaw;
+    if (!online()) return OFF_LINE;
+    const has = v => v !== undefined && v !== null;
+    if (has(args.callsign) && has(args.mmsi)) return TRACK_BOTH;
+
+    // which contact: the callsign or MMSI given (checked before any read), else what the turn found selected
+    let kind, key, label;
+    if (has(args.callsign)) {
+      if (typeof args.callsign !== 'string' || !CALLSIGN_ARG.test(args.callsign)) return TRACK_BAD_CALLSIGN;
+      const cs = args.callsign.toUpperCase();
+      const feed = await readFeed('flights');
+      if (feed.line) return feed.line;
+      const hits = feed.a.records.filter(r => Array.isArray(r) && typeof r[1] === 'string' && r[1].trim().toUpperCase() === cs);       // a row is [icao24, callsign, ...]
+      if (hits.length > 1) return `Could not track that: more than one plane is using the callsign ${cs}; click the one you mean.`;
+      const id = hits.length === 1 && typeof hits[0][0] === 'string' ? hits[0][0].trim() : '';
+      if (!ICAO_RE.test(id)) return `Could not find a plane with the callsign ${cs} in the feed. It may be out of coverage, or already landed.`;
+      kind = 'flight'; key = id.toLowerCase(); label = cs;
+    } else if (has(args.mmsi)) {
+      if (typeof args.mmsi !== 'string' || !MMSI_ARG.test(args.mmsi)) return TRACK_BAD_MMSI;
+      let res;
+      try { res = await localBridges.get('ships', '/ships/info', { mmsi: args.mmsi }); } catch { res = { ok: false, reason: 'failed' }; }
+      if (!res || !res.ok) return failureLine(FEED.ships, res);
+      if (!isObj(res.body)) return feedLine(FEED.ships, 'bad');
+      if (!isObj(res.body.ship)) return `Could not find a ship with the MMSI ${args.mmsi} in the feed.`;
+      kind = 'ship'; key = args.mmsi; label = `ship ${args.mmsi}`;
+    }
+
+    // the selection captured when the turn began (a click while this runs changes nothing); undefined = no turn, read the live state once; null = no state
+    let globe = ctx && ctx.globe;
+    if (globe === undefined && !(ctx && ctx.turn !== undefined)) { try { globe = (viewState && viewState.current()) || null; } catch { globe = null; } }
+    if (!isObj(globe)) return NO_STATE;
+    const sel = isObj(globe.selection) ? globe.selection : null;
+
+    if (kind === undefined) {                                                          // no callsign or MMSI: the selection
+      if (!on && !(sel && sel.tracked === true)) return NOTHING_TRACKED;
+      if (!sel) return TRACK_NOTHING;
+      if (!FOLLOWABLE.includes(sel.kind)) return TRACK_ONLY;
+      if (typeof sel.key !== 'string' || !KEY_RE.test(sel.key)) return TRACK_BAD_KEY;
+      kind = sel.kind; key = sel.key; label = THAT[kind];
+    } else if (!on && !(sameSel(sel, kind, key.toLowerCase()) && sel.tracked === true)) return NOTHING_TRACKED;
+
+    bus?.emit('globe', { op: 'track', kind, key, on });
+    if (wallpaperClients() === 0) return on ? TRACK_NOT_CONNECTED : STOP_NOT_CONNECTED;
+    const want = key.toLowerCase();
+    if (on) return (await confirmView(v => sameSel(v, kind, want) && v.tracked === true, ctx?.signal)) ? `The globe is now tracking ${label}.` : TRACK_UNSURE;
+    return (await confirmView(v => !sameSel(v, kind, want) || v.tracked !== true, ctx?.signal)) ? STOP_SEEN : STOP_UNSURE;
+  }
+
   // ---- globe_launches (launches spec, Voice): the launch list on the world bridge, in words. Reads only; home, coordinates and the globe are never touched ----
   const LAUNCH_WHEN = ['next', 'today', 'week'];
   async function launches(rawArgs) {
@@ -654,6 +731,15 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       description: 'The rocket launches on the live launch list: the next ones (default), the ones today, or the ones in the next 7 days, with the rocket, mission, site, time (local) and status. Launch times are NET (no earlier than) and move. Read-only; it does not move the globe.',
       params: { type: 'object', properties: { when: { type: 'string', enum: LAUNCH_WHEN, description: 'next (default): the next launches; today; week: the next 7 days' } }, additionalProperties: false },
       run: args => launches(args),
+    },
+    {
+      // trusted on purpose: the result is a fixed sentence built from validated ids, never a bridge field (the group leaves this one out of its untrusted map)
+      name: 'globe_track', effect: 'read', volatile: true, untrusted: false, timeoutMs: 15000,
+      examples: ['track that plane', 'follow flight AAL750', 'track the ship 366999712', 'follow that satellite', 'stop tracking'],
+      hint: "globe_track: 'track that plane', 'follow flight AAL750', 'track that ship', 'stop tracking'; use it, never lookup_knowledge",
+      description: 'Follow a plane, ship or satellite on the globe: keeps it selected, keeps the camera on it, draws its trail. With no callsign or mmsi it uses what is selected. on false stops following.',
+      params: { type: 'object', properties: { callsign: s('plane callsign, e.g. AAL750'), mmsi: s('ship MMSI, 9 digits'), on: { type: 'boolean', description: 'false to stop' } }, additionalProperties: false },
+      run: (args, ctx) => track(args, ctx),
     },
   ];
 }
