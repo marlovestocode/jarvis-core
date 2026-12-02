@@ -1,7 +1,8 @@
 'use strict';
 // The link file (spec section 3): core writes `%APPDATA%\jarvis-core\mcp-link.json` = { v: 1, port, token } while MCP is on, and the MCP process
 // reads it at every call. The port comes from here, never from scanning a port range, so a program that bound another port never gets the token.
-// This file only locates and checks it; core's writer is Task 3.
+// This file locates, checks, writes and removes it. The token is made by core at each start (src/mcp/route.js) and is never logged.
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -24,4 +25,17 @@ function parseLink(text) {
   return { port: j.port, token: j.token };
 }
 
-module.exports = { LINK_FILE, dataDir, linkPath, parseLink };
+/** Writes { v: 1, port, token } to a temp file, then renames it over the link file, so a reader never sees half of it. Throws on failure. */
+function writeLink(dir, { port, token }) {
+  const file = path.join(dir, LINK_FILE), tmp = path.join(dir, LINK_FILE + '.tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify({ v: 1, port, token }), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/** Best effort: a missing file is fine. */
+function removeLink(dir) {
+  for (const f of [LINK_FILE, LINK_FILE + '.tmp']) { try { fs.rmSync(path.join(dir, f), { force: true }); } catch { /* quitting */ } }
+}
+
+module.exports = { LINK_FILE, dataDir, linkPath, parseLink, writeLink, removeLink };

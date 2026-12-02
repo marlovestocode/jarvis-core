@@ -117,6 +117,10 @@ const { createYtMusic } = require('../core/media/ytmusic');
 const { createYtPlaylists } = require('../core/media/ytplaylists');
 const { createWallpaperMedia } = require('../core/media/wallpaper');
 const { createViewState } = require('../core/globe/view-state');
+const { createMcpRoute } = require('../mcp/route');
+const { createMcpRecords } = require('../mcp/tools');
+const { createSettings: createMcpSettings } = require('../mcp/settings');
+const { writeLink, removeLink } = require('../mcp/link');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
@@ -700,14 +704,21 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   ctx.wallpaperMedia?.stop();
   ctx.bridge?.close();
+  removeLink(DATA_DIR);   // the MCP link file (port and token) goes with the app
   ctx.onQuit?.forEach(fn => { try { fn(); } catch { /* quitting */ } });
 });
 
 app.whenReady().then(async () => {
   // the wallpaper link starts first; windows and tray are built while it binds
   const ports = [0, 1, 2, 3, 4, 5].map(i => ctx.config.port + i);
+  // the globe over MCP (docs/specs/2026-12-01-globe-mcp.md): the tool records are built once, with their own follow-up memory; the switches live in mcp.json and are read at every call
+  ctx.mcpSettings = createMcpSettings({ dir: DATA_DIR });
+  ctx.mcp = createMcpRoute({
+    settings: ctx.mcpSettings, log: ctx.log,
+    records: createMcpRecords({ localBridges: ctx.localBridges, fetcher: ctx.fetcher, getConfig: ctx.getConfig, bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: ctx.viewState, kiwix: ctx.kiwix, homeWatch: ctx.homeWatch }),
+  });
   const bridgeStarting = startBridge({
-    bus: ctx.bus, version, ports,
+    bus: ctx.bus, version, ports, mcp: ctx.mcp,
     // the wallpaper's neural lattice IS the cortex: its shape and firing go out as ids only; labels (a few words per node)
     // only on the bridge's strict route and only while cortex.wallpaperLabels is on
     radar: createRadarProvider({ fetcher: ctx.fetcher, getConfig: ctx.getConfig }),
@@ -778,6 +789,10 @@ app.whenReady().then(async () => {
   try {
     ctx.bridge = await bridgeStarting;
     ctx.log('bridge on 127.0.0.1:' + ctx.bridge.port);
+    // the link file (this port and this start's token) exists only while mcp.json says enabled; a start with it off removes a stale one. The token is never logged.
+    try {
+      if (ctx.mcpSettings.read().enabled) { writeLink(DATA_DIR, { port: ctx.bridge.port, token: ctx.mcp.token }); ctx.log('mcp: link file written'); } else removeLink(DATA_DIR);
+    } catch (err) { ctx.log('mcp: link file failed:', err.message); }
     ctx.wallpaperMedia.start({ active: () => ctx.bridge.clients() > 0 });   // YouTube Music is read only while a wallpaper listens
   } catch (err) {
     ctx.log('bridge off:', err.message); // wallpaper link is optional

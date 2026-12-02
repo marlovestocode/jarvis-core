@@ -18,6 +18,8 @@
 //   POST /ai/globe/state              the wallpaper's view: mode, camera centre, layers on, selection (core/globe/view-state.js; JSON ≤ 2 KB,
 //                                     5 a second, burst 10; 204, or 400 with the field name). Numbers, enums and ids only. Kept in memory for
 //                                     30 s: never written, logged or re-broadcast. jarvis-desktop docs/jarvis-core-globe-link-routes.md §2
+//   GET  /ai/globe/tools, POST /ai/globe/tool   the globe over MCP, only when given an `mcp` hook (src/mcp/route.js): off unless mcp.json says so, never with an
+//                                     Origin header, a bearer token that is new at every core start, no CORS headers. docs/specs/2026-12-01-globe-mcp.md
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
 const { LAYER_IDS, SELECTION_KINDS, KEY_RE, RADIO_GENRES } = require('./globe/view-state');
@@ -87,6 +89,7 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 // brain = { view(opts), labels(ids), labelsOn(), skills() } | null: the cortex picture for the wallpaper (skills() = the skill groups, so tools can fire their neuron)
 // media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
 // activity = { list({ words }), explain(id) → Promise<string | null>, wordsOn() } | null: the Activity panel's journal (core/activity/journal.js)
+// mcp = { owns(url), handle(req, res) } | null: the globe over MCP (src/mcp/route.js). It decides everything for its two paths itself (switches, Origin, token); only the Host rule is applied here first.
 // viewState = { set(body) → { ok: true } | { ok: false, field } } | null: where POST /ai/globe/state puts what the wallpaper shows (core/globe/view-state.js)
 const MEDIA_BODY_MAX = 1024;
 const GLOBE_BODY_MAX = 2048;
@@ -101,7 +104,7 @@ function bucket({ perSec, burst }) {
     return true;
   };
 }
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, viewState = null, mediaRate = { perSec: 10, burst: 5 }, globeRate = { perSec: 5, burst: 10 } }) {
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, viewState = null, mcp = null, mediaRate = { perSec: 10, burst: 5 }, globeRate = { perSec: 5, burst: 10 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
@@ -213,6 +216,8 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
 
   function handle(req, res) {
     const origin = req.headers.origin;
+    // the MCP routes decide for themselves (their own Origin rule, a token, no CORS): before okOrigin, which lets null and localhost pages in
+    if (mcp && okHost(req.headers.host) && mcp.owns(req.url.split('?')[0])) return mcp.handle(req, res);
     if (!okHost(req.headers.host) || !okOrigin(origin)) { res.writeHead(403); return res.end(); }
     const cors = origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {};
     const [url, query = ''] = req.url.split('?');

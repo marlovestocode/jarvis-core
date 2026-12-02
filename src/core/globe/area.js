@@ -212,4 +212,7 @@ function refPoint(area) {
   return area && area.type === 'radius' && Number.isFinite(area.lat) && Number.isFinite(area.lon) ? { lat: area.lat, lon: area.lon } : null;
 }
 
-module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, DEFAULT_RADIUS_MI, MAX_RADIUS_MI };
+// the words that mean home as a place (also the empty string); the MCP route (src/mcp/route.js) refuses them from an outside client
+const isHomeWord = text => HOME_WORDS.has(norm(text));
+
+module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, DEFAULT_RADIUS_MI, MAX_RADIUS_MI, HOME_WORDS, isHomeWord };
