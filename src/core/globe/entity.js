@@ -4,10 +4,10 @@
 //   describeEntity(sel, deps) -> Promise<Entity | Missing>
 //     sel:  { kind, key, at?, sat? }     the selection captured at the start of the turn (view-state.js shape)
 //     deps: { localBridges, home: { lat, lon } | null, now() }
-//     Entity  = { kind, title, facts: Array<[label, value]>, notes: string[], sources: string[], ageMs: number | null, stale: boolean, lead: string }
-//     Missing = { missing: true, kind, why: 'gone' | 'warming' | 'not-running' | 'off' | 'unconfigured' | 'bad' }
+//     Entity  = { kind, title, facts: Array<[label, value]>, notes: string[], sources: string[], ageMs: number | null, stale: boolean, env, lead: string }   (ageMs, stale and env: the freshness of that one contact, the feed's age plus its own row age)
+//     Missing = { missing: true, kind, why: 'gone' | 'warming' | 'not-running' | 'off' | 'unconfigured' | 'old' | 'bad' }
 //   describeView(state, deps) -> Promise<View>        never throws; a failed read becomes a note
-//     View = { mode, where: 'home' | 'near-home' | 'place' | 'none', place, spanDeg, sizeText, layersOn, counts, capped, notes }
+//     View = { mode, where: 'home' | 'near-home' | 'place' | 'none', place, spanDeg, sizeText, layersOn, counts, capped, clause, notes }   (clause: one freshness clause for every counted layer that is old)
 //   entityText(entity) -> string   viewText(view) -> string   missingLine(missing) -> string        (pure: the sentence templates)
 //
 // Rules this file keeps:
@@ -20,13 +20,13 @@
 //   - everything a bridge sends is outside text: callsigns, registrations, names, destinations, statuses are held to a pattern or a whitelist,
 //     and any other text is stripped of control characters, quotes and backticks and cut to 80 characters before it is used
 //   - the spoken units are the questions spec's: feet to the nearest 100, knots, miles to the nearest 5, "magnitude 4.8", describeAge
-const { adapt, runQuery, haversineMi, STALE_MS } = require('./query');
+const { adapt, runQuery, haversineMi } = require('./query');
 const { normaliseDestination } = require('./destination');
 const { placeOf, countryName } = require('./place');
 const { bodyOf } = require('./bodies');
 const { LAYER_IDS } = require('./view-state');
 const { describeAge } = require('../knowledge/age');
-const { cleanText: clean, titleCase, whyOf, staleClause, missingLine } = require('./feed-words');
+const { cleanText: clean, titleCase, whyOf, missingLine, envelope, clause } = require('./feed-words');
 
 const M_PER_FT = 0.3048;
 const MS_PER_KT = 0.514444;
@@ -99,7 +99,8 @@ async function read(d, name, path, query) {
 
 const FEEDS = { flights: { bridge: 'flights', path: '/flights', rows: 'planes' }, ships: { bridge: 'ships', path: '/ships', rows: 'ships' } };
 
-// the flights or ships snapshot -> { body, rows, ageMs, stale } | { why }
+// the flights or ships snapshot -> { body, rows, ageMs, stale, env } | { why }. A snapshot past the ceiling (globe/feed-words.js CEILING_MS) is a failed read: { why: 'old' }.
+// No wake-and-wait here: one read, and what it says about its age is the feed's envelope.
 async function snapshot(d, layer) {
   const f = FEEDS[layer];
   const res = await read(d, f.bridge, f.path);
@@ -110,11 +111,15 @@ async function snapshot(d, layer) {
   const rows = b[f.rows];
   if (!Array.isArray(rows)) return { why: 'bad' };
   if (rows.length === 0) return { why: 'warming' };               // configured and empty: the first poll has not finished
-  const ageMs = finite(b.age) && b.age >= 0 ? b.age : null;
-  return { body: b, rows, ageMs, stale: ageMs !== null && ageMs > STALE_MS[layer] };
+  const env = envelope(layer, b);
+  if (env.tooOld) return { why: 'old' };
+  return { body: b, rows, ageMs: env.ageMs, stale: env.stale, env };
 }
 
-const entity = (kind, title, parts) => ({ kind, title, facts: [], notes: [], sources: [], ageMs: null, stale: false, lead: '', ...parts });
+// how old one contact's data is: the feed's age plus the row's own age (its seconds are the 8th column of a plane's and a ship's row)
+const contactEnv = (layer, snap, row) => (snap.body ? (row ? envelope(layer, snap.body, { ageS: row[7] }) : snap.env) : null);
+
+const entity = (kind, title, parts) => ({ kind, title, facts: [], notes: [], sources: [], ageMs: null, stale: false, env: null, lead: '', ...parts });
 
 // ---- flights ----
 
@@ -244,7 +249,8 @@ async function describeFlight(sel, d) {
     const over = p && overPhrase(p);
     if (over) { facts.push(['over', p.nearHome ? 'near home' : p.text]); bits.push(over); }
     if (bits.length) sentences.push(`${subj()} is ${bits.join(', ')}.`);
-  } else if (snap.why) notes.push("I can't read the flight positions right now, so I can't say where it is, how high or how fast it is.");
+  } else if (snap.why === 'old') notes.push("The flights feed is too old to say where it is now.");
+  else if (snap.why) notes.push("I can't read the flight positions right now, so I can't say where it is, how high or how fast it is.");
   else notes.push("That plane is no longer in the flights feed, so I can't say where it is now.");
 
   const sq = state && typeof state.squawk === 'string' ? state.squawk : null;
@@ -255,7 +261,8 @@ async function describeFlight(sel, d) {
   if (row || state) sources.push('flights feed');
   if (a) sources.push('aircraft database');
   if (route && routeText) sources.push('route database');
-  return entity('flight', title, { facts, notes, sources, ageMs: snap.ageMs ?? null, stale: !!(row && snap.stale), lead: sentences.join(' ') || `I only have limited details on ${title}.` });
+  const env = contactEnv('flights', snap, row);
+  return entity('flight', title, { facts, notes, sources, ageMs: env ? env.ageMs : null, stale: !!(row && env && env.stale), env, lead: sentences.join(' ') || `I only have limited details on ${title}.` });
 }
 
 // ---- ships ----
@@ -331,7 +338,8 @@ async function describeShip(sel, d) {
     const where = p && overPhrase(p, 'in');
     if (where) { facts.push(['in', p.nearHome ? 'near home' : p.text]); bits.push(where); }
     if (bits.length) sentences.push(`It is ${bits.join(', ')}.`);
-  } else if (snap.why) notes.push("I can't read the ship positions right now, so I can't say where it is or how fast it is moving.");
+  } else if (snap.why === 'old') notes.push("The ships feed is too old to say where it is now.");
+  else if (snap.why) notes.push("I can't read the ship positions right now, so I can't say where it is or how fast it is moving.");
   else notes.push("That ship is no longer in the ships feed, so I can't say where it is now.");
 
   // the destination: from the details when they answered, else from the snapshot's table (a bridge that predates it has none)
@@ -356,7 +364,8 @@ async function describeShip(sel, d) {
   } else if (!infoRead) notes.push('Ship details are not available right now.');
   if (row) sources.push('ships feed');
   if (inf && !sources.includes('ships feed')) sources.push('ships feed');
-  return entity('ship', name || `MMSI ${mmsi}`, { facts, notes, sources, ageMs: snap.ageMs ?? null, stale: !!(row && snap.stale), lead: sentences.join(' ') });
+  const env = contactEnv('ships', snap, row);
+  return entity('ship', name || `MMSI ${mmsi}`, { facts, notes, sources, ageMs: env ? env.ageMs : null, stale: !!(row && env && env.stale), env, lead: sentences.join(' ') });
 }
 
 // ---- satellites, points, bodies, memories ----
@@ -402,11 +411,7 @@ async function describePoint(sel, d) {
       const dist = haversineMi(lat, lon, q.lat, q.lon);
       if (dist <= QUAKE_NEAR_MI && dist < bestD) { best = q; bestD = dist; }
     }
-    const src = isObj(w.sources) && isObj(w.sources.quakes) ? w.sources.quakes : null;
-    let staleNote = '';
-    if (src && src.stale === true) {
-      staleNote = staleClause(finite(src.at) && finite(w.t) ? w.t - src.at : null);
-    }
+    const staleNote = clause([envelope('quakes', w)]);                 // the quake feed's age, said once at the end of the quake sentence
     let sentence;
     if (best) {
       const t = finite(w.t) ? w.t : d.now();
@@ -463,6 +468,7 @@ function layerNote(layer, why) {
     case 'off': return `${noun} are on but online lookups are off, so I can't count what is in view.`;
     case 'unconfigured': return `${noun} are on but the ${feed} is not set up.`;
     case 'bad': return `${noun} are on but the ${feed} answered badly.`;
+    case 'old': return `${noun} are on but the ${feed} is too old to count what is in view.`;
     default: return `${noun} are on but I can't read the ${feed} right now.`;
   }
 }
@@ -480,7 +486,7 @@ async function countView(state, on, d, view) {
     needWorld ? read(d, 'world', '/world') : null,
   ]);
   const world = wr && (wr.ok && isObj(wr.body) ? { body: wr.body } : { why: wr.ok ? 'bad' : whyOf(wr) });
-  const counts = {};
+  const counts = {}, envs = [];
   for (const layer of wanted) {
     const got = layer === 'flights' ? fl : layer === 'ships' ? sh : world;
     let body = got && got.body, why = got && got.why;
@@ -495,15 +501,16 @@ async function countView(state, on, d, view) {
       if (res.error) { view.notes.push(layerNote(layer, 'bad')); continue; }
       counts[layer] = res.total;
       if (res.capped) view.capped.push(layer);
-      if (a.stale) view.notes.push(`The ${COUNT_WORDS[layer][0]} count is ${finite(a.ageMs) && a.ageMs >= 0 ? `from ${describeAge(a.ageMs)}` : 'from older data'}.`);
+      envs.push(a.ctx.env);
     } catch { view.notes.push(layerNote(layer, 'bad')); }
   }
   view.counts = Object.keys(counts).length ? counts : null;
+  view.clause = clause(envs);                                   // one clause for every counted layer that is old, said on the "In view" sentence
 }
 
 async function describeView(state, deps) {
   const d = normDeps(deps);
-  const view = { mode: null, where: 'none', place: null, spanDeg: null, sizeText: null, layersOn: [], counts: null, capped: [], notes: [] };
+  const view = { mode: null, where: 'none', place: null, spanDeg: null, sizeText: null, layersOn: [], counts: null, capped: [], clause: '', notes: [] };
   try {
     if (!isObj(state) || typeof state.mode !== 'string') return view;
     view.mode = state.mode;
@@ -535,8 +542,9 @@ function entityText(e) {
   if (e.missing) return missingLine(e);
   let lead = e.lead || '';
   if (e.stale) {
-    const clause = staleClause(e.ageMs);
-    lead = /\.$/.test(lead) ? lead.slice(0, -1) + clause + '.' : lead + clause;
+    const env = isObj(e.env) ? e.env : { feed: e.kind === 'ship' ? 'ships' : 'flights', ageMs: e.ageMs };
+    const said = clause([{ ...env, stale: true }]);
+    lead = /\.$/.test(lead) ? lead.slice(0, -1) + said + '.' : lead + said;
   }
   return [lead, ...(Array.isArray(e.notes) ? e.notes : [])].filter(Boolean).join(' ');
 }
@@ -564,7 +572,7 @@ function viewText(v) {
   out.push(spoken.length ? `Layers on: ${spoken.join(', ')}.` : 'No data layers are on.');
   if (isObj(v.counts)) {
     const items = COUNTABLE.filter(l => finite(v.counts[l])).map(l => countItem(l, v.counts[l], Array.isArray(v.capped) && v.capped.includes(l)));
-    if (items.length) out.push(`In view: ${joinList(items)}.`);
+    if (items.length) out.push(`In view: ${joinList(items)}${typeof v.clause === 'string' ? v.clause : ''}.`);
   }
   out.push(...(Array.isArray(v.notes) ? v.notes : []));
   return out.join(' ');

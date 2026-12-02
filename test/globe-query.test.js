@@ -451,8 +451,10 @@ test('follow-up: expires 5 minutes after it was kept and never serves data older
   assert.equal(r.error, 'NO_FOLLOWUP', 'the snapshot is 12 minutes old although the list was kept 4 minutes ago');
   assert.equal(fu.first().error, 'NO_FOLLOWUP');
 
+  const old = fx('flights'); old.age = 11 * 60000;
+  const ao = adapt('flights', old);
   const fu2 = createFollowUp({ now: () => T + 11 * 60000 });
-  fu2.keep(runQuery(a.records, q, a.ctx));                                                  // a snapshot already 11 minutes old
+  fu2.keep(runQuery(ao.records, q, ao.ctx));                                                // a snapshot already 11 minutes old when it was read
   assert.equal(fu2.refine({ limit: 1 }).error, 'NO_FOLLOWUP');
 });
 
@@ -523,6 +525,8 @@ test('adapt exposes the data age and the stale flag, and the context keeps them 
   assert.equal(a.ctx.ageMs, f.age); assert.equal(a.ctx.stale, true); assert.equal(a.ctx.source, 'flights'); assert.equal(a.ctx.dataAt, f.t);
   assert.equal(adapt('quakes', w).stale, false);
   w.sources.quakes.stale = true; w.sources.gdacs.stale = false;
+  assert.equal(adapt('quakes', w).stale, false, 'a flag on a 3 minute old list is under the 5 minute floor');
+  w.sources.quakes.at = w.t - 20 * 60000;
   assert.equal(adapt('quakes', w).stale, true); assert.equal(adapt('disasters', w).stale, false);
   assert.equal(adapt('quakes', w).ctx.dataAt, w.sources.quakes.at, 'a world list is as old as its source, not as the bridge answer');
   assert.equal(adapt('quakes', w).ctx.t, w.t);
@@ -673,4 +677,118 @@ test('adapt: the body\'s source and the military age are carried; a body with ne
   assert.equal(adapt('flights', milBody({ source: 5 })).ctx.bridgeSource, null);
   assert.equal(adapt('flights', milBody({ mil: { state: 'ok', age: -5 } })).ctx.milAgeMs, null);
   assert.equal(adapt('flights', milBody({ mil: { state: 'ok', age: 'old' } })).ctx.milAgeMs, null);
+});
+
+// ---- plan 25: freshness envelopes and the follow-up's one clock (spec §13.4 Task 2) ----
+
+const { FRESH_MS } = require('../src/core/globe/feed-words');
+const { STALE_MS } = require('../src/core/globe/query');
+const MIN = 60000;
+
+test('adapt: keeps ageMs, stale and dataAt for old callers and gains ctx.env (and ctx.milEnv for flights)', () => {
+  const f = milBody({ age: 7 * MIN, mil: { state: 'ok', t: 1, age: 3 * MIN } });
+  const a = adapt('flights', f);
+  assert.equal(a.ctx.ageMs, 7 * MIN); assert.equal(a.ctx.stale, true); assert.equal(a.ctx.dataAt, f.t);
+  assert.equal(a.ctx.env.feed, 'flights'); assert.equal(a.ctx.env.ageMs, 7 * MIN); assert.equal(a.ctx.env.stale, true);
+  assert.equal(a.ctx.milEnv.feed, 'military'); assert.equal(a.ctx.milEnv.ageMs, 3 * MIN); assert.equal(a.ctx.milEnv.stale, false);
+  assert.equal(adapt('flights', fx('flights')).ctx.milEnv, null, 'no military feed in the body, no military envelope');
+  const s = adapt('ships', fx('ships'));
+  assert.equal(s.ctx.env.feed, 'ships'); assert.equal(s.ctx.env.stale, false);
+  const w = fx('world'); w.sources.gdacs.stale = true; w.sources.gdacs.at = w.t - 40 * MIN;
+  const d = adapt('disasters', w);
+  assert.equal(d.ctx.env.feed, 'disasters'); assert.equal(d.ctx.env.stale, true); assert.equal(d.ctx.env.ageMs, 40 * MIN); assert.equal(d.ctx.ageMs, 40 * MIN);
+  assert.equal(adapt('quakes', w).ctx.env.feed, 'quakes');
+});
+
+test('adapt: an unknown flights or ships age is stale (it says "may be out of date"), as the envelope says', () => {
+  const f = fx('flights'); delete f.age;
+  const a = adapt('flights', f);
+  assert.equal(a.ageMs, null); assert.equal(a.stale, true); assert.equal(a.ctx.env.ageMs, null);
+});
+
+test('STALE_MS is only an alias of the FRESH_MS entries', () => {
+  assert.deepEqual({ ...STALE_MS }, { flights: FRESH_MS.flights, ships: FRESH_MS.ships });
+});
+
+// the clock of core is an hour away from the bridge's `t`: a list read now is served and is not called stale
+test('follow-up: core\'s clock an hour away from the bridge\'s t changes nothing (the age is the bridge\'s, the time since reading is core\'s)', () => {
+  const f = fx('flights'); f.age = 1000;
+  const a = adapt('flights', f);
+  for (const skew of [3600000, -3600000]) {
+    let now = f.t + skew;
+    const fu = createFollowUp({ now: () => now });
+    assert.equal(fu.keep(runQuery(a.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, a.ctx)), true);
+    now += MIN;
+    const r = fu.refine({ sort: { field: 'altitudeFt', dir: 'desc' }, limit: 1 });
+    assert.equal(r.error, undefined, `skew ${skew}`);
+    assert.equal(r.listAgeMs, MIN);
+    assert.equal(r.env.stale, false); assert.equal(r.env.ageMs, 1000 + MIN);
+  }
+});
+
+test('follow-up: expires at 5 minutes kept and when the effective age (age at read + time since) is over 10 minutes', () => {
+  const f = fx('flights'); f.age = 6 * MIN;
+  const a = adapt('flights', f);
+  let now = 5000000;
+  const fu = createFollowUp({ now: () => now });
+  fu.keep(runQuery(a.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, a.ctx));
+  now += 4 * MIN; assert.equal(fu.refine({ limit: 1 }).error, undefined, '6 + 4 = 10 minutes is not over 10');
+  now += 4 * MIN; assert.equal(fu.refine({ limit: 1 }).error, 'NO_FOLLOWUP', '6 minutes old when read, 8 minutes later: 14 minutes, though kept again 4 minutes ago');
+  const g = fx('flights'); g.age = 6 * MIN;
+  const b = adapt('flights', g), fu2 = createFollowUp({ now: () => now });
+  fu2.keep(runQuery(b.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, b.ctx));
+  now += 5 * MIN; const r = fu2.refine({ limit: 1 });
+  assert.equal(r.error, 'NO_FOLLOWUP'); assert.equal(r.reason, 'stale', '6 minutes plus 5 minutes later refuses');
+  const h = fx('flights'); delete h.age;
+  const c = adapt('flights', h), fu3 = createFollowUp({ now: () => now });
+  fu3.keep(runQuery(c.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, c.ctx));
+  now += 10 * MIN; assert.equal(fu3.first().error, 'NO_FOLLOWUP', 'an unknown age counts from the read');
+});
+
+test('follow-up: a refinement chain keeps readAt and the age at read from the first read; refine returns the effective envelope', () => {
+  const f = fx('flights'); f.age = 4 * MIN;
+  const a = adapt('flights', f);
+  let now = 9000000;
+  const fu = createFollowUp({ now: () => now });
+  fu.keep(runQuery(a.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, a.ctx));
+  now += 3 * MIN;
+  const r1 = fu.refine({ sort: { field: 'altitudeFt', dir: 'desc' }, limit: 2 });
+  assert.equal(r1.listAgeMs, 3 * MIN); assert.equal(r1.env.ageMs, 7 * MIN); assert.equal(r1.env.stale, true);
+  now += MIN;
+  const r2 = fu.refine({ sort: { field: 'altitudeFt', dir: 'asc' }, limit: 1 });
+  assert.equal(r2.listAgeMs, 4 * MIN, 'still counted from the first read'); assert.equal(r2.env.ageMs, 8 * MIN);
+});
+
+test('follow-up: feed is military after a military question and after only_military; the verdict is then the military list\'s', () => {
+  const b = milBody({ age: 30 * MIN, mil: { state: 'ok', t: 1, age: MIN } });
+  const a = adapt('flights', b);
+  let now = 1000;
+  const fu = createFollowUp({ now: () => now });
+  // a military question: the engine records it, keep takes the military envelope
+  const mq = runQuery(a.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3, where: [MIL_TRUE] }, a.ctx);
+  fu.keep(mq);
+  now += 2 * MIN;
+  let r = fu.refine({ sort: { field: 'altitudeFt', dir: 'desc' }, limit: 1 });
+  assert.equal(r.env.feed, 'military'); assert.equal(r.env.ageMs, 3 * MIN); assert.equal(r.env.stale, false, 'an old OpenSky snapshot does not make a fresh military list stale');
+  now += 2 * MIN;
+  r = fu.refine({ limit: 1 });
+  assert.equal(r.env.stale, true, '1 + 4 minutes is over the 4 minute military window');
+  // a plain list, then only_military
+  const fu2 = createFollowUp({ now: () => now });
+  const plain = fx('flights'); plain.age = MIN; plain.source = 'opensky'; plain.planes = plain.planes.map(row => row.concat([MIL_IDS.has(row[0]) ? 1 : 0, ''])); plain.mil = { state: 'ok', t: 1, age: 2 * MIN };
+  const ap = adapt('flights', plain);
+  fu2.keep(runQuery(ap.records, { layer: 'flights', area: WORLD, op: 'list', limit: 3 }, ap.ctx));
+  assert.equal(fu2.refine({ limit: 1 }).env.feed, 'flights');
+  const om = fu2.refine({ where: [MIL_TRUE], limit: 3 });
+  assert.equal(om.env.feed, 'military'); assert.equal(om.env.ageMs, 2 * MIN);
+  assert.equal(fu2.refine({ limit: 1 }).env.feed, 'military', 'kept as military');
+});
+
+test('follow-up: the result still has listAgeMs, total and items, and now the effective envelope', () => {
+  const f = fx('flights'), a = adapt('flights', f);
+  const fu = createFollowUp({ now: () => a.ctx.t });
+  fu.keep(runQuery(a.records, { layer: 'flights', area: WORLD, op: 'count' }, a.ctx));
+  const r = fu.refine({ sort: { field: 'altitudeFt', dir: 'desc' }, limit: 1 });
+  assert.equal(r.listAgeMs, 0); assert.equal(r.items.length, 1);
+  assert.equal(r.env.feed, 'flights');
 });

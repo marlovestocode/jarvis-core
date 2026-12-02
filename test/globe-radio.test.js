@@ -752,3 +752,15 @@ test('source check: tools/globe.js radio code puts no coordinate, distance, addr
   const words = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'globe', 'radio.js'), 'utf8');
   assert.ok(!/homePoint|\.home\b|home\./.test(words.replace(/\/\/.*$/gm, '')), 'the word module never reads home');
 });
+
+test('plan 25: radio_play makes no freshness claim (a station list 30 days old answers exactly as a fresh one: the page confirms what plays), and radio_stop reads no bridge at all', async () => {
+  const mk = extra => setup({ reply: () => answer([row(77, { name: 'Old Jazz' })], extra), script: [{ at: 250, state: STATE(900000, PLAY(77)) }] });
+  const fresh = await mk({}).play({ genre: 'jazz' });
+  const old = await mk({ stale: true, at: 1 }).play({ genre: 'jazz' });
+  assert.equal(old, fresh);
+  assert.match(body(old), /^Playing "Old Jazz"/);
+  assert.ok(!/this is from|out of date|not updating|may be/.test(old));
+  const s = setup({ state: STATE(1000, PLAY(9)), script: [{ at: 250, state: STATE(2000, null) }] });
+  assert.equal(await s.stop({}), 'Radio stopped.');
+  assert.equal(s.fetch.calls.length, 0);
+});

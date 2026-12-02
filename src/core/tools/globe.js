@@ -24,19 +24,22 @@
 //     callsign prefix in core), and says only that it ASKED the globe: the events are not atomic and the page does not report a filter back, so it never claims the globe shows it. Plan 11.
 //   - a military question (`military` true) is read from the bridge's military feed (body.mil): its freshness is body.mil.age, and while the bridge serves only that feed
 //     (source 'adsb.lol-mil-only': no OpenSky login or OpenSky down) every other plane question says it cannot see civil planes. Plan 11, spec §4 "The question field and the source".
+//   - how old an answer's data is, is globe/feed-words.js (plan 25, spec §13): every read gets a freshness envelope from the bridge's own ages, at most one clause is added per answer (nothing when the data
+//     is fresh), a paused bridge is woken and waited for up to 3 s before an old answer is given, and planes or ships past 30 minutes are refused ("Could not answer: ..."). A stale answer is still a real,
+//     quoted answer; a refusal is plain and starts "Could not" so the guard reads it as a soft failure. radio_play and radio_stop make no freshness claim: they say what the page confirmed.
 //   - globe_launches reads the world bridge's /world/layer?name=launches (launches spec, Voice) and nothing else: no home, no coordinates, no distance in the
 //     answer. Names are cut down to safe words; times are the PC's local time; "NET" is always said as "no earlier than".
 //   - radio_play (radio spec, Voice) is the one tool that both reads a bridge list (station names: outside text, so it is untrusted and its answer is quoted) and sends an op. It reads
 //     /world/radio (never an address: core's route table has no `id`), picks the best station, emits `radio { rid }` (or `radio_near { genre }`: core never searches near home) and says
 //     what the wallpaper's view state shows: a snapshot of the state's `at` and `radio` is taken BEFORE the emit and only a NEWER state that shows the radio change counts, so the radio
 //     that was already playing can never confirm a new one. radio_stop is trusted (a fixed sentence) and reads no bridge. No coordinates, distance, address or home in any line.
-const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
+const { adapt, runQuery, createFollowUp, haversineMi } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
 const { airlineCode, airlineName } = require('../globe/airlines');
 const entityDefault = require('../globe/entity');
-const { cleanText, safeWords, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
+const { cleanText, safeWords, whyOf, missingLine, envelope, clause, tooOldLine, milOnlyLine, awaitFreshPoll } = require('../globe/feed-words');
 const launchWords = require('../globe/launches');
 const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
@@ -86,8 +89,6 @@ const NIFC = '(NIFC covers US fires only)';
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
 // the flights bridge serves only the military feed (no OpenSky login, or OpenSky is down): a plane question that is not about military planes cannot be answered (plan 11 spec §4)
 const MIL_ONLY = 'adsb.lol-mil-only';
-const MIL_ONLY_LINE = 'Could not answer: OpenSky is not answering, so I can only see military planes right now. Ask about military planes.';
-const MIL_STALE_MS = 4 * 60000;                                                      // the bridge fetches the military list every 3 minutes
 const MIL_COVERAGE = 'This covers the military planes the open ADS-B network can hear, which is not every military aircraft.';
 // globe_filter_flights: fixed lines; the only variable parts are validated codes, enum words and numbers
 const PLANE_CLASSES = ['helicopter', 'jet', 'turboprop', 'piston'];
@@ -373,25 +374,12 @@ function itemLines(layer, items, area, sortWord) {
 
 // ---- feed health ----
 
-// the bridge's own age says how old the snapshot is; a world source says so itself (§5.4). Plan 25 replaces this with provenance envelopes.
-function freshness(layer, body) {
-  const b = isObj(body) ? body : {};
-  let ageMs = null, stale = false;
-  if (layer === 'flights' || layer === 'ships') { ageMs = finite(b.age) ? b.age : null; stale = ageMs !== null && ageMs > STALE_MS[layer]; }
-  else {
-    const s = isObj(b.sources) ? b.sources[layer === 'disasters' ? 'gdacs' : layer] : null;
-    ageMs = s && finite(s.at) && finite(b.t) ? b.t - s.at : null;
-    stale = !!(s && s.stale === true);
-  }
-  return { state: stale ? 'stale' : 'ok', ageMs };
-}
-// a military answer is as old as the military list (body.mil.age, ms), not the OpenSky snapshot; older than 4 minutes it says so
-function milFreshness(body) {
-  const age = isObj(body) && isObj(body.mil) && finite(body.mil.age) && body.mil.age >= 0 ? body.mil.age : null;
-  const stale = age !== null && age > MIL_STALE_MS;
-  return { state: stale ? 'stale' : 'ok', ageMs: age, clause: stale ? ` (the military list is from ${describeAge(age)})` : '' };
-}
-const staleClause = f => (f.state === 'stale' ? (typeof f.clause === 'string' ? f.clause : ageClause(f.ageMs)) : '');
+// How old a feed's answer is (thresholds, ages and the one clause) is globe/feed-words.js (plan 25, spec §13): envelope() on each body, clause() on the answer. This file keeps none of it.
+// The bridge field that moves when the bridge polls (its /health body), per layer, for the wake-and-wait
+const WAKE_PICK = {
+  flights: h => h.lastPoll, ships: h => h.lastMsg,
+  quakes: h => h.sources?.quakes?.at, fires: h => h.sources?.fires?.at, disasters: h => h.sources?.gdacs?.at,
+};
 
 // the plan-01 client's refusal, or a body that is not usable -> the line the model says (the words are globe/feed-words.js, shared with the entity code)
 const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
@@ -478,7 +466,8 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   const online = () => cfg().online?.enabled !== false;
   const homePoint = () => { const l = cfg().location; return finite(l?.lat) && finite(l?.lon) ? { lat: l.lat, lon: l.lon } : null; };
 
-  async function readFeed(layer, { military = false } = {}) {
+  // one read of a feed, checked and adapted -> { line } | { a, body }
+  async function fetchFeed(layer, military) {
     const feed = FEED[layer] || WORLD;
     let res;
     try { res = await localBridges.get(feed.bridge, feed.path); } catch { res = { ok: false, reason: 'failed' }; }
@@ -489,7 +478,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       const rows = layer === 'flights' ? body.planes : body.ships;
       // the source decides, not `configured`: a bridge with no OpenSky login that serves the military feed is up, for military questions
       const milOnly = layer === 'flights' && body.source === MIL_ONLY;
-      if (milOnly && !military) return { line: MIL_ONLY_LINE };
+      if (milOnly && !military) return { line: milOnlyLine(body) };
       if (body.configured === false && !milOnly) return { line: feedLine(feed, 'unconfigured') };
       if (!Array.isArray(rows)) return { line: feedLine(feed, 'bad') };
       if (rows.length === 0) return { line: feedLine(feed, 'warming') };
@@ -500,7 +489,24 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     }
     let a;
     try { a = adapt(layer, body); } catch { return { line: feedLine(feed, 'bad') }; }
-    return { a, fresh: layer === 'flights' && military ? milFreshness(body) : freshness(layer, body) };
+    return { a, body };
+  }
+
+  // One feed read for a question -> { line } | { a, env }, where env is the freshness envelope of the feed the answer is judged by: the military list for a military question, else the
+  // layer's own. `lookup` (globe_track's callsign search) is judged by whatever planes the bridge serves. A paused or asleep bridge is not down: any read woke it, so a stale OpenSky,
+  // ships or world read waits up to 3 s for the bridge's own data time to move and then reads again once (R7); a feed that is still past 30 minutes is refused (R8).
+  async function readFeed(layer, { military = false, lookup = false, signal } = {}) {
+    let got = await fetchFeed(layer, military);
+    if (got.line) return got;
+    const envOf = g => (layer === 'flights' && (lookup ? g.body.source === MIL_ONLY : military) ? g.a.ctx.milEnv : g.a.ctx.env);
+    let env = envOf(got);
+    const wakeable = env && env.stale && Object.hasOwn(WAKE_PICK, env.feed) && !(env.failing && env.feed !== 'ships') && finite(env.answeredAt) && typeof localBridges.health === 'function';
+    if (wakeable) {
+      const moved = await awaitFreshPoll({ name: (FEED[layer] || WORLD).bridge, since: env.answeredAt, pick: WAKE_PICK[env.feed], health: n => localBridges.health(n), sleep, now, signal });
+      if (moved) { const again = await fetchFeed(layer, military); if (!again.line) { got = again; env = envOf(got); } }
+    }
+    if (env && env.tooOld) return { line: tooOldLine(env) };
+    return { a: got.a, env };
   }
 
   // an engine error -> the line the model says
@@ -533,7 +539,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   }
 
   // lead + (a list head and lines) -> the quoted answer
-  function compose({ layer, res, entries, phrase, fresh, op, sortWord, limit }) {
+  function compose({ layer, res, entries, phrase, env, op, sortWord, limit }) {
     const area = res.area;
     const where = areaWords(layer, phrase);
     const filters = filterPhrases(entries, layer);
@@ -541,7 +547,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const atLeast = res.capped ? 'at least ' : '';
     const fire = layer === 'fires' && !(area && area.type === 'polygon' && area.code === 'US') ? ` ${NIFC}` : '';
     const clauses = missingClauses(layer, entries, res.missing, area);
-    const stale = staleClause(fresh);
+    const stale = clause([env]);
     let lead;
     if (res.total === 0) {
       const unfiltered = entries.length ? ` (I can see ${atLeast}${fmt(res.inArea)} ${plural(res.inArea, NOUN[layer])} ${where})` : '';
@@ -617,7 +623,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const lim = op === 'list' ? readLimit(args) : {};
     if (lim.error) return lim.error;
 
-    const feed = await readFeed(layer, { military: layer === 'flights' && f.entries.some(e => e.key === 'military' && e.value === true) });
+    const feed = await readFeed(layer, { military: layer === 'flights' && f.entries.some(e => e.key === 'military' && e.value === true), signal });
     if (feed.line) return feed.line;
     const resolved = await resolveArea({ place: args.place, near_me: args.near_me, radius_mi: args.radius_mi, layer }, { fetcher, home: homePoint() });
     if (resolved.error) return resolved.message;
@@ -636,7 +642,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
 
     const kept = memory.keep(res);
     memo = kept ? { layer, tail: `${nounFor(layer, f.entries, 2)} ${areaWords(layer, resolved.phrase)}${filterPhrases(f.entries, layer).length ? ` ${filterPhrases(f.entries, layer).join(' ')}` : ''}` } : null;
-    const answer = wrapSource(SOURCE[layer], compose({ layer, res, entries: f.entries, phrase: resolved.phrase, fresh: feed.fresh, op, sortWord, limit: lim.limit }));
+    const answer = wrapSource(SOURCE[layer], compose({ layer, res, entries: f.entries, phrase: resolved.phrase, env: feed.env, op, sortWord, limit: lim.limit }));
     return op === 'list' ? await withShow(layer, answer, res.items[0], args.show, signal) : answer;
   }
 
@@ -672,9 +678,9 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (res.error) return res.error === 'NO_FOLLOWUP' ? NO_LIST : errorLine(res, args);
 
     const tail = memo && memo.layer === layer ? memo.tail : `${NOUN[layer][1]} in that list`;
-    const age = res.listAgeMs > 60000 ? ` (from the list I read ${Math.round(res.listAgeMs / 60000)} ${Math.round(res.listAgeMs / 60000) === 1 ? 'minute' : 'minutes'} ago)` : '';
-    const ctx = res.ctx || {};
-    const stale = staleClause({ state: ctx.stale ? 'stale' : 'ok', ageMs: finite(ctx.ageMs) ? ctx.ageMs + (res.listAgeMs || 0) : null });
+    // one clause only (R10): when the list is old as of now (its age when read plus the time since, all one clock) that is the whole account of its age; else how long ago it was read
+    const stale = clause([res.env]);
+    const age = !stale && res.listAgeMs > 60000 ? ` (from the list I read ${Math.round(res.listAgeMs / 60000)} ${Math.round(res.listAgeMs / 60000) === 1 ? 'minute' : 'minutes'} ago)` : '';
     let out;
     if (res.total === 0) out = `None of those match.`;
     else {
@@ -827,12 +833,12 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       if (typeof args.callsign !== 'string' || !CALLSIGN_ARG.test(args.callsign)) return TRACK_BAD_CALLSIGN;
       if (!online()) return OFF_LINE;                                                  // only the lookup through the bridge needs online lookups; the selection path and a stop make no request
       const cs = args.callsign.toUpperCase();
-      const feed = await readFeed('flights', { military: true });                      // a callsign is looked up in whatever planes the bridge serves, military-only included (nothing is counted or said about them)
+      const feed = await readFeed('flights', { military: true, lookup: true, signal: ctx?.signal });     // a callsign is looked up in whatever planes the bridge serves, military-only included (nothing is counted or said about them; a snapshot past 30 minutes is refused)
       if (feed.line) return feed.line;
       const hits = feed.a.records.filter(r => Array.isArray(r) && typeof r[1] === 'string' && r[1].trim().toUpperCase() === cs);       // a row is [icao24, callsign, ...]
       if (hits.length > 1) return `Could not track that: more than one plane is using the callsign ${cs}; click the one you mean.`;
       const id = hits.length === 1 && typeof hits[0][0] === 'string' ? hits[0][0].trim() : '';
-      if (!ICAO_RE.test(id)) return `Could not find a plane with the callsign ${cs} in the feed. It may be out of coverage, or already landed.`;
+      if (!ICAO_RE.test(id)) return `Could not find a plane with the callsign ${cs} in the feed${clause([feed.env])}. It may be out of coverage, or already landed.`;       // a "not there" from an old snapshot says how old it is
       kind = 'flight'; key = id.toLowerCase(); label = cs;
     } else if (has(args.mmsi)) {
       if (typeof args.mmsi !== 'string' || !MMSI_ARG.test(args.mmsi)) return TRACK_BAD_MMSI;
@@ -884,9 +890,8 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (body.launches === null && refused && typeof body.source.error === 'string' && body.source.error) return 'Could not read the launch list: it could not be loaded (Launch Library 2 refused or is unreachable). Say the launch service did not answer and to try again later; do not say there are none.';
     if (body.launches === null) return 'Could not read the launch list yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.';
     if (!Array.isArray(body.launches)) return missingLine({ kind: 'launch', why: 'bad' });
-    const t = now();
-    const ageMs = finite(body.at) ? t - body.at : null;
-    const out = launchWords.compose({ launches: body.launches, when, now: t, tz: timeZone, stale: body.stale === true, behind: refused, ageMs, capped: body.capped === true });
+    const t = now();                                                                   // core's clock: only for the launch times (NET against now); the list's age is the bridge's own stamps
+    const out = launchWords.compose({ launches: body.launches, when, now: t, tz: timeZone, stale: body.stale === true, env: envelope('launches', body), capped: body.capped === true });
     return out.wrap ? wrapSource('live launch feed', out.text) : out.text;
   }
 
@@ -1051,4 +1056,4 @@ function schema(required, kind) {
   return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
 }
 
-module.exports = { createGlobeTools, createRadioControl, freshness, SELECT_SEEN, SELECT_UNSURE, NOT_CONNECTED, FILTER_KEYS, LAYERS };
+module.exports = { createGlobeTools, createRadioControl, SELECT_SEEN, SELECT_UNSURE, NOT_CONNECTED, FILTER_KEYS, LAYERS };

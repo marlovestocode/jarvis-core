@@ -8,10 +8,11 @@
 //
 // ctx (from adapt, and kept with a result for follow-ups): t (the bridge's answer time, what ageMin counts from), bridgeSource / milState / milAgeMs (flights: the body's
 // `source` and the military feed's state and age), unavailableReasons ({ field: text }: a reason this body gives, read before the field's own), dataAt (when the data itself was
-// read: the flights/ships snapshot time, or a world source's own `at`; the follow-up's 10-minute rule counts from this, so a world source that
-// stopped refreshing cannot keep a list alive), ageMs (the data's age when the body was read), stale (flights over 5 min, ships over 10 min, or the
-// world source's own flag: Task 3 repeats its stale clause from these, adding result.listAgeMs for a follow-up), source, emergencies, dests,
-// unavailable, capped.
+// read: the flights/ships snapshot time, or a world source's own `at`), ageMs and stale (the data's age when the body was read, and whether it is old: both are the freshness
+// envelope's, kept for older callers), env (the freshness envelope of the feed this body is: globe/feed-words.js, plan 25) and milEnv (flights: the military list's), source,
+// emergencies, dests, unavailable, capped.
+// The follow-up memory keeps the envelope and the time core read the list (one clock: core's, for the time since), so a list is judged at its effective age, never against the
+// bridge's clock.
 // For Task 3: on a ships body without `dests`, a null destination or flag means "the feed does not send it" (ctx.unavailable says so), not "none
 // reported": the engine refuses a filter on it, but an item built from such a body shows null.
 //
@@ -22,6 +23,7 @@
 //   - a filter or sort the feed cannot answer is an error naming the field: the filter is never silently dropped, no partial answer
 //   - a result keeps its full matching set (non-enumerable `matched`) so a follow-up re-sorts all of it, not only the rows that were spoken
 const { normaliseDestination, matchDestination } = require('./destination');
+const { envelope, aged, FRESH_MS } = require('./feed-words');
 
 const R_MI = 3958.8;
 const RAD = Math.PI / 180;
@@ -30,7 +32,7 @@ const MS_PER_KT = 0.514444;
 const FLIGHT_CAP = 12000;                 // tools/flights-bridge.js sends at most this many rows
 const SHIP_CAP = 20000;                   // tools/ships-bridge.js MAX_SHIPS
 const EMERGENCY_CODES = ['7500', '7600', '7700'];
-const STALE_MS = { flights: 5 * 60000, ships: 10 * 60000 };   // the spec's stale thresholds (§5.4) for the bridge's own age; a world source says so itself
+const STALE_MS = { flights: FRESH_MS.flights, ships: FRESH_MS.ships };   // an alias of the one table in feed-words.js, until the last import has moved
 const KEEP_MS = 5 * 60000;                // a kept result expires this long after it was kept
 const MAX_SNAPSHOT_AGE_MS = 10 * 60000;   // and is never served when the data it came from is older than this
 const ALL_OPS = ['eq', 'ne', 'gt', 'lt', 'between', 'in', 'prefix'];
@@ -216,11 +218,12 @@ const arr = v => (Array.isArray(v) ? v : []);
 function adapt(layer, body) {
   if (!manifestOf(layer)) throw new Error(`unknown layer: ${layer}`);
   const b = body && typeof body === 'object' ? body : {};
-  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, source: null, emergencies: null, dests: null, unavailable: new Set(), unavailableReasons: {}, capped: false, bridgeSource: null, milState: null, milAgeMs: null };
+  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, env: null, milEnv: null, source: null, emergencies: null, dests: null, unavailable: new Set(), unavailableReasons: {}, capped: false, bridgeSource: null, milState: null, milAgeMs: null };
   let records, ageMs = null, source;
   if (layer === 'flights') {
-    records = arr(b.planes); source = 'flights'; ageMs = finite(b.age) ? b.age : null;
-    ctx.dataAt = ctx.t; ctx.stale = ageMs !== null && ageMs > STALE_MS.flights;
+    records = arr(b.planes); source = 'flights';
+    ctx.env = envelope('flights', b, { settled: true }); ctx.milEnv = envelope('military', b);
+    ageMs = ctx.env.ageMs; ctx.dataAt = ctx.t; ctx.stale = ctx.env.stale;
     if (Array.isArray(b.emergencies)) {
       ctx.emergencies = new Map();
       for (const e of b.emergencies) if (Array.isArray(e) && typeof e[0] === 'string' && EMERGENCY_CODES.includes(String(e[1]))) ctx.emergencies.set(e[0].toLowerCase(), String(e[1]));
@@ -236,8 +239,9 @@ function adapt(layer, body) {
     }
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= FLIGHT_CAP;
   } else if (layer === 'ships') {
-    records = arr(b.ships); source = 'ships'; ageMs = finite(b.age) ? b.age : null;
-    ctx.dataAt = ctx.t; ctx.stale = ageMs !== null && ageMs > STALE_MS.ships;
+    records = arr(b.ships); source = 'ships';
+    ctx.env = envelope('ships', b, { settled: true });
+    ageMs = ctx.env.ageMs; ctx.dataAt = ctx.t; ctx.stale = ctx.env.stale;
     if (Array.isArray(b.dests)) ctx.dests = b.dests.map(normaliseDestination);          // once, here, not once per row
     else { ctx.unavailable.add('destination'); ctx.unavailable.add('flag'); }
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= SHIP_CAP;
@@ -245,9 +249,10 @@ function adapt(layer, body) {
     const key = layer === 'disasters' ? 'gdacs' : layer;
     source = key;
     const s = b.sources && b.sources[key];
-    ageMs = s && finite(s.at) && finite(b.t) ? b.t - s.at : null;
+    ctx.env = envelope(layer, b);
+    ageMs = ctx.env ? ctx.env.ageMs : null;
     ctx.dataAt = s && finite(s.at) ? s.at : ctx.t;                               // when the data was fetched, not when the bridge answered (b.t)
-    ctx.stale = !!(s && s.stale === true);
+    ctx.stale = !!(ctx.env && ctx.env.stale);
     if (layer === 'quakes') records = arr(b.quakes);
     else if (layer === 'disasters') records = arr(b.gdacs && b.gdacs.alerts);
     else {
@@ -435,26 +440,39 @@ function runQuery(records, q, ctx) {
   }
   Object.defineProperty(result, 'matched', { value: matched, enumerable: false });       // the full matching set, for the follow-up
   Object.defineProperty(result, 'ctx', { value: ctx, enumerable: false });
+  const military = Array.isArray(q.where) && q.where.some(w => w && w.field === 'military' && w.op === 'eq' && w.value === true);
+  Object.defineProperty(result, 'feed', { value: military ? 'military' : q.layer, enumerable: false });     // which feed's age judges this answer: the military list for a military question
   return result;
 }
 
 // ---- follow-up memory ----
 
-// Keeps the last result a tool spoke: the full matching rows, the layer, area and ctx. Expires KEEP_MS after it was kept, and is never served
-// when the snapshot it came from is older than MAX_SNAPSHOT_AGE_MS (a chain of refinements cannot keep stale planes alive). Memory only.
+// Keeps the last result a tool spoke: the full matching rows, the layer, area and ctx. Expires KEEP_MS after it was kept, and is never served when the list's effective age
+// (the freshness envelope's age when it was read plus the time since, core's clock both ways) is over MAX_SNAPSHOT_AGE_MS: a chain of refinements cannot keep stale planes alive,
+// and the bridge's clock is never subtracted from core's. `readAt` (when core read the list), the feed that judges it ('military' after a military question or only_military,
+// else the layer) and its envelope are kept from the first read through every refinement. Memory only.
 function createFollowUp({ now } = {}) {
   const clock = typeof now === 'function' ? now : Date.now;
   let kept = null;
 
+  const effectiveAge = (k, nowMs) => (k.env && finite(k.env.ageMs) && k.env.ageMs >= 0 ? k.env.ageMs : 0) + (nowMs - k.readAt);
   function usable(nowMs) {
     if (!kept) return { error: 'NO_FOLLOWUP', reason: 'empty' };
     if (nowMs - kept.keptAt > KEEP_MS) return { error: 'NO_FOLLOWUP', reason: 'expired' };
-    if (nowMs - kept.snapshotAt > MAX_SNAPSHOT_AGE_MS) return { error: 'NO_FOLLOWUP', reason: 'stale' };
+    if (effectiveAge(kept, nowMs) > MAX_SNAPSHOT_AGE_MS) return { error: 'NO_FOLLOWUP', reason: 'stale' };
     return null;
   }
+  // the feed that judges this result and its envelope: a military question (or a refinement to military planes) is the military list's, whatever the first read was
+  function judged(result, prev) {
+    const feed = result.feed === 'military' ? 'military' : prev ? prev.feed : result.layer;
+    const ctx = result.ctx || {};
+    const env = prev && prev.feed === feed ? prev.env : (feed === 'military' ? ctx.milEnv : ctx.env) || null;
+    return { feed, env };
+  }
   function store(result, nowMs, prev) {
+    const { feed, env } = judged(result, prev);
     kept = { layer: result.layer, area: result.area, approx: result.approx, ctx: result.ctx, matched: result.matched, inArea: result.inArea, keptAt: nowMs,
-      readAt: prev ? prev.readAt : nowMs, snapshotAt: prev ? prev.snapshotAt : finite(result.ctx && result.ctx.dataAt) ? result.ctx.dataAt : finite(result.ctx && result.ctx.t) ? result.ctx.t : nowMs, first: result.items[0] || null };
+      readAt: prev ? prev.readAt : nowMs, feed, env, first: result.items[0] || null };
   }
 
   function keep(result, nowMs = clock()) {
@@ -473,6 +491,7 @@ function createFollowUp({ now } = {}) {
     res.area = kept.area; res.inArea = kept.inArea; res.approx = kept.approx;
     res.listAgeMs = nowMs - kept.readAt;
     if (res.matched.length) store(res, nowMs, kept);
+    res.env = aged(judged(res, kept).env, res.listAgeMs);                 // the feed's envelope as of now: its age at the first read plus the time since
     return res;
   }
 
