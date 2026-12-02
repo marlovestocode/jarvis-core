@@ -14,7 +14,7 @@ const SURFACE = Object.freeze([
   { name: 'globe_followup', title: 'Refine the last globe list', tier: 'read', untrusted: true },
   { name: 'globe_whats_this', title: 'What is selected on the globe', tier: 'read', untrusted: true },
   { name: 'globe_launches', title: 'Rocket launches', tier: 'read', untrusted: true },
-  { name: 'globe_focus', title: 'Move the globe to a place', tier: 'action', untrusted: false },
+  { name: 'globe_focus', title: 'Move the globe to a place', tier: 'action', untrusted: true },
   { name: 'globe_track', title: 'Follow a plane, ship or satellite', tier: 'action', untrusted: false },
   { name: 'globe_filter_flights', title: 'Show only some planes', tier: 'action', untrusted: false },
 ].map(row => Object.freeze(row)));

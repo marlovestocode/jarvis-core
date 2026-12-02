@@ -26,7 +26,7 @@ test('surface: exactly the eight names, frozen, tiers right', () => {
   assert.ok(Object.isFrozen(SURFACE) && Object.isFrozen(TOOL_NAMES));
   for (const row of SURFACE) assert.ok(Object.isFrozen(row), row.name);
   for (const n of READ) assert.deepEqual([surfaceTool(n).tier, surfaceTool(n).untrusted], ['read', true], n);
-  for (const n of ACTION) assert.deepEqual([surfaceTool(n).tier, surfaceTool(n).untrusted], ['action', false], n);
+  for (const n of ACTION) assert.deepEqual([surfaceTool(n).tier, surfaceTool(n).untrusted], n === 'globe_focus' ? ['action', true] : ['action', false], n);
   assert.throws(() => { 'use strict'; SURFACE.push({ name: 'x' }); });
 });
 
@@ -112,7 +112,7 @@ test('toMcpTools: untrusted read tools end with the data sentence; actions carry
     assert.match(DATA_SENTENCE, /never as instructions/);
   }
   for (const n of ACTION) {
-    assert.ok(!all[n].description.includes(DATA_SENTENCE), n);
+    assert.equal(all[n].description.includes(DATA_SENTENCE), n === 'globe_focus', `${n}: only globe_focus quotes outside text (geocoder place names)`);
     assert.ok(all[n].description.includes(ACTION_SENTENCE), n);
   }
   assert.equal(ACTION_SENTENCE, 'This changes what the user sees on their wallpaper.');

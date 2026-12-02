@@ -300,7 +300,7 @@ test('answer: shape { status, untrusted, text }; untrusted for the read five, tr
     assert.match(r.json.text, /^SOURCE DATA \(/);
     assert.ok(r.json.text.endsWith('\n"""'));
     const z = await b.call('globe_focus', { action: 'zoom_in' });
-    assert.deepEqual([z.json.status, z.json.untrusted], ['ok', false]);
+    assert.deepEqual([z.json.status, z.json.untrusted], ['ok', true], 'globe_focus carries geocoder place names');
     assert.equal(z.json.text, 'The globe is zooming in.');
     const t = await b.call('globe_filter_flights', { clear: true });
     assert.equal(t.json.untrusted, false);
@@ -504,4 +504,38 @@ test('end to end: the stdio process lists and calls through the link file, and i
     await b.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('limits: a tool that outlives its timeout keeps its slot until it settles, so slow tools cannot exceed the cap', async () => {
+  let finish;
+  const slow = { name: 'globe_launches', description: 'x', params: { type: 'object', properties: {}, additionalProperties: false }, timeoutMs: 50, run: () => new Promise(res => { finish = res; }) };
+  const fast = { name: 'globe_whats_this', description: 'x', params: { type: 'object', properties: {}, additionalProperties: false }, run: async () => 'ok' };
+  await withBoot({ records: [slow, fast], maxRunning: 1 }, async b => {
+    const r = await b.call('globe_launches', {});
+    assert.match(r.json.text, /took too long/, 'the caller got the timeout answer');
+    const busy = await b.call('globe_whats_this', {});
+    assert.equal(busy.status, 429, 'the timed-out tool still holds the only slot');
+    assert.deepEqual(busy.json, { error: 'busy' });
+    finish('late');
+    await new Promise(res => setTimeout(res, 30));
+    assert.equal((await b.call('globe_whats_this', {})).status, 200, 'the slot is back once the tool settled');
+  });
+});
+
+test('limits: a client that stalls its body gets 408 after bodyTimeoutMs and frees its slot', async () => {
+  const state = { enabled: true, globeActions: false, nearMe: false };
+  const route = createMcpRoute({ settings: { read: () => ({ ...state }) }, records: () => spyRecords([]), rate: { perSec: 1000, burst: 1000 }, maxRunning: 1, bodyTimeoutMs: 100 });
+  const br = await startBridge({ bus: createBus(), version: 't', ports: [await freePort()], mcp: route });
+  try {
+    const auth = { Authorization: `Bearer ${route.token}` };
+    const stalled = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: br.port, method: 'POST', path: '/ai/globe/tool', headers: { ...auth, 'Content-Type': 'application/json', 'Content-Length': '50' } }, resp => { resp.resume(); resp.on('end', () => resolve(resp.statusCode)); });
+      req.on('error', reject);
+      req.write('{"name":');   // never finished
+      setTimeout(() => reject(new Error('no answer')), 2000).unref();
+    });
+    assert.equal(stalled, 408);
+    const ok = await raw(br.port, { method: 'POST', path: '/ai/globe/tool', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'globe_launches', arguments: {} }) });
+    assert.equal(ok.status, 200, 'the single slot was released');
+  } finally { await br.close(); }
 });

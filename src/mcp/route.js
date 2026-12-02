@@ -7,7 +7,7 @@
 //   2. any Origin header, even null or localhost  403 (a browser always sends one; the MCP process never does)
 //   3. wrong method                               405 (so OPTIONS never gets CORS headers: there are none, on any answer)
 //   4. Authorization: Bearer <token>              401, the same body for a missing and a wrong token (timingSafeEqual, length first)
-//   POST only: Content-Type application/json 415; token bucket 429; at most 2 running 429; body <= 4 KB 413; strict JSON 400
+//   POST only: Content-Type application/json 415; token bucket 429; at most 2 running (a timed-out tool keeps its slot until it settles) 429; body <= 4 KB 413, a body not finished in 5 s 408; strict JSON 400
 //   5. name in the table (surface.js) for the current tier, else 404 {"error":"tool"}; arguments an object, else 400
 //   6. argument screen BEFORE anything runs: an unlisted key, a wrong type or enum, or a home word in `place` (unless mcp.nearMe) is a status 'error' answer
 //   7. tool.run(args, { signal }) with NO ctx.turn, aborted at the tool's own timeoutMs or when the caller goes away
@@ -44,9 +44,9 @@ const plainKey = k => String(k).replace(/[^\w.-]/g, '').slice(0, 30);
 /**
  * @param {{ settings: { read(): { enabled: boolean, globeActions: boolean, nearMe: boolean } },
  *           records: Array<any> | (() => Array<any>), log?: (msg: string) => void, token?: string,
- *           rate?: { perSec: number, burst: number }, maxRunning?: number }} o
+ *           rate?: { perSec: number, burst: number }, maxRunning?: number, bodyTimeoutMs?: number }} o
  */
-function createMcpRoute({ settings, records, log = () => {}, token = crypto.randomBytes(32).toString('hex'), rate = { perSec: 2, burst: 5 }, maxRunning = 2 }) {
+function createMcpRoute({ settings, records, log = () => {}, token = crypto.randomBytes(32).toString('hex'), rate = { perSec: 2, burst: 5 }, maxRunning = 2, bodyTimeoutMs = 5000 }) {
   const expected = Buffer.from(token, 'utf8');
   const take = bucket(rate);
   let running = 0;
@@ -77,7 +77,8 @@ function createMcpRoute({ settings, records, log = () => {}, token = crypto.rand
     return { args: checked.args };
   };
 
-  async function runTool(name, args, record, res) {
+  // `pin` is called with the tool's own promise: the caller keeps the running slot until that promise settles, even after the timeout answer
+  async function runTool(name, args, record, res, pin) {
     const t0 = Date.now();
     const ctrl = new AbortController();
     let timer;
@@ -86,7 +87,9 @@ function createMcpRoute({ settings, records, log = () => {}, token = crypto.rand
     try {
       const limit = Number.isFinite(record.timeoutMs) && record.timeoutMs > 0 ? record.timeoutMs : 30000;
       const timedOut = new Promise(resolve => { timer = setTimeout(() => { ctrl.abort(); resolve('timeout'); }, limit); });
-      const raw = await Promise.race([Promise.resolve().then(() => record.run(args, { signal: ctrl.signal })), timedOut]);   // no ctx.turn: whats_this reads the live view state
+      const running = Promise.resolve().then(() => record.run(args, { signal: ctrl.signal }));
+      pin(running);
+      const raw = await Promise.race([running, timedOut]);   // no ctx.turn: whats_this reads the live view state
       out = raw === 'timeout' ? { status: 'error', text: TIMEOUT_LINE } : toResult(raw);
       // globe_focus's own offline answer is written for JARVIS's model ("Answer from what you know ..."): an outside client gets the plain soft failure the globe tools use
       if (out.status === 'ok' && OFFLINE_FOCUS.test(String(out.text))) out = { status: 'soft_fail', text: OFFLINE_LINE };
@@ -103,13 +106,18 @@ function createMcpRoute({ settings, records, log = () => {}, token = crypto.rand
     if (!take()) { req.resume(); return reply(res, 429, { error: 'rate' }); }
     if (running >= maxRunning) { req.resume(); return reply(res, 429, { error: 'busy' }); }
     running++;
-    let released = false;
+    let released = false, pinned = false;
     const release = () => { if (!released) { released = true; running--; } };
-    res.on('close', release);
+    res.on('close', () => { if (!pinned) release(); });   // a tool that is running keeps its slot until it settles (see pin)
     const chunks = []; let size = 0, over = false;
+    // stalled body: free the slot and answer 408
+    const stall = setTimeout(() => { if (over) return; over = true; release(); reply(res, 408, { error: 'timeout' }); req.resume(); }, bodyTimeoutMs);
+    stall.unref?.();
+    res.on('close', () => clearTimeout(stall));
     req.on('data', d => { if (over) return; size += d.length; if (size > BODY_MAX) { over = true; release(); reply(res, 413, { error: 'size' }); req.resume(); } else chunks.push(d); });
     req.on('error', release);
     req.on('end', async () => {
+      clearTimeout(stall);
       if (over) return;
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { release(); return reply(res, 400, { error: 'json' }); }
@@ -126,13 +134,13 @@ function createMcpRoute({ settings, records, log = () => {}, token = crypto.rand
         const s = screen(name, args, derived, sw);
         let answer;
         if (s.text) answer = { status: 'error', text: s.text, ms: Date.now() - t0 };
-        else answer = await runTool(name, s.args, record, res);
+        else answer = await runTool(name, s.args, record, res, p => { pinned = true; p.then(release, release); });
         log(`mcp: ${name} ${answer.status} ${answer.ms} ms`);
         reply(res, 200, { status: answer.status, untrusted: row.untrusted, text: answer.text });
       } catch {
         reply(res, 500, { error: 'failed' });
       } finally {
-        release();
+        if (!pinned) release();
       }
     });
   }
