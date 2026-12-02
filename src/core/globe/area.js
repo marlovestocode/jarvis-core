@@ -107,6 +107,17 @@ function index() {
   return (INDEX = map);
 }
 
+// ---- region ids (plan 21, map-drawing spec "Region ids"): how an outline is named on the wire. A kind letter, a dash, a slug, cut to 40 characters. The wallpaper builds the same id from
+// its own table with the same rule; test/fixtures/region-ids.json pins the list of all 649 (one id per row, table order) and both repos check it. Never a coordinate.
+//   country c- + the name   state or province s- + its ISO 3166-2 code   sea m- + the name
+const REGION_LETTER = { country: 'c', state: 's', sea: 'm' };
+const slug = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const regionId = (kind, key) => (Object.hasOwn(REGION_LETTER, kind) ? `${REGION_LETTER[kind]}-${slug(key)}`.slice(0, 40) : null);
+const IDS = new WeakMap();                                                       // area -> its region id (areas are shared and never mutated: nothing is added to them)
+const regionIdOf = area => (area && typeof area === 'object' && IDS.has(area) ? IDS.get(area) : null);
+// how a table outline is said aloud: "Texas", "the United States", "the Gulf of Mexico" (the table's own words, never the geocoder's)
+const outlineName = area => (area.kind === 'country' ? countryDisplay(area.name) : area.kind === 'sea' ? `the ${area.name}` : area.name);
+
 const article = t => (/^[aeio]/.test(t) ? 'an' : 'a');
 function labelOf(e) {
   if (e.t === 'country') return `${e.name}, the country`;
@@ -125,7 +136,9 @@ function qualifies(e, qualKey) {
 function areaOf(e) {
   if (e.area) return e.area;
   const rings = decodeRings(e.packed, regions().q);
-  return (e.area = { type: 'polygon', rings, bbox: regionBbox(rings), name: e.name, kind: e.t === 'sea' ? 'sea' : e.t, label: labelOf(e), code: e.code, country: e.countryName, approx: false });
+  e.area = { type: 'polygon', rings, bbox: regionBbox(rings), name: e.name, kind: e.t === 'sea' ? 'sea' : e.t, label: labelOf(e), code: e.code, country: e.countryName, approx: false };
+  IDS.set(e.area, regionId(e.t, e.t === 'country' ? e.name : e.t === 'state' ? e.iso : e.name));
+  return e.area;
 }
 
 // text -> null (not in the table) | { area } | { candidates: [{ label, place }] }   Sync: no network.
@@ -215,4 +228,4 @@ function refPoint(area) {
 // the words that mean home as a place (also the empty string); the MCP route (src/mcp/route.js) refuses them from an outside client
 const isHomeWord = text => HOME_WORDS.has(norm(text));
 
-module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, DEFAULT_RADIUS_MI, MAX_RADIUS_MI, HOME_WORDS, isHomeWord };
+module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, regionId, regionIdOf, outlineName, clean, DEFAULT_RADIUS_MI, MAX_RADIUS_MI, HOME_WORDS, isHomeWord };
