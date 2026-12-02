@@ -150,7 +150,9 @@ const GLOBE_FILTER = new RegExp(`${SAY_LEAD}${TRACK_LEAD}(?:` + [
 // "Play a radio station from Tokyo", "play jazz radio near Paris", "stop the radio" (radio_play, radio_stop; radio spec, Voice). The media side already claims the word: a YouTube Music "radio"
 // is a mix of songs (rank.js has `radio` in its MOOD words; intent.js takes "play ..." and bare "stop"), so a radio word counts only with a command verb and a place, "near me" or a
 // station word, or in "the radio" or "stop the radio": "play jazz radio", "play some chill radio", "start a radio from this song" and "play Radio Gaga by Queen" stay with the
-// media tools. A "<name> radio" is a station only when the name is no genre or mood and carries no article ("play Radio Paradise radio"; "play the Beatles radio" is a mix). A request
+// media tools. A "<name> radio" is a station only when the name itself holds the word radio or fm ("play Radio Paradise radio"); an artist or mood name ("play Kanye West radio", "Drake radio",
+// "K-pop radio", "play the Beatles radio") is a YouTube Music mix and stays with the media tools. "play Radio Paradise" (a capitalised "Radio <Name>", the way a transcript writes a station) is a station
+// too, except the song "Radio Ga Ga"; that one form is tested case-sensitively (RADIO_CAPS, folded into RADIO_Q.test). "stop radio", "pause the radio" and "stop the radio" are radio_stop. A request
 // about a song, album, playlist, artist or "by" someone is a mix, and "from this song" never names a place. Bare "stop" is not here: it stays the media player's (and also stops the radio
 // while the wallpaper says one plays, see media/skill.js). Anything that matches is no media control (media/intent.js).
 const NOT_RADIO = [
@@ -158,20 +160,19 @@ const NOT_RADIO = [
   /[\s\S]*\b(?:from|like|based on|similar to) (?:this|that|it|the (?:current )?(?:song|track|artist|album))\b/,
 ].map(r => r.source).join('|');
 const RADIO_VERB = '(?:play|put on|turn on|switch on|tune (?:in )?(?:to|into)|listen to|find|get me|give me)';
-const RADIO_MOODS = [
-  'pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hip ?hop', 'hip-hop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae',
-  'rap', 'edm', 'dance', 'house', 'techno', 'lo-?fi', 'study', 'focus', 'workout', 'gym', 'party', 'sleep', 'relax(?:ing)?', 'happy', 'sad', 'romantic', 'acoustic', 'indie', 'ambient', 'instrumental',
-  'christmas', 'holiday', 'summer', 'morning', 'evening', 'throwback', 'retro', 'classic', 'top', 'hits', 'new', 'old', 'mood', 'vibes?', String.raw`\d0s`, String.raw`\d{4}s`,
-].join('|');
 const RADIO_Q = new RegExp(
   `^(?!${NOT_RADIO})${SAY_LEAD}${TRACK_LEAD}(?:` + [
     String.raw`${RADIO_VERB}(?: me)?(?: (?:a|an|some|any|the|one))?(?: [a-z0-9'-]+){0,2} radio stations?\b`,                                  // play a radio station from Tokyo
     String.raw`${RADIO_VERB}(?: me)?(?: (?:some|any|the))?(?: [a-z0-9'-]+){0,2} radio (?:station )?(?:near|from|around|in(?! the (?:background|car|kitchen|living room|bedroom|house|morning|evening|afternoon|night|office|garage|shower|bathroom)\b)) \S`,   // play jazz radio near Paris, play radio near me
     String.raw`${RADIO_VERB}(?: me)? the radio\b`,                                                                                          // put on the radio
-    String.raw`(?:play|put on|tune in to|listen to)(?: me)? (?!(?:a|an|some|any|my|this|that|the|more|new|good) )(?!(?:[a-z0-9'-]+ ){0,2}(?:${RADIO_MOODS})\b)(?:[a-z0-9'-]+ ){1,3}radio${SAY_TAIL}`,   // play Radio Paradise radio
-    String.raw`(?:(?:stop|turn off|switch off|shut off|shut down|kill|end|cut)(?: playing)? (?:the|this|that) radio(?: station)?|turn (?:the |this )?radio off|switch (?:the |this )?radio off|radio off)${SAY_TAIL}`,   // stop the radio
+    String.raw`(?:play|put on|tune in to|listen to)(?: me)? (?!(?:a|an|some|any|my|this|that|the|more|new|good) )(?:[a-z0-9'-]+ ){0,2}(?:radio|fm)(?: [a-z0-9'-]+){0,2} radio${SAY_TAIL}`,   // play Radio Paradise radio
+    String.raw`(?:(?:stop|pause|turn off|switch off|shut off|shut down|kill|end|cut)(?: playing)?(?: (?:the|this|that))? radio(?: station)?|turn (?:the |this )?radio off|switch (?:the |this )?radio off|radio off)${SAY_TAIL}`,   // stop the radio
   ].join('|')
   + ')', 'i');
+const RADIO_CAPS = /^(?:[Pp]lay|[Pp]ut on|[Tt]une in to|[Ll]isten to)(?: me)? Radio (?!Ga ?Ga\b|Gaga\b)[A-Z0-9][\w'&-]*(?: [A-Z0-9][\w'&-]*){0,2}[.!?]?\W*$/;
+const RADIO_LEAD = new RegExp(`^${SAY_LEAD}${TRACK_LEAD}`, 'i');
+const radioMain = RADIO_Q.test.bind(RADIO_Q);
+RADIO_Q.test = t => { const x = String(t == null ? '' : t); return radioMain(x) || RADIO_CAPS.test(x.replace(RADIO_LEAD, '')); };
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.

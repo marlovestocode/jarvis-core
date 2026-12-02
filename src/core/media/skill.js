@@ -110,11 +110,12 @@ function createMediaSkill({ service, ytm = null, ytPlaylists = null, radio = nul
     if (r.clarify) return ask(intent, r.clarify, 'media_control');
     if (r.ok) {
       const a = ack(r);
-      const both = stopped?.ok ? `${a} ${stopped.text}` : a;
-      return { reply: voice ? '' : both, record: both, tool: 'media_control', ok: true, trace: r.trace };
+      const both = stopped ? `${a} ${stopped.text}` : a;                       // a radio stop that could not be confirmed is said too, never dropped
+      return { reply: voice ? (stopped && !stopped.ok ? stopped.text : '') : both, record: both, tool: 'media_control', ok: true, trace: r.trace };
     }
     if (r.none && intent.loose) return radioOnly();
-    const f = r.none && !intent.app ? "Nothing's playing." : failure(r);
+    const f0 = r.none && !intent.app ? "Nothing's playing." : failure(r);
+    const f = stopped ? `${f0} ${stopped.text}` : f0;
     return { reply: f, record: f, tool: 'media_control', ok: false, trace: r.trace };
   }
 

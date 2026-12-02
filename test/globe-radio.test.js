@@ -613,9 +613,9 @@ test('a station named like an instruction is cut to safe words and sits inside t
 
 const RADIO_YES = ['play a radio station from Tokyo', 'play jazz radio near Paris', 'play radio near me', 'play Radio Paradise radio', 'stop the radio', 'turn off the radio', 'radio off', 'put on the radio', 'turn on the radio',
   'play radio stations in France', 'Play jazz radio near Paris.', 'hey jarvis, play a radio station near me', 'can you please play a radio station from Japan', 'play a jazz radio station', 'switch off the radio', 'turn the radio off',
-  'stop playing the radio', 'play some radio from Brazil', 'tune in to a radio station in Germany', 'play KEXP radio', 'find me a radio station near Berlin', 'play the radio station Radio Paradise', 'listen to a classical radio station from Vienna'];
+  'stop playing the radio', 'play some radio from Brazil', 'tune in to a radio station in Germany', 'play Radio Paradise', 'play Radio Nova', 'stop radio', 'pause the radio', 'pause radio', 'turn off radio', 'find me a radio station near Berlin', 'play the radio station Radio Paradise', 'listen to a classical radio station from Vienna'];
 const RADIO_NO = ['play jazz radio', 'start a radio from this song', 'play some chill radio', 'play Radio Gaga by Queen', 'put on some music', 'stop', 'stop it', 'play lofi radio', 'play the Beatles radio', 'start radio from this song',
-  'play radio from this song', 'play radio based on this artist', 'what radio station is that', 'who owns the radio station KLOS', 'I heard it on the radio', 'play radio in the background', 'play 90s radio', 'stop radio', 'play my radio',
+  'play radio from this song', 'play radio based on this artist', 'what radio station is that', 'who owns the radio station KLOS', 'I heard it on the radio', 'play radio in the background', 'play 90s radio', 'play my radio', 'play Kanye West radio', 'play Taylor Swift radio', 'play Drake radio', 'play Eminem radio', 'play K-pop radio', 'play Lofi Girl radio', 'play KEXP radio', 'Play Radio Gaga', 'play Radio Ga Ga', 'pause', 'pause the music', 'stop the music',
   'play some radio', 'what is the weather', 'pause', 'play the song Radio Ga Ga', 'play a radio playlist', 'add this to my radio playlist', 'turn on the lights', 'turn off the music', 'the radio station was loud', 'how does radio work',
   'play music from Tokyo', 'play me a song near me', 'my car radio is broken', 'start a radio from Michael Jackson', 'play radio mix by Queen'];
 
@@ -642,6 +642,8 @@ test('routing: a radio phrase is a tool turn, loads the globe group first of the
 });
 
 test('media intent: the YouTube Music radio phrases and the transport words are unchanged', () => {
+  assert.deepEqual(intent.parse('play Kanye West radio'), { kind: 'find', mode: 'play', query: 'kanye west radio' });
+  assert.deepEqual(intent.parse('play Drake radio'), { kind: 'find', mode: 'play', query: 'drake radio' });
   assert.deepEqual(intent.parse('play jazz radio'), { kind: 'find', mode: 'play', query: 'jazz radio' });
   assert.deepEqual(intent.parse('play some chill radio'), { kind: 'find', mode: 'play', query: 'some chill radio' });
   assert.deepEqual(intent.parse('play Radio Gaga by Queen'), { kind: 'find', mode: 'play', query: 'radio gaga by queen' });
@@ -686,6 +688,13 @@ test('bare stop while the view state says the radio plays: the radio is stopped 
   const rb = await both.skill.handle('stop', { source: 'text' });
   assert.equal(rb.tool, 'media_control');
   assert.match(rb.reply, /Stopped\. Radio stopped\.$/);
+  // a radio stop that could not be confirmed is not dropped when the media player stops too (written and spoken)
+  const unsure = stopSkill({ radioState: PLAY(5), mediaPlaying: true });
+  const ru = await unsure.skill.handle('stop', { source: 'text' });
+  assert.match(ru.reply, /Stopped\. I asked the wallpaper to stop the radio, but I can't confirm that it did\.$/);
+  assert.equal(ru.record, ru.reply);
+  const ruv = await stopSkill({ radioState: PLAY(5), mediaPlaying: true }).skill.handle('stop', { source: 'voice' });
+  assert.equal(ruv.reply, "I asked the wallpaper to stop the radio, but I can't confirm that it did.");
   assert.equal(both.acted(), 1);
   assert.deepEqual(both.events, ['radio_stop']);
   const loading = stopSkill({ radioState: PLAY(5, 'loading'), script: [{ at: 250, radio: null }] });
