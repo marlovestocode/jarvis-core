@@ -10,6 +10,8 @@
 //     body "earth") and `sat` (a satellite's five orbit numbers). Spec: entity-context design §1
 //   - a selection may carry `tracked` (true only; absent means not tracked) on a flight, ship or satellite: the globe is following it. On any other kind, any
 //     value but absent or null is a 400, so "tracked" never appears on something that cannot be followed. Spec: track-trails design, "What the view state says"
+//   - the optional `radio` field (plan 12, radio spec "Voice") is null or { rid, state }: rid a safe integer 1 to 2^40, state one of RADIO_STATES. A body without it (an older
+//     wallpaper) is fine and reads as no radio; a present field that is wrong makes the whole post a 400. It is stored only when it is not null, and current() carries it only then
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -22,9 +24,13 @@ const SELECTION_KINDS = Object.freeze(['flight', 'ship', 'point', 'body', 'satel
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
 const SAT_GROUPS = Object.freeze(['starlink', 'gps', 'weather']);     // the three satellite sets the wallpaper draws
 const MAX_LAYERS = 40;
-// the 25 distinct data-layer ids of the wallpaper's buttons (military: plan 11); a layer a later plan adds is added here, with its test
+// the 26 distinct data-layer ids of the wallpaper's buttons (military: plan 11, radio: plan 12); a layer a later plan adds is added here, with its test
 const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'graticule', 'labels', 'arcs', 'flights', 'ships', 'storms', 'radar', 'quakes',
-  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory', 'military']);
+  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory', 'military', 'radio']);
+// what the wallpaper's radio is doing (radio spec "Voice"); the 20 genre words the world bridge knows (core's radio_play and the radio_near op use them)
+const RADIO_STATES = Object.freeze(['loading', 'playing', 'paused', 'blocked', 'error']);
+const RADIO_GENRES = Object.freeze(['pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hiphop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae']);
+const MAX_RID = 2 ** 40;
 const LAYER_SET = new Set(LAYER_IDS);
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -70,6 +76,9 @@ function validSelection(s) {
   return out;
 }
 
+// a radio block -> { rid, state } | null (wrong). Extra keys are dropped.
+const radioBlock = v => (isObj(v) && Number.isSafeInteger(v.rid) && v.rid >= 1 && v.rid <= MAX_RID && typeof v.state === 'string' && RADIO_STATES.includes(v.state) ? { rid: v.rid, state: v.state } : null);
+
 // body → { ok: true, state } | { ok: false, field }; `field` names the first thing that is wrong
 function validate(body) {
   if (!isObj(body)) return { ok: false, field: 'json' };
@@ -93,7 +102,12 @@ function validate(body) {
     selection = validSelection(body.selection);
     if (!selection) return { ok: false, field: 'selection' };
   }
-  return { ok: true, state: { mode, center, spanDeg, layers, selection } };
+  let radio = null;
+  if (given(body.radio)) {
+    radio = radioBlock(body.radio);
+    if (!radio) return { ok: false, field: 'radio' };
+  }
+  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }) } };
 }
 
 // the nested blocks are copied too, so nothing a caller changes reaches the stored state
@@ -115,9 +129,9 @@ function createViewState({ now = Date.now } = {}) {
       if (!cur) return null;
       const age = now() - cur.at;
       if (age < 0 || age > MAX_AGE_MS) return null;
-      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection) };
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }) };
     },
   };
 }
 
-module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, KEY_RE, MAX_AGE_MS };
+module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, KEY_RE, MAX_AGE_MS, RADIO_STATES, RADIO_GENRES };

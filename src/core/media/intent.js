@@ -6,6 +6,7 @@
 // Patterns match the whole (cleaned) utterance so ordinary questions never get hijacked.
 
 const { variants } = require('../voice/understand');
+const { RADIO_Q } = require('../brain/router');
 
 const APPS = [
   [/\bspotify\b/, 'Spotify'], [/\b(google )?chrome\b/, 'Chrome'], [/\b(microsoft )?edge\b/, 'Edge'], [/\bfirefox\b/, 'Firefox'],
@@ -65,6 +66,8 @@ function timeAt(s) {
 // indirect asks like "it's too quiet", misheard command words) and keep the first the strict grammar accepts whole.
 // Only controls and questions come back this way, never a "play <name>" search, so a wrong guess stays a reversible media control.
 function parse(text, { loose = false, selection = false } = {}) {
+  // a request for a radio STATION ("play a radio station from Tokyo", "stop the radio") is the globe's radio_play / radio_stop, not a media control; the YouTube Music "radio" mixes ("play jazz radio") stay here
+  if (RADIO_Q.test(String(text || ''))) return null;
   const strict = parseStrict(text, selection);
   // "play something else" is a request to change the song, not a search for a song called "something else"
   const vague = strict?.kind === 'find' && /^(?:something|anything|a different|different|another|some other|a new|it again|that again|this again|it back|that back|it one more time)\b/.test(strict.query);

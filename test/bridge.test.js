@@ -440,6 +440,42 @@ test('public stream: the old globe ops are unchanged', async () => {
   assert.ok(!JSON.stringify(got).includes(SECRET));
 });
 
+// ---- the three radio ops (plan 12, radio spec "Voice"): a station number, a genre word or nothing; free text never passes ----
+test('public stream: radio passes with a safe integer rid from 1 to 2^40 and nothing else; radio_near takes one of the 20 genres or any; radio_stop takes no field', async () => {
+  const { RADIO_GENRES } = require('../src/core/globe/view-state');
+  assert.equal(RADIO_GENRES.length, 20);
+  const rids = [1, 7, 2 ** 40, 123456789012];
+  const got = await globeOut([
+    ...rids.map(rid => ({ op: 'radio', rid, genre: 'jazz', name: SECRET, text: SECRET, url: 'http://x/', stop: true })),
+    ...[...RADIO_GENRES, 'any'].map(genre => ({ op: 'radio_near', genre, rid: 5, name: SECRET })),
+    { op: 'radio_stop', rid: 5, genre: 'jazz', name: SECRET, stop: true },
+  ]);
+  rids.forEach((rid, i) => assert.deepEqual(got[i], { type: 'globe', t: got[i].t, op: 'radio', rid }));
+  [...RADIO_GENRES, 'any'].forEach((genre, i) => assert.deepEqual(got[rids.length + i], { type: 'globe', t: got[rids.length + i].t, op: 'radio_near', genre }));
+  const stop = got[got.length - 1];
+  assert.deepEqual(stop, { type: 'globe', t: stop.t, op: 'radio_stop' });
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
+test('public stream: radio and radio_near with a missing or wrong field are reduced to { type, t }: rid 0, 2^40 + 1, a float, a string, NaN, a list; a genre outside the 20, a case change, a list', async () => {
+  const bad = [
+    { op: 'radio' }, { op: 'radio', rid: 0 }, { op: 'radio', rid: -1 }, { op: 'radio', rid: 2 ** 40 + 1 }, { op: 'radio', rid: 1.5 }, { op: 'radio', rid: '7' }, { op: 'radio', rid: NaN }, { op: 'radio', rid: Infinity },
+    { op: 'radio', rid: null }, { op: 'radio', rid: [7] }, { op: 'radio', rid: { valueOf: () => 7 } }, { op: 'radio', rid: 2 ** 53 }, { op: 'radio', rid: true }, { op: 'radio', stop: true }, { op: 'radio', idx: 3 },
+    { op: 'radio_near' }, { op: 'radio_near', genre: 'polka' }, { op: 'radio_near', genre: 'Jazz' }, { op: 'radio_near', genre: '' }, { op: 'radio_near', genre: 'jazz,rock' }, { op: 'radio_near', genre: ['jazz'] },
+    { op: 'radio_near', genre: { toString: () => 'jazz' } }, { op: 'radio_near', genre: null }, { op: 'radio_near', genre: 5 }, { op: 'radio_near', genre: SECRET },
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  got.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i])));
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
+test('public stream: the radio ops do not change what the other ops pass', async () => {
+  const got = await globeOut([{ op: 'select', kind: 'flight', key: 'a1', rid: 7, genre: 'jazz' }, { op: 'focus', lat: 1, lon: 2, rid: 7, genre: 'jazz' }]);
+  assert.deepEqual(got[0], { type: 'globe', t: got[0].t, op: 'select', kind: 'flight', key: 'a1' });
+  assert.deepEqual(got[1], { type: 'globe', t: got[1].t, op: 'focus', lat: 1, lon: 2 });
+});
+
 // ---- the wallpaper's music player: /ai/media (core/media/wallpaper.js behind it; a stub here) ----
 function send(port, { method = 'POST', path = '/ai/media', headers = {}, body = '' } = {}) {
   return new Promise((res, rej) => {

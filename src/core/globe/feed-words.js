@@ -28,7 +28,7 @@ function whyOf(res) {
 const staleClause = ageMs => (typeof ageMs === 'number' && Number.isFinite(ageMs) && ageMs >= 0 ? ` (this is from ${describeAge(ageMs)})` : ' (this may be out of date)');
 
 const FEED_OF = { flight: { label: 'flights feed', thing: 'plane', setup: 'no OpenSky login' }, ship: { label: 'ships feed', thing: 'ship', setup: 'no AIS key' },
-  point: { label: 'world feed', thing: null, setup: null }, launch: { label: 'launch list', thing: null, setup: null } };
+  point: { label: 'world feed', thing: null, setup: null }, launch: { label: 'launch list', thing: null, setup: null }, radio: { label: 'radio list', thing: null, setup: null } };
 
 // a Missing { kind, why } -> the line the tool says (the questions spec's §5.3 wording). Always opens with "Could not", so it reads as a soft failure.
 function missingLine(m) {

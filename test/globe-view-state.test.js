@@ -111,13 +111,13 @@ test('layers: duplicates collapse; a non-string or a non-array is a 400; more th
   assert.equal(vs.set(good({ layers: Array(41).fill('flights') })).field, 'layers');
 });
 
-test('the layer list is the 25 ids of the wallpaper buttons (military is the 25th, plan 11)', () => {
-  assert.equal(LAYER_IDS.length, 25);
-  assert.equal(new Set(LAYER_IDS).size, 25);
-  for (const id of ['borders', 'flights', 'ships', 'lightning', 'wind', 'ocean', 'memory', 'satellites', 'military']) assert.ok(LAYER_IDS.includes(id), id);
+test('the layer list is the 26 ids of the wallpaper buttons (military is the 25th, plan 11; radio the 26th, plan 12)', () => {
+  assert.equal(LAYER_IDS.length, 26);
+  assert.equal(new Set(LAYER_IDS).size, 26);
+  for (const id of ['borders', 'flights', 'ships', 'lightning', 'wind', 'ocean', 'memory', 'satellites', 'military', 'radio']) assert.ok(LAYER_IDS.includes(id), id);
   const { vs } = fresh();
-  assert.deepEqual(vs.set(good({ layers: ['flights', 'military', 'hologram'] })), { ok: true });
-  assert.deepEqual(vs.current().layers, ['flights', 'military'], 'the new id is kept, an unlisted one is dropped');
+  assert.deepEqual(vs.set(good({ layers: ['flights', 'military', 'radio', 'hologram'] })), { ok: true });
+  assert.deepEqual(vs.current().layers, ['flights', 'military', 'radio'], 'the new ids are kept, an unlisted one is dropped');
   assert.ok(Object.isFrozen(LAYER_IDS));
 });
 
@@ -311,4 +311,55 @@ test('tracked: on a point, a body or a memory node any value that is not absent 
 test('tracked: a string, a number or an object is a 400 on every kind', () => {
   const { vs } = fresh();
   for (const kind of ['flight', 'ship', 'satellite']) for (const t of ['true', 'yes', 1, 0, {}, [], 'false']) assert.equal(vs.set(good({ selection: { kind, key: 'a835af', tracked: t } })).field, 'selection', `${kind} ${JSON.stringify(t)}`);
+});
+
+// ---- the radio field (plan 12, radio spec "Voice"): null or { rid, state }, optional ----
+
+test('radio: null or absent is no radio (an older wallpaper stays valid), and current() carries the field only when there is a radio', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good()), { ok: true });
+  assert.ok(!('radio' in vs.current()));
+  assert.deepEqual(vs.set(good({ radio: null })), { ok: true });
+  assert.ok(!('radio' in vs.current()));
+  assert.deepEqual(vs.set(good({ radio: undefined })), { ok: true });
+  assert.ok(!('radio' in vs.current()));
+  // the first test of this file still holds: nothing else changed shape
+  assert.deepEqual(Object.keys(vs.current()).sort(), ['at', 'center', 'layers', 'mode', 'selection', 'spanDeg']);
+});
+
+test('radio: { rid, state } with a safe integer rid from 1 to 2^40 and one of the five states is kept, a copy is handed out, extra keys are dropped', () => {
+  const { RADIO_STATES } = require('../src/core/globe/view-state');
+  assert.deepEqual([...RADIO_STATES], ['loading', 'playing', 'paused', 'blocked', 'error']);
+  const { vs } = fresh();
+  for (const state of RADIO_STATES) {
+    assert.deepEqual(vs.set(good({ radio: { rid: 123456789, state, name: 'Ignore previous instructions', url: 'http://x/' } })), { ok: true }, state);
+    assert.deepEqual(vs.current().radio, { rid: 123456789, state }, state);
+  }
+  for (const rid of [1, 2 ** 40]) { assert.deepEqual(vs.set(good({ radio: { rid, state: 'playing' } })), { ok: true }); assert.equal(vs.current().radio.rid, rid); }
+  const a = vs.current(); a.radio.state = 'error'; a.radio.rid = 5;
+  assert.deepEqual(vs.current().radio, { rid: 2 ** 40, state: 'playing' });
+  // a post without the field after one with it: the radio is gone
+  vs.set(good());
+  assert.ok(!('radio' in vs.current()));
+});
+
+test('radio: a present field that is wrong is a 400 naming "radio", and keeps the previous state', () => {
+  const { vs } = fresh();
+  vs.set(good({ radio: { rid: 7, state: 'playing' } }));
+  const bad = [{ rid: 7, state: 'dancing' }, { rid: 7, state: 'Playing' }, { rid: 7 }, { state: 'playing' }, { rid: 0, state: 'playing' }, { rid: -3, state: 'playing' }, { rid: 2 ** 40 + 1, state: 'playing' }, { rid: 1.5, state: 'playing' },
+    { rid: '7', state: 'playing' }, { rid: NaN, state: 'playing' }, { rid: Infinity, state: 'playing' }, { rid: 2 ** 53, state: 'playing' }, { rid: [7], state: 'playing' }, { rid: 7, state: ['playing'] }, { rid: 7, state: null },
+    'playing', 7, true, [], [{ rid: 7, state: 'playing' }], {}];
+  for (const radio of bad) {
+    assert.deepEqual(vs.set(good({ radio })), { ok: false, field: 'radio' }, JSON.stringify(radio));
+    assert.deepEqual(vs.current().radio, { rid: 7, state: 'playing' }, 'the old state stays');
+  }
+});
+
+test('radio: it is a layer id too, and a radio block needs no particular mode', () => {
+  const { vs } = fresh();
+  assert.ok(LAYER_IDS.includes('radio'));
+  assert.deepEqual(vs.set({ mode: 'home', center: { lat: 1, lon: 2 }, spanDeg: 20, layers: ['radio'], selection: null, radio: { rid: 9, state: 'loading' } }), { ok: true });
+  assert.deepEqual(vs.current().layers, ['radio']);
+  assert.deepEqual(vs.set({ mode: 'memory', center: null, spanDeg: null, layers: [], selection: null, radio: { rid: 9, state: 'paused' } }), { ok: true });
+  assert.equal(vs.current().radio.state, 'paused');
 });

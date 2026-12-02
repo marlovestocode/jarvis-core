@@ -17,6 +17,9 @@ const HEX6 = /^[0-9a-f]{6}$/i;
 const CALLSIGN = /^[A-Z0-9]{3,8}$/i;
 const MMSI = /^\d{9}$/;
 const MILLIS = /^\d{1,15}$/;
+// /world/radio (radio spec, "The bridge endpoints"): seven optional keys. `id` is NOT here on purpose: it is the only key that makes the bridge answer a stream address.
+const RADIO_GENRES = ['pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hiphop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae'];
+const COORD = /^-?\d{1,3}(\.\d{1,3})?$/;
 
 const isBool = v => typeof v === 'boolean';
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -53,7 +56,24 @@ const BRIDGES = new Map([
   ['world', {
     port: 47814, health: '/world/health',
     shape: b => shape({ paused: isBool, sources: isObj })(b) && has(b.sources, 'quakes') && has(b.sources, 'news'),
-    routes: { '/world': {}, '/world/health': {}, '/world/layer': { query: { name: { re: /^launches$/ } } } },   // the lazy launches source only (globe_launches); no other layer name
+    routes: {
+      '/world': {}, '/world/health': {},
+      '/world/layer': { query: { name: { re: /^launches$/ } } },   // the lazy launches source only (globe_launches); no other layer name
+      // the radio slice (radio_play): every key optional, no key at all is the top stations by rank; lat and lon come together, km needs them, cc does not mix with them
+      '/world/radio': {
+        query: {
+          cc: { re: /^[A-Za-z]{2}$/, optional: true }, lat: { re: COORD, optional: true }, lon: { re: COORD, optional: true }, km: { re: /^\d{1,4}$/, optional: true },
+          genre: { re: new RegExp(`^(?:${RADIO_GENRES.join('|')})$`), optional: true }, q: { re: /^[a-z0-9 .'&-]{2,40}$/i, optional: true }, n: { re: /^\d{1,2}$/, optional: true },
+        },
+        check: q => {
+          const has = k => q[k] !== undefined;
+          if (has('lat') !== has('lon') || (has('km') && !has('lat')) || (has('cc') && has('lat'))) return false;
+          if (has('lat') && !(Math.abs(Number(q.lat)) <= 90 && Math.abs(Number(q.lon)) <= 180)) return false;
+          if (has('km') && !(Number(q.km) >= 1 && Number(q.km) <= 3000)) return false;
+          return !has('n') || (Number(q.n) >= 1 && Number(q.n) <= 40);
+        },
+      },
+    },
   }],
   ['ocean', {
     port: 47812, health: '/x/health',
@@ -87,6 +107,7 @@ function buildQuery(route, query) {
     if (!allowed[k].re.test(String(v))) return null;
   }
   for (const [k, p] of Object.entries(allowed)) if (!p.optional && !keys.includes(k)) return null;
+  if (route.check && !route.check(Object.fromEntries(keys.map(k => [k, query[k]])))) return null;   // a rule across keys (radio: lat with lon)
   return keys.length ? `?${new URLSearchParams(keys.map(k => [k, String(query[k])]))}` : '';
 }
 

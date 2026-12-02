@@ -11,10 +11,10 @@ const { createActionLog } = require('../../src/core/pc/actions-log');
 const { createFakePcHost } = require('./fake-pc-host');
 const { createTokens } = require('../../src/core/routines/close-tool');
 
-// A stand-in for the plan-01 loopback client: serves the globe fixtures (trimmed real bridge answers) for the three routes the globe tools read.
+// A stand-in for the plan-01 loopback client: serves the globe fixtures (trimmed real bridge answers) for the three routes the globe tools read, and a made-up radio list for /world/radio (any query: the stub does not filter).
 function stubLocalBridges() {
   const fx = n => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'globe', n + '.json'), 'utf8'));
-  const bodies = { '/flights': 'flights', '/ships': 'ships', '/world': 'world' };
+  const bodies = { '/flights': 'flights', '/ships': 'ships', '/world': 'world', '/world/radio': 'radio' };
   return { get: async (name, p) => (Object.hasOwn(bodies, p) ? { ok: true, body: fx(bodies[p]) } : { ok: false, reason: 'path not allowed' }), health: async () => ({ ok: false, reason: 'not running' }) };
 }
 

@@ -20,7 +20,7 @@
 //                                     30 s: never written, logged or re-broadcast. jarvis-desktop docs/jarvis-core-globe-link-routes.md §2
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
 const http = require('node:http');
-const { LAYER_IDS, SELECTION_KINDS, KEY_RE } = require('./globe/view-state');
+const { LAYER_IDS, SELECTION_KINDS, KEY_RE, RADIO_GENRES } = require('./globe/view-state');
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORTS = [47801, 47802, 47803, 47804, 47805, 47806];
@@ -39,7 +39,7 @@ function listen(server, port) {
   });
 }
 
-// The eight globe ops added by the core-globe-link plan (spec §3). Each lists the fields it REQUIRES, in the form field → check(value, event).
+// The globe ops added by the core-globe-link plan (spec §3; eight of them, then the three radio ops of plan 12). Each lists the fields it REQUIRES, in the form field → check(value, event).
 // An event for one of these ops is forwarded only when every required field passes; it carries nothing else. Otherwise it is
 // reduced to { type, t }. The old ops (focus zoom home time) keep the flat field pass in PUBLIC_FIELDS.globe.
 const GLOBE_PTS_MAX = 200;
@@ -71,6 +71,10 @@ const GLOBE_OPS = new Map([
   ['draw', { shape: isShape, id: isId, pts: drawPts }],
   ['clear', {}],
   ['tour', { id: isId }],
+  // plan 12 (radio spec, "Voice"): a stable station number, a genre word or nothing at all: numbers and enums, no text
+  ['radio', { rid: v => (Number.isSafeInteger(v) && v >= 1 && v <= 2 ** 40 ? v : undefined) }],
+  ['radio_near', { genre: v => (v === 'any' || RADIO_GENRES.includes(v) ? v : undefined) }],
+  ['radio_stop', {}],
 ]);
 
 const okLabelOrigin = o => !o || o === 'file://';

@@ -105,6 +105,7 @@ const { createSileroProvider } = require('../core/voice/silero-provider');
 const { chime } = require('../core/voice/chime');
 const { createMediaService } = require('../core/media/service');
 const { createMediaSkill } = require('../core/media/skill');
+const { createRadioControl } = require('../core/tools/globe');
 const { createLyrics } = require('../core/lyrics/service');
 const { createLyricsSkill } = require('../core/lyrics/skill');
 const { loadToken: loadGeniusToken } = require('../core/lyrics/genius');
@@ -295,7 +296,9 @@ ctx.ytPlaylists = createYtPlaylists({ link: ctx.ytmLink, ytm: ctx.ytm, getConfig
 // Lyrics: LRCLIB for the text, Genius (token in <data>/genius.token) only to name a song from a remembered line
 ctx.lyrics = createLyrics({ fetcher: ctx.fetcher, ytm: ctx.ytm, media: ctx.media, getToken: () => loadGeniusToken(DATA_DIR), log: ctx.log });
 ctx.lyricsSkill = createLyricsSkill({ lyrics: ctx.lyrics, ytm: ctx.ytm, getConfig: ctx.getConfig });
-ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists });
+// a bare "stop" also stops the wallpaper's radio while its view state says one plays (ctx.viewState and the bridge are made further down, so they are read lazily)
+ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists,
+  radio: createRadioControl({ bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: { current: () => (ctx.viewState ? ctx.viewState.current() : null) } }) });
 // the wallpaper's music player: YouTube Music's state as 'media' events while a wallpaper listens, its controls, queue and save
 // to playlist (served by the bridge; started once the bridge is up, below)
 ctx.wallpaperMedia = createWallpaperMedia({ bus: ctx.bus, ytm: ctx.ytm, media: ctx.media, ytPlaylists: ctx.ytPlaylists, log: ctx.log });

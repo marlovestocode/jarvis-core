@@ -49,17 +49,17 @@ const body = t => t.replace(/^SOURCE DATA \([^)]*\)\. Quoted facts for your answ
 
 // ---- shape of the tools ----
 
-test('seven tools: read, volatile, untrusted (globe_track and globe_filter_flights are trusted), 15 s, examples and a hint, not remote, schemas within 8,000 characters', () => {
+test('nine tools: read, volatile, untrusted (globe_track, globe_filter_flights and radio_stop are trusted), 15 s (radio_play 100 s), examples and a hint, not remote, schemas within 8,300 characters (the 20-word genre enum of radio_play is about 175 of them)', () => {
   const { tools } = setup();
-  assert.deepEqual(tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches', 'globe_track', 'globe_filter_flights']);
+  assert.deepEqual(tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches', 'globe_track', 'globe_filter_flights', 'radio_play', 'radio_stop']);
   for (const t of tools) {
-    assert.equal(t.effect, 'read'); assert.equal(t.volatile, true); assert.equal(t.untrusted, ['globe_track', 'globe_filter_flights'].includes(t.name) ? false : true); assert.equal(t.timeoutMs, 15000);
-    assert.ok(t.examples.length >= 5 && t.examples.length <= 6, `${t.name} examples`);
+    assert.equal(t.effect, 'read'); assert.equal(t.volatile, true); assert.equal(t.untrusted, ['globe_track', 'globe_filter_flights', 'radio_stop'].includes(t.name) ? false : true); assert.equal(t.timeoutMs, t.name === 'radio_play' ? 100000 : 15000);
+    assert.ok(t.examples.length >= (t.name.startsWith('radio_') ? 3 : 5) && t.examples.length <= 6, `${t.name} examples`);
     assert.ok(t.hint.startsWith(`${t.name}: `) && !t.hint.includes('\n'));
     assert.ok(!REMOTE_TOOL_NAMES.includes(t.name), `${t.name} is not a remote tool`);
   }
   const size = tools.reduce((n, t) => n + JSON.stringify(t.params).length + t.description.length, 0);
-  assert.ok(size <= 8000, `schemas are ${size} characters`);
+  assert.ok(size <= 8300, `schemas are ${size} characters`);
   const q = tools[3];
   assert.deepEqual(q.params, { type: 'object', properties: { about: { type: 'string', enum: ['selection', 'view'], description: q.params.properties.about.description } }, additionalProperties: false });
   assert.ok(!('required' in q.params));
@@ -84,8 +84,8 @@ test('the group: loads with a localBridges dependency, not without; after knowle
   assert.ok(!buildCatalog(loadGroups(bare)).ids.includes('globe'));
   assert.ok(buildCatalog(loadGroups(bare)).missing.some(m => m.id === 'globe' && !m.error));
   const g = cat.groups.find(x => x.id === 'globe');
-  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches', 'globe_track', 'globe_filter_flights']);
-  assert.ok(g.tools.every(t => t.untrusted === !['globe_track', 'globe_filter_flights'].includes(t.name)), 'only globe_track and globe_filter_flights are trusted: they echo validated ids and numbers only');
+  assert.deepEqual(g.tools.map(t => t.name), ['globe_count', 'globe_list', 'globe_followup', 'globe_whats_this', 'globe_launches', 'globe_track', 'globe_filter_flights', 'radio_play', 'radio_stop']);
+  assert.ok(g.tools.every(t => t.untrusted === !['globe_track', 'globe_filter_flights', 'radio_stop'].includes(t.name)), 'only globe_track, globe_filter_flights and radio_stop are trusted: they echo validated ids and numbers only, or one fixed sentence');
   // GLOBE_THIS counts only with a selection; GLOBE_VIEW needs none
   assert.ok(g.triggers.some(t => t.re === GLOBE_THIS && t.w === 3 && t.when === 'selection'));
   assert.ok(g.triggers.some(t => t.re === GLOBE_VIEW && t.w === 5 && t.when === undefined));
@@ -1256,7 +1256,7 @@ test('globe_track: trusted read tool, flat schema (callsign, mmsi, on), no requi
   assert.deepEqual(t.examples, ['track that plane', 'follow flight AAL750', 'track the ship 366999712', 'follow that satellite', 'stop tracking']);
   assert.match(t.description, /^Follow a plane, ship or satellite on the globe/);
   const size = tools.reduce((n, x) => n + JSON.stringify(x.params).length + x.description.length, 0);
-  assert.ok(size <= 8000, `group schemas are ${size} characters`);
+  assert.ok(size <= 8300, `group schemas are ${size} characters`);
   assert.ok(JSON.stringify(t.params).length + t.description.length < 800, 'this tool adds a few hundred characters');
 });
 
@@ -1600,7 +1600,7 @@ test('globe_filter_flights: trusted read tool, flat schema, no required key, not
   const own = JSON.stringify(t.params).length + t.description.length;
   assert.ok(own < 700, `this tool adds ${own} characters`);
   const size = tools.reduce((n, x) => n + JSON.stringify(x.params).length + x.description.length, 0);
-  assert.ok(size <= 8000, `group schemas are ${size} characters`);
+  assert.ok(size <= 8300, `group schemas are ${size} characters`);
 });
 
 test('globe_filter_flights: every argument emits its events in order, reset first, one filter op per field (at most six), ids and numbers only', async () => {

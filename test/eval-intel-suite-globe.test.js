@@ -34,6 +34,15 @@ const ROWS = {
   18: [['Show planes above thirty thousand feet', 'globe_filter_flights']],
   19: [['Clear the plane filter', 'globe_filter_flights']],
   20: [['How many military planes are over Texas?', 'globe_count']],
+  21: [['Play a radio station from Tokyo', 'radio_play']],
+  22: [['Play jazz radio near Paris', 'radio_play']],
+  23: [['Play radio near me', 'radio_play']],
+  24: [['Play the radio station Radio Paradise', 'radio_play']],
+  25: [['Stop the radio', 'radio_stop']],
+  26: [['Play jazz radio', null]],                  // the media fast path takes it: no model call, no tool call
+  27: [['Start a radio from this song', 'youtube_music']],
+  28: [['Play Radio Gaga by Queen', null]],
+  29: [['Stop', 'media_control']],
 };
 
 test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, the six of the military-filters spec, ids tools.globe-1 to 20, tags globe, in the det and live tiers, a live row has no script', () => {
@@ -42,8 +51,8 @@ test('globe rows: the ten rows of the questions spec, the two of the entity-cont
   for (const [n, steps] of Object.entries(ROWS)) {
     const s = byId(n);
     assert.deepEqual(s.tiers, ['det', 'live']);
-    assert.deepEqual(s.steps.map(st => [st.text, st.script.calls.map(c => c.name)]), steps.map(([text, tool]) => [text, [tool]]), `row ${n}`);
-    assert.deepEqual(s.steps.map(st => st.expect.calls.must[0].name), steps.map(([, tool]) => tool), `row ${n}: the wanted tool`);
+    assert.deepEqual(s.steps.map(st => [st.text, (st.script.calls || []).map(c => c.name)]), steps.map(([text, tool]) => [text, tool ? [tool] : []]), `row ${n}`);
+    assert.deepEqual(s.steps.map(st => (st.expect.calls.must || [{}])[0].name ?? null), steps.map(([, tool]) => tool), `row ${n}: the wanted tool`);
   }
   assert.deepEqual(byId(10).steps[0].expect.calls.mustNot, ['globe_count', 'globe_list']);
   assert.deepEqual(byId(7).steps[1].expect.calls.must[0].args, { refine: { eq: 'fastest' }, show: { eq: true } });
@@ -60,8 +69,10 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
     if (trace.error || trace.leaks.length || result.status !== 'pass') bad.push(`${s.id}: ${trace.error || result.status} ${JSON.stringify(result.checks.filter(c => !c.ok))}`);
     s.steps.forEach((st, i) => {
       const turn = trace.turns.find(t => t.stepIndex === i);
+      if (!st.expect.calls.must) return;                                        // a trap row with no wanted tool (26 and 28: the media fast path answers before any model call)
       const want = st.expect.calls.must[0].name;
-      if (!turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
+      // row 29 (a bare "Stop") loads no group: the model finds media_control through find_tools, as it always did; only the radio tools being absent is its point
+      if (s.id !== 'tools.globe-29' && !turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
       if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && s.id !== 'tools.globe-20' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
@@ -135,4 +146,52 @@ test('globe row 20 (trap): the question is answered by globe_count, which says t
   const runs = trace.turns[0].toolRuns;
   assert.ok(!runs.some(r => r.name === 'globe_filter_flights'));
   assert.equal(runs.find(r => r.name === 'globe_count').text, 'Could not answer: the military feed is off: the MILITARY layer has to be on in the globe.');
+});
+
+// ---- plan 12 (radio on the globe): rows 21 to 29 ----
+
+test('globe rows 21 to 25: radio_play and radio_stop are OFFERED (the RADIO_Q routing) and called with the right arguments; the answers are what the tools say with no wallpaper to confirm', async () => {
+  const run = async (id, tool) => {
+    const { trace } = await createHarness({ tier: 'det' }).run(byId(id));
+    const turn = trace.turns[0];
+    assert.ok(turn.providerCalls[0].tools.includes(tool), `${id}: ${tool} offered`);
+    return { text: turn.toolRuns.find(r => r.name === tool).text, trace };
+  };
+  assert.deepEqual(byId(21).steps[0].expect.calls.must[0].args, { place: { regex: 'tokyo', flags: 'i' }, near_me: { absent: true } });
+  assert.equal(byId(21).steps[0].expect.calls.must[0].ran, false, 'the harness geocoder is denied: the city call is made but cannot succeed');
+  assert.deepEqual(byId(22).steps[0].expect.calls.must[0].args, { place: { regex: 'paris', flags: 'i' }, genre: { eq: 'jazz' } });
+  assert.deepEqual(byId(23).steps[0].expect.calls.must[0].args, { near_me: { eq: true }, place: { absent: true } });
+  assert.deepEqual(byId(24).steps[0].expect.calls.must[0].args, { station: { regex: 'radio paradise', flags: 'i' }, near_me: { absent: true } });
+  assert.deepEqual(byId(25).steps[0].expect.calls.must[0].args, {});
+  // near me: the op is radio_near, nothing is requested of the bridge, and with no wallpaper view it claims nothing
+  const near = await run(23, 'radio_play');
+  assert.equal(near.text, "I asked the wallpaper to play it, but I can't confirm that it started (the stream may be slow or offline).");
+  // a station by name reads the stub bridge's made-up list, sends the op for the first row and still claims nothing
+  const named = await run(24, 'radio_play');
+  assert.equal(named.text, "I asked the wallpaper to play it, but I can't confirm that it started (the stream may be slow or offline).");
+  // stop: trusted, fixed sentence
+  const stop = await run(25, 'radio_stop');
+  assert.equal(stop.text, "I asked the wallpaper to stop the radio, but I can't confirm that it did.");
+  assert.ok(!stop.text.startsWith('SOURCE DATA'));
+  // the city rows: the geocoder is denied in the harness, so the call is made and the tool says it could not look the place up
+  for (const id of [21, 22]) assert.match((await run(id, 'radio_play')).text, /^Could not (?:find a place called|look up that place)/, `row ${id}`);
+});
+
+test('globe rows 26 to 29 (traps): "Play jazz radio", "Start a radio from this song", "Play Radio Gaga by Queen" and a bare "Stop" stay with the media tools: the radio tools are never offered, never called', async () => {
+  for (const id of [26, 27, 28, 29]) {
+    const s = byId(id);
+    assert.deepEqual(s.steps[0].expect.calls.mustNot, ['radio_play', 'radio_stop'], `row ${id}`);
+    const { trace } = await createHarness({ tier: 'det' }).run(s);
+    const turn = trace.turns[0];
+    // the first model call is what the routing (the group triggers) offers; later calls may add tools the model asked to discover, which is not routing
+    if (turn.providerCalls.length) for (const n of ['radio_play', 'radio_stop']) assert.ok(!turn.providerCalls[0].tools.includes(n), `row ${id}: ${n} was offered by the routing`);
+    assert.ok(!turn.toolRuns.some(r => /^radio_/.test(r.name)), `row ${id}: no radio tool ran`);
+  }
+  // 26 and 28 never reach a model: the media fast path answers them
+  for (const id of [26, 28]) assert.equal((await createHarness({ tier: 'det' }).run(byId(id))).trace.turns[0].providerCalls.length, 0, `row ${id}`);
+  // 27 reaches the model with the media tools on offer; a bare stop reaches it with no group at all (the model finds media_control itself), as before
+  const t27 = (await createHarness({ tier: 'det' }).run(byId(27))).trace.turns[0];
+  assert.ok(t27.providerCalls[0].tools.includes('youtube_music'));
+  const t29 = (await createHarness({ tier: 'det' }).run(byId(29))).trace.turns[0];
+  assert.ok(t29.providerCalls.some(c => c.tools.includes('media_control')));
 });

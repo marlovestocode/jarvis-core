@@ -26,6 +26,10 @@
 //     (source 'adsb.lol-mil-only': no OpenSky login or OpenSky down) every other plane question says it cannot see civil planes. Plan 11, spec §4 "The question field and the source".
 //   - globe_launches reads the world bridge's /world/layer?name=launches (launches spec, Voice) and nothing else: no home, no coordinates, no distance in the
 //     answer. Names are cut down to safe words; times are the PC's local time; "NET" is always said as "no earlier than".
+//   - radio_play (radio spec, Voice) is the one tool that both reads a bridge list (station names: outside text, so it is untrusted and its answer is quoted) and sends an op. It reads
+//     /world/radio (never an address: core's route table has no `id`), picks the best station, emits `radio { rid }` (or `radio_near { genre }`: core never searches near home) and says
+//     what the wallpaper's view state shows: a snapshot of the state's `at` and `radio` is taken BEFORE the emit and only a NEWER state that shows the radio change counts, so the radio
+//     that was already playing can never confirm a new one. radio_stop is trusted (a fixed sentence) and reads no bridge. No coordinates, distance, address or home in any line.
 const { adapt, runQuery, createFollowUp, haversineMi, STALE_MS } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
@@ -34,6 +38,7 @@ const { airlineCode, airlineName } = require('../globe/airlines');
 const entityDefault = require('../globe/entity');
 const { cleanText, safeWords, staleClause: ageClause, whyOf, missingLine } = require('../globe/feed-words');
 const launchWords = require('../globe/launches');
+const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
 
 const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
@@ -393,6 +398,78 @@ const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
 const feedLine = (feed, why) => missingLine({ kind: FEED_KIND[feed.bridge], why });
 const failureLine = (feed, res) => feedLine(feed, whyOf(res));
 
+// ---- radio (radio spec, Voice): the op, the snapshot and the check against the view state, shared by radio_play, radio_stop and the bare "stop" of the media skill ----
+const RADIO_WAIT_MS = 20000;                                                       // the page's own 12 s test plus up to two fallbacks, and a slow first byte
+const RADIO_POLL_MS = 250;
+const RADIO_STOP_WAIT_MS = 3000;
+const COLD_WAIT_MS = 60000;                                                        // the first ask starts the weekly run, which takes about 40 s: wait longer than that
+const COLD_POLL_MS = 3000;
+const RADIO_WARMING = 'Could not read the radio list yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.';
+const RADIO_NOT_CONNECTED = 'The wallpaper is not connected to me right now, so no radio was started. Tell the user plainly.';
+const RADIO_UNSURE = "I asked the wallpaper to play it, but I can't confirm that it started (the stream may be slow or offline).";
+const RADIO_ANOTHER = 'The first station did not start, so the wallpaper is playing another one nearby. Its name is in the music panel.';
+const RADIO_BLOCKED = "The station is ready, but the wallpaper's browser wants a click first: tell the user to click PLAY on the music panel.";
+const RADIO_CANCELLED = 'Could not start the radio: the request was cancelled.';
+const RADIO_NOTHING = 'Nothing is playing on the wallpaper radio.';
+const RADIO_STOPPED = 'Radio stopped.';
+const RADIO_STOP_UNSURE = "I asked the wallpaper to stop the radio, but I can't confirm that it did.";
+const RADIO_STOP_NOT_CONNECTED = 'The wallpaper is not connected to me right now, so the radio was NOT stopped. Tell the user plainly.';
+const RADIO_ARGS = ['place', 'near_me', 'genre', 'station'];
+const RADIO_ANSWERS = ['playing', 'blocked', 'error'];
+const defaultSleep = ms => new Promise(r => setTimeout(r, ms));
+
+// The wallpaper's radio, as core sees it: the view state's `radio` field, and the two ops. ask() and stop() take a snapshot (the state's `at` and `radio`) before they emit; the
+// answer is the first state NEWER than it that shows the radio change. A state older than the snapshot, or equal to it, never answers, even one that says `playing` with the asked
+// rid (it is the radio that was already playing); and a newer state that still shows the snapshot's radio (a camera-cadence post the page sent before it handled the op) does not answer either.
+function createRadioControl({ bus, wallpaperClients = () => null, viewState = null, sleep = defaultSleep } = {}) {
+  const read = () => { try { return viewState ? viewState.current() : null; } catch { return null; } };
+  const radioOf = v => (isObj(v) && isObj(v.radio) ? v.radio : null);
+  const same = (a, b) => (a === null && b === null) || (a !== null && b !== null && a.rid === b.rid && a.state === b.state);
+  const snapshot = () => { const v = read(); return { known: isObj(v), at: isObj(v) && finite(v.at) ? v.at : -Infinity, radio: radioOf(v) }; };
+  const newer = (v, snap) => isObj(v) && finite(v.at) && (v.at > snap.at || (v.at === snap.at && !same(radioOf(v), snap.radio)));
+
+  // polls every 250 ms (cancel honoured) for up to maxMs; decide(radio, moved) returns undefined to keep waiting. -> its answer, or null on timeout or cancel
+  async function waitFor(snap, signal, maxMs, decide) {
+    let moved = false;
+    for (let waited = 0; ; waited += RADIO_POLL_MS) {
+      const v = read();
+      if (newer(v, snap)) {
+        const r = radioOf(v);
+        if (!same(r, snap.radio)) moved = true;
+        const out = decide(r, moved);
+        if (out !== undefined) return out;
+      }
+      if (waited >= maxMs || signal?.aborted) return null;
+      await sleep(RADIO_POLL_MS);
+    }
+  }
+
+  return {
+    // is the radio audibly on? (playing, or starting)
+    playing() { const r = radioOf(read()); return !!r && (r.state === 'playing' || r.state === 'loading'); },
+    // emit the op, then -> { kind: 'none' | 'unsure' | 'playing' | 'blocked' | 'error', radio? }. `none`: no wallpaper is connected, nothing was confirmed.
+    async ask(event, signal) {
+      const snap = snapshot();
+      bus?.emit('globe', event);
+      if (wallpaperClients() === 0) return { kind: 'none' };
+      if (!viewState) return { kind: 'unsure' };                                   // nothing to check against (a test or a harness with no wallpaper link): never a claim, and no wait
+      // loading and paused are not answers yet; a playing, blocked or error that shows a change from the snapshot is
+      const r = await waitFor(snap, signal, RADIO_WAIT_MS, (radio, moved) => (radio && moved && RADIO_ANSWERS.includes(radio.state) ? radio : undefined));
+      return r ? { kind: r.state, radio: r } : { kind: 'unsure' };
+    },
+    // -> { ok, text }: ok only when a newer state says there is no radio
+    async stop(signal) {
+      const snap = snapshot();
+      if (snap.known && !snap.radio) return { ok: false, text: RADIO_NOTHING };       // the page says nothing plays: no op is sent. (No state at all: ask anyway.)
+      bus?.emit('globe', { op: 'radio_stop' });
+      if (wallpaperClients() === 0) return { ok: false, text: RADIO_STOP_NOT_CONNECTED };
+      if (!viewState) return { ok: false, text: RADIO_STOP_UNSURE };
+      const done = await waitFor(snap, signal, RADIO_STOP_WAIT_MS, radio => (radio === null ? true : undefined));
+      return done ? { ok: true, text: RADIO_STOPPED } : { ok: false, text: RADIO_STOP_UNSURE };
+    },
+  };
+}
+
 function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault, timeZone } = {}) {
   const memory = followUp || createFollowUp({ now });
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
@@ -610,6 +687,103 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     return await withShow(layer, answer, res.items[0], args.show, signal);
   }
 
+  // ---- radio_play and radio_stop (radio spec, Voice) ----
+  const radio = createRadioControl({ bus, wallpaperClients, viewState, sleep });
+
+  // one ask of the world bridge's radio slice -> { rows } | { line }. A list that has not loaded (stations: null) is asked again every 3 s while `wait.left` lasts (the first ask starts the run); then it is "warming up", never "none".
+  async function readRadio(query, wait, signal) {
+    for (;;) {
+      let res;
+      try { res = await localBridges.get('world', '/world/radio', query); } catch { res = { ok: false, reason: 'failed' }; }
+      if (!res || !res.ok) return { line: missingLine({ kind: 'radio', why: whyOf(res) }) };
+      const body = res.body;
+      if (!isObj(body) || body.ok !== true) return { line: missingLine({ kind: 'radio', why: 'bad' }) };
+      if (body.stations === null) {
+        if (wait.left <= 0 || signal?.aborted) return { line: RADIO_WARMING };
+        await sleep(COLD_POLL_MS); wait.left -= COLD_POLL_MS;
+        continue;
+      }
+      if (!Array.isArray(body.stations)) return { line: missingLine({ kind: 'radio', why: 'bad' }) };
+      return { rows: radioWords.parseRows(body.stations) };
+    }
+  }
+
+  // what the wallpaper's view state showed -> the line. `row` is the station asked for (null for near me), `where` the place said or null.
+  function radioAnswer(out, row, where) {
+    switch (out.kind) {
+      case 'none': return RADIO_NOT_CONNECTED;
+      case 'playing':
+        if (!row) return 'Playing a station near you. It is on the globe and in the music panel.';
+        return out.radio.rid === row.rid ? wrapSource('live radio list', `${radioWords.playingLine(row, where)} It is on the globe and in the music panel.`) : RADIO_ANOTHER;
+      case 'blocked': return RADIO_BLOCKED;
+      case 'error': return `Could not start any station${row ? (where ? ` near ${where}` : '') : ' near you'}: the streams did not answer. Say so plainly.`;
+      default: return RADIO_UNSURE;
+    }
+  }
+
+  async function radioPlay(rawArgs, signal) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) if (!RADIO_ARGS.includes(k)) return apply(`${keyName(k)} is not something I can play radio by.`);
+    const has = v => v !== undefined && v !== null;
+    let nearMe = false;
+    if (has(args.near_me)) {
+      const b = typeof args.near_me === 'string' ? ({ true: true, false: false })[args.near_me.trim().toLowerCase()] : args.near_me;
+      if (typeof b !== 'boolean') return apply('near_me must be true or false.');
+      nearMe = b;
+    }
+    let genre = null;
+    if (has(args.genre)) {
+      genre = radioWords.genreOf(args.genre);
+      if (!genre) return apply(`genre must be one of ${radioWords.GENRES.join(', ')}.`);
+    }
+    let place = null;
+    if (has(args.place)) {
+      if (typeof args.place !== 'string') return apply('place must be text.');
+      place = args.place.trim() || null;
+    }
+    let q = null;
+    if (has(args.station)) {
+      q = radioWords.nameQuery(args.station);
+      if (!q) return apply('give the station name in letters and digits, 2 to 40 of them.');
+    }
+    if (nearMe && place) return apply('give a place or near me, not both.');
+    if (nearMe && q) return apply('a station name works with a place, not near me.');
+    if (!online()) return OFF_LINE;
+
+    // near me: core cannot search (it would have to put home in a request), so the page picks near its own home
+    const startNear = async () => radioAnswer(await radio.ask({ op: 'radio_near', genre: genre || 'any' }, signal), null, null);
+    if (nearMe) return startNear();
+
+    let steps = [{}], where = null;
+    if (place) {
+      const resolved = await resolveArea({ place }, { fetcher, home: homePoint() });
+      if (resolved.error) return resolved.message;
+      if (resolved.area.ref === 'home') return startNear();                             // "here", "my area": the same as near me, and home is not read
+      steps = radioWords.asksFor(resolved.area);
+      if (!steps) return apply('I can only search a country, a US state, a sea or a city.');
+      where = safeWords(String(resolved.area.name || '').split(',')[0], 40) || safeWords(place.split(',')[0], 40) || null;     // "Paris, Ile-de-France" is said as "Paris"
+    }
+
+    const wait = { left: COLD_WAIT_MS };
+    let row = null;
+    for (const step of steps) {
+      if (signal?.aborted) return RADIO_CANCELLED;
+      const found = await readRadio({ ...step, ...(genre ? { genre } : {}), ...(q ? { q } : {}) }, wait, signal);
+      if (found.line) return found.line;
+      row = radioWords.pickRow(found.rows);
+      if (row) break;
+    }
+    if (!row) return radioWords.notFoundLine({ genre, station: q, place: where });
+    if (signal?.aborted) return RADIO_CANCELLED;
+    return radioAnswer(await radio.ask({ op: 'radio', rid: row.rid }, signal), row, where);
+  }
+
+  async function radioStop(rawArgs, signal) {
+    const args = isObj(rawArgs) ? rawArgs : {};
+    for (const k of Object.keys(args)) return apply(`${keyName(k)} is not something I can stop by.`);
+    return (await radio.stop(signal)).text;
+  }
+
   // ---- globe_whats_this (entity-context spec §4): the thing selected on the globe, or what the view shows, from the snapshot the turn took ----
   async function whatsThis(rawArgs, ctx) {
     const args = isObj(rawArgs) ? rawArgs : {};
@@ -824,6 +998,25 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       params: { type: 'object', properties: { military: { type: 'boolean', description: 'only military planes' }, airline: s('name or 3-letter code, e.g. Delta, DAL'), type_class: { type: 'string', enum: PLANE_CLASSES, description: 'kind of aircraft' }, min_alt_ft: n('feet'), max_alt_ft: n('feet'), clear: { type: 'boolean', description: 'true removes the filter' } }, additionalProperties: false },
       run: args => filterFlights(args),
     },
+    {
+      // untrusted: a station name is outside text. It also sends an op (the documented exception of link spec §4), so it says only what the view state shows. timeoutMs is the budget: place 5 s, the cold-start wait up to 60 s,
+      // at most 4 radius asks of 2 s, the confirmation up to 20 s (93 s at worst); a warm call takes a few seconds.
+      name: 'radio_play', effect: 'read', volatile: true, untrusted: true, timeoutMs: 100000,
+      examples: ['play a radio station from Tokyo', 'play jazz radio near Paris', 'play radio near me', 'play Radio Paradise'],
+      hint: 'radio_play: starts a live radio station on the desktop globe, from a place, a genre or a name; use it, never lookup_knowledge or the music tools, for radio',
+      description: 'Play a live radio station on the globe: from a place, of a genre, by name, or near me (not a place and near me together).',
+      params: { type: 'object', properties: { place: s('country, US state, sea or city'), near_me: { type: 'boolean', description: 'near me' }, genre: { type: 'string', enum: radioWords.GENRES, description: 'kind of station' }, station: s('station name') }, additionalProperties: false },
+      run: (args, ctx) => radioPlay(args, ctx?.signal),
+    },
+    {
+      // trusted on purpose: the result is one fixed sentence and no bridge is read (the group leaves it out of its untrusted map)
+      name: 'radio_stop', effect: 'read', volatile: true, untrusted: false, timeoutMs: 15000,
+      examples: ['stop the radio', 'turn off the radio', 'radio off'],
+      hint: "radio_stop: 'stop the radio', 'turn off the radio' (the globe radio only: a bare stop is the music player)",
+      description: 'Stop the globe radio.',
+      params: { type: 'object', properties: {}, additionalProperties: false },
+      run: (args, ctx) => radioStop(args, ctx?.signal),
+    },
   ];
 }
 
@@ -858,4 +1051,4 @@ function schema(required, kind) {
   return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
 }
 
-module.exports = { createGlobeTools, freshness, SELECT_SEEN, SELECT_UNSURE, NOT_CONNECTED, FILTER_KEYS, LAYERS };
+module.exports = { createGlobeTools, createRadioControl, freshness, SELECT_SEEN, SELECT_UNSURE, NOT_CONNECTED, FILTER_KEYS, LAYERS };

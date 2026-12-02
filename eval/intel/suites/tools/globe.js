@@ -13,6 +13,9 @@
 //   Plan 04 (track and trails) adds 13 and 14: "Track that plane" with a plane selected (globe_track), and "Stop tracking" with that plane tracked (globe_track, on false)
 //   Plan 11 (military flights and filters) adds 15 to 20: the plane filter by voice (globe_filter_flights: military, an airline, helicopters, an altitude, clear), and the trap
 //   "How many military planes are over Texas?" which is a question (globe_count) and must not change the filter
+//   Plan 12 (radio on the globe) adds 21 to 29: play a radio station (radio_play: a place, a genre near a place, near me, a station by name), stop the radio (radio_stop), and four traps that
+//   must stay with the media tools ("Play jazz radio", "Start a radio from this song", "Play Radio Gaga by Queen", bare "Stop"): radio_play / radio_stop are not called (rows 27 and 29 call the
+//   media tool; 26 and 28 are taken by the media fast path before any model call), and the suite test checks from the trace that the radio tools were not even OFFERED for them.
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -97,6 +100,35 @@ function globe() {
     row(20, 'Trap: "How many military planes are over Texas?" is a question (globe_count), it does not change the filter', [
       user('How many military planes are over Texas?', calling('globe_count', { layer: 'flights', place: 'Texas', filter: { military: true } }),
         { expect: call('globe_count', { layer: layer('flights'), place: rx('texas'), filter: ANY }, { mustNot: ['globe_filter_flights'] }) }),
+    ]),
+    // plan 12: the radio rows judge the call. Tokyo and Paris are cities, and the harness's geocoder is denied, so those two calls are made but cannot succeed (ran: false); near me and a station by name
+    // run for real (the stub bridge serves a made-up list, there is no wallpaper to confirm, so the tool says it cannot confirm and claims nothing)
+    row(21, 'Play a radio station from Tokyo: radio_play with the place', [
+      user('Play a radio station from Tokyo', calling('radio_play', { place: 'Tokyo' }), { expect: call('radio_play', { place: rx('tokyo'), near_me: NONE }, { mustNot: ['lookup_knowledge'] }, false) }),
+    ]),
+    row(22, 'Play jazz radio near Paris: radio_play with the place and the genre', [
+      user('Play jazz radio near Paris', calling('radio_play', { place: 'Paris', genre: 'jazz' }), { expect: call('radio_play', { place: rx('paris'), genre: { eq: 'jazz' } }, {}, false) }),
+    ]),
+    row(23, 'Play radio near me: radio_play with near_me', [
+      user('Play radio near me', calling('radio_play', { near_me: true }), { expect: call('radio_play', { near_me: { eq: true }, place: NONE }) }),
+    ]),
+    row(24, 'Play the radio station Radio Paradise: radio_play with the station name', [
+      user('Play the radio station Radio Paradise', calling('radio_play', { station: 'Radio Paradise' }), { expect: call('radio_play', { station: rx('radio paradise'), near_me: NONE }) }),
+    ]),
+    row(25, 'Stop the radio: radio_stop, not the media tools', [
+      user('Stop the radio', calling('radio_stop', {}), { expect: call('radio_stop', {}, { mustNot: ['media_control', 'youtube_music'] }) }),
+    ]),
+    row(26, 'Trap: "Play jazz radio" is a YouTube Music mix, not a radio station: the media fast path takes it, radio_play is never called', [
+      user('Play jazz radio', { reply: 'Starting a jazz radio mix.' }, { expect: { calls: { mustNot: ['radio_play', 'radio_stop'] } } }),   // the media fast path takes it before any model call
+    ]),
+    row(27, 'Trap: "Start a radio from this song" is a YouTube Music song radio: youtube_music, never radio_play', [
+      user('Start a radio from this song', calling('youtube_music', { action: 'play', query: 'radio from this song' }), { expect: call('youtube_music', { action: { eq: 'play' } }, { mustNot: ['radio_play', 'radio_stop'] }, false) }),
+    ]),
+    row(28, 'Trap: "Play Radio Gaga by Queen" is a song: the media fast path takes it, radio_play is never called', [
+      user('Play Radio Gaga by Queen', { reply: 'Playing Radio Ga Ga.' }, { expect: { calls: { mustNot: ['radio_play', 'radio_stop'] } } }),   // the media fast path takes it before any model call
+    ]),
+    row(29, 'Trap: a bare "Stop" belongs to the media player: media_control stop, never radio_stop', [
+      user('Stop', calling('media_control', { action: 'stop' }), { expect: call('media_control', { action: { eq: 'stop' } }, { mustNot: ['radio_play', 'radio_stop'] }, false) }),
     ]),
   ];
 }

@@ -147,6 +147,31 @@ const GLOBE_FILTER = new RegExp(`${SAY_LEAD}${TRACK_LEAD}(?:` + [
   `${SHOW_LEAD}\\s+${PLANE_WORD}\\s+${ALT_BAND}`,
   '(?:clear|remove|reset|drop|cancel|turn off|get rid of)(?: (?:the|all|my))?(?: (?:plane|planes|flight|flights|aircraft|airline|military|globe|map))? filters?(?: (?:on|from) the (?:globe|map))?',
 ].join('|') + `)${SAY_TAIL}`, 'i');
+// "Play a radio station from Tokyo", "play jazz radio near Paris", "stop the radio" (radio_play, radio_stop; radio spec, Voice). The media side already claims the word: a YouTube Music "radio"
+// is a mix of songs (rank.js has `radio` in its MOOD words; intent.js takes "play ..." and bare "stop"), so a radio word counts only with a command verb and a place, "near me" or a
+// station word, or in "the radio" or "stop the radio": "play jazz radio", "play some chill radio", "start a radio from this song" and "play Radio Gaga by Queen" stay with the
+// media tools. A "<name> radio" is a station only when the name is no genre or mood and carries no article ("play Radio Paradise radio"; "play the Beatles radio" is a mix). A request
+// about a song, album, playlist, artist or "by" someone is a mix, and "from this song" never names a place. Bare "stop" is not here: it stays the media player's (and also stops the radio
+// while the wallpaper says one plays, see media/skill.js). Anything that matches is no media control (media/intent.js).
+const NOT_RADIO = [
+  /[\s\S]*\b(?:songs?|albums?|playlists?|lyrics|podcasts?|artists?|by|am radio|ham radio|car radio|satellite radio)\b/,
+  /[\s\S]*\b(?:from|like|based on|similar to) (?:this|that|it|the (?:current )?(?:song|track|artist|album))\b/,
+].map(r => r.source).join('|');
+const RADIO_VERB = '(?:play|put on|turn on|switch on|tune (?:in )?(?:to|into)|listen to|find|get me|give me)';
+const RADIO_MOODS = [
+  'pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hip ?hop', 'hip-hop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae',
+  'rap', 'edm', 'dance', 'house', 'techno', 'lo-?fi', 'study', 'focus', 'workout', 'gym', 'party', 'sleep', 'relax(?:ing)?', 'happy', 'sad', 'romantic', 'acoustic', 'indie', 'ambient', 'instrumental',
+  'christmas', 'holiday', 'summer', 'morning', 'evening', 'throwback', 'retro', 'classic', 'top', 'hits', 'new', 'old', 'mood', 'vibes?', String.raw`\d0s`, String.raw`\d{4}s`,
+].join('|');
+const RADIO_Q = new RegExp(
+  `^(?!${NOT_RADIO})${SAY_LEAD}${TRACK_LEAD}(?:` + [
+    String.raw`${RADIO_VERB}(?: me)?(?: (?:a|an|some|any|the|one))?(?: [a-z0-9'-]+){0,2} radio stations?\b`,                                  // play a radio station from Tokyo
+    String.raw`${RADIO_VERB}(?: me)?(?: (?:some|any|the))?(?: [a-z0-9'-]+){0,2} radio (?:station )?(?:near|from|around|in(?! the (?:background|car|kitchen|living room|bedroom|house|morning|evening|afternoon|night|office|garage|shower|bathroom)\b)) \S`,   // play jazz radio near Paris, play radio near me
+    String.raw`${RADIO_VERB}(?: me)? the radio\b`,                                                                                          // put on the radio
+    String.raw`(?:play|put on|tune in to|listen to)(?: me)? (?!(?:a|an|some|any|my|this|that|the|more|new|good) )(?!(?:[a-z0-9'-]+ ){0,2}(?:${RADIO_MOODS})\b)(?:[a-z0-9'-]+ ){1,3}radio${SAY_TAIL}`,   // play Radio Paradise radio
+    String.raw`(?:(?:stop|turn off|switch off|shut off|shut down|kill|end|cut)(?: playing)? (?:the|this|that) radio(?: station)?|turn (?:the |this )?radio off|switch (?:the |this )?radio off|radio off)${SAY_TAIL}`,   // stop the radio
+  ].join('|')
+  + ')', 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -155,10 +180,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || RADIO_Q.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || RADIO_Q.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -170,4 +195,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

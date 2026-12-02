@@ -120,7 +120,7 @@ test('each bridge allows exactly the paths in the spec §1.1 table, and no other
     flights: ['/flights', '/flights/route', '/flights/aircraft', '/flights/state', '/flights/health'],
     ships: ['/ships', '/ships/info', '/ships/health'],
     lightning: ['/lightning', '/lightning/health'],
-    world: ['/world', '/world/health', '/world/layer'],
+    world: ['/world', '/world/health', '/world/layer', '/world/radio'],
     ocean: ['/x/sst', '/x/health'],
     smoke: ['/smoke', '/smoke/health'],
   };
@@ -570,4 +570,37 @@ test('/world/layer: only the launches layer, with exactly one query key, and the
   // and a 404 from an older bridge is only its status
   const old = make({ '/world/layer': json({ error: 'unknown layer: secret text' }, { status: 404 }) });
   assert.deepEqual(await old.bridges.get('world', '/world/layer', { name: 'launches' }), { ok: false, status: 404, reason: 'HTTP 404' });
+});
+
+// ---- /world/radio (plan 12, radio spec "The bridge endpoints"): the slice for radio_play. Seven optional keys, never `id` (the only key that makes the bridge answer a stream address) ----
+
+test('/world/radio: every key is optional; cc, lat with lon, km with them, genre, q and n pass; id, an unknown key, lat alone, a genre outside the 20 and out-of-range numbers are refused with no request', async () => {
+  const { bridges, f } = make({ '/world/radio': json({ ok: true, stations: [] }) });
+  assert.ok(ROUTES.world.includes('/world/radio'));
+  const ok = [undefined, {}, { cc: 'JP' }, { cc: 'jp' }, { lat: 35.681, lon: 139.767 }, { lat: -17.5, lon: -179.9, km: 3000 }, { lat: 1, lon: 2, km: 1 }, { genre: 'jazz' }, { genre: 'hiphop' }, { q: 'Radio Paradise' }, { n: 1 }, { n: 40 }, { lat: 48.857, lon: 2.352, km: 60, genre: 'news', q: 'bbc', n: 5 }];
+  for (const q of ok) assert.equal((await bridges.get('world', '/world/radio', q)).ok, true, JSON.stringify(q));
+  const bad = [{ id: 5 }, { id: '5' }, { cc: 'FR', id: 5 }, { lat: 1, lon: 2, id: 5 }, { home: '1' }, { name: 'x' }, { lat: 35.681 }, { lon: 139.767 }, { km: 60 }, { cc: 'JP', lat: 1, lon: 2 }, { cc: 'JPN' }, { cc: '1' },
+    { lat: 91, lon: 0 }, { lat: 0, lon: 181 }, { lat: 1.2345, lon: 2 }, { lat: 1, lon: 2, km: 0 }, { lat: 1, lon: 2, km: 3001 }, { genre: 'polka' }, { genre: 'JAZZ' }, { genre: 'jazz|rock' }, { q: 'x' }, { q: 'a'.repeat(41) }, { q: 'a/b' },
+    { n: 0 }, { n: 41 }, { n: 'ten' }, { cc: null }, { cc: ['JP'] }, 'cc=JP'];
+  for (const q of bad) assert.deepEqual(await bridges.get('world', '/world/radio', q), { ok: false, reason: 'bad query' }, JSON.stringify(q));
+  assert.equal(dataCalls(f).length, ok.length, 'a refused query makes no request');
+  for (const c of dataCalls(f)) assert.ok(/^http:\/\/127\.0\.0\.1:47814\/world\/radio(\?[^#]*)?$/.test(c.url), c.url);
+  assert.ok(!dataCalls(f).some(c => /[?&]id=/.test(c.url)));
+  // no other bridge has the path, and /world/layer still takes launches only
+  for (const n of ['flights', 'ships', 'lightning', 'ocean', 'smoke']) assert.equal((await bridges.get(n, '/world/radio')).reason, 'path not allowed', n);
+  assert.deepEqual(await bridges.get('world', '/world/layer', { name: 'radio' }), { ok: false, reason: 'bad query' });
+  assert.deepEqual(dataCalls(f).slice(0, 1).map(c => c.url), ['http://127.0.0.1:47814/world/radio'], 'no key: no query string');
+});
+
+test('/world/radio: the genre words are the 20 of the wallpaper bridge, and the route table still matches the routes doc (§1.1) when that repo is next to this one', t => {
+  const { RADIO_GENRES } = require('../src/core/globe/view-state');
+  const path = require('node:path'), fs = require('node:fs');
+  const doc = ['jarvis-desktop-gev', 'jarvis-desktop'].map(d => path.join(__dirname, '..', '..', d, 'docs', 'jarvis-core-globe-link-routes.md')).find(f => fs.existsSync(f));
+  if (!doc) return t.skip('the jarvis-desktop repo is not next to this one');
+  const text = fs.readFileSync(doc, 'utf8');
+  const row = text.split('\n').find(l => /^\| \| `\/world\/radio` \|/.test(l));
+  assert.ok(row, 'the doc has the /world/radio row in §1.1');
+  for (const key of ['cc', 'lat', 'lon', 'km', 'genre', 'q', 'n']) assert.ok(new RegExp('`' + key + '`').test(row), `the doc row names ${key}`);
+  assert.ok(/No `id` key/.test(row), 'the doc says there is no id key');
+  assert.equal(RADIO_GENRES.length, 20);
 });
