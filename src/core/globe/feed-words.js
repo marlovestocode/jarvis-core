@@ -9,8 +9,8 @@ const MAX_TEXT = 80;
 // outside text -> control characters turned to spaces, quotes and backticks removed, cut to n characters
 const cleanText = (s, n = MAX_TEXT) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/["`]/g, '').replace(/\s+/g, ' ').trim().slice(0, n).trim();
 
-// outside text -> only letters, digits, spaces and . ' & / - (anything else becomes a space), cut to n characters: for words that go into a spoken answer
-const safeWords = (s, n = 40) => String(s == null ? '' : s).replace(/[^A-Za-z0-9 .'&\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+// outside text -> only letters, digits, spaces and . ' & / - (anything else becomes a space, but zero-width and text-direction marks are removed outright), cut to n characters: for words that go into a spoken answer
+const safeWords = (s, n = 40) => String(s == null ? '' : s).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[^A-Za-z0-9 .'&\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // all-caps names (SOUTHERN OCEAN, AMERICAN AIRLINES INC) -> Title Case; mixed case is left alone
 const titleCase = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : s);

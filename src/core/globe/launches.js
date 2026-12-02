@@ -146,15 +146,16 @@ const NET_NOTE = 'NET means no earlier than; launch times move.';
 
 // the answer for a loaded list -> { text, wrap }. wrap: the text holds outside names, so it is quoted as source data. An empty window is said only for a
 // fresh, whole list: a stale one or one cut short cannot say "none".
-//   { launches, when, now, tz, stale: bool, ageMs: ms | null, capped: bool }
-function compose({ launches, when = 'next', now, tz, stale = false, ageMs = null, capped = false }) {
+//   { launches, when, now, tz, stale: bool, behind: bool, ageMs: ms | null, capped: bool }
+// behind: the last refresh failed (stale or not): the answer says how old the list is.
+function compose({ launches, when = 'next', now, tz, stale = false, behind = false, ageMs = null, capped = false }) {
   const w = Object.hasOwn(NONE_WORDS, when) ? when : 'next';
   const { items, total } = pick(launches, w, now, tz);
-  const age = stale ? staleClause(ageMs) : '';
+  const age = stale || behind ? staleClause(ageMs) : '';
   if (!items.length) {
     if (stale) return { text: `Could not say whether any launches are listed ${NONE_WORDS[w]}: the launch list is out of date${age}.`, wrap: false };
     if (capped) return { text: `Could not say whether any launches are listed ${NONE_WORDS[w]}: the launch list was cut short.`, wrap: false };
-    return { text: `No launches are listed ${NONE_WORDS[w]}.`, wrap: false };
+    return { text: `No launches are listed ${NONE_WORDS[w]}${age}.`, wrap: false };
   }
   const shown = items.length < total ? `, showing the first ${items.length}` : '';
   const count = `${total} ${total === 1 ? 'launch' : 'launches'}`;

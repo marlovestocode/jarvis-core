@@ -63,24 +63,28 @@ const GLOBE_Q = new RegExp(
 const SUPERLATIVE = '(?:closest|nearest|highest|lowest|fastest|slowest|biggest|newest)';
 const GLOBE_FOLLOW = new RegExp(
   `^\\W*(?:which (?:of those|of them|one|is)(?: is)?(?: the)? ${SUPERLATIVE}(?: (?:one|is it))?|(?:what about|and) the ${SUPERLATIVE}(?: (?:one|is it))?|the ${SUPERLATIVE} one|show me (?:that one|the ${SUPERLATIVE}(?: one)?))\\W*$`, 'i');
-// Asking when rockets launch (globe_launches): a rocket or space word with "launch", "the next launch", "launches today", "what's launching this week". A bare "launch"
-// is the app or product kind far more often ("launch Chrome", "product launch"), so it needs one of these. Left out on purpose: the same NOT_LIVE history and
-// remark cases, a product, app or game launch, a launch button or code, "first" and "last" launch, and what a launch costs.
+// Asking when rockets launch (globe_launches): a rocket word with "launch", "the next launch", "a launch tonight", "launches today", "what's launching this week". A bare
+// "launch" is the app or product kind far more often ("launch Chrome", "launch tonight's playlist"), so a singular "launch" next to a time word needs a noun
+// context (the, a, next, another, every), and a plural "launches" is the noun by itself. "any launches" alone is not enough ("any launches in my calendar").
+// Left out on purpose: the same NOT_LIVE history and remark cases, a product, app or game launch, a launch button or code, "first" and "last" launch, what a
+// launch costs, the Space Launch System (a rocket's name, not a launch) and a calendar.
 const NOT_LAUNCH = [
   /[\s\S]*\b(?:products?|apps?|games?|albums?|campaigns?|websites?|startups?|iphones?|android|software|brands?|podcasts?|phones?|buttons?|codes?|chrome|spotify|steam|youtube)\b/,
   /[\s\S]*\b(?:first|last|history|historic|cost|costs|price)\b/,
+  /[\s\S]*\b(?:space launch system|sls|calendars?)\b/,
 ].map(r => r.source).join('|');
-const ROCKETISH = '(?:rockets?|space|orbital|spacex|nasa|starship|falcon ?(?:9|heavy)|satellites?|ula|blue origin|rocket lab|arianespace|isro|roscosmos)';
-const SOON = '(?:today|tonight|tomorrow|this (?:week|weekend|evening|morning|afternoon)|next week|soon|coming up|scheduled|planned|upcoming)';
+const ROCKETISH = '(?:rockets?|orbital|spacex|nasa|starship|falcon ?(?:9|heavy)|satellites?|ula|blue origin|rocket lab|arianespace|isro|roscosmos)';
+const SOON = String.raw`(?:today|tonight|tomorrow|this (?:week|weekend|evening|morning|afternoon)|next week|soon|coming up|scheduled|planned|upcoming)(?![’'\w])`;   // not "tonight's"
 const LAUNCH_Q = new RegExp(
   `^(?!${NOT_LIVE}|${NOT_LAUNCH})[\\s\\S]*?(?:`
   + [
     String.raw`\b${ROCKETISH}['’]?s? (?:launch|launches|liftoff|lift-off)\b`,
+    String.raw`\bspace launch(?:es)?\b(?! system)`,
     String.raw`\b(?:rockets?|spacex|starship|falcon ?(?:9|heavy)) (?:is |are )?(?:launching|lifting off|going up|taking off)\b`,
     String.raw`\bnext (?:rocket |space |spacex |orbital )?(?:launch|liftoff)\b`,
-    String.raw`\b(?:launch(?:es)?|liftoffs?) (?:are |is )?${SOON}\b`,
-    String.raw`\b(?:launching|lifting off) ${SOON}\b`,
-    String.raw`\b(?:any|upcoming) (?:upcoming )?launches\b`,
+    String.raw`\b(?:(?:the|a|an|another|every) (?:\w+ ){0,2}?(?:launch|liftoff)|launches|liftoffs) (?:are |is |will be |happening )?${SOON}`,
+    String.raw`\b(?:launching|lifting off) ${SOON}`,
+    String.raw`\bupcoming (?:rocket |space )?launches\b`,
   ].join('|')
   + ')', 'i');
 // "What's this?" about the thing selected on the globe (globe_whats_this), and "what's on the globe?". Both are WHOLE-utterance matches: a leading "jarvis",

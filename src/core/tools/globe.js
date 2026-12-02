@@ -684,11 +684,14 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (!res || !res.ok) return missingLine({ kind: 'launch', why: whyOf(res) });
     const body = res.body;
     if (!isObj(body) || body.ok !== true) return missingLine({ kind: 'launch', why: 'bad' });
+    // the source's own account of its last run: a refused or unreachable service is not "not loaded yet" (its error text is outside text and is not passed on)
+    const refused = isObj(body.source) && body.source.ok === false;
+    if (body.launches === null && refused && typeof body.source.error === 'string' && body.source.error) return 'Could not read the launch list: it could not be loaded (Launch Library 2 refused or is unreachable). Say the launch service did not answer and to try again later; do not say there are none.';
     if (body.launches === null) return 'Could not read the launch list yet: it has not loaded (warming up). Say it is warming up and to try again in a minute; do not say there are none.';
     if (!Array.isArray(body.launches)) return missingLine({ kind: 'launch', why: 'bad' });
     const t = now();
     const ageMs = finite(body.at) ? t - body.at : null;
-    const out = launchWords.compose({ launches: body.launches, when, now: t, tz: timeZone, stale: body.stale === true, ageMs, capped: body.capped === true });
+    const out = launchWords.compose({ launches: body.launches, when, now: t, tz: timeZone, stale: body.stale === true, behind: refused, ageMs, capped: body.capped === true });
     return out.wrap ? wrapSource('live launch feed', out.text) : out.text;
   }
 
