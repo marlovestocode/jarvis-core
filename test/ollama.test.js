@@ -354,3 +354,36 @@ test('ollama: the not-running wait doubles with each consecutive failure, up to 
   t += 3100; await p.status(); assert.equal(calls, c2, 'still inside the 6 s wait');
   t += 3100; await p.status(); assert.ok(calls > c2, 'rechecked after 6 s');
 });
+
+// 2026-12-04 audit: a slow /api/tags (4.2 s in Ollama's log, RAM short) is a busy server, not a missing one
+const timeoutErr = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+test('ollama: a timed-out status check keeps the last answer and does not mark Ollama down', async () => {
+  let slow = false;
+  const routes = standardRoutes();
+  const p = createOllamaProvider({ getConfig, fetch: fakeFetch({ ...routes, '/api/tags': () => { if (slow) throw timeoutErr(); return jsonRes(TAGS); } }) });
+  assert.equal((await p.status()).ready, true);
+  slow = true;
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10 * 60e3;   // well past the 30 s info cache
+  try {
+    const st = await p.status();
+    assert.equal(st.ready, true, 'the cached model info stands');
+    assert.equal(st.contextMax, 8192);
+    const out = await collect(p.chat({ messages: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(out.filter(c => c.type === 'token').map(c => c.text).join(''), 'Hello world', 'the turn is served');
+    assert.notEqual(p.health().ok, false, 'not marked down');
+  } finally { Date.now = realNow; }
+});
+
+test('ollama: a timed-out first check says busy, not "not running", and the next check asks again', async () => {
+  let n = 0;
+  const p = createOllamaProvider({ getConfig, fetch: fakeFetch({ ...standardRoutes(), '/api/tags': () => { n++; throw timeoutErr(); } }) });
+  const st = await p.status();
+  assert.equal(st.ready, false);
+  assert.match(st.detail, /busy/);
+  await assert.rejects(collect(p.chat({ messages: [] })), /busy/);
+  const before = n;
+  await p.status();
+  assert.ok(n > before, 'no down backoff after a timeout');
+});

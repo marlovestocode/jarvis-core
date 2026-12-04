@@ -66,6 +66,17 @@ test('memory-recall-prompt: a short follow-up uses the previous message', async 
   assert.match(r.memo, /vet visit in March/);
 });
 
+test('memory-recall-prompt: a new short request does not borrow the previous message (2026-12-04 audit)', async () => {
+  const { block, note } = setup();
+  note('Rex has a vet visit in March');
+  for (const text of ["What's 9+10?", 'Take me to Israel.', 'Take the GitHub out of a group.']) {
+    assert.equal((await block.forTurn({ text, previousUserText: 'tell me about the vet visit' })).memo, '', text);
+  }
+  for (const text of ['when?', 'open it again', 'what about his shots']) {
+    assert.match((await block.forTurn({ text, previousUserText: 'tell me about the vet visit' })).memo, /vet visit in March/, text);
+  }
+});
+
 test('memory-recall-prompt: profile ids are excluded from the memo', async () => {
   const { memory, block } = setup();
   memory.add('I love the vet clinic downtown');

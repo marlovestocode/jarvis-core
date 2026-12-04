@@ -53,7 +53,7 @@ function createMemoryTools({ memory, chats = null, cortex = null, getConfig = ()
     async run({ fact } = {}) {
       const r = memory.add(fact);
       if (r.ok) return r.duplicate ? `Already saved: ${r.text}` : `Saved: ${r.text}`;
-      return { secret: 'Refused: not storing passwords, keys or card numbers.', long: 'Refused: too long; save a shorter fact.', empty: 'Nothing to save.' }[r.reason] || 'Could not save.';
+      return { secret: 'Refused: not storing passwords, keys or card numbers.', long: 'Refused: too long; save a shorter fact.', empty: 'Nothing to save.', incomplete: 'Not saved: the fact sounds cut off. Ask the user to say all of it.' }[r.reason] || 'Could not save.';
     },
   };
   const forget = {
@@ -65,7 +65,7 @@ function createMemoryTools({ memory, chats = null, cortex = null, getConfig = ()
       const r = memory.forget(about);
       if (r.removed.length) return `Forgot: ${r.removed.join('; ')}`;
       if (r.ambiguous) return `Several facts match, nothing deleted: ${r.ambiguous.join('; ')}. Ask which one.`;
-      return 'Nothing saved matches that.';
+      return 'Nothing saved matches that. Something only said in this chat (not saved with remember) is not in memory: tell the user it was never saved, and stop doing it from now on.';
     },
   };
   const recallChats = {

@@ -2,6 +2,8 @@
 // Model capabilities come from /api/tags + /api/show; tools are only offered to
 // models that advertise them, and thinking is off unless enabled in settings.
 const { abortError } = require('./provider');
+// AbortSignal.timeout() rejects fetch with a TimeoutError (an AbortError on some runtimes when no reason is given)
+const isTimeout = err => err?.name === 'TimeoutError' || err?.name === 'AbortError' || err?.cause?.name === 'TimeoutError';
 const { retry } = require('../net/retry');
 const { localOrigin } = require('../net/services');
 
@@ -85,6 +87,15 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     if (down && now() - down.at < downTtl(down.n)) throw down.err;
     let tags;
     try { tags = await getJson('/api/tags'); } catch (err) {
+      // a check that timed out reached a server that is busy (loading a model, short of RAM), not one that is down: the last answer
+      // stands, and nothing is marked down. Before this, a 4.2 s /api/tags (seen in Ollama's log) made the turn fail as "Ollama is
+      // not running" and the down backoff refused the next turns too (2026-12-04 audit).
+      if (isTimeout(err)) {
+        if (hit) return hit;
+        const busy = new Error('Ollama is busy: its status check timed out');
+        busy.code = 'BUSY';
+        throw busy;
+      }
       if (!err.code) { down = { at: now(), err, n: (down?.n || 0) + 1 }; health.ok = false; health.failures++; health.lastError = err.message; }   // not running (no model-level code)
       throw err;
     }
@@ -169,7 +180,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
           const alt = resolveModel({ tools: true });
           if (alt && alt !== model()) return { ready: false, detail: `${err.message} ${alt} answers in its place.`, fallback: alt };
         }
-        return { ready: false, detail: ['MODEL_MISSING', 'MODEL_REMOTE', 'HOST_NOT_LOCAL'].includes(err.code) ? err.message : 'Ollama is not running' };
+        return { ready: false, detail: ['MODEL_MISSING', 'MODEL_REMOTE', 'HOST_NOT_LOCAL', 'BUSY'].includes(err.code) ? err.message : 'Ollama is not running' };
       }
       return { ready: true, detail: `${model()}${i.info.detail ? ' · ' + i.info.detail : ''}`, contextMax: i.info.contextMax };
     },
@@ -197,7 +208,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
         }
         return { loaded };
       } catch (err) {
-        return { loaded, error: err.code === 'HOST_NOT_LOCAL' ? err.message : 'Ollama is not running' };
+        return { loaded, error: ['HOST_NOT_LOCAL', 'BUSY'].includes(err.code) ? err.message : 'Ollama is not running' };
       }
     },
 
@@ -230,7 +241,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
           try { i = await info(name); } catch (e2) { err = e2; i = null; }
         }
         if (!i) {
-          if (['MODEL_MISSING', 'MODEL_REMOTE', 'HOST_NOT_LOCAL'].includes(err.code)) throw err;
+          if (['MODEL_MISSING', 'MODEL_REMOTE', 'HOST_NOT_LOCAL', 'BUSY'].includes(err.code)) throw err;
           throw new Error('Ollama is not running');
         }
       }

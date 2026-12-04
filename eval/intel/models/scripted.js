@@ -61,6 +61,8 @@ function extraction(messages) {
   const summary = topics.length ? `The chat covered ${topics.join(', ')}.` : 'A short chat.';
   return JSON.stringify({ summary, topics, facts: facts.slice(0, MAX_FACTS).map(text => ({ text, kind: 'profile' })), entities: [] });
 }
+// the newest user message carries the memory blocks first and the request after a "Request: " label (orchestrator withBlocks)
+const asks = (content, text) => content.startsWith(text) || content.includes('\n\nRequest: ' + text);
 const isExtraction = messages => messages.some(m => (m.role === 'system' || m.role === 'user') && contentOf(m).includes(PROMPT));
 
 function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192 } = {}) {
@@ -73,8 +75,8 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role !== 'user') continue;
       const c = contentOf(messages[i]);
-      if (c.startsWith(st.alt.text)) return st.alt;
-      if (c.startsWith(st.main.text)) return st.main;
+      if (asks(c, st.alt.text)) return st.alt;
+      if (asks(c, st.main.text)) return st.main;
     }
     return st.main;
   }
@@ -84,7 +86,7 @@ function createScriptedModel({ seed = 1, groupOf = () => null, contextMax = 8192
   function turnResults(messages) {
     let i = messages.length - 1;
     const text = st.step?.text;
-    while (i >= 0 && !(messages[i].role === 'user' && typeof text === 'string' && contentOf(messages[i]).startsWith(text))) i--;
+    while (i >= 0 && !(messages[i].role === 'user' && typeof text === 'string' && asks(contentOf(messages[i]), text))) i--;
     const byName = new Map();
     for (const m of messages.slice(i + 1)) {
       if (m.role !== 'tool' || !m.name) continue;
