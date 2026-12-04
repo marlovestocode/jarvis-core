@@ -10,6 +10,7 @@ const { createConfirm } = require('../../src/core/pc/confirm');
 const { createActionLog } = require('../../src/core/pc/actions-log');
 const { createFakePcHost } = require('./fake-pc-host');
 const { createTokens } = require('../../src/core/routines/close-tool');
+require('./tmp-cleanup');   // its jtd- folders go when the process exits (eval scripts use this helper outside npm test too)
 
 function toolDeps() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jtd-'));

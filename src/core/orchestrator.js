@@ -13,7 +13,7 @@ const FAIL_LIMIT = 2;           // a tool (or tool action) that failed this many
 const ASK_ANSWER_WORDS = 6;     // an answer to JARVIS's own question is at most this long to be read together with the question
 const ASK_DROPPED = /\b(?:never ?mind|forget it|cancel|nothing|no thanks?|stop)\b/i;
 const { NO_RETRY } = require('./tools/recover');   // errors a second try cannot fix
-const NOT_MODEL = /not running|must be local|not allowed/i;   // errors that are not the model's fault (daemon down, config): no modelfail
+const NOT_MODEL = /not running|is busy|must be local|not allowed/i;   // errors that are not the model's fault (daemon down or busy, config): no modelfail
 const CANCEL = /^s*(?:never ?mind|forget it|cancel(?: that| it)?)s*[.!]?s*$/i;   // said while a turn that has not acted yet runs: stop it, answer nothing (gated-reply spec §5)
 const EXTERNAL_FREE = new Set(['find_tools', 'more_skills']);   // loading tools is not an action
 const BUDGET_ERROR = 'Turn timed out';   // the turn's time budget ran out (turn/budget.js)
@@ -38,6 +38,35 @@ function fitWindow(messages, contextMax, reserveChars = 0, stampChars = 0) {
   }
   while (out.length > 1 && out[0].role === 'tool') out.shift(); // no orphan tool results
   return out;
+}
+
+// How much of the chat the model reads (2026-12-04 audit, docs/eval/2026-12-04-context-and-leaks-audit.md): a voice session lasts all
+// day, and filling the window with it made the small model repeat old answers ("what's playing") instead of calling the tool and
+// carry old topics into new requests. The model sees the last HISTORY_TURNS user turns, cut at a pause longer than HISTORY_GAP_MS
+// between two of them; the saved session keeps everything. The pause does the work (real chats: 2 earlier turns at p50, 8 at p90);
+// the turn cap is a backstop sized so a value said 20 turns back in one sitting is still read (eval memory sweep, d20).
+const HISTORY_TURNS = 24;
+const HISTORY_GAP_MS = 30 * 60 * 1000;
+// → the index of the first message the model reads (turnStart when no earlier turn qualifies). Messages without a send time do not cut.
+function historyStart(messages, turnStart, { turns = HISTORY_TURNS, gapMs = HISTORY_GAP_MS } = {}) {
+  let start = turnStart, seen = 0;
+  let later = Number.isFinite(messages[turnStart]?.at) ? messages[turnStart].at : null;
+  for (let i = turnStart - 1; i >= 0 && seen < turns; i--) {
+    const m = messages[i];
+    if (m.role !== 'user' || m.proactive) continue;
+    if (Number.isFinite(m.at) && later !== null && later - m.at > gapMs) break;
+    seen++;
+    start = i;
+    if (Number.isFinite(m.at)) later = m.at;
+  }
+  return start;
+}
+
+// The current request goes last (only the newest user message carries the memory and working-memory blocks): a small model weighs the
+// end of the prompt most, and after the request it read the memory block as the thing to answer.
+function withBlocks(m) {
+  const blocks = [m.memo, m.wm].filter(Boolean);
+  return blocks.length ? { ...m, content: [...blocks, 'Request: ' + String(m.content ?? '')].join('\n\n') } : m;
 }
 
 // What the provider sees: no UI-only fields.
@@ -536,9 +565,16 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         }
         const toolChars = useTools ? Math.ceil(JSON.stringify(useTools).length * TOOL_CHAR_WEIGHT) : 0;
         // a guest sees this turn only: the owner's earlier chat stays in the saved session but is never sent
-        const base = speaker === 'guest' ? turnStart : 0;
-        let window = fitWindow(s.messages.slice(base).map((m, j) => (m.role === 'tool' ? { ...m, content: capText(m.content, base + j < turnStart ? TOOL_CHARS_OLD : m.name === 'lookup_knowledge' ? TOOL_CHARS_LOOKUP : TOOL_CHARS_NOW) }
-          : m.role === 'user' && (m.memo || m.wm) && speaker !== 'guest' && base + j === turnStart ? { ...m, content: [m.content, m.memo, m.wm].filter(Boolean).join('\n\n') } : m)), st.contextMax, (sys ? sys.length : 0) + toolChars + Math.min(REPLY_CHARS, Math.floor((st.contextMax || 0) * CHARS_PER_TOKEN * REPLY_SHARE)), stamp ? stamp(turnNow).length + 2 : 0).map(m => {
+        // the rest reads the recent turns only. Proactive alerts were never part of the conversation: only the ones said since the user
+        // last spoke stay (the user may be answering one); one said during this turn would split a tool call from its result.
+        const recent = intelligence.history !== false;
+        const base = speaker === 'guest' ? turnStart : recent ? historyStart(s.messages, turnStart) : 0;
+        let lastUser = -1;
+        for (let k = turnStart - 1; k >= 0; k--) if (s.messages[k].role === 'user' && !s.messages[k].proactive) { lastUser = k; break; }
+        const shown = [];
+        for (let k = base; k < s.messages.length; k++) if (!(recent && s.messages[k].proactive && (k < lastUser || k > turnStart))) shown.push(k);
+        let window = fitWindow(shown.map(k => { const m = s.messages[k]; return (m.role === 'tool' ? { ...m, content: capText(m.content, k < turnStart ? TOOL_CHARS_OLD : m.name === 'lookup_knowledge' ? TOOL_CHARS_LOOKUP : TOOL_CHARS_NOW) }
+          : m.role === 'user' && (m.memo || m.wm) && speaker !== 'guest' && k === turnStart ? (recent ? withBlocks(m) : { ...m, content: [m.content, m.memo, m.wm].filter(Boolean).join('\n\n') }) : m); }), st.contextMax, (sys ? sys.length : 0) + toolChars + Math.min(REPLY_CHARS, Math.floor((st.contextMax || 0) * CHARS_PER_TOKEN * REPLY_SHARE)), stamp ? stamp(turnNow).length + 2 : 0).map(m => {
           const o = forProvider(m);
           if (stamp && m.role === 'user' && m.at) o.content = `${o.content}\n\n${stamp(new Date(m.at))}`;   // its own send time, the same text every turn
           return o;
@@ -825,4 +861,4 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
   };
 }
 
-module.exports = { toolLabel, createOrchestrator, fitWindow };
+module.exports = { toolLabel, createOrchestrator, fitWindow, historyStart, withBlocks, HISTORY_TURNS, HISTORY_GAP_MS };

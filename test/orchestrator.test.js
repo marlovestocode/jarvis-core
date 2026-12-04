@@ -412,7 +412,7 @@ test('memory: the memo is on the current user message; only the newest message r
   assert.equal(saved[0].memo, 'Relevant from memory: Rex is a dog');
   assert.equal(saved[0].content, 'how is Rex', 'history text stays clean');
   const users = c => c.messages.filter(m => m.role === 'user').map(m => m.content);
-  assert.deepEqual(users(fp.calls[0]), [`how is Rex\n\nRelevant from memory: Rex is a dog\n\nNow: ${saved[0].at}.`]);
+  assert.deepEqual(users(fp.calls[0]), [`Relevant from memory: Rex is a dog\n\nRequest: how is Rex\n\nNow: ${saved[0].at}.`], 'the request comes after the memo, right before its time');
   block.forTurn = async () => ({ memo: 'Relevant from memory: something else', ids: [9] });
   await orc.send(s.id, 'and his vet?', { source: 'text' });
   assert.equal(users(fp.calls[1])[0], `how is Rex\n\nNow: ${saved[0].at}.`, 'the older message no longer carries its memo');
