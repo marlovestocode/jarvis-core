@@ -34,7 +34,8 @@ function createOracleProvider({ noise = 0, seed = 1, delayMs = 0, groupOf = () =
   function turnResults(messages) {
     // the loop adds its own status notes as user messages, so the turn starts at the user's request text, not at the last user message
     let i = messages.length - 1;
-    while (i >= 0 && !(messages[i].role === 'user' && String(messages[i].content).startsWith(st.row.text))) i--;
+    // the newest user message may carry memory blocks first and the request after "Request: " (orchestrator withBlocks)
+    while (i >= 0 && !(messages[i].role === 'user' && (String(messages[i].content).startsWith(st.row.text) || String(messages[i].content).includes('\n\nRequest: ' + st.row.text)))) i--;
     if (i < 0) i = messages.length - 1;
     const out = new Map(), tries = new Map();
     for (const m of messages.slice(i + 1)) {

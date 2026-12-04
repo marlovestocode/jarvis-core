@@ -72,7 +72,7 @@ function isDeliberateRepeat({ text, intent, fu } = {}) {
 
 // `intelligence: false` switches every piece off, which reproduces the loop as it was before Phase 2b (the eval baseline).
 // Each piece can also be switched off alone: index, parallel, recover (retry/repair/verify), adaptive (round notes), needTool, budget, repeat, disambiguate.
-const OFF = { index: false, parallel: false, recover: false, adaptive: false, needTool: false, budget: false, repeat: false, disambiguate: false };
+const OFF = { index: false, parallel: false, recover: false, adaptive: false, needTool: false, budget: false, repeat: false, disambiguate: false, history: false };
 
 // The two best tools score within 10% of each other and both act on the world: the only case worth one model question.
 // found: [{ name, score }] best first. -> [name, name] | null

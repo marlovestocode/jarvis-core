@@ -58,7 +58,7 @@ test('owner: a tool result is recorded and the next turn carries the block on th
   await c.orc.send(c.s.id, 'open that file');
   const u = c.lastUser(2);
   assert.ok(u.includes(HEADER) && u.includes(FILE), u);
-  assert.ok(u.startsWith('open that file') && u.includes('read_doc'));
+  assert.ok(u.startsWith(HEADER) && u.includes('read_doc') && /\n\nRequest: open that file(\n|$)/.test(u), 'the block first, the request last');
   assert.equal(c.workmem.goal(c.s.id).open, false, 'a plain answer closes the goal');
   for (const call of c.fp.calls) assert.ok(!String(call.messages[0].content).includes(HEADER), 'never in the system prompt');
   c.done();
