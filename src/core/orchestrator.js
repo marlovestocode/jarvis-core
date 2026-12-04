@@ -2,6 +2,7 @@
 // A turn is: prep stages (turn/stages/*, run by turn/pipeline.js with deadlines inside the turn's time budget, turn/budget.js), then the compose
 // loop (rounds of model + tools) whose draft checks are the ordered rules in turn/policy.js. The turn machine moves with to(); its trace and
 // the stages' ok/degraded/skipped ride on the 'turn' event.
+const { stripSignoff } = require('./brain/signoff');
 const ABORTED = Symbol('aborted');
 const CHARS_PER_TOKEN = 4;
 const MSG_OVERHEAD_CHARS = 32;  // about 8 tokens of chat template per message (measured on the local model)
@@ -594,6 +595,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           }
           // the small model sometimes copies the "Now: <date> (<zone>)." stamp of the user message into its answer
           reply = String(reply).replace(/\s*Now: \d{4}-\d{2}-\d{2} \w+ \d{1,2}:\d{2} \([^)]*\)\.?\s*$/, '');
+          reply = stripSignoff(reply);   // the fine-tuned model's trailing "Very good." is neither shown, spoken nor saved
           s.messages.push({ role: 'assistant', content: reply });
           break;
         }
