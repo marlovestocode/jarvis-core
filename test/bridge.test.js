@@ -299,8 +299,9 @@ test('public stream: each new globe op passes with valid fields and keeps only i
     { op: 'tour', id: 'world-tour' },
   ];
   // free text and fields of other ops ride along on every one of them; none of it may come out
-  const noise = { name: SECRET, text: SECRET, label: SECRET, target: 'asia', lat: 1, lon: 2, span: 3, mode: 'jump', ts: 4, rate: 5 };
-  const got = await globeOut(sent.map(s => ({ ...noise, ...s })));
+  // (`mode` rides along on every op but draw: since plan 23 a draw with a stray mode is a malformed route line, and is dropped; see the route tests at the end)
+  const noise = { name: SECRET, text: SECRET, label: SECRET, target: 'asia', lat: 1, lon: 2, span: 3, ts: 4, rate: 5 };
+  const got = await globeOut(sent.map(s => ({ ...noise, ...(s.op === 'draw' ? {} : { mode: 'jump' }), ...s })));
   assert.equal(got.length, sent.length);
   sent.forEach((s, i) => {
     assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s, 'op #' + i + ' ' + s.op);
@@ -912,4 +913,35 @@ test('summary: a request puts nothing on the bus and the route is not the stream
   await req(br.port, { path: '/ai/globe/summary' });
   assert.equal(seen.length, 0);
   await br.close();
+});
+
+// ---- plan 23 task 5: a route line carries mode, min and km (all three or none, only on a line), and a tour op carries an id ----
+test('public stream: a draw line with mode, min and km passes with exactly those fields; mode is one of three words, min 1 to 10080, km 1 to 4000, all integers', async () => {
+  const line = { op: 'draw', shape: 'line', id: 'route', pts: [[30.27, -97.74], [32.78, -96.8]] };
+  const good = [{ ...line, mode: 'drive', min: 208, km: 314 }, { ...line, mode: 'walk', min: 1, km: 1 }, { ...line, mode: 'bike', min: 10080, km: 4000 }, line];
+  const got = await globeOut(good);
+  assert.deepEqual([got[0].mode, got[0].min, got[0].km], ['drive', 208, 314]);
+  assert.deepEqual([got[1].mode, got[1].min, got[1].km], ['walk', 1, 1]);
+  assert.deepEqual([got[2].mode, got[2].min, got[2].km], ['bike', 10080, 4000]);
+  assert.ok(!('mode' in got[3]) && !('min' in got[3]) && !('km' in got[3]) && got[3].shape === 'line', 'a plain line is still a plain line');
+  assert.deepEqual(Object.keys(got[0]).sort(), ['id', 'km', 'min', 'mode', 'op', 'pts', 'shape', 't', 'type']);
+});
+test('public stream: every partial, bad or misplaced set of mode, min and km drops the whole event to { type, t }, never a plain line', async () => {
+  const line = { op: 'draw', shape: 'line', id: 'route', pts: [[30.27, -97.74], [32.78, -96.8]] }, full = { mode: 'drive', min: 208, km: 314 };
+  const bad = [
+    { ...line, mode: 'drive' }, { ...line, min: 208 }, { ...line, km: 314 }, { ...line, mode: 'drive', min: 208 }, { ...line, mode: 'drive', km: 314 }, { ...line, min: 208, km: 314 },
+    { ...line, ...full, mode: 'plane' }, { ...line, ...full, mode: 'DRIVE' }, { ...line, ...full, mode: ['drive'] }, { ...line, ...full, mode: 5 }, { ...line, ...full, mode: 'constructor' },
+    { ...line, ...full, min: 0 }, { ...line, ...full, min: 10081 }, { ...line, ...full, min: 1.5 }, { ...line, ...full, min: '208' }, { ...line, ...full, min: NaN }, { ...line, ...full, min: Infinity }, { ...line, ...full, min: -1 },
+    { ...line, ...full, km: 0 }, { ...line, ...full, km: 4001 }, { ...line, ...full, km: 313.5 }, { ...line, ...full, km: '314' }, { ...line, ...full, km: null }, { ...line, ...full, mode: null },
+    { ...line, shape: 'pin', pts: [[1, 2]], ...full }, { ...line, shape: 'ring', pts: [[1, 2], [3, 4], [5, 6]], ...full },
+    { op: 'draw', shape: 'region', id: 'x', region: 'c-france', ...full },
+  ];
+  const got = await globeOut(bad);
+  got.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i])));
+});
+test('public stream: a tour op carries an id matching the id pattern and nothing else; a bad id drops the event', async () => {
+  const got = await globeOut([{ op: 'tour', id: 'orbital-watch', lat: 1, name: 'x' }, { op: 'tour', id: 'fly-route' }, { op: 'tour', id: 'stop' }, { op: 'tour', id: 'has space' }, { op: 'tour', id: 'x'.repeat(41) }, { op: 'tour' }, { op: 'tour', id: 5 }, { op: 'tour', id: ['stop'] }]);
+  assert.deepEqual(Object.keys(got[0]).sort(), ['id', 'op', 't', 'type']); assert.equal(got[0].id, 'orbital-watch');
+  assert.equal(got[1].id, 'fly-route'); assert.equal(got[2].id, 'stop');
+  for (const g of got.slice(3)) assert.deepEqual(Object.keys(g).sort(), ['t', 'type']);
 });

@@ -124,6 +124,7 @@ test('each bridge allows exactly the paths in the spec §1.1 table, and no other
     ocean: ['/x/sst', '/x/health'],
     smoke: ['/smoke', '/smoke/health'],
     transit: ['/transit', '/transit/health'],
+    routes: ['/routes/route', '/routes/health'],
   };
   assert.deepEqual(Object.keys(ROUTES).sort(), Object.keys(TABLE).sort());
   for (const name of Object.keys(TABLE)) assert.deepEqual([...ROUTES[name]].sort(), [...TABLE[name]].sort(), name);
@@ -622,4 +623,68 @@ test('transit: port 47816, only /transit and /transit/health, no query (so core 
   assert.equal((await bad.bridges.get('transit', '/transit')).ok, false, 'a health answer of the wrong shape');
   const big = make({ '/transit': json('{"vehicles":["' + 'x'.repeat(2 * 1024 * 1024 + 10) + '"]}'), '/transit/health': json(okHealth) });
   assert.equal((await big.bridges.get('transit', '/transit')).ok, false, 'over the 2 MB cap');
+});
+
+// Plan 23 task 5: the routes bridge (47817). The one route with coordinates in its query; a 9 s timeout and a 64 KB cap for /routes/route only.
+const ROUTE_HEALTH = { ok: true, v: 1, last: null };
+const ROUTE_Q = { mode: 'drive', from: '30.2672,-97.7431', to: '32.7767,-96.797' };
+const routesMake = (route, opts) => make({ '/routes/health': json(ROUTE_HEALTH), '/routes/route': route }, opts);
+test('routes: port 47817, only /routes/route and /routes/health; the query is mode, from and to, all three, in range, nothing else', async () => {
+  assert.deepEqual([...ROUTES.routes].sort(), ['/routes/health', '/routes/route']);
+  const { bridges, f } = routesMake(json({ ok: true, mode: 'drive', km: 314, min: 208, pts: [[1, 2], [3, 4]], v: 1 }));
+  const r = await bridges.get('routes', '/routes/route', ROUTE_Q);
+  assert.equal(r.ok, true); assert.equal(r.body.km, 314);
+  const c = dataCalls(f)[0], u = new URL(c.url);
+  assert.equal(u.port, '47817'); assert.equal(u.hostname, '127.0.0.1'); assert.equal(u.pathname, '/routes/route');
+  assert.deepEqual([...u.searchParams.keys()].sort(), ['from', 'mode', 'to']);
+  assert.equal(u.searchParams.get('from'), '30.2672,-97.7431');
+  for (const bad of [
+    { ...ROUTE_Q, mode: 'fly' }, { ...ROUTE_Q, mode: 'DRIVE' }, { mode: 'drive', from: ROUTE_Q.from }, { mode: 'drive', to: ROUTE_Q.to }, { from: ROUTE_Q.from, to: ROUTE_Q.to },
+    { ...ROUTE_Q, extra: '1' }, { ...ROUTE_Q, from: '91,10' }, { ...ROUTE_Q, to: '10,181' }, { ...ROUTE_Q, from: '30.12345,-97.1' }, { ...ROUTE_Q, from: '30,-97,1' }, { ...ROUTE_Q, from: 'home' }, { ...ROUTE_Q, from: '30' },
+  ]) assert.equal((await bridges.get('routes', '/routes/route', bad)).reason, 'bad query', JSON.stringify(bad));
+  assert.equal((await bridges.get('routes', '/routes/route')).reason, 'bad query', 'no query at all');
+  assert.equal((await bridges.get('routes', '/routes/other', ROUTE_Q)).reason, 'path not allowed');
+  assert.equal(dataCalls(f).length, 1, 'a refused query never reaches the bridge');
+});
+test('routes: a { ok: false, reason } body with HTTP 200 is an answer (the tool words it), not a client error; a bad health shape refuses', async () => {
+  const { bridges } = routesMake(json({ ok: false, reason: 'no_route' }));
+  assert.deepEqual(await bridges.get('routes', '/routes/route', ROUTE_Q), { ok: true, body: { ok: false, reason: 'no_route' } });
+  const bad = make({ '/routes/health': json({ ok: true, last: null }), '/routes/route': json({}) });
+  assert.equal((await bad.bridges.get('routes', '/routes/route', ROUTE_Q)).reason, 'not ours', 'v missing');
+});
+test('routes: the answer cap is 64 KB for this route and a body over it is cut off', async () => {
+  const ok = routesMake(streamOf(sized(60 * KB)));
+  assert.equal((await ok.bridges.get('routes', '/routes/route', ROUTE_Q)).ok, true);
+  const big = routesMake(streamOf(sized(64 * KB + 100)));
+  assert.deepEqual(await big.bridges.get('routes', '/routes/route', ROUTE_Q), { ok: false, reason: 'too large' });
+});
+test('routes: the timeout is 9 s for /routes/route and still 2 s for its health check and for every other bridge', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hang = (_u, init) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))));
+  const f = fake({ '/routes/health': json(ROUTE_HEALTH), '/flights/health': json(GOOD_HEALTH.flights) });
+  const mixed = async (u, init) => (new URL(u).pathname === '/routes/route' || new URL(u).pathname === '/flights' ? hang(u, init) : f(u, init));
+  let { bridges } = make({}, { fetch: mixed });
+  let p = bridges.get('routes', '/routes/route', ROUTE_Q); await flush(); await flush();
+  t.mock.timers.tick(8999);
+  let settled = false; p.then(() => { settled = true; }); await flush();
+  assert.equal(settled, false, 'still waiting at 8999 ms');
+  t.mock.timers.tick(1);
+  assert.deepEqual(await p, { ok: false, reason: 'timed out' });
+  ({ bridges } = make({}, { fetch: mixed }));
+  p = bridges.get('flights', '/flights'); await flush(); await flush();
+  t.mock.timers.tick(2000);
+  assert.deepEqual(await p, { ok: false, reason: 'timed out' }, 'the others keep 2 s');
+  ({ bridges } = make({}, { fetch: () => new Promise(() => {}) }));
+  p = bridges.health('routes'); await flush();
+  t.mock.timers.tick(2000);
+  assert.deepEqual(await p, { ok: false, reason: 'timed out' }, 'the routes health check keeps 2 s');
+});
+test('routes: online lookups off gives the usual line and asks nothing', async () => {
+  const { bridges, f } = routesMake(json({}), { enabled: () => false });
+  assert.deepEqual(await bridges.get('routes', '/routes/route', ROUTE_Q), { ok: false, reason: 'online lookups are off' });
+  assert.equal(f.calls.length, 0);
+});
+test('routes: not running is its own reason (the tool says the route service is not running)', async () => {
+  const { bridges } = make({}, { fetch: async () => { throw new Error('ECONNREFUSED'); } });
+  assert.equal((await bridges.get('routes', '/routes/route', ROUTE_Q)).reason, 'not running');
 });

@@ -9,8 +9,10 @@
 // With it off, every call returns 'online lookups are off' and nothing is requested. No cache, no disk, no bus event.
 const HOST = '127.0.0.1';
 const TIMEOUT_MS = 2000;
+const TIMEOUT_ROUTE_MS = 9000;   // plan 23: a first route takes an upstream round trip (the bridge's own limit is 6 s); every other route is a local read
 const HEALTH_RECHECK_MS = 60 * 1000;
 const CAP_DEFAULT = 512 * 1024;
+const CAP_ROUTE = 64 * 1024;   // plan 23: a route answer: 200 points
 const CAP_SNAPSHOT = 2 * 1024 * 1024;   // /flights /ships /lightning /x/sst /transit (spec §1.3: /ships alone is 1.1 MB; a big city's /transit is up to 1.5 MB)
 
 const HEX6 = /^[0-9a-f]{6}$/i;
@@ -20,6 +22,7 @@ const MILLIS = /^\d{1,15}$/;
 // /world/radio (radio spec, "The bridge endpoints"): seven optional keys. `id` is NOT here on purpose: it is the only key that makes the bridge answer a stream address.
 const RADIO_GENRES = ['pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hiphop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae'];
 const COORD = /^-?\d{1,3}(\.\d{1,3})?$/;
+const LATLON = /^-?\d{1,3}(\.\d{1,4})?,-?\d{1,3}(\.\d{1,4})?$/;   // plan 23: one end of a route, 'lat,lon' with at most 4 decimals
 
 const isBool = v => typeof v === 'boolean';
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -87,6 +90,19 @@ const BRIDGES = new Map([
     shape: shape({ busy: isBool }, ['date', 'source', 'fetchedAt', 'stale']),
     routes: { '/x/sst': { cap: CAP_SNAPSHOT }, '/x/health': {} },
   }],
+  // plan 23: the routes bridge (OSRM on the OpenStreetMap routing servers, two given points only). The one route whose query carries coordinates; core never asks it for home (globe_route refuses before any call)
+  ['routes', {
+    port: 47817, health: '/routes/health',
+    shape: shape({ v: isNum }, ['last']),
+    routes: {
+      '/routes/route': {
+        cap: CAP_ROUTE, timeoutMs: TIMEOUT_ROUTE_MS,
+        query: { mode: { re: /^(drive|walk|bike)$/ }, from: { re: LATLON }, to: { re: LATLON } },
+        check: q => [q.from, q.to].every(v => { const [la, lo] = String(v).split(',').map(Number); return Math.abs(la) <= 90 && Math.abs(lo) <= 180; }),
+      },
+      '/routes/health': {},
+    },
+  }],
   ['smoke', {
     port: 47813, health: '/smoke/health',
     shape: shape({ have: isBool, paused: isBool, count: isNum }, ['analysis']),
@@ -125,10 +141,10 @@ function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a),
   const on = () => { try { return enabled() === true; } catch { return false; } };   // a broken switch counts as off
 
   // One request: 2000 ms for the whole answer, no redirects, a body cap read while streaming, strict JSON.
-  async function request(url, cap) {
+  async function request(url, cap, timeoutMs = TIMEOUT_MS) {
     const ac = new AbortController();
     let timer;
-    const timeout = new Promise((_res, rej) => { timer = setTimeout(() => { ac.abort(); rej(new Error('timed out')); }, TIMEOUT_MS); });
+    const timeout = new Promise((_res, rej) => { timer = setTimeout(() => { ac.abort(); rej(new Error('timed out')); }, timeoutMs); });
     const stop = res => { try { Promise.resolve(res?.body?.cancel?.()).catch(() => {}); } catch { /* already closed */ } };
     async function work() {
       let res;
@@ -198,7 +214,7 @@ function createLocalBridges({ fetch: doFetch = (...a) => globalThis.fetch(...a),
         if (!h.ok) return h;
       }
       if (!on()) return fail(OFF);   // the switch may have been turned off while /health was in flight
-      return await request(`http://${HOST}:${def.port}${path}${qs}`, route.cap || CAP_DEFAULT);
+      return await request(`http://${HOST}:${def.port}${path}${qs}`, route.cap || CAP_DEFAULT, route.timeoutMs || TIMEOUT_MS);
     } catch { return fail('failed'); }
   }
 

@@ -14,6 +14,8 @@
 //     wallpaper) is fine and reads as no radio; a present field that is wrong makes the whole post a 400. It is stored only when it is not null, and current() carries it only then
 //   - the optional `drawn` field (plan 21, map-drawing spec "The wire") is an array of at most 20 ids matching KEY_RE: the marks on the globe now, oldest first. Unlike radio, an empty array is stored (`[]` is "the page can draw and nothing is drawn"),
 //     and absent means "this wallpaper does not report marks"; null or anything else that is not that array makes the whole post a 400. Ids only: no names, no coordinates
+//   - the optional `tour` field (plan 23, directions-tours spec "The wire") is absent (an older wallpaper), null (no tour is running) or an id string matching KEY_RE (the camera tour that runs: orbital-watch, fly-route ...).
+//     A present value that is anything else makes the whole post a 400. null is stored (it says "this wallpaper reports tours, and none runs"); current() carries it. Ids only
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -123,7 +125,12 @@ function validate(body) {
     drawn = drawnList(body.drawn);
     if (!drawn) return { ok: false, field: 'drawn' };
   }
-  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }), ...(drawn && { drawn }) } };
+  let tour;
+  if (body.tour !== undefined) {
+    if (body.tour !== null && !(typeof body.tour === 'string' && KEY_RE.test(body.tour))) return { ok: false, field: 'tour' };
+    tour = body.tour;
+  }
+  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }), ...(drawn && { drawn }), ...(tour !== undefined && { tour }) } };
 }
 
 // the nested blocks are copied too, so nothing a caller changes reaches the stored state
@@ -145,7 +152,7 @@ function createViewState({ now = Date.now } = {}) {
       if (!cur) return null;
       const age = now() - cur.at;
       if (age < 0 || age > MAX_AGE_MS) return null;
-      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }), ...(cur.drawn && { drawn: [...cur.drawn] }) };
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }), ...(cur.drawn && { drawn: [...cur.drawn] }), ...(cur.tour !== undefined && { tour: cur.tour }) };
     },
   };
 }

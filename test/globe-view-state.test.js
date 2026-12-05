@@ -430,3 +430,29 @@ test('drawn: the worst body (25 layers, a tracked satellite with its orbit block
   assert.deepEqual(vs.set(body), { ok: true });
   assert.equal(vs.current().drawn.length, 20);
 });
+
+// ---- plan 23 task 5: the tour field (directions-tours spec "The wire" 3): absent (an older wallpaper), null (no tour runs) or an id ----
+test('tour: absent is stored absent, and current() has no tour (an older wallpaper)', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good()), { ok: true });
+  assert.ok(!('tour' in vs.current()));
+  assert.deepEqual(vs.set(good({ tour: undefined })), { ok: true });
+  assert.ok(!('tour' in vs.current()));
+});
+test('tour: null is stored and carried (the wallpaper reports tours and none runs); an id is stored and carried; the next body replaces it', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good({ tour: null })), { ok: true });
+  assert.equal(vs.current().tour, null); assert.ok('tour' in vs.current());
+  assert.deepEqual(vs.set(good({ tour: 'orbital-watch' })), { ok: true });
+  assert.equal(vs.current().tour, 'orbital-watch');
+  for (const id of ['fly-route', 'solar-system', 'a', 'x'.repeat(40)]) { assert.deepEqual(vs.set(good({ tour: id })), { ok: true }); assert.equal(vs.current().tour, id); }
+  assert.deepEqual(vs.set(good()), { ok: true }); assert.ok(!('tour' in vs.current()), 'a body without it forgets it');
+});
+test('tour: anything else is a 400 on the tour field and the old state stays', () => {
+  const { vs } = fresh();
+  vs.set(good({ tour: 'home-sweep' }));
+  for (const bad of ['', 'has space', 'x'.repeat(41), 5, true, false, {}, [], ['stop'], 'a/b', '../x', 'ünï']) {
+    assert.deepEqual(vs.set(good({ tour: bad })), { ok: false, field: 'tour' }, JSON.stringify(bad));
+    assert.equal(vs.current().tour, 'home-sweep');
+  }
+});

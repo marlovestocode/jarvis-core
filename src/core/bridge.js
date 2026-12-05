@@ -71,14 +71,25 @@ const drawPts = (v, ev) => {
 // The rule beside "every required field is valid" is "every optional field that is present is valid": a field that is there and wrong is never ignored, so the event never becomes a looser one.
 const REGION_RE = /^[csm]-[a-z0-9-]{1,38}$/;
 const isRegion = v => (typeof v === 'string' && REGION_RE.test(v) && require('./globe/area').isRegionId(v) ? v : undefined);   // the shape of an id, and a row of the outline table
+// plan 23 (directions-tours spec "The wire" 1): a route line carries mode, min and km, all three or none, only on a line. One that is present and wrong, a partial set, or any of them on another shape drops the event
+const ROUTE_MODES = ['drive', 'walk', 'bike'];
+const inInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+function routeFields(ev, shape) {
+  const n = ['mode', 'min', 'km'].filter(k => ev[k] !== undefined).length;
+  if (n === 0) return {};
+  if (n !== 3 || shape !== 'line') return undefined;
+  return typeof ev.mode === 'string' && ROUTE_MODES.includes(ev.mode) && inInt(ev.min, 1, 10080) && inInt(ev.km, 1, 4000) ? { mode: ev.mode, min: ev.min, km: ev.km } : undefined;
+}
 function drawFields(ev) {
   const shape = isShape(ev.shape), id = isId(ev.id);
   if (!shape || !id) return undefined;
+  const route = routeFields(ev, shape);
+  if (!route) return undefined;
   const hasPts = ev.pts !== undefined, hasRegion = ev.region !== undefined;
   if (hasPts === hasRegion) return undefined;                       // both, or neither
   if (hasRegion) { const region = isRegion(ev.region); return shape === 'region' && region ? { shape, id, region } : undefined; }
   const pts = drawPts(ev.pts, ev);
-  return pts ? { shape, id, pts } : undefined;
+  return pts ? { shape, id, pts, ...route } : undefined;
 }
 function clearFields(ev) {
   const hasWhat = ev.what !== undefined, hasId = ev.id !== undefined;

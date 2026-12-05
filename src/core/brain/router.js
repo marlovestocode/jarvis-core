@@ -228,6 +228,29 @@ const GLOBE_CLEAR_MAP = new RegExp(`${MAP_LEAD}(?:` + [
   String.raw`undo (?:the )?(?:${MARK_WORD}|last ${MARK_WORD})`,                                                                                                        // undo the outline
 ].join('|') + `)${SAY_TAIL}`, 'i');
 const GLOBE_UNDO = new RegExp(`${MAP_LEAD}(?:(?:remove|delete|undo|erase|take off|get rid of)(?: the)? (?:last|latest|newest|previous|most recent)(?: one)?|undo(?: that| it)?|remove that one)${SAY_TAIL}`, 'i');
+// ---- directions and tours (plan 23 Task 5): GLOBE_ROUTE (globe_route) and GLOBE_TOUR (globe_tour) ----
+// GLOBE_ROUTE needs a mode or "directions" word and BOTH ends named after from/between: "show me the drive from Austin to Dallas", "directions from Waco to Fort Worth", "how do I get from Rome to Florence", "walk from A to B",
+// "drive from here to Austin" (the tool refuses a home end with its fixed line; the router still sends it there so the refusal is spoken, not a web search).
+// Left out on purpose: "plan a drive to Dallas" and "how long to work" (no two ends), "how far is Paris from London" (GLOBE_DISTANCE: a straight line), "show me the drive" (no places).
+// GLOBE_TOUR needs a tour name with "tour" (or the unambiguous orbital watch, home sweep), "fly the route", "take me along it", or "stop the tour". "tour of the house", "tour dates", "night lights" alone and a bare "stop" do not match.
+const ROUTE_NOUN = String.raw`(?:(?:driving |walking |cycling |biking |bike |road )?(?:directions|route)|drive|walk|(?:bike|cycle|bicycle) (?:ride|route))`;
+const ROUTE_ENDS = String.raw`${A_PLACE} (?:to|and) ${A_PLACE}`;
+const ROUTE_FLY = String.raw`(?:\s+and (?:fly|take me) (?:along )?(?:it|the route))?`;
+const GLOBE_ROUTE = new RegExp(`${MAP_LEAD}(?:` + [
+  String.raw`(?:(?:show|draw|give|get|find|map|plot)(?: me)?|i (?:want|need)|i['’]d like)(?: (?:the|a|an))? ${ROUTE_NOUN} (?:from|between) ${ROUTE_ENDS}`,   // show me the drive from Austin to Dallas
+  String.raw`(?:(?:driving |walking |cycling |biking )?directions) (?:from|between) ${ROUTE_ENDS}`,                                                          // directions from Waco to Fort Worth
+  String.raw`how (?:do|can|would|should) (?:i|we) (?:get|go|drive|walk|bike|cycle) from ${A_PLACE} to ${A_PLACE}`,                                          // how do I get from Rome to Florence
+  String.raw`(?:walk|drive|bike|cycle) from ${A_PLACE} to ${A_PLACE}`,                                                                                      // walk from A to B
+  String.raw`(?:bike|walking|driving|cycling|road) (?:route|directions) from ${A_PLACE} to ${A_PLACE}`,                                                     // bike route from X to Y
+].join('|') + `)${ROUTE_FLY}${ON_MAP}${SAY_TAIL}`, 'i');
+const TOUR_NAME = String.raw`(?:orbital watch|night lights tour|storm tour|home sweep|solar system tour|tour of the solar system)`;
+const GLOBE_TOUR = new RegExp(`${MAP_LEAD}(?:` + [
+  String.raw`(?:(?:play|start|run|begin|do|show|give|take)(?: me)?(?: on)?(?: (?:the|a|an))? )?${TOUR_NAME}`,                                                 // play the orbital watch, night lights tour, give me a storm tour
+  String.raw`(?:fly|follow)(?: along)?(?: (?:the|this|that))? (?:route|drive|walk|ride)`,                                                                      // fly the route
+  String.raw`take me along (?:it|the (?:route|drive|walk|ride))`,                                                                                              // take me along it
+  String.raw`(?:stop|end|cancel|quit|exit|finish)(?: (?:the|this))?(?: (?:globe|map|camera))? tour`,                                                           // stop the tour
+  String.raw`(?:stop|end|cancel|quit|exit|finish)(?: (?:the|this))? ${TOUR_NAME}`,
+].join('|') + `)${ON_MAP}${SAY_TAIL}`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -236,10 +259,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || RADIO_Q.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || RADIO_Q.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || RADIO_Q.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || RADIO_Q.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt â€” answers start in well under a second
@@ -251,4 +274,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_UNDO, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_ROUTE, GLOBE_TOUR, GLOBE_UNDO, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

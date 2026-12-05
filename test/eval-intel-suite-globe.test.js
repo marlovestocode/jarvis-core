@@ -51,8 +51,10 @@ const ROWS = {
   35: [['Draw a 200 kilometer circle around me', 'globe_circle']],
   36: [['Clear the map', 'globe_clear']],
   37: [['Outline Texas', 'globe_outline'], ['Remove the last one', 'globe_clear']],
+  38: [['Show me the drive from Austin to Dallas', 'globe_route']], 39: [['Play the orbital watch', 'globe_tour']], 40: [['Stop the tour', 'globe_tour']],
+  41: [['Show the walk from the station to the museum', 'globe_route']], 42: [['Give me a solar system tour', 'globe_tour']], 43: [['Show me the drive from here to Austin', 'globe_route']],
 };
-const DRAW_TOOLS = ['globe_outline', 'globe_distance', 'globe_pin', 'globe_circle', 'globe_clear'];
+const DRAW_TOOLS = ['globe_outline', 'globe_distance', 'globe_pin', 'globe_circle', 'globe_clear', 'globe_route', 'globe_tour'];
 
 test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, the six of the military-filters spec, ids tools.globe-1 to 20, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
@@ -240,4 +242,29 @@ test('globe rows 30 to 37: the outline, circle and clear tools run for real and 
   assert.equal((await runOf(36, 0, 'globe_clear')).text, "I asked the globe to clear the map, but I can't confirm that it did (the wallpaper may be an old version).");
   assert.equal((await runOf(37, 1, 'globe_clear')).text, "Could not remove the last one: I can't see what is on the globe right now.");
   for (const id of [32, 33, 34]) assert.match((await runOf(id, 0, id === 34 ? 'globe_pin' : 'globe_distance')).text, /^Could not (?:find a place called|look up that place)/, `row ${id}`);
+});
+
+// ---- plan 23 (directions and tours): rows 38 to 43 ----
+
+test('globe rows 38 to 43: globe_route and globe_tour are OFFERED (GLOBE_ROUTE, GLOBE_TOUR) and called with the right arguments; home is refused with the fixed line', async () => {
+  const want = {
+    38: { from: { regex: 'austin', flags: 'i' }, to: { regex: 'dallas', flags: 'i' } }, 39: { name: { regex: 'orbital', flags: 'i' } }, 40: { name: { regex: '^stop$', flags: 'i' } },
+    41: { from: { regex: 'station', flags: 'i' }, to: { regex: 'museum', flags: 'i' }, mode: { eq: 'walk' } }, 42: { name: { regex: 'solar', flags: 'i' } }, 43: { from: { regex: 'here', flags: 'i' }, to: { regex: 'austin', flags: 'i' } },
+  };
+  const runs = {};
+  for (const [id, args] of Object.entries(want)) {
+    const sc = byId(id);
+    assert.deepEqual(sc.steps[0].expect.calls.must[0].args, args, `row ${id}`);
+    const { trace, state } = await createHarness({ tier: 'det' }).run(sc);
+    const result = scoreScenario(sc, trace, state);
+    assert.equal(result.status, 'pass', `row ${id}: ${JSON.stringify(result.checks.filter(c => !c.ok))}`);
+    const turn = trace.turns.find(t => t.stepIndex === 0);
+    assert.ok(turn.providerCalls[0].tools.includes(ROWS[id][0][1]), `row ${id}: ${ROWS[id][0][1]} offered`);
+    runs[id] = turn.toolRuns.find(r => r.name === ROWS[id][0][1]);
+  }
+  assert.equal(runs[43].text, "I don't send your home location to a routing server. Name a place instead.");
+  assert.match(runs[38].text, /^Could not (?:find a place called|look up that place)/);
+  assert.match(runs[41].text, /^Could not (?:find a place called|look up that place)/);
+  for (const id of [39, 40, 42]) assert.ok(!runs[id].text.startsWith('SOURCE DATA'), `row ${id}: trusted`);
+  assert.match(runs[39].text, /^I asked for the orbital watch|^Started the orbital watch|^The wallpaper is not connected/);
 });

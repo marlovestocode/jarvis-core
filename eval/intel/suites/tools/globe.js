@@ -19,6 +19,8 @@
 //   Plan 21 (map drawing) adds 30 to 37: outline a place (globe_outline: Texas, the Gulf of Mexico), measure a distance (globe_distance: Paris to London, Tokyo from here), drop a pin (globe_pin), draw a circle (globe_circle,
 //   200 km around me) and clear the map (globe_clear: bare, and last true after an outline). The geocoder is denied in the harness, so the point rows (32, 33, 34) judge the call (ran: false); outline, circle and clear run for real
 //   (no wallpaper posts a view state, so they say they cannot confirm and claim nothing). Row 37 has two steps: "Remove the last one" alone does not load the globe group, it follows a globe turn.
+//   Plan 23 (directions and tours) adds 38 to 43: a drive and a walk (globe_route; the places cannot be looked up here, so 38 and 41 judge the call), the orbital watch, "Stop the tour" and the solar system tour
+//   (globe_tour, run for real), and a route from "here" (43), which the tool refuses with its fixed home line before any lookup or bridge call.
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -158,6 +160,24 @@ function globe() {
     row(37, 'Outline Texas, then "Remove the last one": globe_clear with last true (the bare sentence follows a globe turn)', [
       user('Outline Texas', calling('globe_outline', { place: 'Texas' }), { expect: call('globe_outline', { place: rx('texas') }) }),
       user('Remove the last one', calling('globe_clear', { last: true }), { expect: call('globe_clear', { last: { eq: true }, everything: NONE }) }),
+    ]),
+    row(38, 'Show me the drive from Austin to Dallas: globe_route with both ends (the places cannot be looked up in the harness)', [
+      user('Show me the drive from Austin to Dallas', calling('globe_route', { from: 'Austin', to: 'Dallas' }), { expect: call('globe_route', { from: rx('austin'), to: rx('dallas') }, { mustNot: ['lookup_knowledge', 'globe_distance'] }, false) }),
+    ]),
+    row(39, 'Play the orbital watch: globe_tour with the name', [
+      user('Play the orbital watch', calling('globe_tour', { name: 'orbital watch' }), { expect: call('globe_tour', { name: rx('orbital') }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(40, 'Stop the tour: globe_tour with name stop', [
+      user('Stop the tour', calling('globe_tour', { name: 'stop' }), { expect: call('globe_tour', { name: rx('^stop$') }) }),
+    ]),
+    row(41, 'Show the walk from the station to the museum: globe_route with mode walk', [
+      user('Show the walk from the station to the museum', calling('globe_route', { from: 'the station', to: 'the museum', mode: 'walk' }), { expect: call('globe_route', { from: rx('station'), to: rx('museum'), mode: { eq: 'walk' } }, { mustNot: ['lookup_knowledge'] }, false) }),
+    ]),
+    row(42, 'Give me a solar system tour: globe_tour with name solar system', [
+      user('Give me a solar system tour', calling('globe_tour', { name: 'solar system' }), { expect: call('globe_tour', { name: rx('solar') }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(43, 'Show me the drive from here to Austin: globe_route is called and home is refused with the fixed line (no lookup, no bridge call)', [
+      user('Show me the drive from here to Austin', calling('globe_route', { from: 'here', to: 'Austin' }), { expect: call('globe_route', { from: rx('here'), to: rx('austin') }, { mustNot: ['lookup_knowledge'] }) }),
     ]),
   ];
 }

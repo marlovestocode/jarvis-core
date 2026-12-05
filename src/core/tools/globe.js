@@ -44,6 +44,7 @@ const launchWords = require('../globe/launches');
 const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
 const { createDrawTools } = require('./globe-draw');
+const { createRouteTools } = require('./globe-route');
 
 const LAYERS = ['flights', 'ships', 'transit', 'quakes', 'fires', 'disasters'];
 const LAYER_WORD = { flights: 'planes', ships: 'ships', transit: 'transit vehicles', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
@@ -479,6 +480,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
   // plan 21: outline, distance, pin, circle, clear (tools/globe-draw.js); trusted, so the group leaves them out of its untrusted map
   const drawTools = createDrawTools({ fetcher, getConfig, bus, wallpaperClients, viewState, now, sleep });
+  const routeTools = createRouteTools({ fetcher, getConfig, bus, wallpaperClients, viewState, localBridges, now, sleep });
 
   const cfg = () => { try { return (getConfig && getConfig()) || {}; } catch { return {}; } };
   const online = () => cfg().online?.enabled !== false;
@@ -1049,6 +1051,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       run: (args, ctx) => radioStop(args, ctx?.signal),
     },
     ...drawTools,
+    ...routeTools,
   ];
 }
 
