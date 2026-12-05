@@ -169,7 +169,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | Group | Tools | What they do |
 |---|---|---|
 | `timers` | `set_timer`, `set_alarm`, `set_reminder`, `list_timers`, `cancel_timer` | spoken when they fire, kept across restarts |
-| `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠ | named lists: grocery, todo, shopping |
+| `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠, `list_add_usual`, `list_price`, `price_check`, `price_record` | named lists: grocery, todo, shopping; "add my usual", what a list costs at your usual stores, and item prices from your own receipts (`src/core/prices`) |
 | `phone` | `phone_card` | up to 4 short lines shown first on the phone app's weather card, for a while (only when the phone is set up) |
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |

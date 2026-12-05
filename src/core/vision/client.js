@@ -20,8 +20,9 @@ function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } =
   const cfg = () => (getConfig().vision || {});
   const ollama = () => (getConfig().ollama || {});
 
-  // system / fallback: another task than a screenshot (the phone app's photos pass their own)
-  async function describe({ image, question, signal, system = SYSTEM, fallback = DEFAULT_Q } = {}) {
+  // system / fallback: another task than a screenshot (the phone app's photos pass their own). maxTokens / timeoutMs: a longer answer
+  // for one call (a receipt has many lines); the defaults stay the configured ones.
+  async function describe({ image, question, signal, system = SYSTEM, fallback = DEFAULT_Q, maxTokens, timeoutMs: callMs } = {}) {
     if (!Buffer.isBuffer(image) || !image.length) throw new Error('No image to look at');
     const h = localOrigin(ollama().host);
     if (!h) throw new Error('Ollama host must be local');
@@ -29,13 +30,13 @@ function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } =
     if (!model) throw new Error('No main model is set');
     const body = {
       model, stream: false, think: false, keep_alive: String(ollama().keepAlive || '30m'),
-      options: { temperature: 0.1, num_predict: Number(cfg().maxTokens) || 300 },
+      options: { temperature: 0.1, num_predict: Number(maxTokens) || Number(cfg().maxTokens) || 300 },
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: String(question || '').trim().slice(0, 500) || fallback, images: [image.toString('base64')] },
       ],
     };
-    const limit = AbortSignal.timeout(timeoutMs);
+    const limit = AbortSignal.timeout(Number(callMs) || timeoutMs);
     let res;
     try {
       res = await doFetch(`${h}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, limit]) : limit, redirect: 'error' });
