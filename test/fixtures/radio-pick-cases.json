@@ -1,0 +1,37 @@
+{
+  "_comment": "MADE UP (plan 12): the case table of the rule 'a station near X' (Radio.pick in the wallpaper, pickRow plus the radius steps in jarvis-core). Carried byte for byte by both repos: jarvis-desktop test/fixtures/radio-pick-cases.json and jarvis-core test/fixtures/radio-pick-cases.json; each repo's test runs every case (test/radio.test.js there, test/globe-radio.test.js here), and the core test fails if the other repo's copy is next to it and differs. stations are bridge rows [rid, lat, lon, cc, name, g, c, b] listed in RANK ORDER (index is the rank, best first); g is the genre bit mask (pop 1, news 4, jazz 32). A case: the point, an optional genre word, an optional skip list of rids, the radii in km (default 60, 150, 400, 1000: the first radius that holds a station wins, and the best rank inside it, not the nearest), and want, the rid or null. 'tool': false marks a case core's tool cannot run (it has no skip list: the page keeps one).",
+  "radii": [60, 150, 400, 1000],
+  "stations": [
+    [32, -17.5, 179.573, "FJ", "Made Up Fiji West", 1, 0, 64],
+    [11, 48.856, 2.762, "FR", "Made Up Paris Hit", 1, 0, 128],
+    [12, 48.875, 2.352, "FR", "Made Up Paris Relay", 1, 1, 64],
+    [13, 48.392, 2.097, "FR", "Made Up Paris Jazz", 32, 0, 192],
+    [14, 49.565, 2.545, "FR", "Made Up North Pop", 1, 0, 128],
+    [22, 32.983, 139.767, "JP", "Made Up South Isles", 1, 0, 64],
+    [21, 36.314, 140.556, "JP", "Made Up Kanto Net", 4, 0, 96],
+    [31, -17.5, -179.767, "FJ", "Made Up Fiji East", 1, 0, 64],
+    [41, 51.0, 10.0, "DE", "Made Up Stack One", 1, 0, 128],
+    [42, 51.0, 10.0, "DE", "Made Up Stack Two", 1, 0, 128],
+    [43, 51.0, 10.0, "DE", "Made Up Stack Three", 4, 0, 128]
+  ],
+  "cases": [
+    { "name": "Paris: the best rank within 60 km, not the nearest (11 is 30 km out, 12 is 2 km out)", "lat": 48.857, "lon": 2.352, "genre": null, "want": 11 },
+    { "name": "Paris with 11 skipped: the next best rank in the same radius", "lat": 48.857, "lon": 2.352, "genre": null, "skip": [11], "want": 12, "tool": false },
+    { "name": "Paris with 11 and 12 skipped: 13 is the next rank inside 60 km", "lat": 48.857, "lon": 2.352, "genre": null, "skip": [11, 12], "want": 13, "tool": false },
+    { "name": "Paris jazz: only the jazz station, 55 km out", "lat": 48.857, "lon": 2.352, "genre": "jazz", "want": 13 },
+    { "name": "Paris pop: the best ranked pop station", "lat": 48.857, "lon": 2.352, "genre": "pop", "want": 11 },
+    { "name": "Paris news: nothing within 400 km, the news station of the German stack is about 700 km out, so the radius widens to 1,000 km and 43 wins", "lat": 48.857, "lon": 2.352, "genre": "news", "want": 43 },
+    { "name": "Tokyo jazz: the only jazz station is in Paris, far past 1,000 km", "lat": 35.681, "lon": 139.767, "genre": "jazz", "want": null },
+    { "name": "Tokyo: 60 km holds nothing, 150 km holds 21 (100 km out); 22 ranks better but is 300 km out", "lat": 35.681, "lon": 139.767, "genre": null, "want": 21 },
+    { "name": "Tokyo news: 21", "lat": 35.681, "lon": 139.767, "genre": "news", "want": 21 },
+    { "name": "Tokyo pop: 21 is news, so the radius widens to 400 km and 22 wins", "lat": 35.681, "lon": 139.767, "genre": "pop", "want": 22 },
+    { "name": "Fiji from the east side of 180: both stations are within 60 km, 32 ranks first", "lat": -17.5, "lon": -179.9, "genre": null, "want": 32 },
+    { "name": "Fiji from the west side of 180: the same answer", "lat": -17.5, "lon": 179.95, "genre": null, "want": 32 },
+    { "name": "Fiji with 32 skipped: the station across 180 (no jump at the antimeridian)", "lat": -17.5, "lon": 179.95, "genre": null, "skip": [32], "want": 31, "tool": false },
+    { "name": "The middle of the Pacific: nothing within 1,000 km", "lat": -40, "lon": -140, "genre": null, "want": null },
+    { "name": "A stack of three on one point: the best rank, in rank order", "lat": 51.0, "lon": 10.0, "genre": null, "want": 41 },
+    { "name": "The stack with 41 skipped: 42, then 43", "lat": 51.0, "lon": 10.0, "genre": null, "skip": [41], "want": 42, "tool": false },
+    { "name": "The stack with 41 and 42 skipped: 43", "lat": 51.0, "lon": 10.0, "genre": null, "skip": [41, 42], "want": 43, "tool": false },
+    { "name": "Only a 60 km radius is tried: Tokyo has nothing that near", "lat": 35.681, "lon": 139.767, "genre": null, "radii": [60], "want": null, "tool": false }
+  ]
+}

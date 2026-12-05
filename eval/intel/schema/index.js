@@ -144,6 +144,7 @@ const setup = shape({
   media: opt(shape({ playing: bool, title: opt(string) })),
   files: opt(dict(k => ABS_PATH_RE.test(k), 'an absolute path', string)),
   clock: opt(isoTime),
+  globe: opt(object),   // a view-state body as the wallpaper posts it; seeds the view state (core validates it)
 });
 
 function faultSpec(list, objectKinds) {

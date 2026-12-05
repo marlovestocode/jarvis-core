@@ -87,10 +87,13 @@ const { createPolicy } = require('../core/net/policy');
 const { createDiscordAlerts } = require('../core/net/discord');
 const { createFetcher } = require('../core/net/fetcher');
 const { createPublicFetch } = require('../core/net/public-fetch');
+const { createLocalBridges } = require('../core/net/local-bridges');
 const { createWebAudit } = require('../core/web/audit');
 const { createWeb } = require('../core/web/service');
 const { createKiwix } = require('../core/knowledge/kiwix');
 const { startBridge } = require('../core/bridge');
+const { createSummaryService } = require('../core/globe/summary');
+const { describeView } = require('../core/globe/entity');
 const { createActivityJournal, explainMessages } = require('../core/activity/journal');
 const { createEngineRegistries } = require('../core/voice/engines');
 const { createSpeechHost, windowsTts, windowsStt, windowsWake } = require('../core/voice/windows-speech');
@@ -106,6 +109,7 @@ const { createSileroProvider } = require('../core/voice/silero-provider');
 const { chime } = require('../core/voice/chime');
 const { createMediaService } = require('../core/media/service');
 const { createMediaSkill } = require('../core/media/skill');
+const { createRadioControl } = require('../core/tools/globe');
 const { createLyrics } = require('../core/lyrics/service');
 const { createLyricsSkill } = require('../core/lyrics/skill');
 const { loadToken: loadGeniusToken } = require('../core/lyrics/genius');
@@ -116,6 +120,11 @@ const { loadOrCreateLinkKey } = require('../core/media/link-key');
 const { createYtMusic } = require('../core/media/ytmusic');
 const { createYtPlaylists } = require('../core/media/ytplaylists');
 const { createWallpaperMedia } = require('../core/media/wallpaper');
+const { createViewState } = require('../core/globe/view-state');
+const { createMcpRoute } = require('../mcp/route');
+const { createMcpRecords } = require('../mcp/tools');
+const { createSettings: createMcpSettings } = require('../mcp/settings');
+const { writeLink, removeLink } = require('../mcp/link');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
@@ -256,6 +265,8 @@ async function jarvisStatus() {
   };
 }
 ctx.fetcher = createFetcher({ policy: createPolicy(ctx.getConfig), bus: ctx.bus, cacheDir: path.join(DATA_DIR, 'cache') });
+// core's read path to the wallpaper's own bridges on 127.0.0.1 (globe questions); the public fetcher refuses loopback by design
+ctx.localBridges = createLocalBridges({ enabled: () => ctx.getConfig().online?.enabled !== false });
 // phone alerts (CL-0099): failures and the daily summary to the user's own Discord channel; needs online.alerts true AND JARVIS_DISCORD_WEBHOOK in the environment
 ctx.alerts = createDiscordAlerts({ policy: createPolicy(ctx.getConfig), log: ctx.log });
 ctx.alertNow = async text => (ctx.getConfig().online?.alerts === true && ctx.alerts.configured() ? ctx.alerts.send(text) : { ok: false, reason: 'alerts are off' });
@@ -293,10 +304,14 @@ ctx.ytPlaylists = createYtPlaylists({ link: ctx.ytmLink, ytm: ctx.ytm, getConfig
 // Lyrics: LRCLIB for the text, Genius (token in <data>/genius.token) only to name a song from a remembered line
 ctx.lyrics = createLyrics({ fetcher: ctx.fetcher, ytm: ctx.ytm, media: ctx.media, getToken: () => loadGeniusToken(DATA_DIR), log: ctx.log });
 ctx.lyricsSkill = createLyricsSkill({ lyrics: ctx.lyrics, ytm: ctx.ytm, getConfig: ctx.getConfig });
-ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists });
+// a bare "stop" also stops the wallpaper's radio while its view state says one plays (ctx.viewState and the bridge are made further down, so they are read lazily)
+ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists,
+  radio: createRadioControl({ bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: { current: () => (ctx.viewState ? ctx.viewState.current() : null) } }) });
 // the wallpaper's music player: YouTube Music's state as 'media' events while a wallpaper listens, its controls, queue and save
 // to playlist (served by the bridge; started once the bridge is up, below)
 ctx.wallpaperMedia = createWallpaperMedia({ bus: ctx.bus, ytm: ctx.ytm, media: ctx.media, ytPlaylists: ctx.ytPlaylists, log: ctx.log });
+// what the wallpaper is showing (mode, camera centre, layers, selection), posted to the bridge: in memory only, null once 30 s old
+ctx.viewState = createViewState();
 if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message));   // warm up: the first read compiles Core Audio (~0.8 s)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
@@ -414,7 +429,7 @@ const visionResize = async png => {
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
-ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
+ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, localBridges: ctx.localBridges, viewState: ctx.viewState, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
@@ -470,6 +485,7 @@ ctx.orchestrator = createOrchestrator({
   bus: ctx.bus, sessions: ctx.sessions, providers: ctx.providers, tools: ctx.tools, getConfig: ctx.getConfig,
   systemPrompt: brain.systemPrompt, stamp: brain.nowLine, route: brain.route,
   selectGroups: (text, o) => skills.selectGroups(text, o, ctx.catalog),
+  viewState: ctx.viewState,   // the owner's globe is captured once per turn (orchestrator send): "what's this?"
   // the model always sees what is playing, read fresh for the turn (skipped if Windows is slow)
   promptInfo: async ({ hints } = {}) => {
     let media;
@@ -702,14 +718,21 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   ctx.wallpaperMedia?.stop();
   ctx.bridge?.close();
+  removeLink(DATA_DIR);   // the MCP link file (port and token) goes with the app
   ctx.onQuit?.forEach(fn => { try { fn(); } catch { /* quitting */ } });
 });
 
 app.whenReady().then(async () => {
   // the wallpaper link starts first; windows and tray are built while it binds
   const ports = [0, 1, 2, 3, 4, 5].map(i => ctx.config.port + i);
+  // the globe over MCP (docs/specs/2026-12-01-globe-mcp.md): the tool records are built once, with their own follow-up memory; the switches live in mcp.json and are read at every call
+  ctx.mcpSettings = createMcpSettings({ dir: DATA_DIR });
+  ctx.mcp = createMcpRoute({
+    settings: ctx.mcpSettings, log: ctx.log,
+    records: createMcpRecords({ localBridges: ctx.localBridges, fetcher: ctx.fetcher, getConfig: ctx.getConfig, bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: ctx.viewState, kiwix: ctx.kiwix, homeWatch: ctx.homeWatch }),
+  });
   const bridgeStarting = startBridge({
-    bus: ctx.bus, version, ports,
+    bus: ctx.bus, version, ports, mcp: ctx.mcp,
     // the wallpaper's neural lattice IS the cortex: its shape and firing go out as ids only; labels (a few words per node)
     // only on the bridge's strict route and only while cortex.wallpaperLabels is on
     radar: createRadarProvider({ fetcher: ctx.fetcher, getConfig: ctx.getConfig }),
@@ -719,6 +742,17 @@ app.whenReady().then(async () => {
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
     ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js); trips: the plan, the commute and map tiles (core/trips/plugin.js)
     media: ctx.wallpaperMedia,
+    viewState: ctx.viewState,
+    // GET /ai/globe/summary (plan 22): one caption for the Explore view. Facts from the bridges the view tools already read (no sleep: a sleeping feed is left out, not waited for);
+    // the words only while cortex.wallpaperLabels is on. The model is the arbiter's background view, called only when it is already in the GPU and nothing else is running.
+    summary: createSummaryService({
+      viewState: ctx.viewState,
+      describe: state => { const l = ctx.getConfig().location; return describeView(state, { localBridges: ctx.localBridges, home: Number.isFinite(l?.lat) && Number.isFinite(l?.lon) ? { lat: l.lat, lon: l.lon } : null, now: Date.now }); },
+      model: () => { const p = ctx.providers.get(ctx.config.provider); return p && p.id !== 'null' ? p : null; },
+      wordsOn: () => ctx.getConfig().cortex?.wallpaperLabels !== false,
+      busy: () => !!ctx.orchestrator?.busy || !!ctx.presence.presence().busy || ctx.arbiter.stats().holder !== null,
+      log: ctx.log,
+    }),
     // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
     activity: {
       list: o => ctx.activity.list(o),
@@ -779,6 +813,10 @@ app.whenReady().then(async () => {
   try {
     ctx.bridge = await bridgeStarting;
     ctx.log('bridge on 127.0.0.1:' + ctx.bridge.port);
+    // the link file (this port and this start's token) exists only while mcp.json says enabled; a start with it off removes a stale one. The token is never logged.
+    try {
+      if (ctx.mcpSettings.read().enabled) { writeLink(DATA_DIR, { port: ctx.bridge.port, token: ctx.mcp.token }); ctx.log('mcp: link file written'); } else removeLink(DATA_DIR);
+    } catch (err) { ctx.log('mcp: link file failed:', err.message); }
     ctx.wallpaperMedia.start({ active: () => ctx.bridge.clients() > 0 });   // YouTube Music is read only while a wallpaper listens
   } catch (err) {
     ctx.log('bridge off:', err.message); // wallpaper link is optional

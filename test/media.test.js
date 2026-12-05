@@ -270,3 +270,23 @@ test('tools: media_control and media_status use the service', async () => {
 test('say: answer with no session', () => {
   assert.equal(answer({ what: 'now' }, { system: { volume: 1, muted: false } }, null, true), "Nothing's playing.");
 });
+
+test('parse: a bare "what\'s this" is the music question unless the turn has a selection on the globe, which wins (plan 03)', () => {
+  for (const q of ["what's this", 'what is this', 'whats this', "What's this?"]) {
+    assert.equal(parse(q)?.what, 'now', q);
+    assert.equal(parse(q, { selection: false })?.what, 'now', q);
+    assert.equal(parse(q, { selection: true }), null, `${q}: with a selection it is the globe's`);
+    assert.equal(parse(q, { selection: true, loose: true }), null, `${q}: loose too`);
+  }
+  // the explicit music questions are still music with a selection
+  for (const q of ["what's this song", 'what song is this', 'what is this song', "what's playing", 'name this song', 'what am i listening to']) assert.equal(parse(q, { selection: true })?.what, 'now', q);
+});
+
+test('skill: a bare "what\'s this" with a selection on the globe is not claimed (even while music plays); without one it answers', async () => {
+  const skill = createMediaSkill({ service: svc(fakeHost()) });
+  assert.ok(await skill.handle("what's this", { source: 'text' }), 'the music answer');
+  assert.ok(await skill.handle("what's this", { source: 'text', selection: false }));
+  assert.equal(await skill.handle("what's this", { source: 'text', selection: true }), null);
+  assert.equal(await skill.handle("what's this", { source: 'voice', selection: true }), null);
+  assert.ok(await skill.handle("what's this song", { source: 'text', selection: true }), 'an explicit music question is still music');
+});

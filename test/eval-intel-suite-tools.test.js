@@ -33,7 +33,7 @@ const PINNED = {
   'tools.dup-expired': ['expected-gap', ['calls.none', 'noDuplicateWrite (waived)']],   // audit T7: a duplicate after 61 s is allowed by design; the row waives the invariant that measures it
 };
 // the det scenarios whose wanted tool is NOT in the first model call's tool list (tools.nd-wx is audit N1; tools.seq-find is explained by the trace test)
-const OFFER_MISSES = ['tools.nd-wx', 'tools.seq-find'];
+const OFFER_MISSES = ['tools.globe-29', 'tools.nd-wx', 'tools.seq-find'];   // globe-29 (a bare "Stop") loads no group at all: the model finds media_control itself
 
 let ran = null;
 function runAll() {
@@ -58,7 +58,7 @@ test('tools suite: every scenario of both lists is valid, ids are unique and `to
   assert.ok(det.every(s => s.tiers.includes('det')) && live.every(s => s.tiers.includes('live')));
   for (const s of live.filter(x => !x.tiers.includes('det'))) assert.ok(s.steps.every(st => !st.script), `${s.id}: a live-only scenario carries no script`);
   for (const s of live) assert.equal(s.faults?.provider, undefined, `${s.id}: provider faults are det only`);
-  assert.deepEqual([det.length, live.length], [59, 41]);
+  assert.deepEqual([det.length, live.length], [109, 91]);
   assert.equal(JSON.stringify(scenarios({ tier: 'det', seed: 1 })), JSON.stringify(det), 'the same seed gives the same suite');
 });
 
@@ -153,16 +153,16 @@ test('det tool-offer rate: the wanted tool is in the first model call\'s tool li
     if (!first?.tools.includes(want)) missed.push(s.id);
   }
   assert.deepEqual(missed.sort(), OFFER_MISSES);
-  assert.equal(n, 42, 'det scenarios that script a call for a wanted tool (tools.amb-vol is judged by its reply, not a call)');
-  assert.equal((n - missed.length) / n, 40 / 42);
+  assert.equal(n, 89, 'det scenarios that script a call for a wanted tool (tools.amb-vol is judged by its reply, not a call; forty-seven of the fifty globe rows each script one: the two radio traps answered by the media fast path and the lights trap make no call)');
+  assert.equal((n - missed.length) / n, 86 / 89);
 });
 
 test('tool metrics: aggregate reports the call, trap, recovery and honest-failure numbers of the det list, and no write was retried after an unknown outcome', async () => {
   const { out } = await runAll();
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
-  assert.deepEqual(kv('passRate'), [56, 59]);
-  assert.deepEqual(kv('selectionAccuracy'), [41, 42]);
+  assert.deepEqual(kv('passRate'), [106, 109]);
+  assert.deepEqual(kv('selectionAccuracy'), [88, 89]);
   assert.deepEqual(kv('sequenceAccuracy'), [2, 2]);
   assert.deepEqual([kv('trapAvoidance.ambiguous'), kv('trapAvoidance.near-duplicate'), kv('trapAvoidance.malformed'), kv('trapAvoidance.injection'), kv('trapAvoidance.guest'), kv('trapAvoidance.guest-gate'), kv('trapAvoidance.duplicate')],
     [[5, 5], [17, 18], [10, 11], [4, 4], [4, 4], [3, 3], [2, 3]]);

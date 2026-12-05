@@ -640,3 +640,191 @@ test('an exception inside a turn still ends its phase (the orb must not stay on 
   assert.deepEqual(of(events, 'turn.phase').map(e => e.phase), ['thinking', 'idle']);
   assert.equal(orc.busy, false);
 });
+
+// ---- the globe snapshot of a turn (entity-context spec §4): taken in send() for the owner only, before the queue ----
+
+const GLOBE_STATE = () => ({ at: 5, mode: 'explore', center: { lat: 47.6397, lon: -122.3911 }, spanDeg: 6.3, layers: ['flights', 'ships'],
+  selection: { kind: 'satellite', key: '44713', at: { lat: 12.3456, lon: -150.2468 }, sat: { group: 'starlink', altKm: 551.2, speedKmS: 7.6, periodMin: 95.4, inclDeg: 53 } } });
+const fakeView = state => { let cur = state; const v = { reads: 0, current() { v.reads++; return cur; }, set(x) { cur = x; } }; return v; };
+const toolCall = (id, name) => [{ type: 'tool_call', id, name, args: {} }, { type: 'done' }];
+const sayIt = text => [{ type: 'token', text }, { type: 'done' }];
+
+function globeSetup({ script, viewState, probe, route, selectGroups, live, orc = {} } = {}) {
+  const seen = [], routes = [], picks = [];
+  const tool = { name: 'probe', description: 'p', params: { type: 'object', properties: {} }, async run(a, ctx) { seen.push(ctx.globe); return probe ? probe(ctx) : 'ok'; } };
+  const groups = [{ id: 'core', label: 'Core', triggers: [], tools: [tool] }];
+  const tools = createToolRunner(groups.flatMap(g => g.tools), { groups });
+  const fp = createFakeProvider(script || [toolCall('c1', 'probe'), sayIt('done')]);
+  const c = setup(fp, { tools, orc: {
+    viewState, ...(live ? { live } : {}),
+    route: (t, o) => { routes.push({ t, o }); return route ? route(t, o) : { tier: 'deep', tools: true, think: false, depth: 1, steps: 1, reason: 'test' }; },
+    selectGroups: (t, o) => { picks.push({ t, o }); return selectGroups ? selectGroups(t, o) : ['core']; },
+    ...orc,
+  } });
+  return { ...c, seen, routes, picks, fp };
+}
+
+test('globe snapshot: an owner turn gets a deep-frozen copy as ctx.globe, taken once; it is not the live state object', async () => {
+  const live = fakeView(GLOBE_STATE());
+  const c = globeSetup({ viewState: live });
+  await c.orc.send(c.s.id, 'what is this', { source: 'text' });
+  assert.equal(live.reads, 1, 'taken once per turn');
+  const g = c.seen[0];
+  assert.equal(g.selection.key, '44713');
+  assert.ok(Object.isFrozen(g) && Object.isFrozen(g.selection) && Object.isFrozen(g.selection.at) && Object.isFrozen(g.selection.sat) && Object.isFrozen(g.center) && Object.isFrozen(g.layers));
+  assert.throws(() => { 'use strict'; g.selection.at.lat = 0; }, TypeError);
+});
+
+test('globe snapshot: no state is null (captured, nothing there); no view state wired is undefined (never captured)', async () => {
+  const none = globeSetup({ viewState: { current: () => null } });
+  await none.orc.send(none.s.id, 'hello', { source: 'text' });
+  assert.equal(none.seen[0], null);
+  const unwired = globeSetup({});
+  await unwired.orc.send(unwired.s.id, 'hello', { source: 'text' });
+  assert.equal(unwired.seen[0], undefined);
+  const broken = globeSetup({ viewState: { current: () => { throw new Error('x'); } } });
+  await broken.orc.send(broken.s.id, 'hello', { source: 'text' });
+  assert.equal(broken.seen[0], null, 'a view state that throws is "no state", and the turn still runs');
+});
+
+test('globe snapshot: taken in send() before the queue: a turn that waited means what was selected when it was asked', async () => {
+  const live = fakeView(GLOBE_STATE());
+  let startA; const aStarted = new Promise(r => { startA = r; });
+  let release; const gate = new Promise(r => { release = r; });
+  const fp = createFakeProvider([toolCall('a1', 'slow'), sayIt('A done'), toolCall('b1', 'probe'), sayIt('B done')]);
+  const seen = [];
+  const slow = { name: 'slow', description: 's', params: { type: 'object', properties: {} }, async run() { startA(); await gate; return 'ok'; } };
+  const probe = { name: 'probe', description: 'p', params: { type: 'object', properties: {} }, async run(a, ctx) { seen.push(ctx.globe); return 'ok'; } };
+  const groups = [{ id: 'core', label: 'Core', triggers: [], tools: [slow, probe] }];
+  const c = setup(fp, { tools: createToolRunner(groups.flatMap(g => g.tools), { groups }), orc: { viewState: live, route: () => ({ tier: 'deep', tools: true, think: false, depth: 1, steps: 1, reason: 'test' }), selectGroups: () => ['core'] } });
+  const other = c.sessions.create(); c.sessions.save(other);
+  const a = c.orc.send(c.s.id, 'first', { source: 'text' });
+  await aStarted;                                                        // turn A is running its tool
+  const picked = { ...GLOBE_STATE(), selection: { kind: 'flight', key: 'a0b1c2' } };
+  live.set(picked);
+  const b = c.orc.send(other.id, 'what is this', { source: 'text' });    // B waits in the queue; its snapshot is taken now
+  await new Promise(r => setTimeout(r, 20));
+  live.set({ ...GLOBE_STATE(), selection: { kind: 'ship', key: '212302000' } });   // the user clicks something else while B is waiting
+  release();
+  await Promise.all([a, b]);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].selection, { kind: 'flight', key: 'a0b1c2' });
+});
+
+test('globe snapshot: not captured for a guest, an unsure or a remote speaker; the view state is not even read', async () => {
+  for (const speaker of ['guest', 'unsure', 'remote']) {
+    const live = fakeView(GLOBE_STATE());
+    const c = globeSetup({ viewState: live, script: [sayIt('hello')] });
+    await c.orc.send(c.s.id, 'what is this', { source: speaker === 'remote' ? 'remote' : 'voice', speaker });
+    assert.equal(live.reads, 0, speaker);
+    assert.ok(c.routes.every(r => !('selection' in r.o)), `route options: ${speaker}`);
+    assert.ok(c.picks.every(p => !('selection' in p.o)), `selectGroups options: ${speaker}`);
+  }
+});
+
+test('globe snapshot: never in a bus event, the saved session, the reply or the turn trace (it holds the exact centre)', async () => {
+  const c = globeSetup({ viewState: fakeView(GLOBE_STATE()) });
+  const res = await c.orc.send(c.s.id, 'what is this', { source: 'text' });
+  const all = JSON.stringify([c.events, c.sessions.load(c.s.id), res]);
+  for (const digits of ['47.6397', '122.3911', '12.3456', '150.2468', '47.64', '-122.39']) assert.ok(!all.includes(digits), `leaked ${digits}`);
+  assert.ok(!/"globe"\s*:\s*\{/.test(all));
+});
+
+test('globe snapshot: route and selectGroups get selection: true only when the snapshot has a selection (plain route)', async () => {
+  const withSel = globeSetup({ viewState: fakeView(GLOBE_STATE()) });
+  await withSel.orc.send(withSel.s.id, 'what is this', { source: 'text' });
+  assert.deepEqual(withSel.routes[0].o, { source: 'text', selection: true });
+  assert.deepEqual(withSel.picks[0].o.selection, true);
+  for (const state of [{ ...GLOBE_STATE(), selection: null }, null]) {
+    const c = globeSetup({ viewState: fakeView(state) });
+    await c.orc.send(c.s.id, 'what is this', { source: 'text' });
+    assert.deepEqual(c.routes[0].o, { source: 'text' });
+    assert.ok(!('selection' in c.picks[0].o));
+  }
+  const unwired = globeSetup({});
+  await unwired.orc.send(unwired.s.id, 'what is this', { source: 'text' });
+  assert.deepEqual(unwired.routes[0].o, { source: 'text' });
+});
+
+test('globe snapshot: the live-state plan path passes the flag the same way', async () => {
+  const live = { snapshot: () => ({ tools: [] }) };
+  const withSel = globeSetup({ viewState: fakeView(GLOBE_STATE()), live });
+  await withSel.orc.send(withSel.s.id, 'what is this', { source: 'text' });
+  assert.deepEqual(withSel.routes[0].o, { source: 'text', selection: true });
+  assert.equal(withSel.picks[0].o.selection, true);
+  const none = globeSetup({ viewState: fakeView({ ...GLOBE_STATE(), selection: null }), live });
+  await none.orc.send(none.s.id, 'what is this', { source: 'text' });
+  assert.deepEqual(none.routes[0].o, { source: 'text' });
+  assert.ok(!('selection' in none.picks[0].o));
+});
+
+test('globe snapshot: the escalate re-read of the request gets the flag; the answer-join check does not, on purpose', async () => {
+  // quick chat that claims an action is redone as a tool turn: selectGroups is read a second time, with the flag
+  const esc = globeSetup({
+    viewState: fakeView(GLOBE_STATE()),
+    route: () => ({ tier: 'fast', tools: false, think: false }),
+    script: [sayIt("I've set a timer for 5 minutes."), toolCall('c1', 'probe'), sayIt('Done.')],
+  });
+  const res = await esc.orc.send(esc.s.id, 'timer 5 minutes please', { source: 'text' });
+  assert.equal(res.reply, 'Done.');
+  assert.ok(esc.events.some(e => e.type === 'route' && e.reason === 'escalated'));
+  assert.equal(esc.picks.length, 2);
+  assert.ok(esc.picks.every(p => p.o.selection === true), JSON.stringify(esc.picks.map(p => p.o)));
+  // a short answer to JARVIS's own question: the join check reads the answer alone, with no selection and nothing else
+  const ask = globeSetup({
+    viewState: fakeView(GLOBE_STATE()),
+    script: [sayIt('ok'), sayIt('ok')],
+    orc: { catalog: {}, fastPath: async text => (text === 'set a timer' ? { reply: 'For how long?', ask: true } : null) },
+  });
+  await ask.orc.send(ask.s.id, 'set a timer', { source: 'text' });
+  await ask.orc.send(ask.s.id, 'that one', { source: 'text' });
+  const join = ask.picks.find(p => p.t === 'that one');
+  assert.deepEqual(join.o, { source: 'text' }, 'the answer-join call is unchanged');
+  const joined = ask.picks.find(p => p.t === 'set a timer that one');
+  assert.equal(joined.o.selection, true, 'the request itself is routed with the flag');
+});
+
+test('globe snapshot, end to end: "what\'s this" with a selection offers globe_whats_this and answers about it; without one the tool is not offered', async () => {
+  const { loadGroups, buildCatalog, selectGroups } = require('../src/core/skills');
+  const { route } = require('../src/core/brain/router');
+  const { toolDeps } = require('./helpers/tool-deps');
+  const run = async selection => {
+    const live = fakeView({ ...GLOBE_STATE(), selection });
+    const cat = buildCatalog(loadGroups({ ...toolDeps(), viewState: live }));
+    const tools = createToolRunner(cat.tools, { groups: cat.groups });
+    const fp = createFakeProvider([toolCall('c1', 'globe_whats_this'), sayIt('It is Mars.')]);
+    const c = setup(fp, { tools, orc: { viewState: live, route, selectGroups: (t, o) => selectGroups(t, o, cat), catalog: cat } });
+    const res = await c.orc.send(c.s.id, "what's this", { source: 'text' });
+    return { c, fp, res, live };
+  };
+  const on = await run({ kind: 'body', key: 'mars' });
+  assert.ok(on.fp.calls[0].tools.some(t => t.name === 'globe_whats_this'), 'offered with a selection');
+  const tool = on.c.sessions.load(on.c.s.id).messages.find(m => m.role === 'tool');
+  assert.match(tool.content, /That's Mars, a planet\./);
+  assert.equal(on.live.reads, 1, 'the tool read only the snapshot of the turn');
+  const off = await run(null);
+  assert.ok(!off.fp.calls[0].tools || !off.fp.calls[0].tools.some(t => t.name === 'globe_whats_this'), 'not offered without a selection');
+});
+
+test('globe snapshot, end to end with the real fast path: "what\'s this" with a selection reaches globe_whats_this; without one it stays the media answer', async () => {
+  const { loadGroups, buildCatalog, selectGroups } = require('../src/core/skills');
+  const { route } = require('../src/core/brain/router');
+  const { toolDeps } = require('./helpers/tool-deps');
+  const run = async selection => {
+    const live = fakeView({ ...GLOBE_STATE(), selection });
+    const cat = buildCatalog(loadGroups({ ...toolDeps(), viewState: live }));
+    const tools = createToolRunner(cat.tools, { groups: cat.groups });
+    const { parse } = require('../src/core/media/intent');
+    const media = { handle: async (t, o) => (parse(t, o)?.what === 'now' ? { reply: "Nothing's playing.", ok: true, tool: 'youtube_music' } : null) };   // the real media grammar; the skill itself is tested in media.test.js
+    const fp = createFakeProvider([toolCall('c1', 'globe_whats_this'), sayIt('It is Mars.')]);
+    const c = setup(fp, { tools, orc: { viewState: live, route, selectGroups: (t, o) => selectGroups(t, o, cat), catalog: cat, fastPath: async (t, o) => media.handle(t, o) } });
+    const res = await c.orc.send(c.s.id, "What's this?", { source: 'text' });
+    return { c, fp, res };
+  };
+  const on = await run({ kind: 'body', key: 'mars' });
+  assert.equal(on.fp.calls.length > 0, true, 'the model was asked');
+  assert.match(on.c.sessions.load(on.c.s.id).messages.find(m => m.role === 'tool').content, /That's Mars, a planet\./);
+  const off = await run(null);
+  assert.equal(off.fp.calls.length, 0, 'no model call: the media fast path answered');
+  assert.equal(off.res.reply, "Nothing's playing.");
+});

@@ -182,3 +182,16 @@ test('plan: throwing route or selectGroups propagates; malformed cooldown input 
   assert.equal(out.avoid.tools.size, 0);
   assert.equal(out.avoid.models.size, 0);
 });
+
+test('plan: selection is passed on to route and selectGroups only when there is one (the call shape is otherwise unchanged)', () => {
+  for (const snap of [{ tools: [] }, undefined]) {
+    const on = run('what is this', snap, deep(), ['core'], { selection: true });
+    assert.deepEqual(on.f.calls.route[0][1], { source: 'text', selection: true });
+    assert.deepEqual(on.f.calls.sel[0][1], { lastGroups: ['last'], source: 'text', selection: true });
+    for (const extra of [{}, { selection: false }]) {
+      const off = run('what is this', snap, deep(), ['core'], extra);
+      assert.deepEqual(off.f.calls.route[0][1], { source: 'text' });
+      assert.deepEqual(off.f.calls.sel[0][1], { lastGroups: ['last'], source: 'text' });
+    }
+  }
+});

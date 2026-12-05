@@ -96,6 +96,7 @@ function wireOrchestrator({ ctx, groups, timeoutMs, log }) {
     bus: ctx.bus, sessions: ctx.sessions, providers: ctx.providers, tools: ctx.tools, getConfig: ctx.getConfig,
     systemPrompt: brain.systemPrompt, stamp: brain.nowLine, route: brain.route,
     selectGroups: (text, o) => skills.selectGroups(text, o, ctx.catalog),
+    viewState: ctx.viewState,
     promptInfo: async ({ hints } = {}) => {
       let media;
       try { const st = await mediaState(); lastMedia = { st, at: Date.now() }; media = mediaPromptLine(st); } catch { media = undefined; }

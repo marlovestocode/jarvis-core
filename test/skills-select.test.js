@@ -56,3 +56,15 @@ test('select: matching is whole-word and case-insensitive', () => {
   assert.deepEqual(sel('PAUSE'), ['core', 'media']);
   assert.deepEqual(sel('pauses'), ['core', 'knowledge']);
 });
+
+test("select: a trigger with when: 'selection' counts only when the turn has a selection; triggers without `when` ignore the flag", () => {
+  const groups = [{ id: 'core', tools: [], triggers: [] }, { id: 'a', tools: [], triggers: [{ words: ['zap'], w: 3, when: 'selection' }] }, { id: 'b', tools: [], triggers: [{ words: ['zap'], w: 2 }] }, { id: 'knowledge', tools: [], triggers: [] }];
+  const cat = { groups, ids: groups.map(g => g.id) };
+  assert.deepEqual(selectGroups('zap', {}, cat), ['core', 'b']);
+  assert.deepEqual(selectGroups('zap', { selection: false }, cat), ['core', 'b']);
+  assert.deepEqual(selectGroups('zap', { selection: true }, cat), ['core', 'a', 'b']);
+  // the follow-up bonus applies only to a group that matched: a skipped trigger leaves its group at zero
+  assert.deepEqual(selectGroups('zap', { selection: false, lastGroups: ['a'] }, cat), ['core', 'b']);
+  assert.deepEqual(selectGroups('zap', { selection: true, lastGroups: ['b'] }, cat), ['core', 'a', 'b']);
+  assert.deepEqual(selectGroups('nothing here', { selection: true }, cat), ['core', 'knowledge']);
+});

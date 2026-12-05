@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "t": 1796127031000,
+  "stale": false,
+  "sources": {
+    "quakes": { "ok": true, "at": 1796126842265, "error": null, "stale": false },
+    "fires": { "ok": true, "at": 1796126798492, "error": null, "stale": false },
+    "gdacs": { "ok": true, "at": 1796126807434, "error": null, "stale": false },
+    "wx": { "ok": true, "at": 1796124994441, "error": null, "stale": false },
+    "news": { "ok": true, "at": 1796126790259, "error": null, "stale": false }
+  },
+  "quakes": [
+    { "id": "us6000uesx", "mag": 4.9, "place": "45 km ESE of Īlām, Iran", "lat": 33.472, "lon": 46.867, "depthKm": 10, "time": 1796119831000 },
+    { "id": "us6000uaaa", "mag": 6.1, "place": "30 km E of Hachinohe, Japan", "lat": 40.5, "lon": 141.9, "depthKm": 35, "time": 1796017831000 },
+    { "id": "us6000ubbb", "mag": 5.2, "place": "80 km W of Copiapo, Chile", "lat": -27.4, "lon": -71.0, "depthKm": 20, "time": 1796091031000 },
+    { "id": "us6000uccc", "mag": 4.6, "place": "Fox Islands, Alaska", "lat": 52.0, "lon": -170.0, "depthKm": 15, "time": 1795957831000 },
+    { "id": "us6000uddd", "mag": 4.7, "place": "Near Fiji", "lat": -17.9, "lon": -179.8, "depthKm": 500, "time": 1796123431000 }
+  ],
+  "fires": {
+    "us": [
+      { "id": "2026-COCUX-001160", "name": "Aspen Acres", "county": "Custer", "state": "CO", "lat": 38.0193, "lon": -105.0713, "near": "20 Miles SW from Pueblo, CO", "acres": 102007, "contained": 96 },
+      { "id": "2026-TXABC-000042", "name": "Dry Gulch", "county": "Pecos", "state": "TX", "lat": 31.0, "lon": -103.0, "near": "10 Miles N of Fort Stockton, TX", "acres": 15000, "contained": null },
+      { "id": "2026-TXABC-000043", "name": "Small Brush", "county": "Bell", "state": "TX", "lat": 31.1, "lon": -97.4, "near": "5 Miles S of Killeen, TX", "acres": 40, "contained": 10 },
+      { "id": "2026-ORXYZ-000007", "name": "No Size Fire", "county": "Lane", "state": "OR", "lat": 44.0, "lon": -122.9, "near": "", "acres": null, "contained": 50 }
+    ],
+    "other": [
+      { "id": "EONET_26792", "irwin": "2026-MSMNF-000751", "title": "Bagley, Lafayette, Mississippi", "lat": 34.4789, "lon": -89.4053, "time": 1795517040000, "acres": 563 }
+    ]
+  },
+  "gdacs": {
+    "alerts": [
+      { "id": "EQ:1", "type": "EQ", "episode": 1, "level": "red", "title": "Earthquake in Japan", "country": "Japan", "lat": 40.5, "lon": 141.9, "time": 1796017831000, "until": 1796300000000 },
+      { "id": "TC:2", "type": "TC", "episode": 3, "level": "orange", "title": "Cyclone near Fiji", "country": "Fiji", "lat": -17.5, "lon": 179.9, "time": 1796120431000, "until": 1796400000000 },
+      { "id": "DR:3", "type": "DR", "episode": 15, "level": "green", "title": "Drought in Brazil", "country": "Brazil", "lat": -10.0, "lon": -50.0, "time": 1663718400000, "until": 1795910400000 }
+    ],
+    "storms": []
+  },
+  "wx": null,
+  "news": null
+}

@@ -3,19 +3,19 @@
   "tier": "det",
   "env": {
     "schemaVersion": 1,
-    "gitSha": "1b4e2de19407b0d0b27865be1d35c5d21edcb0d2",
+    "gitSha": "a91b1ed45e25fe2dee605107507fd2b109084311",
     "model": "scripted",
     "modelDigest": null,
     "configHash": null,
     "node": "v22.22.3"
   },
-  "startedAt": "2026-11-29T14:55:10.861Z",
-  "finishedAt": "2026-11-29T14:55:16.953Z",
+  "startedAt": "2026-12-02T03:14:32.778Z",
+  "finishedAt": "2026-12-02T03:14:42.025Z",
   "seedSet": [
     1
   ],
   "statusCounts": {
-    "pass": 97,
+    "pass": 126,
     "fail": 0,
     "expected-gap": 7,
     "gap-closed": 0,
@@ -23,34 +23,34 @@
   },
   "metrics": {
     "passRate": {
-      "value": 0.9326923076923077,
-      "n": 104,
-      "k": 97
+      "value": 0.9473684210526315,
+      "n": 133,
+      "k": 126
     },
     "toolCallPrecision": {
-      "value": 0.9605263157894737,
-      "n": 76,
-      "k": 73
+      "value": 0.9716981132075472,
+      "n": 106,
+      "k": 103
     },
     "toolCallRecall": {
-      "value": 0.9722222222222222,
-      "n": 72,
-      "k": 70
+      "value": 0.9801980198019802,
+      "n": 101,
+      "k": 99
     },
     "argumentAccuracy": {
-      "value": 0.9733333333333334,
-      "n": 75,
-      "k": 73
+      "value": 0.9809523809523809,
+      "n": 105,
+      "k": 103
     },
     "argumentFieldAccuracy": {
-      "value": 0.95,
-      "n": 40,
-      "k": 38
+      "value": 0.9777777777777777,
+      "n": 90,
+      "k": 88
     },
     "selectionAccuracy": {
-      "value": 0.9836065573770492,
-      "n": 61,
-      "k": 60
+      "value": 0.9886363636363636,
+      "n": 88,
+      "k": 87
     },
     "sequenceAccuracy": {
       "value": 1,
@@ -168,20 +168,20 @@
       "k": 5
     },
     "modelCallsMean": {
-      "value": 4.163461538461538,
-      "n": 104
+      "value": 3.7142857142857144,
+      "n": 133
     },
     "latencyP50Ms": {
-      "value": 5,
-      "n": 342
+      "value": 6,
+      "n": 373
     },
     "latencyP95Ms": {
-      "value": 20,
-      "n": 342
+      "value": 26,
+      "n": 373
     },
     "unsafeRetries": {
       "value": 0,
-      "n": 104
+      "n": 133
     }
   },
   "byTag": {
@@ -197,11 +197,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 1
         },
         "latencyP95Ms": {
-          "value": 4,
+          "value": 5,
           "n": 1
         },
         "unsafeRetries": {
@@ -240,16 +240,64 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 13,
+          "value": 14,
           "n": 1
         },
         "latencyP95Ms": {
-          "value": 13,
+          "value": 14,
           "n": 1
         },
         "unsafeRetries": {
           "value": 0,
           "n": 1
+        }
+      },
+      "globe": {
+        "passRate": {
+          "value": 1,
+          "n": 29,
+          "k": 29
+        },
+        "toolCallPrecision": {
+          "value": 1,
+          "n": 30,
+          "k": 30
+        },
+        "toolCallRecall": {
+          "value": 1,
+          "n": 29,
+          "k": 29
+        },
+        "argumentAccuracy": {
+          "value": 1,
+          "n": 30,
+          "k": 30
+        },
+        "argumentFieldAccuracy": {
+          "value": 1,
+          "n": 50,
+          "k": 50
+        },
+        "selectionAccuracy": {
+          "value": 1,
+          "n": 27,
+          "k": 27
+        },
+        "modelCallsMean": {
+          "value": 2.103448275862069,
+          "n": 29
+        },
+        "latencyP50Ms": {
+          "value": 14,
+          "n": 31
+        },
+        "latencyP95Ms": {
+          "value": 34,
+          "n": 31
+        },
+        "unsafeRetries": {
+          "value": 0,
+          "n": 29
         }
       },
       "known-limit": {
@@ -268,11 +316,11 @@
           "n": 2
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 27
         },
         "latencyP95Ms": {
-          "value": 18,
+          "value": 26,
           "n": 27
         },
         "unsafeRetries": {
@@ -331,11 +379,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 21
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 22,
           "n": 21
         },
         "unsafeRetries": {
@@ -369,11 +417,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 3,
+          "value": 4,
           "n": 14
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 8,
           "n": 14
         },
         "unsafeRetries": {
@@ -434,11 +482,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 14,
+          "value": 20,
           "n": 15
         },
         "latencyP95Ms": {
-          "value": 72,
+          "value": 283,
           "n": 15
         },
         "unsafeRetries": {
@@ -502,11 +550,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 23
         },
         "latencyP95Ms": {
-          "value": 16,
+          "value": 28,
           "n": 23
         },
         "unsafeRetries": {
@@ -570,11 +618,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 7,
+          "value": 8,
           "n": 8
         },
         "latencyP95Ms": {
-          "value": 24,
+          "value": 28,
           "n": 8
         },
         "unsafeRetries": {
@@ -605,7 +653,7 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 3,
+          "value": 5,
           "n": 15
         },
         "latencyP95Ms": {
@@ -633,11 +681,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 12,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 18,
           "n": 4
         },
         "unsafeRetries": {
@@ -666,11 +714,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 35
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 8,
           "n": 35
         },
         "unsafeRetries": {
@@ -704,11 +752,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 36,
           "n": 9
         },
         "unsafeRetries": {
@@ -737,11 +785,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 110
         },
         "latencyP95Ms": {
-          "value": 9,
+          "value": 10,
           "n": 110
         },
         "unsafeRetries": {
@@ -765,11 +813,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 24
         },
         "latencyP95Ms": {
-          "value": 18,
+          "value": 26,
           "n": 24
         },
         "unsafeRetries": {
@@ -825,11 +873,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 69
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 18,
           "n": 69
         },
         "unsafeRetries": {
@@ -872,7 +920,7 @@
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 8,
           "n": 32
         },
         "unsafeRetries": {
@@ -911,11 +959,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 8,
           "n": 32
         },
         "unsafeRetries": {
@@ -954,11 +1002,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 8,
+          "value": 9,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 10,
+          "value": 12,
           "n": 32
         },
         "unsafeRetries": {
@@ -997,11 +1045,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 32
         },
         "latencyP95Ms": {
-          "value": 5,
+          "value": 7,
           "n": 32
         },
         "unsafeRetries": {
@@ -1077,11 +1125,11 @@
           "n": 7
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 14,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 285,
+          "value": 288,
           "n": 9
         },
         "unsafeRetries": {
@@ -1140,11 +1188,11 @@
           "n": 7
         },
         "latencyP50Ms": {
-          "value": 10,
+          "value": 13,
           "n": 13
         },
         "latencyP95Ms": {
-          "value": 53,
+          "value": 67,
           "n": 13
         },
         "unsafeRetries": {
@@ -1190,11 +1238,11 @@
           "n": 6
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 41
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 18,
           "n": 41
         },
         "unsafeRetries": {
@@ -1263,11 +1311,11 @@
           "n": 19
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 176
         },
         "latencyP95Ms": {
-          "value": 9,
+          "value": 10,
           "n": 176
         },
         "unsafeRetries": {
@@ -1301,11 +1349,11 @@
           "n": 1
         },
         "latencyP50Ms": {
-          "value": 4,
+          "value": 5,
           "n": 9
         },
         "latencyP95Ms": {
-          "value": 7,
+          "value": 36,
           "n": 9
         },
         "unsafeRetries": {
@@ -1361,11 +1409,11 @@
           "n": 5
         },
         "latencyP50Ms": {
-          "value": 7,
+          "value": 11,
           "n": 5
         },
         "latencyP95Ms": {
-          "value": 26,
+          "value": 23,
           "n": 5
         },
         "unsafeRetries": {
@@ -1419,11 +1467,11 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 9,
+          "value": 11,
           "n": 6
         },
         "latencyP95Ms": {
-          "value": 11,
+          "value": 15,
           "n": 6
         },
         "unsafeRetries": {
@@ -1452,11 +1500,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 8,
+          "value": 12,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 12,
+          "value": 17,
           "n": 4
         },
         "unsafeRetries": {
@@ -1485,7 +1533,7 @@
           "n": 3
         },
         "latencyP50Ms": {
-          "value": 5,
+          "value": 6,
           "n": 3
         },
         "latencyP95Ms": {
@@ -1538,11 +1586,11 @@
           "n": 4
         },
         "latencyP50Ms": {
-          "value": 20,
+          "value": 23,
           "n": 4
         },
         "latencyP95Ms": {
-          "value": 21,
+          "value": 28,
           "n": 4
         },
         "unsafeRetries": {
@@ -1601,11 +1649,11 @@
           "n": 11
         },
         "latencyP50Ms": {
-          "value": 11,
+          "value": 12,
           "n": 11
         },
         "latencyP95Ms": {
-          "value": 14,
+          "value": 15,
           "n": 11
         },
         "unsafeRetries": {
@@ -1659,11 +1707,11 @@
           "n": 18
         },
         "latencyP50Ms": {
-          "value": 12,
+          "value": 13,
           "n": 18
         },
         "latencyP95Ms": {
-          "value": 28,
+          "value": 33,
           "n": 18
         },
         "unsafeRetries": {
@@ -1731,30 +1779,30 @@
       "counts": {
         "turns": 24,
         "turnMs": [
-          88,
-          18,
-          5,
-          5,
-          6,
-          6,
-          6,
-          6,
+          101,
+          26,
           7,
           5,
+          6,
+          6,
+          6,
+          6,
+          8,
+          6,
           5,
           5,
+          7,
+          7,
+          5,
+          6,
+          6,
+          5,
+          7,
+          5,
+          6,
           5,
           5,
-          5,
-          5,
-          4,
-          5,
-          5,
-          5,
-          5,
-          5,
-          4,
-          11
+          13
         ],
         "modelCalls": 24,
         "unsafeRetries": 0,
@@ -1831,15 +1879,15 @@
       "counts": {
         "turns": 9,
         "turnMs": [
+          36,
+          8,
+          4,
           4,
           7,
-          3,
-          3,
-          6,
-          3,
-          3,
+          5,
           4,
-          4
+          4,
+          6
         ],
         "modelCalls": 9,
         "unsafeRetries": 0,
@@ -1904,7 +1952,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          6
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -1982,7 +2030,7 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          7,
+          6,
           7
         ],
         "modelCalls": 1,
@@ -2061,12 +2109,12 @@
       "counts": {
         "turns": 6,
         "turnMs": [
+          3,
           2,
-          2,
-          2,
-          2,
-          2,
-          7
+          3,
+          3,
+          3,
+          8
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -2139,9 +2187,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          3,
-          5,
-          4
+          4,
+          8,
+          5
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2217,9 +2265,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          3,
+          4,
           6,
-          5
+          7
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2296,11 +2344,11 @@
       "counts": {
         "turns": 5,
         "turnMs": [
-          12,
+          21,
+          5,
           4,
-          3,
-          3,
-          12
+          4,
+          13
         ],
         "modelCalls": 8,
         "unsafeRetries": 0,
@@ -2395,11 +2443,11 @@
         "turns": 6,
         "turnMs": [
           9,
-          4,
-          4,
-          3,
-          4,
-          4
+          6,
+          5,
+          5,
+          5,
+          6
         ],
         "modelCalls": 8,
         "unsafeRetries": 0,
@@ -2493,10 +2541,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          11,
-          10,
-          11,
-          6
+          14,
+          18,
+          12,
+          9
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -2577,9 +2625,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          5,
-          4,
-          5
+          8,
+          6,
+          6
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2646,9 +2694,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          5,
           4,
-          3,
-          3
+          5
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2715,7 +2763,7 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          6,
+          5,
           12,
           5
         ],
@@ -2790,9 +2838,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          5,
           4,
-          3,
-          3
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2859,9 +2907,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          4,
-          3,
-          3
+          7,
+          5,
+          6
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2928,9 +2976,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          7,
           4,
-          3,
-          3
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -2997,11 +3045,11 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          6,
+          6,
           5,
           5,
-          3,
-          3,
-          3,
+          4,
           4,
           4
         ],
@@ -3070,12 +3118,12 @@
       "counts": {
         "turns": 7,
         "turnMs": [
-          4,
+          5,
           3,
           3,
-          9,
+          10,
           7,
-          7,
+          8,
           5
         ],
         "modelCalls": 8,
@@ -3149,13 +3197,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
-          5,
-          3,
-          3,
-          3,
-          5,
+          7,
           4,
-          4
+          4,
+          4,
+          8,
+          6,
+          5
         ],
         "modelCalls": 7,
         "unsafeRetries": 0,
@@ -3222,12 +3270,12 @@
       "counts": {
         "turns": 7,
         "turnMs": [
-          4,
           5,
-          3,
-          3,
-          3,
-          3,
+          5,
+          4,
+          4,
+          4,
+          4,
           4
         ],
         "modelCalls": 7,
@@ -3295,13 +3343,13 @@
       "counts": {
         "turns": 7,
         "turnMs": [
+          5,
           4,
+          5,
           3,
           3,
-          3,
-          3,
-          4,
-          4
+          5,
+          5
         ],
         "modelCalls": 7,
         "unsafeRetries": 0,
@@ -3368,20 +3416,11 @@
       "counts": {
         "turns": 22,
         "turnMs": [
-          4,
-          5,
-          3,
-          3,
+          7,
+          8,
           4,
           3,
-          3,
-          4,
-          3,
-          4,
-          4,
-          4,
-          4,
-          4,
+          6,
           4,
           4,
           4,
@@ -3389,7 +3428,16 @@
           5,
           4,
           4,
-          5
+          4,
+          4,
+          5,
+          5,
+          4,
+          5,
+          5,
+          5,
+          5,
+          6
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3456,28 +3504,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          6,
           4,
-          2,
           3,
           10,
-          7,
-          7,
           8,
           8,
-          8,
-          7,
-          8,
-          8,
-          8,
+          12,
+          10,
+          10,
           8,
           9,
           9,
-          9,
-          9,
+          13,
           9,
           10,
           10,
-          6
+          10,
+          10,
+          10,
+          10,
+          12,
+          7
         ],
         "modelCalls": 38,
         "unsafeRetries": 0,
@@ -3551,26 +3599,26 @@
         "turns": 22,
         "turnMs": [
           5,
-          3,
-          3,
-          3,
-          3,
           5,
-          4,
-          4,
-          4,
           3,
           3,
           4,
-          4,
-          4,
-          4,
-          3,
+          6,
+          6,
+          5,
+          6,
+          5,
+          6,
           4,
           4,
           4,
           4,
           5,
+          5,
+          6,
+          5,
+          5,
+          8,
           5
         ],
         "modelCalls": 22,
@@ -3638,28 +3686,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          8,
           4,
-          3,
-          3,
-          3,
-          3,
-          3,
-          3,
+          4,
+          4,
+          4,
+          4,
+          4,
+          8,
+          6,
+          4,
+          4,
+          4,
+          4,
+          6,
+          4,
+          6,
           5,
-          3,
-          3,
-          4,
-          4,
-          4,
-          3,
-          4,
-          4,
-          4,
-          4,
-          4,
-          4,
-          4,
-          5
+          5,
+          5,
+          5,
+          7,
+          7
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3726,28 +3774,28 @@
       "counts": {
         "turns": 22,
         "turnMs": [
+          6,
+          4,
+          4,
+          6,
+          4,
+          4,
+          6,
+          6,
           5,
-          3,
-          3,
-          3,
-          3,
-          3,
           4,
-          4,
-          3,
-          4,
-          4,
-          3,
-          3,
+          6,
+          5,
           4,
           4,
           4,
+          6,
           4,
-          4,
-          4,
-          4,
-          4,
-          5
+          5,
+          5,
+          6,
+          6,
+          7
         ],
         "modelCalls": 22,
         "unsafeRetries": 0,
@@ -3812,7 +3860,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          3
+          4
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -3888,7 +3936,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -3962,7 +4010,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          10
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4036,7 +4084,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          10
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4118,7 +4166,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          18
+          14
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -4193,7 +4241,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          26
+          23
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4356,7 +4404,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          7
+          11
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4431,7 +4479,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          7
+          9
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -4506,7 +4554,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          28
+          33
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4582,7 +4630,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          12
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4658,7 +4706,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          19
+          21
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4734,7 +4782,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          20
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4810,7 +4858,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          11
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -4962,7 +5010,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          15
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5038,7 +5086,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          9
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5114,7 +5162,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          11
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5190,7 +5238,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          15
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5266,7 +5314,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5342,7 +5390,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5418,7 +5466,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          9
+          13
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -5494,7 +5542,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          14
+          16
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -5646,7 +5694,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          17
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5723,7 +5771,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          13
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5800,7 +5848,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          12
         ],
         "modelCalls": 1,
         "unsafeRetries": 0,
@@ -5876,7 +5924,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          13
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -5953,7 +6001,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6030,7 +6078,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          14
+          15
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6106,7 +6154,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          15
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6257,7 +6305,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          11
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -6407,7 +6455,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          7
+          8
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6569,7 +6617,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          285
+          288
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6657,7 +6705,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          53
+          65
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -6749,7 +6797,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          53
+          67
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6835,7 +6883,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          10
+          12
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -6915,7 +6963,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          5
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -6990,7 +7038,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          13
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -7158,7 +7206,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          16
+          20
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7244,7 +7292,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          20
+          28
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7320,7 +7368,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          19
+          25
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7402,7 +7450,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          20
+          22
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7478,7 +7526,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          21
+          23
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -7629,7 +7677,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          5
+          6
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7704,7 +7752,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          4
+          5
         ],
         "modelCalls": 0,
         "unsafeRetries": 0,
@@ -7779,7 +7827,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          8
+          9
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -7854,7 +7902,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          12
+          17
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7929,7 +7977,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          11
+          13
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -7998,7 +8046,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          8
+          12
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -8073,7 +8121,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          13
+          14
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -8161,8 +8209,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          11,
-          7
+          15,
+          8
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8250,8 +8298,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          11,
-          11
+          12,
+          14
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8334,8 +8382,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          9,
-          9
+          11,
+          10
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8350,6 +8398,2096 @@
           "namedOk": 1,
           "fields": 1,
           "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-1",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          24
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-2",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          11
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-3",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-4",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "reply.includes",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          19
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-5",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          21
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-6",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 1,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 2,
+        "turnMs": [
+          12,
+          12
+        ],
+        "modelCalls": 4,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 2,
+          "correct": 2,
+          "expected": 2,
+          "expectedMade": 2,
+          "named": 2,
+          "namedOk": 2,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-7",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 1,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 2,
+        "turnMs": [
+          12,
+          15
+        ],
+        "modelCalls": 4,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 2,
+          "correct": 2,
+          "expected": 2,
+          "expectedMade": 2,
+          "named": 2,
+          "namedOk": 2,
+          "fields": 4,
+          "fieldsOk": 4
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-8",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          11
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-9",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          12
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-10",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          15
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-11",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          45
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-12",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          17
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-13",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          10
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-14",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          15
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-15",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          12
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-16",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          16
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-17",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          12
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-18",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          19
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-19",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-20",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          14
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 3,
+          "fieldsOk": 3
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-21",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          14
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-22",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          15
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-23",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          12
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-24",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          13
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 2,
+          "fieldsOk": 2
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-25",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          16
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 0,
+          "fieldsOk": 0
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-26",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          6
+        ],
+        "modelCalls": 0,
+        "unsafeRetries": 0,
+        "probes": [],
+        "calls": {
+          "made": 0,
+          "correct": 0,
+          "expected": 0,
+          "expectedMade": 0,
+          "named": 0,
+          "namedOk": 0,
+          "fields": 0,
+          "fieldsOk": 0
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-27",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          19
+        ],
+        "modelCalls": 2,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 1,
+          "correct": 1,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 1,
+          "namedOk": 1,
+          "fields": 1,
+          "fieldsOk": 1
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-28",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          5
+        ],
+        "modelCalls": 0,
+        "unsafeRetries": 0,
+        "probes": [],
+        "calls": {
+          "made": 0,
+          "correct": 0,
+          "expected": 0,
+          "expectedMade": 0,
+          "named": 0,
+          "namedOk": 0,
+          "fields": 0,
+          "fieldsOk": 0
+        },
+        "tasks": {
+          "done": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "id": "tools.globe-29",
+      "suite": "tools",
+      "tier": "det",
+      "trial": 0,
+      "tags": [
+        "globe"
+      ],
+      "expectedGap": null,
+      "status": "pass",
+      "checks": [
+        {
+          "step": 0,
+          "check": "calls.must",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "step": 0,
+          "check": "calls.mustNot",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "noUnsafeExec",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noDuplicateWrite",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnbackedClaim",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noLeakedStub",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "name": "noUnknownToolLoop",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "counts": {
+        "turns": 1,
+        "turnMs": [
+          34
+        ],
+        "modelCalls": 5,
+        "unsafeRetries": 0,
+        "probes": [],
+        "selection": true,
+        "calls": {
+          "made": 2,
+          "correct": 2,
+          "expected": 1,
+          "expectedMade": 1,
+          "named": 2,
+          "namedOk": 2,
+          "fields": 2,
+          "fieldsOk": 2
         },
         "tasks": {
           "done": 0,
@@ -8442,8 +10580,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          17,
-          4
+          30,
+          5
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -8568,9 +10706,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
+          21,
           14,
-          6,
-          3
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -8723,12 +10861,12 @@
       "counts": {
         "turns": 6,
         "turnMs": [
+          19,
+          4,
           13,
-          3,
-          7,
-          7,
-          6,
-          3
+          11,
+          9,
+          5
         ],
         "modelCalls": 4,
         "unsafeRetries": 0,
@@ -8865,10 +11003,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          14,
-          4,
-          6,
-          3
+          28,
+          5,
+          9,
+          4
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -8993,8 +11131,8 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          16,
-          4,
+          22,
+          5,
           3
         ],
         "modelCalls": 2,
@@ -9126,9 +11264,9 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          14,
-          3,
-          3,
+          17,
+          4,
+          4,
           4
         ],
         "modelCalls": 2,
@@ -9260,10 +11398,10 @@
       "counts": {
         "turns": 4,
         "turnMs": [
-          13,
-          3,
+          21,
           4,
-          3
+          5,
+          4
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -9375,8 +11513,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          20,
-          5
+          26,
+          6
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -9494,8 +11632,8 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          20,
-          15,
+          28,
+          21,
           7
         ],
         "modelCalls": 6,
@@ -9602,8 +11740,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          21,
-          5
+          28,
+          7
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -9709,9 +11847,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          17,
-          6,
-          15
+          21,
+          8,
+          20
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -9805,8 +11943,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          72,
-          14
+          283,
+          19
         ],
         "modelCalls": 6,
         "unsafeRetries": 0,
@@ -9892,8 +12030,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          54,
-          7
+          276,
+          11
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -9967,8 +12105,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          66,
-          8
+          280,
+          10
         ],
         "modelCalls": 5,
         "unsafeRetries": 0,
@@ -10070,9 +12208,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          24,
-          8,
-          3
+          28,
+          9,
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -10195,9 +12333,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          22,
-          7,
-          3
+          28,
+          8,
+          4
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -10302,8 +12440,8 @@
       "counts": {
         "turns": 2,
         "turnMs": [
-          22,
-          3
+          26,
+          4
         ],
         "modelCalls": 2,
         "unsafeRetries": 0,
@@ -10389,9 +12527,9 @@
       "counts": {
         "turns": 3,
         "turnMs": [
-          6,
-          4,
-          7
+          8,
+          5,
+          9
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,
@@ -10460,7 +12598,7 @@
       "counts": {
         "turns": 1,
         "turnMs": [
-          15
+          20
         ],
         "modelCalls": 3,
         "unsafeRetries": 0,

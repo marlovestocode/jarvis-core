@@ -29,7 +29,7 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 |---|---|
 | 🎙️ **Voice first** | Wake word ("Jarvis"), push-to-talk, Silero VAD, GPU Whisper speech-to-text, a Kokoro British neural voice, barge-in, and an optional speaker gate so only your enrolled voice is obeyed. |
 | 🧠 **Local brain** | Any [Ollama](https://ollama.com) model on `127.0.0.1`. A router sends small talk to a fast path and tool requests to the main model; remote Ollama hosts are refused in code. |
-| 🛠️ **Real actions** | 24 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, web, math, lists, screen reading, multi-step tasks, routines, and more. |
+| 🛠️ **Real actions** | 24 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, live questions about the globe (how many planes, ships, quakes or fires; it says when the data is old), web, math, lists, screen reading, multi-step tasks, routines, and more. |
 | 🗂️ **Memory** | The *cortex*: one local SQLite graph of facts, chat summaries, entities and events, with embeddings and spreading-activation recall. |
 | 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
 | 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
@@ -372,11 +372,44 @@ Everything lives in `%APPDATA%\jarvis-core` (or `JARVIS_DATA_DIR`). Nothing is u
 | `actions.log` · `ytm-undo.json` | journaled PC actions and playlist edits, for undo |
 | `voiceprint.json` | your enrolled voice |
 | `link.key` | the secret the Chrome extension pairs with |
+| `mcp.json` · `mcp-link.json` | the three switches for the [globe over MCP](#-the-globe-over-mcp); its port and per-start token (only while enabled) |
 | `web-activity.jsonl` | every web search and page fetch |
 | `stockman.db` · `stockman.*.json` | StockMan's database, settings and sandbox strategy |
 | `jarvis.log` · `voice-trace.jsonl` | app log (rotates at 512 KB); one line per voice turn |
 
 Local ports, all on `127.0.0.1`: Ollama `11434` · bridge `47801–47806` · extension link `47830–47832` · sysmon `47800` (read) · LibreHardwareMonitor `8085` (read).
+
+---
+
+## ✦ The globe over MCP
+
+Another AI program on this PC (Claude Code, Claude Desktop) can ask JARVIS's globe the same questions you can: "how many planes are over Texas?", "what is selected on my wallpaper?", "when is the next launch?". It is **off by default**. Design and the full security reasoning: [docs/specs/2026-12-01-globe-mcp.md](docs/specs/2026-12-01-globe-mcp.md).
+
+**Read this first: whatever a tool answers is sent by that program to its own cloud AI service.** JARVIS's own model stays local, but these answers do not.
+
+**Switches.** Three settings in `%APPDATA%\jarvis-core\mcp.json` (or `JARVIS_DATA_DIR`), all `false` until you write `true`. The file is read at every call; `enabled` also needs a JARVIS restart, because the link file below is written at start.
+
+| Key | Default | Effect |
+|---|---|---|
+| `enabled` | `false` | outside access exists; the five read tools (`globe_count`, `globe_list`, `globe_followup`, `globe_whats_this`, `globe_launches`) |
+| `globeActions` | `false` | also the three actions that change what you see on the wallpaper (`globe_focus`, `globe_track`, `globe_filter_flights`) and `show` on lists |
+| `nearMe` | `false` | allows "near me", "home" and "here"; with it off an outside program can only ask about places it names |
+
+```json
+{ "enabled": true, "globeActions": false, "nearMe": false }
+```
+
+**Register it** (Claude Code, run once; use your own folder):
+
+```
+claude mcp add jarvis-globe -- node <jarvis-core folder>\src\mcp\globe-mcp.js
+```
+
+The default `local` scope keeps it out of version control. `claude mcp list` shows whether it connects, and `/mcp` inside Claude Code reconnects. In Claude Desktop add the same command to the `mcpServers` section of its config file (Settings, Developer, Edit Config): `"jarvis-globe": { "command": "node", "args": ["<jarvis-core folder>\\src\\mcp\\globe-mcp.js"] }`.
+
+**How it stays safe.** The MCP program is not the lock; core is. Core answers only when `enabled` is on, the request has no `Origin` header (so no web page gets in), and it carries a token that changes at every JARVIS start. The token and port sit in `%APPDATA%\jarvis-core\mcp-link.json`, which exists only while `enabled` is on and is removed when JARVIS quits. A program running as you can read that file, as it can read your other JARVIS files, so what it can do is limited by the switches you turned on. Only the eight tool names above are reachable; memory, files, PC control, StockMan and every other tool are not, by name. Answers quote outside text (callsigns, ship names, headlines) marked `SOURCE DATA`. Your home coordinates are never in an answer. `globe_whats_this` may say "near home" about a selected thing, with no coordinates.
+
+If JARVIS is not running, every call says so. The tool list is read when the program connects, so reconnect it after you start JARVIS or change `enabled`.
 
 ---
 

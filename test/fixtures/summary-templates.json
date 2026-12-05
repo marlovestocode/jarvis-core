@@ -1,0 +1,162 @@
+[
+  {
+    "name": "a narrow view over a state, one layer",
+    "place": "Texas, United States",
+    "kind": "state",
+    "nearHome": false,
+    "spanDeg": 10,
+    "layers": [
+      "flights"
+    ],
+    "line": "WATCHING PLANES IN TEXAS"
+  },
+  {
+    "name": "a wide view says AROUND, two layers in the fixed order",
+    "place": "France",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 30,
+    "layers": [
+      "ships",
+      "flights"
+    ],
+    "line": "WATCHING PLANES AND SHIPS AROUND FRANCE"
+  },
+  {
+    "name": "near home names no place",
+    "place": null,
+    "kind": null,
+    "nearHome": true,
+    "spanDeg": 6,
+    "layers": [
+      "fires"
+    ],
+    "line": "WATCHING WILDFIRES AROUND HOME"
+  },
+  {
+    "name": "two layers that do not fit fall to one",
+    "place": "the Mediterranean Sea",
+    "kind": "sea",
+    "nearHome": false,
+    "spanDeg": 7,
+    "layers": [
+      "quakes",
+      "ships"
+    ],
+    "line": "WATCHING SHIPS IN MEDITERRANEAN SEA"
+  },
+  {
+    "name": "accents are removed",
+    "place": "Rondônia, Brazil",
+    "kind": "state",
+    "nearHome": false,
+    "spanDeg": 5,
+    "layers": [
+      "flights",
+      "clouds"
+    ],
+    "line": "WATCHING PLANES AND CLOUDS IN RONDONIA"
+  },
+  {
+    "name": "apostrophes are dropped",
+    "place": "People's Republic of China",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 9,
+    "layers": [
+      "flights"
+    ],
+    "line": "WATCHING PLANES IN PEOPLES REPUBLIC OF CHINA"
+  },
+  {
+    "name": "a place too long for any form has no line",
+    "place": "Democratic Republic of the Congo",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 9,
+    "layers": [
+      "flights"
+    ],
+    "line": null
+  },
+  {
+    "name": "whole-degree coordinates are not a name",
+    "place": "around 0° N, 122° E",
+    "kind": "coords",
+    "nearHome": false,
+    "spanDeg": 9,
+    "layers": [
+      "flights"
+    ],
+    "line": null
+  },
+  {
+    "name": "no speakable layer has no line",
+    "place": "Texas, United States",
+    "kind": "state",
+    "nearHome": false,
+    "spanDeg": 9,
+    "layers": [
+      "borders",
+      "labels"
+    ],
+    "line": null
+  },
+  {
+    "name": "12 degrees is still narrow",
+    "place": "Japan",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 12,
+    "layers": [
+      "ships"
+    ],
+    "line": "WATCHING SHIPS IN JAPAN"
+  },
+  {
+    "name": "12.5 degrees is wide",
+    "place": "Japan",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 12.5,
+    "layers": [
+      "ships"
+    ],
+    "line": "WATCHING SHIPS AROUND JAPAN"
+  },
+  {
+    "name": "91 degrees is too wide to describe",
+    "place": "the North Atlantic Ocean",
+    "kind": "sea",
+    "nearHome": false,
+    "spanDeg": 91,
+    "layers": [
+      "ships"
+    ],
+    "line": null
+  },
+  {
+    "name": "a leading THE and a trailing OCEAN are removed",
+    "place": "the North Atlantic Ocean",
+    "kind": "sea",
+    "nearHome": false,
+    "spanDeg": 40,
+    "layers": [
+      "ships"
+    ],
+    "line": "WATCHING SHIPS AROUND NORTH ATLANTIC"
+  },
+  {
+    "name": "the backdrop layers come last",
+    "place": "Iceland",
+    "kind": "country",
+    "nearHome": false,
+    "spanDeg": 7,
+    "layers": [
+      "aurora",
+      "clouds",
+      "wind"
+    ],
+    "line": "WATCHING WIND AND CLOUDS IN ICELAND"
+  }
+]

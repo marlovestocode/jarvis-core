@@ -1,5 +1,6 @@
 // Which skill groups a turn loads. Score = sum of the weights of the triggers that match, +1 for a group used
 // last turn (only when something already matched). Top 2 groups with score >= 2; ties go to catalog order.
+// A trigger with when: 'selection' counts only when the turn has a fresh selection on the globe (the `selection` option).
 const { createRanker } = require('./rank');
 const THRESHOLD = 2;
 const MAX_GROUPS = 2;
@@ -22,9 +23,10 @@ function matcher(trigger) {
   return re;
 }
 
-function scoreGroup(group, text) {
+function scoreGroup(group, text, selection) {
   let sum = 0;
   for (const trigger of group.triggers || []) {
+    if (trigger.when === 'selection' && !selection) continue;
     if (trigger.re || trigger.words?.length) if (matcher(trigger).test(text)) sum += trigger.w || 0;
   }
   return sum;
@@ -46,12 +48,12 @@ function closestAreas(text, prev, catalog) {
   return first[1] >= LEAD_MIN && first[1] >= (second?.[1] || 0) * LEAD_RATIO ? [first[0]] : prev.slice(0, MAX_GROUPS);
 }
 
-function selectGroups(text, { lastGroups = [] } = {}, catalog) {
+function selectGroups(text, { lastGroups = [], selection = false } = {}, catalog) {
   const t = String(text || '');
   const scored = [];
   catalog.groups.forEach((g, order) => {
     if (g.id === 'core') return;
-    let score = scoreGroup(g, t);
+    let score = scoreGroup(g, t, selection);
     if (score > 0 && lastGroups.includes(g.id)) score += FOLLOW_UP;
     if (score >= THRESHOLD) scored.push({ id: g.id, score, order });
   });

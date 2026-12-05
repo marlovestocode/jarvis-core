@@ -1,0 +1,27 @@
+{
+  "_about": "A trimmed GET /world answer for test/globe-entity.test.js: the shape of the live check of 2026-12-01 (quake rows carry mag, place, lat, lon, depthKm, time; sources.<n> carries at and stale). Times are relative to t.",
+  "ok": true,
+  "t": 1796127031000,
+  "stale": false,
+  "sources": {
+    "quakes": { "ok": true, "at": 1796126842265, "error": null, "stale": false },
+    "fires": { "ok": true, "at": 1796126798492, "error": null, "stale": false },
+    "gdacs": { "ok": true, "at": 1796126807434, "error": null, "stale": false },
+    "wx": { "ok": true, "at": 1796124994441, "error": null, "stale": false },
+    "news": { "ok": true, "at": 1796126790259, "error": null, "stale": false }
+  },
+  "quakes": [
+    { "id": "eq1", "mag": 4.8, "place": "179 km WSW of Gorontalo, Indonesia", "lat": 0.2, "lon": 121.5, "depthKm": 187, "time": 1796094631000 },
+    { "id": "eq2", "mag": 6.1, "place": "30 km E of Hachinohe, Japan", "lat": 40.5, "lon": 141.9, "depthKm": 35, "time": 1796017831000 },
+    { "id": "eq3", "mag": 4.9, "place": "45 km ESE of Īlām, Iran", "lat": 33.472, "lon": 46.867, "depthKm": 10, "time": 1796119831000 },
+    { "id": "eq4", "mag": 4.7, "place": "Near Fiji", "lat": -17.9, "lon": -179.8, "depthKm": 500, "time": 1796123431000 }
+  ],
+  "fires": {
+    "us": [
+      { "id": "f1", "name": "Dry Gulch", "county": "Pecos", "state": "TX", "lat": 31.0, "lon": -103.0, "near": "10 Miles N of Fort Stockton, TX", "acres": 15000, "contained": null },
+      { "id": "f2", "name": "Small Brush", "county": "Bell", "state": "TX", "lat": 31.1, "lon": -97.4, "near": "5 Miles S of Killeen, TX", "acres": 40, "contained": 10 }
+    ],
+    "other": []
+  },
+  "gdacs": { "alerts": [], "storms": [] }
+}
