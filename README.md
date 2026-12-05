@@ -34,9 +34,9 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 | 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
 | 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
 | 🖥️ **Desktop link** | A local event stream drives the 3D wallpaper, palette and sounds in the companion repo [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop). |
-| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. |
+| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. Or the Jarvis phone app: an installable web app over your private Tailscale tunnel, paired by code, opened with the phone's fingerprint or PIN, strangers refused, logged and blocked (Settings → PHONE). Hold-to-talk with replies in Jarvis's own voice, photos, weather where you are, a light globe, home tiles with presets, and push alerts that carry no words. |
 
-> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data.
+> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data. The phone app's optional push alert is an empty ping through Google; the words stay on your PC.
 
 ---
 
@@ -242,7 +242,7 @@ These rules are enforced in code, not only in the prompt.
 | **Ask before acting** | Risky tools need your own "yes". A confirmation carries an id and a fingerprint, so a stale "yes" cannot approve a different action. |
 | **No invented actions** | The claim guard corrects "I've opened…" when no tool did it this turn, in the reply and in the saved chat. |
 | **Undo** | File moves, renames, playlist edits and routines are journaled; effects survive a restart in `actions.log`. A timed-out write reports "unknown outcome" instead of a false failure. |
-| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord messages are a *remote* turn: only a short list of read-only tools. |
+| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
 | **No secrets** | Memory refuses anything that looks like a password, key or card number. Tokens live in environment variables, never in config or logs. |
 | **Budgets** | Every long-lived part reports its memory; the watcher trims caches under pressure. |
 
