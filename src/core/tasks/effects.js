@@ -1,7 +1,7 @@
 'use strict';
 // Tools that only read state; safe to re-run when a task is resumed after an interruption.
 const READ_ONLY = new Set([
-  'get_time', 'calculate', 'convert_units', 'date_calc', 'differentiate', 'integrate', 'solve_equation', 'statistics',
+  'get_time', 'calculate', 'convert_units', 'date_calc', 'differentiate', 'integrate', 'solve_equation', 'solve_system', 'simplify_expression', 'statistics',
   'physics_constant', 'list_timers', 'list_windows', 'media_status', 'find_files', 'file_info', 'folder_size', 'big_files',
   'list_recent_files', 'read_document', 'search_file_text', 'get_system_stats', 'get_weather', 'weather_alerts', 'weather_threat',
   'news_headlines', 'sports_scores', 'lookup_knowledge', 'web_search', 'read_article', 'jarvis_status', 'self_diagnostics',

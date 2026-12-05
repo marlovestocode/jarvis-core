@@ -172,7 +172,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠ | named lists: grocery, todo, shopping |
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
-| `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
+| `math` | `calculate`, `solve_equation`, `solve_system`, `simplify_expression`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra (exact roots, inequalities, linear systems, expand and factor, each with its steps and a check by substitution, on mathjs), units, constants and date maths, computed by code, not guessed by the model |
 | `space` | `sky_find`, `space_facts`, `sky_lab` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), personal space facts (birthday stars, weight on other worlds, relativity), and Sky Lab by voice: opens any wallpaper Sky Lab view with settings from plain speech ("the sky in 10,000 BC", "Betelgeuse on day 300", "drop a 1 km rock on Dallas"), steers the open one at once ("pause", "faster", "next stop", "go closer", "what am I looking at"), narrates tours, and says something changed only when the wallpaper confirms it |
 
 </details>
@@ -267,7 +267,7 @@ cd jarvis-core
 npm install
 ```
 
-`npm install` brings Electron, `onnxruntime-node` (VAD, speaker ID, Kokoro) and `phonemizer`. There are no other runtime dependencies.
+`npm install` brings Electron, `onnxruntime-node` (VAD, speaker ID, Kokoro), `phonemizer` and `mathjs` (exact algebra for the math tools). There are no other runtime dependencies.
 
 ### 2 · Models
 
@@ -442,7 +442,7 @@ test/          node:test suites with fakes for Ollama, network, PC host and ONNX
 ## ✦ Testing and evaluation
 
 ```powershell
-npm test                 # ~4,100 tests in about 45 s; no GPU, network or Electron needed
+npm test                 # ~5,000 tests in about 45 s; no GPU, network or Electron needed
 npm run typecheck        # tsc --checkJs over the typed slice
 npm run eval:det         # intelligence eval, scripted model: the CI gate (~7 s)
 npm run eval:live        # intelligence eval, real model through Ollama (hours; run only when JARVIS is idle)
