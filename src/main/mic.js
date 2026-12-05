@@ -24,45 +24,61 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {}, now = Date.
       show: false, width: 200, height: 100, skipTaskbar: true,
       webPreferences: { preload: path.join(__dirname, 'preload-mic.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
-    win.loadFile(path.join(__dirname, '..', 'ui', 'mic.html'));
-    win.on('closed', () => { win = null; ready = false; running = false; });
+    const w = win;
+    w.loadFile(path.join(__dirname, '..', 'ui', 'mic.html'));
+    w.on('closed', () => { if (win === w) { win = null; ready = false; running = false; } });
+    // A crashed page leaves the window alive with a dead page: mic, wake word and speech would stay silent until JARVIS restarts.
+    // Drop it, fail the sounds waiting on it, and report a mic failure: start() builds a fresh page after the back-off.
+    w.webContents.on('render-process-gone', (_e, d) => {
+      if (win !== w) return;
+      win = null; ready = false; running = false;
+      for (const p of [...playing.values()]) p.failed('the mic page stopped');
+      try { w.destroy(); } catch { /* gone */ }
+      failed({ ok: false, reason: `the mic page stopped (${d?.reason || 'unknown'})` });
+      if (want) start();
+    });
   }
 
   const send = c => { if (win && !win.isDestroyed() && ready) win.webContents.send('mic:cmd', c); };
   const fromMic = e => win && !win.isDestroyed() && e.sender === win.webContents;
 
-  ipcMain.on('mic:ready', e => { if (!fromMic(e)) return; ready = true; if (want) start(); });
+  const waiters = new Set();   // play() calls waiting for the page to load
+  ipcMain.on('mic:ready', e => { if (!fromMic(e)) return; ready = true; for (const go of [...waiters]) go(); if (want) start(); });
   ipcMain.on('mic:pcm', (e, data) => { if (!fromMic(e) || !running) return; const f = toInt16(data); if (f) onFrame(f, 16000); });
   // A failed open is retried after a back-off (2 s doubling to 60 s), never at once: a failure makes the state idle, and
   // the state handler calls start() again, which used to loop thousands of times a second. One log line per outage.
   let fails = 0, retryAt = 0, retryTimer = null;
+  function failed(s) {
+    running = false;
+    if (!fails) log('mic unavailable:', s.reason);
+    fails++;
+    retryAt = now() + Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (fails - 1));
+    onStatus(s);
+  }
   ipcMain.on('mic:status', (e, s) => {
     if (!fromMic(e)) return;
-    if (s.ok) {
-      if (fails) log(`mic works again after ${fails} failed ${fails === 1 ? 'try' : 'tries'}`);
-      fails = 0; retryAt = 0;
-      if (s.reason) log('mic:', s.reason);
-    } else {
-      running = false;
-      if (!fails) log('mic unavailable:', s.reason);
-      fails++;
-      retryAt = now() + Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (fails - 1));
-    }
+    if (!s.ok) { failed(s); return; }
+    if (fails) log(`mic works again after ${fails} failed ${fails === 1 ? 'try' : 'tries'}`);
+    fails = 0; retryAt = 0;
+    if (s.reason) log('mic:', s.reason);
     onStatus(s);
   });
 
+  function retryLater(wait) {
+    if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; if (want) start(); }, wait);
+  }
+
   function start() {
     want = true;
+    // no page (it crashed): a new one only after the back-off, so a page that crashes as it loads cannot loop
+    if (!win && retryAt > now()) { retryLater(retryAt - now()); return; }
     ensure();
     const dev = getDeviceId() || null;
     if (running && dev === lastDevice) return;
     if (!ready) return;          // starts on mic:ready
     // a new device choice is tried at once; the same failing device waits out its back-off
     const wait = dev === lastDevice ? retryAt - now() : 0;
-    if (wait > 0) {
-      if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; if (want) start(); }, wait);
-      return;
-    }
+    if (wait > 0) { retryLater(wait); return; }
     running = true; lastDevice = dev;
     send({ cmd: 'start', deviceId: dev });
   }
@@ -86,16 +102,13 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {}, now = Date.
     else if (m.phase === 'error') p.failed(m.error);
     else p.ended();
   });
-  // The page loads on first use. If it never does (window closed or crashed), stop polling after READY_MS instead of for ever.
+  // The page loads on first use; mic:ready wakes the waiters (no polling). If it never loads, give up after READY_MS.
   const whenReady = () => new Promise((res, rej) => {
     ensure();
-    const t0 = Date.now();
-    const check = () => {
-      if (ready) res();
-      else if (Date.now() - t0 > READY_MS) rej(new Error('the mic window did not load'));
-      else setTimeout(check, 20);
-    };
-    check();
+    if (ready) { res(); return; }
+    const go = () => { clearTimeout(t); waiters.delete(go); res(); };
+    const t = setTimeout(() => { waiters.delete(go); rej(new Error('the mic window did not load')); }, READY_MS);
+    waiters.add(go);
   });
 
   async function play(pcm, rate, { signal, onLevel } = {}) {
@@ -127,7 +140,7 @@ function createMic({ getDeviceId, onFrame, onStatus, log = () => {}, now = Date.
     });
   }
 
-  return { start, stop, ensure, play, get running() { return running; }, destroy() { clearTimeout(retryTimer); if (win && !win.isDestroyed()) win.destroy(); } };
+  return { start, stop, ensure, play, get running() { return running; }, destroy() { want = false; clearTimeout(retryTimer); retryTimer = null; const w = win; win = null; if (w && !w.isDestroyed()) w.destroy(); } };
 }
 
 // RMS (0..1, scaled for display) of the ~33 ms of audio playing at time t.

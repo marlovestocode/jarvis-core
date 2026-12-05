@@ -476,13 +476,17 @@ ctx.orchestrator = createOrchestrator({
   timeoutMs: 120000, // a cold model load plus thinking can be slow on the first turn
 });
 
+let loginQueue = Promise.resolve();   // the schtasks calls are async now: one apply at a time, in order, reading the config when it runs
 ctx.applyLogin = () => {
   if (DEV_RUN) return; // tests and self-checks never touch Windows startup
-  try {
-    const r = createStartup({ setLoginItem: o => app.setLoginItemSettings(o), execPath: process.execPath, appPath: path.resolve(app.getAppPath()), packaged: app.isPackaged })
-      .apply(ctx.config.startAtLogin);
-    ctx.log(`start with Windows: ${r.enabled ? 'on' : 'off'} via ${r.via}${r.note ? ' (' + r.note + ')' : ''}`);
-  } catch (err) { ctx.log('startup setting failed:', err.message); }
+  loginQueue = loginQueue.then(async () => {
+    try {
+      const r = await createStartup({ setLoginItem: o => app.setLoginItemSettings(o), execPath: process.execPath, appPath: path.resolve(app.getAppPath()), packaged: app.isPackaged })
+        .apply(ctx.config.startAtLogin);
+      ctx.log(`start with Windows: ${r.enabled ? 'on' : 'off'} via ${r.via}${r.note ? ' (' + r.note + ')' : ''}`);
+    } catch (err) { ctx.log('startup setting failed:', err.message); }
+  });
+  return loginQueue;
 };
 
 function applyHotkeys() {
