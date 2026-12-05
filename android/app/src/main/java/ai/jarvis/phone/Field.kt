@@ -53,13 +53,13 @@ class Field {
     private val pending = ArrayList<FloatArray>()
     fun poke(x: Float, y: Float, amp: Float, rad: Float = 1.6f) = synchronized(pending) { pending.add(floatArrayOf(x, y, amp, rad)) }
     /** A card's data changed: a pulse from its middle. */
-    fun pulse(key: String) { anchors[key]?.let { poke(it.center.x, it.center.y, 3.2f, 2.4f) } }
+    fun pulse(key: String) { anchors[key]?.let { poke(it.center.x, it.center.y, 1.6f, 2.2f) } }
     /** A tool step or a reply: a pulse from the mark. */
-    fun pulseCore(amp: Float = 3.2f) { anchors["core"]?.let { poke(it.center.x, it.center.y, amp, 2f) } }
+    fun pulseCore(amp: Float = 1.5f) { anchors["core"]?.let { poke(it.center.x, it.center.y, amp, 2f) } }
     fun scrolled(dy: Float) { scrollV += dy }
     fun sweep(dir: Int) { sweepDir = dir; sweepX = if (dir > 0) 0f else w }
     /** Unlock: the field spreads out from the mark while one big wave rolls out with it. */
-    fun open() { reveal = 0f; revealing = true; pulseCore(6f) }
+    fun open() { reveal = 0f; revealing = true; pulseCore(2.6f) }
 
     internal var w = 0f; internal var h = 0f; internal var sp = 1f
     internal var cols = 0; internal var rows = 0
@@ -100,19 +100,19 @@ class Field {
         voice += ((if (m == Mood.Listen || m == Mood.Talk) level().coerceIn(0f, 1f) else 0f) - voice) * 0.3f
         if (revealing) { reveal = min(1f, reveal + dt / 1.4f); if (reveal >= 1f) revealing = false }
         // the sources, all feeding the same surface
-        if (t > nextDrop) { inject(sp * 3 + rnd(t) * (w - sp * 6), h * 0.15f + rnd(t * 1.7f) * h * 0.7f, 0.9f, 1.4f); nextDrop = t + 2.2f + 2f * rnd(t * 3.1f) }
+        if (t > nextDrop) { inject(sp * 3 + rnd(t) * (w - sp * 6), h * 0.15f + rnd(t * 1.7f) * h * 0.7f, 0.45f, 1.4f); nextDrop = t + 4.5f + 3f * rnd(t * 3.1f) }
         if (m == Mood.Think && t - lastThink > 1.7f) { pulseCore(); lastThink = t }
         val core = anchors["core"]
-        if (m == Mood.Talk && core != null) inject(core.center.x, core.center.y, voice * 0.55f, 1.6f)
-        if (m == Mood.Listen) { val cx = w - sp * 5; val cy = h * 0.78f; var a = 0f; while (a < 6.28f) { inject(cx + kotlin.math.cos(a + t) * sp * 5, cy + sin(a + t) * sp * 5, -voice * 0.18f, 1.2f); a += 0.5f } }
-        if (abs(scrollV) > 0.5f) { val ey = if (scrollV > 0) h * 0.86f else h * 0.14f; var x = sp; while (x < w) { inject(x, ey, (scrollV * 0.012f).coerceIn(-1.2f, 1.2f), 1.2f); x += sp * 2 }; scrollV *= 0.6f }
-        if (sweepDir != 0) { var y = h * 0.12f; while (y < h * 0.88f) { inject(sweepX, y, 0.85f, 1.4f); y += sp * 1.8f }; sweepX += sweepDir * sp * 1.7f; if (sweepX < -sp || sweepX > w + sp) sweepDir = 0 }
+        if (m == Mood.Talk && core != null) inject(core.center.x, core.center.y, voice * 0.25f, 1.6f)
+        if (m == Mood.Listen) { val cx = w - sp * 5; val cy = h * 0.78f; var a = 0f; while (a < 6.28f) { inject(cx + kotlin.math.cos(a + t) * sp * 5, cy + sin(a + t) * sp * 5, -voice * 0.08f, 1.2f); a += 0.5f } }
+        if (abs(scrollV) > 0.5f) { val ey = if (scrollV > 0) h * 0.86f else h * 0.14f; var x = sp; while (x < w) { inject(x, ey, (scrollV * 0.004f).coerceIn(-0.4f, 0.4f), 1.2f); x += sp * 2 }; scrollV *= 0.6f }
+        if (sweepDir != 0) { var y = h * 0.12f; while (y < h * 0.88f) { inject(sweepX, y, 0.4f, 1.4f); y += sp * 1.8f }; sweepX += sweepDir * sp * 1.7f; if (sweepX < -sp || sweepX > w + sp) sweepDir = 0 }
         synchronized(pending) { for (q in pending) inject(q[0], q[1], q[2], q[3]); pending.clear() }
         repeat(2) {
             for (r in 1 until rows - 1) for (c in 1 until cols - 1) {
                 val i = r * cols + c
                 val lap = u[i - 1] + u[i + 1] + u[i - cols] + u[i + cols] - 4 * u[i]
-                n[i] = (2 * u[i] - p[i] + 0.22f * lap) * 0.988f
+                n[i] = (2 * u[i] - p[i] + 0.22f * lap) * 0.972f
             }
             val o = p; p = u; u = n; n = o
         }
@@ -152,8 +152,8 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
                         for (ch in e.changes) {
                             val pos = ch.position
-                            if (ch.pressed && !ch.previousPressed) { f.poke(pos.x, pos.y, 2.4f, 1.8f); lastX = pos.x; lastY = pos.y }
-                            else if (ch.pressed) { val d = hypot(pos.x - lastX, pos.y - lastY); if (d > f.sp * 0.7f) { f.poke(pos.x, pos.y, 0.5f + min(1f, d / (f.sp * 2)), 1.3f); lastX = pos.x; lastY = pos.y } }
+                            if (ch.pressed && !ch.previousPressed) { f.poke(pos.x, pos.y, 1.1f, 1.6f); lastX = pos.x; lastY = pos.y }
+                            else if (ch.pressed) { val d = hypot(pos.x - lastX, pos.y - lastY); if (d > f.sp * 0.7f) { f.poke(pos.x, pos.y, 0.2f + 0.35f * min(1f, d / (f.sp * 2)), 1.3f); lastX = pos.x; lastY = pos.y } }
                         }
                     }
                 }
@@ -172,15 +172,15 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
                 for (r in 1 until f.rows - 1) for (c in 1 until cols - 1) {
                     val i = r * cols + c
                     val gx = u[i + 1] - u[i - 1]; val gy = u[i + cols] - u[i - cols]
-                    val x = f.x(c, r) + gx * f.sp * 0.25f; val y = f.y(r) + gy * f.sp * 0.25f
+                    val x = f.x(c, r) + gx * f.sp * 0.08f; val y = f.y(r) + gy * f.sp * 0.08f
                     val dc = hypot(x - core.x, y - core.y)
                     // the mark's own idle drift, scaled up to the whole screen
                     var s = 0.5f + 0.5f * sin(x / size.width * 7f - y / size.height * 9f + t * 0.45f)
                     var v = 0.10f + 0.14f * s * s
                     // thinking: light travels inward along the field to the mark
                     s = max(0f, sin(dc / f.sp * 0.6f + t * 4.2f)); s *= s; s *= s; s *= s
-                    v += f.think * 0.45f * s * max(0f, 1f - dc / (size.width * 1.8f))
-                    v += min(1f, abs(u[i]) * 1.1f)
+                    v += f.think * 0.25f * s * max(0f, 1f - dc / (size.width * 1.8f))
+                    v += min(0.7f, abs(u[i]) * 0.8f)
                     v *= ((f.reveal * size.height * 1.2f - dc) / (f.sp * 8)).coerceIn(0f, 1f)
                     e[i] = v * g; px[i] = x; py[i] = y
                     val b = when { v < 0.12f -> 0; v < 0.2f -> 1; v < 0.32f -> 2; v < 0.5f -> 3; v < 0.75f -> 4; else -> 5 }
@@ -188,8 +188,8 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
                 }
                 // constellations: excited neighbours join up
                 for (r in 1 until f.rows - 2) for (c in 1 until cols - 2) {
-                    val i = r * cols + c; if (e[i] < 0.34f) continue
-                    for (j in intArrayOf(i + 1, i + cols)) if (e[j] >= 0.34f && nl + 4 <= lines.size) { lines[nl++] = px[i]; lines[nl++] = py[i]; lines[nl++] = px[j]; lines[nl++] = py[j] }
+                    val i = r * cols + c; if (e[i] < 0.45f) continue
+                    for (j in intArrayOf(i + 1, i + cols)) if (e[j] >= 0.45f && nl + 4 <= lines.size) { lines[nl++] = px[i]; lines[nl++] = py[i]; lines[nl++] = px[j]; lines[nl++] = py[j] }
                 }
                 val dp = density.density
                 drawIntoCanvas { cv ->
