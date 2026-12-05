@@ -168,7 +168,7 @@
     <div class="group" data-tab="look">
       <div class="group-label">Accent</div>
       <div class="swatches" id="swatches"></div>
-      <label class="slider-row"><span>Hue</span><input type="range" id="hue" min="0" max="359"></label>
+      <label class="slider-row"><span>Hue</span><input type="range" id="hue" min="0" max="359" data-unit="deg"></label>
       <label class="slider-row"><span>Glow</span><input type="range" id="glow" min="0" max="100"></label>
     </div>
 
@@ -274,14 +274,14 @@
     <div class="group">
       <div class="group-label">Color</div>
       <div class="swatches" id="tile-swatches"></div>
-      <label class="slider-row"><span>Hue</span><input type="range" id="tile-hue" min="0" max="359"></label>
+      <label class="slider-row"><span>Hue</span><input type="range" id="tile-hue" min="0" max="359" data-unit="deg"></label>
       <label class="toggle-row"><span>Follow the app's accent</span><input type="checkbox" id="tile-theme"></label>
     </div>
     <div class="group">
       <div class="group-label">Style</div>
       <div class="seg" id="tile-style"><button data-v="glass">Glass</button><button data-v="solid">Solid</button><button data-v="outline">Outline</button><button data-v="glow">Glow</button></div>
       <div class="seg" id="tile-show"><button data-v="full">Full text</button><button data-v="compact">Compact</button><button data-v="big">Big number</button></div>
-      <label class="slider-row"><span>Refresh</span><input type="range" id="tile-refresh" min="1" max="60"></label>
+      <label class="slider-row"><span>Refresh</span><input type="range" id="tile-refresh" min="1" max="60" data-unit="min"></label>
       <p class="hint" id="tile-refresh-txt"></p>
     </div>
     <div class="sheet-actions">

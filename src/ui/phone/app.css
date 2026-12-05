@@ -530,3 +530,55 @@ html[data-hero="slim"] .hc-row { flex-wrap: nowrap; overflow: hidden; }
 .tile-preview { margin: 0 0 14px; pointer-events: none; grid-auto-rows: 104px; }
 .tile-preview .tile { animation: none; }
 .tile-preview .tile.s, .tile-preview .tile.t { grid-column: 1 / span 1; }
+
+/* ---------- shared components (one look for every menu) ---------- */
+/* sliders: a thick track that fills to the thumb, a big thumb for thumbs, and the value beside it */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 34px; margin: 0; background: transparent; cursor: pointer; touch-action: pan-y;
+  --p: 50%;
+}
+input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 999px; background: linear-gradient(90deg, var(--acc) 0 var(--p), hsl(var(--h) 100% 62% / .16) var(--p) 100%); box-shadow: inset 0 0 0 1px hsl(var(--h) 100% 62% / .2); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -9px; border-radius: 50%; background: radial-gradient(circle at 50% 40%, #fff, var(--acc-soft) 45%, var(--acc)); border: 2px solid hsl(var(--h) 60% 8%); box-shadow: 0 0 0 1px var(--acc), 0 0 calc(14px * var(--glow)) var(--acc); transition: transform .15s var(--ease); }
+input[type="range"].active::-webkit-slider-thumb { transform: scale(1.18); }
+input[type="range"]::-moz-range-track { height: 8px; border-radius: 999px; background: hsl(var(--h) 100% 62% / .16); }
+input[type="range"]::-moz-range-progress { height: 8px; border-radius: 999px; background: var(--acc); }
+input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--acc-soft); border: 2px solid hsl(var(--h) 60% 8%); box-shadow: 0 0 0 1px var(--acc); }
+.range-val { flex: none; min-width: 3.6em; text-align: right; font-family: var(--mono); font-size: .76rem; color: var(--acc-soft); font-variant-numeric: tabular-nums; }
+#tile-hue + .range-val, #hue + .range-val { min-width: 3em; }
+#tile-refresh + .range-val { display: none; }
+
+/* segmented choices: a rounded track, the chosen option a lit pill */
+.seg { display: flex; gap: 4px; padding: 4px; border: 1px solid hsl(var(--h) 100% 62% / .22); border-radius: calc(var(--r) + 8px); background: hsl(var(--h) 60% 4% / .6); overflow: visible; }
+.seg button { flex: 1; min-height: 40px; padding: 8px 6px; border: 0; border-radius: calc(var(--r) + 4px); background: none; font-size: .82rem; line-height: 1.2; color: var(--muted); cursor: pointer; transition: background .2s, color .2s, box-shadow .2s; }
+.seg button + button { border-left: 0; }
+.seg button.on { background: linear-gradient(180deg, hsl(var(--h) 100% 62% / .32), hsl(var(--h) 100% 62% / .16)); color: #fff; box-shadow: inset 0 0 0 1px var(--acc), 0 0 calc(14px * var(--glow)) -4px var(--acc); }
+.seg button:active { transform: scale(.97); }
+
+/* switches: bigger, with a lit knob */
+input[type="checkbox"] { width: 52px; height: 30px; border-radius: 15px; flex: none; }
+input[type="checkbox"]::after { top: 3px; left: 3px; width: 22px; height: 22px; }
+input[type="checkbox"]:checked::after { transform: translateX(22px); }
+.toggle-row { min-height: 44px; }
+
+/* buttons: one height, one radius */
+.btn { min-height: 46px; border-radius: calc(var(--r) + 6px); }
+.btn:active { transform: scale(.97); }
+
+/* sheets: a real grab bar, a drag that follows the finger */
+.sheet { overscroll-behavior: contain; will-change: transform; }
+.sheet-handle { position: relative; width: 48px; height: 5px; margin: 2px auto 14px; background: hsl(var(--h) 100% 70% / .45); cursor: grab; touch-action: none; }
+.sheet-handle::before { content: ""; position: absolute; inset: -14px -60px; }
+.sheet-title, .detail-head { touch-action: none; }
+.sheet.dragging { transition: none !important; animation: none; user-select: none; }
+
+/* tiles in edit mode: scroll anywhere, move by the grip */
+.editing .tile { touch-action: manipulation; }
+.editing .tile::before { content: none; }
+.tile-grip { position: absolute; top: 6px; right: 6px; z-index: 2; width: 34px; height: 34px; box-sizing: border-box; padding: 7px 10px; border-radius: 10px; touch-action: none; cursor: grab;
+  background: radial-gradient(circle, hsl(var(--th) 100% 75%) 1.5px, transparent 2px) 0 0 / 7px 6.6px content-box, hsl(var(--th) 100% 62% / .14); border: 1px solid hsl(var(--th) 100% 62% / .4); }
+.tile-grip::before { content: ""; position: absolute; inset: -6px; }
+.editing .tile .tile-head { padding-right: 34px; }
+.editing .tile .tile-head .age { display: none; }
+.editing .tile { animation: wiggle .5s ease-in-out infinite alternate; }
+.editing .tile:nth-child(2n) { animation-delay: -.25s; }
+@keyframes wiggle { from { transform: rotate(-.4deg); } to { transform: rotate(.4deg); } }

@@ -513,6 +513,7 @@
     syncGlobeControls();
     for (const s of document.querySelectorAll('.swatch')) s.classList.toggle('on', Number(s.dataset.h) === Number(look.hue));
     renderChips();
+    syncRanges();
   }
 
   function buildSheet() {
@@ -558,6 +559,56 @@
     $('cust-presets').addEventListener('click', () => { closeSheets(); setTab('home'); renderPresets(); openSheet('preset-sheet'); });
     $('close-sheet').addEventListener('click', close);
     $('scrim').addEventListener('click', close);
+  }
+
+  // ---------- shared components ----------
+  // Sliders: the filled part of the track and a value bubble follow the thumb. A slider set from code is refreshed by syncRanges().
+  function syncRange(r) {
+    const min = Number(r.min || 0), max = Number(r.max || 100);
+    r.style.setProperty('--p', `${((Number(r.value) - min) / (max - min)) * 100}%`);
+    const out = r.parentElement?.querySelector('.range-val');
+    if (out) out.textContent = r.dataset.unit === 'deg' ? `${r.value}°` : r.dataset.unit === 'min' ? `${r.value} min` : `${r.value}${r.dataset.unit === 'none' ? '' : '%'}`;
+  }
+  function syncRanges() { for (const r of document.querySelectorAll('input[type="range"]')) syncRange(r); }
+  function initRanges() {
+    for (const r of document.querySelectorAll('input[type="range"]')) {
+      if (!r.parentElement.querySelector('.range-val')) r.after(el('output', 'range-val'));
+      r.addEventListener('input', () => syncRange(r));
+      r.addEventListener('pointerdown', () => r.classList.add('active'));
+      for (const ev of ['pointerup', 'pointercancel', 'blur']) r.addEventListener(ev, () => r.classList.remove('active'));
+    }
+    syncRanges();
+  }
+  // Sheets slide down to close: drag the handle or the title, or pull down when the sheet is scrolled to the top.
+  function initSheetDrag() {
+    for (const sh of document.querySelectorAll('.sheet')) {
+      let d = null;
+      sh.addEventListener('pointerdown', e => {
+        const grab = e.target.closest('.sheet-handle, .sheet-title, .detail-head');
+        if (!grab && sh.scrollTop > 0) return;
+        if (e.target.closest('input, textarea, button:not(.sheet-handle), .seg, .tile-preview, .tbl, pre, a')) return;
+        d = { y: e.clientY, t: performance.now(), dy: 0, grab: !!grab, id: e.pointerId };
+      });
+      sh.addEventListener('pointermove', e => {
+        if (!d || e.pointerId !== d.id) return;
+        d.dy = Math.max(0, e.clientY - d.y);
+        if (!d.on && d.dy > 8 && (d.grab || sh.scrollTop <= 0)) { d.on = true; sh.setPointerCapture(e.pointerId); sh.classList.add('dragging'); }
+        if (d.on) { e.preventDefault(); sh.style.transform = `translateY(${d.dy}px)`; $('scrim').style.opacity = String(Math.max(.2, 1 - d.dy / 400)); }
+      });
+      const end = () => {
+        if (!d) return;
+        const { on, dy, t } = d; d = null;
+        sh.classList.remove('dragging');
+        if (!on) return;
+        const fast = dy / Math.max(1, performance.now() - t) > .6;
+        if (dy > 110 || (fast && dy > 40)) {
+          sh.style.transition = 'transform .2s ease-in'; sh.style.transform = 'translateY(110%)'; buzz(6);
+          setTimeout(() => { closeSheets(); sh.style.transition = ''; sh.style.transform = ''; $('scrim').style.opacity = ''; }, 190);
+        } else { sh.style.transition = 'transform .25s var(--ease)'; sh.style.transform = ''; $('scrim').style.opacity = ''; setTimeout(() => { sh.style.transition = ''; }, 260); }
+      };
+      sh.addEventListener('pointerup', end);
+      sh.addEventListener('pointercancel', end);
+    }
   }
 
   function custTab(tab) {
@@ -662,6 +713,7 @@
     n.dataset.id = t.id;
     if (t.hue !== null && t.hue !== undefined) n.style.setProperty('--th', String(t.hue));
     const head = el('div', 'tile-head');
+    if (editing) { const g = el('span', 'tile-grip'); g.setAttribute('aria-hidden', 'true'); n.appendChild(g); }
     head.appendChild(svg(ICONS[t.kind]));
     head.appendChild(el('span', '', t.title || k.name));
     n.appendChild(head);
@@ -877,7 +929,8 @@ From ${d.source}` : ''}`,
     box.addEventListener('pointerdown', e => {
       const node = e.target.closest('.tile');
       if (!node) return;
-      drag = { id: node.dataset.id, startX: e.clientX, startY: e.clientY, node, moved: false, ghost: null, long: false };
+      // in edit mode a tile moves only by its grip, so the rest of the screen still scrolls
+      drag = { id: node.dataset.id, startX: e.clientX, startY: e.clientY, node, moved: false, ghost: null, long: false, grip: !!e.target.closest('.tile-grip') };
       // a long press outside edit mode opens edit mode on this tile
       drag.timer = setTimeout(() => { if (drag && !drag.moved && !editing) { drag.long = true; editing = true; buzz(20); renderTiles(); openTileEditor(drag.id); } }, 550);
     });
@@ -887,7 +940,7 @@ From ${d.source}` : ''}`,
       if (!drag.moved && Math.hypot(dx, dy) > 8) {
         drag.moved = true;
         clearTimeout(drag.timer);
-        if (!editing) { drag = null; return; }   // a scroll, not a drag
+        if (!editing || !drag.grip) { drag = null; return; }   // a scroll, not a drag
         const r = drag.node.getBoundingClientRect();
         drag.ghost = drag.node.cloneNode(true);
         drag.ghost.classList.add('drag-ghost');
@@ -905,11 +958,17 @@ From ${d.source}` : ''}`,
         for (const n of box.querySelectorAll('.drop-target')) n.classList.remove('drop-target');
         const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tile');
         if (over && over !== drag.node) over.classList.add('drop-target');
+        // near the top or bottom edge the list scrolls under the tile
+        const pane = $('pane-home'), pr = pane.getBoundingClientRect();
+        const edge = e.clientY < pr.top + 70 ? -1 : e.clientY > pr.bottom - 70 ? 1 : 0;
+        clearInterval(drag.scroll);
+        if (edge) drag.scroll = setInterval(() => { pane.scrollTop += edge * 9; }, 16);
       }
     });
     const end = e => {
       if (!drag) return;
       clearTimeout(drag.timer);
+      clearInterval(drag.scroll);
       const d = drag;
       drag = null;
       if (d.ghost) {
@@ -947,6 +1006,7 @@ From ${d.source}` : ''}`,
     $('tile-sheet-title').textContent = `${KINDS[t.kind].name.toUpperCase()} TILE`;
     // a live preview of this one tile, at its size and style, so a change is seen without closing the sheet
     const pv = renderTile(t); pv.tabIndex = -1; $('tile-preview').replaceChildren(pv);
+    queueMicrotask(syncRanges);
     $('tile-name').value = t.title || '';
     $('tile-name').placeholder = KINDS[t.kind].name;
     $('tile-ask-group').hidden = t.kind !== 'ask';
@@ -1483,6 +1543,8 @@ From ${d.source}` : ''}`,
     mountOrbs();
     buildSheet();
     applyLook();
+    initRanges();
+    initSheetDrag();
     renderCode();
     $('pair-code').addEventListener('input', renderCode);
     $('pair-code').addEventListener('blur', tidyCode);
