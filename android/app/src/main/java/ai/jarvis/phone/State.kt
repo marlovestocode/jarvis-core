@@ -254,8 +254,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                add(false, reply)
-                if (last.optString("reply").isNotEmpty()) say(reply)   // asked by voice: answered by voice
+                val rid = add(false, reply)
+                if (last.optString("reply").isNotEmpty()) say(reply, rid)   // asked by voice: answered by voice
             } catch (e: Exception) {
                 onFail(e)
                 add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
@@ -291,16 +291,16 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                add(false, reply)
-                if (readAloud && last.optString("reply").isNotEmpty()) say(reply)
+                val rid = add(false, reply)
+                if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true, ask = q)
             } finally { thinking = false; step = "" }
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice)); return id }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask)); return id }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------

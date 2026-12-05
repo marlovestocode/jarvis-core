@@ -1,4 +1,5 @@
 package ai.jarvis.phone
+import kotlinx.coroutines.launch
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
@@ -53,10 +54,21 @@ fun rememberNow(): Long {
     return now
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open: (String) -> Unit, ask: (String) -> Unit) {
     val now = rememberNow()
     val born = remember { System.currentTimeMillis() }
+    val p = LocalPalette.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var refreshing by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    // pull down to refresh every card at once; each card says what changed as its answer arrives
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, onRefresh = {
+        refreshing = true; state.refresh(); scope.launch { kotlinx.coroutines.delay(1200); refreshing = false }
+    }, state = pull, indicator = {
+        androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter).padding(top = top.dp), containerColor = p.bar, color = p.accentSoft)
+    }) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Box(Modifier.rise(0, born)) { Hero(state, now) { open("weather@hero") } } }
         item {
@@ -70,6 +82,7 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
         item { Box(Modifier.rise(4, born)) { TextTile("news", state.tiles["news"], state.tags["news"], lines = 6) { open("news") } } }
         item { Box(Modifier.rise(5, born)) { TextTile("lists", state.tiles["lists"], state.tags["lists"], lines = 5) { open("lists") } } }
         item { Spacer(Modifier.height(8.dp)) }
+    }
     }
 }
 

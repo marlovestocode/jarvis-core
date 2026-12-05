@@ -162,7 +162,7 @@ fun Shell(state: AppState) {
     val field = LocalField.current
     SideEffect { field.mood = state.mood; field.level = { if (state.listening) state.voice.level else state.voice.outLevel() } }
     LaunchedEffect(state.step) { if (state.thinking && state.step.isNotEmpty()) field.pulseCore() }
-    LaunchedEffect(state.chat.size) { if (state.chat.lastOrNull()?.mine == false) field.pulseCore(2.4f) }
+    LaunchedEffect(state.chat.size) { if (state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); haptic(TICK) } }
     LaunchedEffect(Unit) {
         var seen = System.currentTimeMillis()
         snapshotFlow { state.tags.toMap() }.collect { m -> m.forEach { (k, v) -> if (v.second > seen) field.pulse(k) }; seen = System.currentTimeMillis() }
@@ -194,7 +194,7 @@ fun Shell(state: AppState) {
                         // cards dissolve before they reach the tab bar and the phone's own nav buttons, instead of running under both
                         if (tab != Tab.Chat) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((bottomInset + 92).dp)
                             .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to LocalPalette.current.bg.copy(alpha = 0.82f), 1f to LocalPalette.current.bg.copy(alpha = 0.97f))))
-                        StatusStrip(state, tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 78.dp))
+                        StatusStrip(state, tab, onOpen = { k -> haptic(TAP); overlay = k }, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 78.dp))
                         TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); field.sweep(if (it.ordinal > tab.ordinal) 1 else -1); tab = it }
                     }
                 }
@@ -227,7 +227,7 @@ private fun TopBar(state: AppState, modifier: Modifier) {
 // What Jarvis is doing, or what just changed, in plain words. It shows while he works, listens or speaks, and for a
 // few seconds after something updates; otherwise it stays out of the way.
 @Composable
-private fun StatusStrip(state: AppState, tab: Tab, modifier: Modifier) {
+private fun StatusStrip(state: AppState, tab: Tab, onOpen: (String) -> Unit, modifier: Modifier) {
     val p = LocalPalette.current
     val now = rememberNow()
     val n = state.notice
@@ -244,7 +244,9 @@ private fun StatusStrip(state: AppState, tab: Tab, modifier: Modifier) {
         exit = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically(tween(200)) { it / 2 }) {
         var last by remember { mutableStateOf(line ?: ("" to "")) }
         if (line != null) last = line
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bar).border(0.8.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
+        // a "what changed" line opens that card; while Jarvis works it is just a readout
+        val key = n?.key?.takeIf { !state.thinking && !state.listening && !state.voice.talking }
+        Row(Modifier.then(if (key != null) Modifier.tap(kind = null, scale = 0.97f) { onOpen(key) } else Modifier).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bar).border(0.8.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "dot").animateFloat(0.4f, 1f, androidx.compose.animation.core.infiniteRepeatable(tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
             Box(Modifier.size(7.dp).clip(CircleShape).background(p.accentSoft.copy(alpha = if (state.thinking || state.listening || state.voice.talking) pulse else 1f)))

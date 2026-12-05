@@ -103,7 +103,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
             if (state.listening) item(key = "listening") {
-                Box(Modifier.fillMaxWidth().animateItem(placementSpec = null), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = androidx.compose.animation.core.tween(200), placementSpec = null, fadeOutSpec = null), contentAlignment = Alignment.CenterEnd) {
                     Row(Modifier.clip(MINE).border(0.8.dp, p.accent.copy(alpha = 0.55f), MINE).background(p.accent.copy(alpha = 0.10f)).padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         // fixed size: the mark swells inside its box with the voice level instead of resizing the row each frame
@@ -144,7 +144,7 @@ private fun Composer(state: AppState, bottom: Int) {
     val send = { if (text.isNotBlank() && !state.thinking) { haptic(TAP); state.send(text); text = "" } }
     // the composer sits on a fade, so messages scrolling under it dissolve instead of colliding with the field
     Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to p.bg.copy(alpha = 0.85f), 1f to p.bg.copy(alpha = 0.95f))).padding(start = 14.dp, end = 14.dp, bottom = bottom.dp, top = 14.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.07f)).border(0.6.dp, Hairline, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 13.dp)) {
+        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(p.bar).border(0.8.dp, if (text.isNotEmpty()) p.accent.copy(alpha = 0.55f) else p.edge.copy(alpha = 0.16f), RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 13.dp)) {
             if (text.isEmpty()) Text("Message Jarvis", style = MaterialTheme.typography.bodyLarge.copy(color = Faint))
             BasicTextField(text, { text = it.take(2000) }, textStyle = MaterialTheme.typography.bodyLarge, cursorBrush = SolidColor(p.accent), maxLines = 6,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }), modifier = Modifier.fillMaxWidth())
@@ -152,8 +152,8 @@ private fun Composer(state: AppState, bottom: Int) {
         Spacer(Modifier.size(8.dp))
         val ready = text.isNotBlank() && !state.thinking
         if (text.isBlank()) MicButton(state) else
-        Box(Modifier.tap(enabled = ready, kind = null) { send() }.size(48.dp).clip(CircleShape).background(if (ready) p.accent else Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-            Icon(Ic.Send, if (ready) Color.White else Faint, 20.dp)
+        Box(Modifier.tap(enabled = ready, kind = null) { send() }.size(48.dp).clip(CircleShape).background(if (ready) androidx.compose.ui.graphics.lerp(p.accent, Color.Black, 0.3f) else p.bar), contentAlignment = Alignment.Center) {
+            Icon(Ic.Send, if (ready) Color.White else Muted, 20.dp)
         }
     }
 }
@@ -166,7 +166,7 @@ private fun MicButton(state: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val scale by androidx.compose.animation.core.animateFloatAsState(if (state.listening) 1.25f + 0.25f * state.voice.level else 1f, androidx.compose.animation.core.spring(0.5f, 500f), label = "mic")
-    Box(Modifier.size(48.dp).scale(scale).clip(CircleShape).background(if (state.listening) p.accent else Color.White.copy(alpha = 0.07f))
+    Box(Modifier.size(48.dp).scale(scale).clip(CircleShape).background(if (state.listening) androidx.compose.ui.graphics.lerp(p.accent, Color.Black, 0.3f) else p.bar).border(0.8.dp, p.edge.copy(alpha = 0.16f), CircleShape)
         .pointerInput(Unit) {
             detectTapGestures(onPress = {
                 if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { ask.launch(android.Manifest.permission.RECORD_AUDIO); return@detectTapGestures }
@@ -192,8 +192,8 @@ private fun MineBubble(text: String, modifier: Modifier) {
     val p = LocalPalette.current
     Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
         Text(text, modifier.clip(MINE)
-            .background(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.62f), p.accent.copy(alpha = 0.40f))))
-            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))), MINE)
+            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(p.accent, Color.Black, 0.46f), androidx.compose.ui.graphics.lerp(p.accent, Color.Black, 0.58f))))
+            .border(0.8.dp, Brush.verticalGradient(listOf(p.accentSoft.copy(alpha = 0.45f), p.accent.copy(alpha = 0.12f))), MINE)
             .padding(horizontal = 16.dp, vertical = 11.dp),
             style = MaterialTheme.typography.bodyLarge.copy(color = Color.White))
     }
@@ -204,8 +204,8 @@ private fun Card(modifier: Modifier = Modifier, tint: Color, header: @Composable
     Column(modifier.fillMaxWidth().padding(end = 22.dp)) {
         Row(Modifier.padding(start = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, content = header)
         Column(Modifier.fillMaxWidth().clip(HIS)
-            .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.10f), Color.White.copy(alpha = 0.025f))))
-            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.17f), Color.White.copy(alpha = 0.04f))), HIS)
+            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(LocalPalette.current.bar, tint, 0.07f).copy(alpha = 0.97f), androidx.compose.ui.graphics.lerp(LocalPalette.current.bg, LocalPalette.current.bar, 0.6f).copy(alpha = 0.97f))))
+            .border(0.7.dp, Brush.verticalGradient(listOf(LocalPalette.current.edge.copy(alpha = 0.26f), LocalPalette.current.edge.copy(alpha = 0.06f))), HIS)
             .padding(horizontal = 16.dp, vertical = 14.dp), content = body)
     }
 }
@@ -223,6 +223,10 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit) {
         Label(TIME.format(java.util.Date(m.at)), color = Faint)
     }) {
         Rich(m.text)
+        m.ask?.let { q ->
+            Spacer(Modifier.height(12.dp))
+            Chip("Try again", Ic.Spark, lit = true) { haptic(TAP); state.send(q) }
+        }
         if (!m.notice) {
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
@@ -255,8 +259,7 @@ private fun ScanLine() {
     val p = LocalPalette.current
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "scan")
     val x by t.animateFloat(-0.3f, 1.3f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.FastOutSlowInEasing)), label = "x")
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(2.dp)) {
-        drawRect(Color.White.copy(alpha = 0.06f))
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f)).border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))) {
         val w = size.width * 0.3f
         drawRect(Brush.horizontalGradient(listOf(Color.Transparent, p.accentSoft, Color.Transparent), startX = size.width * x - w / 2, endX = size.width * x + w / 2),
             topLeft = androidx.compose.ui.geometry.Offset(size.width * x - w / 2, 0f), size = androidx.compose.ui.geometry.Size(w, size.height))
