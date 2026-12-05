@@ -1,11 +1,12 @@
 // Space tools: the telescope helper (where to point, best nights, what's up tonight). Computed on the PC from home's coordinates.
 const sky = require('../space/sky');
 const facts = require('../space/facts');
-const tours = require('../space/tours');
+const { createSkyLab } = require('../space/skylab-control');
+const { resolvePlace } = require('../knowledge/location');
 
 const obj = properties => ({ type: 'object', properties, additionalProperties: false });
 
-function createSpaceTools({ getConfig, fetcher, bus, wallpaperClients } = {}) {
+function createSpaceTools({ getConfig, fetcher, bus, wallpaperClients, viewState = null, skylab = null } = {}) {
   const cfg = () => getConfig?.() || {};
   const skyFind = {
     name: 'sky_find',
@@ -60,28 +61,10 @@ function createSpaceTools({ getConfig, fetcher, bus, wallpaperClients } = {}) {
       }
     },
   };
-  // trusted: it only opens a view on the wallpaper, so its confirmation can back "I took you there"; its facts are fixed text
-  const skyTour = {
-    name: 'sky_tour',
-    effect: 'read', volatile: true,   // opens a view, changes no data: a repeat must run again
-    examples: ['take me somewhere amazing', 'show me something cool in space', 'give me a space tour', 'fly me through the Orion Nebula', 'show me a black hole', 'close sky lab'],
-    hint: 'sky_tour: opens a Sky Lab space view on the wallpaper (a surprise, or a named one) and gives facts to narrate; action close shuts it.',
-    description: 'Tour guide: open a big Sky Lab space view on the desktop wallpaper and get two short facts to tell the user. destination: a place such as "Orion Nebula", "black hole", "Halley", "Andromeda", or omit for a surprise.',
-    params: obj({
-      destination: { type: 'string', description: 'What to show; omit for a surprise.' },
-      action: { type: 'string', enum: ['go', 'close'], description: 'go (default) or close.' },
-    }),
-    async run(args = {}) {
-      const offline = () => (wallpaperClients ? wallpaperClients() === 0 : !bus);
-      if (args.action === 'close') { bus?.emit('globe', { op: 'skylab', close: true }); return offline() ? 'The wallpaper is not connected, so nothing changed.' : 'Sky Lab is closed.'; }
-      const s = tours.pick(args.destination);
-      if (!s) return `There is no Sky Lab view for "${args.destination}". Offer: ${tours.STOPS.map(x => x.title).join('; ')}.`;
-      bus?.emit('globe', { op: 'skylab', view: s.view, params: s.params || {} });
-      if (offline()) return `The wallpaper is not connected to me right now, so Sky Lab did NOT open. Tell the user plainly; it would have shown ${s.title}.`;
-      return `Sky Lab is opening on the wallpaper: ${s.title}${s.label ? ` (${s.label}; say so)` : ''}. Tell the user, then share: ${s.facts.join(' ')}`;
-    },
-  };
-  return [skyFind, spaceFacts, skyTour];
+  // Sky Lab (core/space/skylab-control.js): opens and steers the wallpaper views; trusted, its claims rest on the wallpaper's own ack.
+  // main.js passes the one instance it also uses for the fast path and the narrator; a harness without it gets its own.
+  const lab = skylab || createSkyLab({ bus, wallpaperClients, viewState, fetcher, getConfig, resolvePlace });
+  return [skyFind, spaceFacts, lab.tool];
 }
 
 module.exports = { createSpaceTools };

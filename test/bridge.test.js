@@ -945,3 +945,25 @@ test('public stream: a tour op carries an id matching the id pattern and nothing
   assert.equal(got[1].id, 'fly-route'); assert.equal(got[2].id, 'stop');
   for (const g of got.slice(3)) assert.deepEqual(Object.keys(g).sort(), ['t', 'type']);
 });
+
+// ---- Sky Lab (sky_lab): an id and a view with settings, a command, or close; ids and numbers only ----
+test('public stream: skylab passes a view with id-and-number settings, a command, or close, and nothing else', async () => {
+  const got = await globeOut([
+    { op: 'skylab', id: 'sl1a', view: 'sky', params: { year: -9999, dir: 'north' }, name: SECRET, text: SECRET },
+    { op: 'skylab', id: 'sl2b', cmd: { op: 'press', control: 'look-freely' }, text: SECRET },
+    { op: 'skylab', id: 'sl3c', view: 'exoplanets', params: { sys: '51 Peg' } },
+    { op: 'skylab', id: 'sl4d', close: true, view: undefined },
+    { op: 'skylab', id: 'sl5e', view: 'orion', params: { q: 'a sentence, with words in it that is long enough' } },
+    { op: 'skylab', id: 'sl6f', cmd: { op: 'eval', code: 'x' } },
+    { op: 'skylab', view: 'sky' },
+    { op: 'skylab', id: 'sl7g', params: { year: 1 } },
+    { op: 'skylab', id: 'sl8h', close: true, view: 'sky' },
+    { op: 'skylab', id: 'sl9i', view: 'Sky Lab!' },
+  ]);
+  assert.deepEqual(got[0], { type: 'globe', t: got[0].t, op: 'skylab', id: 'sl1a', view: 'sky', params: { year: -9999, dir: 'north' } });
+  assert.deepEqual(got[1], { type: 'globe', t: got[1].t, op: 'skylab', id: 'sl2b', cmd: { op: 'press', control: 'look-freely' } });
+  assert.deepEqual(got[2].params, { sys: '51 Peg' });
+  assert.deepEqual(got[3], { type: 'globe', t: got[3].t, op: 'skylab', id: 'sl4d', close: true });
+  for (const g of got.slice(4)) assert.deepEqual(Object.keys(g).sort(), ['t', 'type']);
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});

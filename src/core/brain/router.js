@@ -21,8 +21,10 @@ const ACTION = /\b(?:forget|remove|delete|erase|wipe|clean|clear)\b[^.?!]{0,60}\
 // A statement, not a request: no question mark and nothing that asks for a tool. Short or long, it is quick chat
 // ("I'm feeling tired today", "Hey Jarvis, I was just wondering how your day is going ...").
 const STATEMENT = /^(?:hey|hi|hello|yo|good (?:morning|evening|afternoon|night)|i['’]?m|i am|i feel|i['’]?ve|i was|i have been|that['’]?s|this is|it['’]?s been|what a)\b/i;
-// Moving the desktop globe (globe_focus) or opening a Sky Lab view (sky_tour): a request for a tool even when it is short ("take me to Israel", "zoom into Kenya", "take me somewhere amazing").
+// Moving the desktop globe (globe_focus) or opening a Sky Lab view (sky_lab): a request for a tool even when it is short ("take me to Israel", "zoom into Kenya", "take me somewhere amazing").
 const GLOBE = /\b(?:globe|zoom(?:ed|ing)?(?: (?:in|out|into|on|to))?|fly(?:ing)? (?:me |us )?(?:to|over|into|through)|take me to|take me (?:somewhere|anywhere)|(?:space|sky|cosmic) tour|sky ?lab|show me a black hole|show me (?:\w+ ){0,3}on (?:the )?(?:globe|map)|(?:show me|go to|take me to|fly to|zoom (?:in )?(?:on|to|into)) (?:the )?(?:moon|sun|solar system|planets?|mercury|venus|mars|jupiter|saturn|uranus|neptune|galilean moons|io|europa|ganymede|callisto|mimas|enceladus|tethys|dione|rhea|titan|iapetus|miranda|ariel|umbriel|titania|oberon|triton|phobos|deimos|halley'?s? comet|haley'?s? comet|comet halley|encke|67p|swift[- ]?tuttle|hale[- ]?bopp|comets?)|solar system|(?:world )?map of|(?:rewind|fast[- ]?forward|time[- ]?lapse) (?:the )?(?:planets|solar system|time)|(?:planets?|solar system|orbits?) (?:in|on|as (?:they|it) (?:were|was|will be)) (?:the )?(?:year )?(?:-?\d{3,5}|(?:\d+|a|one) (?:years?|centuries|decades|millennia) (?:ago|from now))|(?:run|speed up|slow down) (?:the )?(?:planets|time)|planets? (?:move|moving|orbit(?:ing)?) (?:faster|forward|backward))\b/i;
+// A Sky Lab view named with its settings (sky_lab): "the sky in 10,000 BC", "Betelgeuse on day 300", "drop a 1 km rock on Dallas" (core/space/skylab.js openOf)
+const SKYLAB = { test: t => !!openOf(t) };
 // Asking the globe's live feeds (globe_count, globe_list): a live-data noun together with a question or area word, so a short question with no FACT word
 // still becomes a tool turn ("how many planes are over Texas"). "flights" and "fires" count only with a counting or area word, and "jets" only in the
 // plural ("jet lag"). An altitude on its own ("anything above 40,000 feet near me") says it too, but only a real cruising figure, 20,000 feet or more
@@ -141,6 +143,7 @@ const FT = '(?:\\d[\\d,.]* ?(?:feet|foot|ft)|[a-z]+(?:-[a-z]+)? thousand(?: ?(?:
 const ALT_BAND = `(?:(?:above|over|below|under|higher than|lower than|more than|less than|at least|at most) ${FT}|between ${NUMBER_WORDS} (?:and|to) ${FT})`;
 const PLANE_WORD = '(?:planes?|aircraft|airplanes?|flights?|jets)';
 const MIL_CLASS = '(?:military(?: (?:planes?|aircraft|airplanes?|flights?|jets|helicopters?|choppers?|turboprops?))?|helicopters?|choppers?|turboprops?|jets|piston (?:planes|aircraft))';
+const { openOf } = require('../space/skylab');
 const AIRLINE_SAID = `(?:${require('../globe/airlines').SPOKEN.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?:\\s+(?:air ?lines?|airways))?`;
 const ONLY_LEAD = '(?:(?:show|display|keep|give)(?: me)?\\s+(?:only|just)|(?:only|just)(?:\\s+(?:show|display)(?: me)?)?)(?:\\s+the)?';
 const SHOW_LEAD = '(?:show|display)(?: me)?(?:\\s+the)?';
@@ -237,7 +240,7 @@ const ROUTE_NOUN = String.raw`(?:(?:driving |walking |cycling |biking |bike |roa
 const ROUTE_ENDS = String.raw`${A_PLACE} (?:to|and) ${A_PLACE}`;
 const ROUTE_FLY = String.raw`(?:\s+and (?:fly|take me) (?:along )?(?:it|the route))?`;
 const GLOBE_ROUTE = new RegExp(`${MAP_LEAD}(?:` + [
-  String.raw`(?:(?:show|draw|give|get|find|map|plot)(?: me)?|i (?:want|need)|i['�]d like)(?: (?:the|a|an))? ${ROUTE_NOUN} (?:from|between) ${ROUTE_ENDS}`,   // show me the drive from Austin to Dallas
+  String.raw`(?:(?:show|draw|give|get|find|map|plot)(?: me)?|i (?:want|need)|i['�]d like)(?: (?:the|a|an))? ${ROUTE_NOUN} (?:from|between) ${ROUTE_ENDS}`,   // show me the drive from Austin to Dallas
   String.raw`(?:(?:driving |walking |cycling |biking )?directions) (?:from|between) ${ROUTE_ENDS}`,                                                          // directions from Waco to Fort Worth
   String.raw`how (?:do|can|would|should) (?:i|we) (?:get|go|drive|walk|bike|cycle) from ${A_PLACE} to ${A_PLACE}`,                                          // how do I get from Rome to Florence
   String.raw`(?:walk|drive|bike|cycle) from ${A_PLACE} to ${A_PLACE}`,                                                                                      // walk from A to B
@@ -277,10 +280,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || SKYLAB.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || SKYLAB.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second

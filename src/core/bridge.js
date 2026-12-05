@@ -101,6 +101,28 @@ function clearFields(ev) {
   if (hasId) { const id = isId(ev.id); return id ? { id } : undefined; }
   return {};
 }
+// Sky Lab over the wallpaper (core/space/skylab-control.js, jarvis-desktop js/skylab-overlay.js): { id, close: true } or { id, view?, params?, cmd? } with at least
+// a view or a cmd. The id comes back as the ack in the view state. Params and cmd fields are ids and numbers only; one that is present and wrong drops the event
+const SL_VIEW = /^[a-z]{2,20}$/, SL_KEY = /^[a-z]{1,12}$/, SL_VAL = /^[A-Za-z0-9_.+ -]{1,40}$/;
+const SL_OPS = ['open', 'press', 'pick', 'slide', 'zoom', 'turn', 'faster', 'slower', 'pause', 'play', 'next', 'prev', 'goto'];
+function slFlat(o, max) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return undefined;
+  const e = Object.entries(o);
+  if (e.length > max) return undefined;
+  const out = {};
+  for (const [k, v] of e) { if (!SL_KEY.test(k) || !((typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && SL_VAL.test(v)))) return undefined; out[k] = v; }
+  return out;
+}
+function skylabFields(ev) {
+  const id = isId(ev.id);
+  if (!id) return undefined;
+  if (ev.close !== undefined) return ev.close === true && ev.view === undefined && ev.cmd === undefined ? { id, close: true } : undefined;
+  const out = { id };
+  if (ev.view !== undefined) { if (typeof ev.view !== 'string' || !SL_VIEW.test(ev.view)) return undefined; out.view = ev.view; }
+  if (ev.params !== undefined) { const p = slFlat(ev.params, 12); if (!p || !out.view) return undefined; out.params = p; }
+  if (ev.cmd !== undefined) { const c = slFlat(ev.cmd, 8); if (!c || !SL_OPS.includes(c.op)) return undefined; out.cmd = c; }
+  return out.view || out.cmd ? out : undefined;
+}
 const GLOBE_OPS = new Map([
   ['select', { kind: isKind, key: isId }],
   ['track', { kind: v => (v === 'flight' || v === 'ship' || v === 'satellite' ? v : undefined), key: isId, on: isOn }],   // a point, body or memory node cannot be followed
@@ -114,6 +136,7 @@ const GLOBE_OPS = new Map([
   ['radio', { rid: v => (Number.isSafeInteger(v) && v >= 1 && v <= 2 ** 40 ? v : undefined) }],
   ['radio_near', { genre: v => (v === 'any' || RADIO_GENRES.includes(v) ? v : undefined) }],
   ['radio_stop', {}],
+  ['skylab', skylabFields],
 ]);
 
 const okLabelOrigin = o => !o || o === 'file://';

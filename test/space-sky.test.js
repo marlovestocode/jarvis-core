@@ -45,7 +45,7 @@ test('the space group: triggers on sky questions, not on everyday ones', () => {
   for (const s of ['where do I point to see Saturn', 'can I see Jupiter tonight', 'what is up tonight', 'best night to see Mars', 'take the telescope out']) assert.ok(hit(s), s);
   for (const s of ['can I see you later', 'show me Mars on the globe', 'play some music']) assert.ok(!hit(s), s);
   for (const s of ['what are my birthday stars', 'what would I weigh on Mars', 'how fast am I moving', 'where did my atoms come from']) assert.ok(hit(s), s);
-  assert.deepEqual(g.tools.map(t => t.name), ['sky_find', 'space_facts', 'sky_tour']);
+  assert.deepEqual(g.tools.map(t => t.name), ['sky_find', 'space_facts', 'sky_lab']);
 });
 
 const facts = require('../src/core/space/facts');

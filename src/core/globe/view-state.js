@@ -16,6 +16,9 @@
 //     and absent means "this wallpaper does not report marks"; null or anything else that is not that array makes the whole post a 400. Ids only: no names, no coordinates
 //   - the optional `tour` field (plan 23, directions-tours spec "The wire") is absent (an older wallpaper), null (no tour is running) or an id string matching KEY_RE (the camera tour that runs: orbital-watch, fly-route ...).
 //     A present value that is anything else makes the whole post a 400. null is stored (it says "this wallpaper reports tours, and none runs"); current() carries it. Ids only
+//   - the optional `skylab` field is absent (an older wallpaper), null (Sky Lab is closed) or what the Sky Lab view over the wallpaper shows: { view, params, badge,
+//     stop, playing, read, buttons, selects, sliders, ack } (jarvis-desktop js/globe-link.js skylabOf builds exactly this). Ids, enums and numbers only: param values
+//     are short id-like strings or numbers, read is { key: number }, buttons are ids with a trailing * when on, ack is { id, ok } for the last command. Wrong makes a 400
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -94,6 +97,29 @@ function drawnList(v) {
   return out;
 }
 
+// a Sky Lab block -> a copy | null (wrong). Every list is capped as the wallpaper caps it
+const SL_VIEW = /^[a-z]{2,20}$/, SL_KEY = /^[a-z]{1,12}$/, SL_VAL = /^[A-Za-z0-9_.+ -]{1,40}$/, SL_READ = /^[a-z][a-z0-9_]{0,20}$/, SL_BTN = /^[a-z0-9-]{1,40}\*?$/;
+const SL_BADGES = ['accurate', 'estimate', 'simulation'];
+const idOrNull = v => v === null || (typeof v === 'string' && KEY_RE.test(v));
+const fin = v => typeof v === 'number' && Number.isFinite(v);
+function skylabBlock(k) {
+  if (!isObj(k)) return null;
+  if (!(k.view === null || (typeof k.view === 'string' && SL_VIEW.test(k.view)))) return null;
+  if (!idOrNull(k.stop ?? null) || !(k.badge == null || SL_BADGES.includes(k.badge)) || !(k.playing == null || typeof k.playing === 'boolean')) return null;
+  const params = isObj(k.params ?? {}) ? Object.entries(k.params ?? {}) : null, read = isObj(k.read ?? {}) ? Object.entries(k.read ?? {}) : null;
+  if (!params || params.length > 12 || params.some(([p, v]) => !SL_KEY.test(p) || !(fin(v) || (typeof v === 'string' && SL_VAL.test(v))))) return null;
+  if (!read || read.length > 10 || read.some(([p, v]) => !SL_READ.test(p) || !fin(v))) return null;
+  const buttons = k.buttons ?? [], selects = k.selects ?? [], sliders = k.sliders ?? [];
+  if (!Array.isArray(buttons) || buttons.length > 40 || buttons.some(b => typeof b !== 'string' || !SL_BTN.test(b))) return null;
+  if (!Array.isArray(selects) || selects.length > 8 || selects.some(s => !isObj(s) || !idOrNull(s.id) || s.id === null || !idOrNull(s.value ?? null) || !Array.isArray(s.options) || s.options.length > 24 || s.options.some(o => typeof o !== 'string' || !KEY_RE.test(o)))) return null;
+  if (!Array.isArray(sliders) || sliders.length > 6 || sliders.some(s => !isObj(s) || typeof s.id !== 'string' || !KEY_RE.test(s.id) || ![s.min, s.max, s.value].every(fin))) return null;
+  const ack = k.ack ?? null;
+  if (!(ack === null || (isObj(ack) && typeof ack.id === 'string' && KEY_RE.test(ack.id) && typeof ack.ok === 'boolean'))) return null;
+  return { view: k.view, params: Object.fromEntries(params), badge: k.badge ?? null, stop: k.stop ?? null, playing: k.playing ?? null, read: Object.fromEntries(read),
+    buttons: [...buttons], selects: selects.map(s => ({ id: s.id, value: s.value ?? null, options: [...s.options] })), sliders: sliders.map(s => ({ id: s.id, min: s.min, max: s.max, value: s.value })), ack: ack && { id: ack.id, ok: ack.ok } };
+}
+const copySkylab = k => ({ ...k, params: { ...k.params }, read: { ...k.read }, buttons: [...k.buttons], selects: k.selects.map(s => ({ ...s, options: [...s.options] })), sliders: k.sliders.map(s => ({ ...s })), ack: k.ack && { ...k.ack } });
+
 // body → { ok: true, state } | { ok: false, field }; `field` names the first thing that is wrong
 function validate(body) {
   if (!isObj(body)) return { ok: false, field: 'json' };
@@ -132,7 +158,12 @@ function validate(body) {
     if (body.tour !== null && !(typeof body.tour === 'string' && KEY_RE.test(body.tour))) return { ok: false, field: 'tour' };
     tour = body.tour;
   }
-  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }), ...(drawn && { drawn }), ...(tour !== undefined && { tour }) } };
+  let skylab;
+  if (body.skylab !== undefined) {
+    skylab = body.skylab === null ? null : skylabBlock(body.skylab);
+    if (body.skylab !== null && !skylab) return { ok: false, field: 'skylab' };
+  }
+  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }), ...(drawn && { drawn }), ...(tour !== undefined && { tour }), ...(skylab !== undefined && { skylab }) } };
 }
 
 // the nested blocks are copied too, so nothing a caller changes reaches the stored state
@@ -154,7 +185,7 @@ function createViewState({ now = Date.now } = {}) {
       if (!cur) return null;
       const age = now() - cur.at;
       if (age < 0 || age > MAX_AGE_MS) return null;
-      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }), ...(cur.drawn && { drawn: [...cur.drawn] }), ...(cur.tour !== undefined && { tour: cur.tour }) };
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }), ...(cur.drawn && { drawn: [...cur.drawn] }), ...(cur.tour !== undefined && { tour: cur.tour }), ...(cur.skylab !== undefined && { skylab: cur.skylab && copySkylab(cur.skylab) }) };
     },
   };
 }

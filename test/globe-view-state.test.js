@@ -461,3 +461,20 @@ test('tour: anything else is a 400 on the tour field and the old state stays', (
     assert.equal(vs.current().tour, 'home-sweep');
   }
 });
+
+// ---- Sky Lab (jarvis-desktop js/globe-link.js skylabOf): ids, enums and numbers, or the whole post is a 400 ----
+test('skylab: a valid block is kept and copied, null is kept, absent stays absent, anything with text in it is a 400', () => {
+  const { vs } = fresh();
+  const sk = { view: 'orion', params: { q: 'fast', sys: '51 Peg', year: -9999 }, badge: 'simulation', stop: 'trapezium', playing: true, read: { distance_ly: 3.2 },
+    buttons: ['fly-through*', 'look-freely'], selects: [{ id: 'sk-rate', value: 'stop', options: ['stop', '1x'] }], sliders: [{ id: 'rw-w', min: 0, max: 109, value: 3 }], ack: { id: 'sl1a', ok: true } };
+  assert.deepEqual(vs.set(good({ skylab: sk })), { ok: true });
+  const cur = vs.current();
+  assert.deepEqual(cur.skylab, sk);
+  cur.skylab.read.distance_ly = 99; cur.skylab.buttons.push('x');
+  assert.deepEqual(vs.current().skylab, sk, 'a copy');
+  assert.deepEqual(vs.set(good({ skylab: null })), { ok: true }); assert.equal(vs.current().skylab, null);
+  assert.deepEqual(vs.set(good()), { ok: true }); assert.equal('skylab' in vs.current(), false);
+  const bad = [{ ...sk, view: 'Orion Nebula' }, { ...sk, params: { q: 'drop table <b>' } }, { ...sk, read: { note: 'hello' } }, { ...sk, read: { distance_ly: 'far' } }, { ...sk, buttons: ['Look Freely'] },
+    { ...sk, stop: 'the trapezium stars' }, { ...sk, badge: 'real' }, { ...sk, ack: { id: 'sl1a' } }, { ...sk, selects: [{ id: 'x', value: 'stop', options: ['a b'] }] }, { ...sk, sliders: [{ id: 'w', min: 0, max: 1, value: 'x' }] }, 'orion', []];
+  for (const b of bad) assert.deepEqual(vs.set(good({ skylab: b })), { ok: false, field: 'skylab' }, JSON.stringify(b));
+});
