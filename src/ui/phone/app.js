@@ -9,14 +9,17 @@
   const DEFAULT_LOOK = {
     hue: 193, glow: 65, surface: 'glass', density: 'cozy', corners: 'sharp', textsize: 100, orb: 'rings',
     grid: true, motion: true, haptics: true, autolock: '30', keep: false, typeout: true, tab: 'home', speak: 'voice', shareLoc: false,
+    intro: 'full', ambClock: 'digital', ambOrb: 'on', amb24: false, ambSec: false, ambBatt: true, ambDim: 45, ambCharge: false, ambLock: true,
     globe: { style: 'holo', night: true, grid: true, spin: true },
     chips: ['status', 'Weather today', 'Top news', 'research', 'What did we talk about yesterday?'],
   };
+  const AMB_TOGGLES = ['amb24', 'ambSec', 'ambBatt', 'ambCharge', 'ambLock'];
   const SWATCHES = [['Arc', 193], ['Ion', 172], ['Emerald', 145], ['Gold', 38], ['Ember', 14], ['Crimson', 350], ['Violet', 268], ['Azure', 215]];
 
   let token = null;
   let lockTimer = null;
   let sending = false;
+  let linked = true;
   let look = loadLook();
 
   // ---------- small helpers ----------
@@ -55,6 +58,7 @@
   function setConn(ok) {
     const c = $('conn');
     if (!c) return;
+    linked = ok;
     c.classList.toggle('off', !ok);
     $('conn-text').textContent = ok ? 'Linked · private tunnel' : 'PC unreachable';
   }
@@ -405,6 +409,10 @@
     r.style.setProperty('--fs', String(look.textsize / 100));
     r.dataset.surface = look.surface; r.dataset.density = look.density; r.dataset.corners = look.corners; r.dataset.orb = look.orb;
     r.dataset.grid = look.grid ? 'on' : 'off'; r.dataset.motion = look.motion ? 'on' : 'off';
+    r.dataset.ambClock = look.ambClock; r.dataset.ambOrb = look.ambOrb;
+    r.style.setProperty('--amb-dim', String(look.ambDim / 100));
+    for (const k of AMB_TOGGLES) $(k).checked = !!look[k];
+    $('ambDim').value = look.ambDim;
     document.querySelector('meta[name="theme-color"]').content = look.surface === 'oled' ? '#000000' : '#020910';
     $('hue').value = look.hue; $('glow').value = look.glow; $('textsize').value = look.textsize;
     $('grid').checked = look.grid; $('motion').checked = look.motion; $('haptics').checked = look.haptics; $('keep').checked = look.keep; $('typeout').checked = look.typeout;
@@ -426,6 +434,8 @@
     }
     for (const [id, key] of [['hue', 'hue'], ['glow', 'glow'], ['textsize', 'textsize']]) $(id).addEventListener('input', e => { look[key] = Number(e.target.value); saveLook(); });
     for (const key of ['grid', 'motion', 'haptics', 'typeout']) $(key).addEventListener('change', e => { look[key] = e.target.checked; saveLook(); });
+    for (const key of AMB_TOGGLES) $(key).addEventListener('change', e => { look[key] = e.target.checked; saveLook(); ambient.idle(); });
+    $('ambDim').addEventListener('input', e => { look.ambDim = Number(e.target.value); saveLook(); });
     $('keep').addEventListener('change', e => {
       look.keep = e.target.checked;
       if (look.keep) localStorage.setItem(CHAT_KEY, JSON.stringify(chatLog)); else localStorage.removeItem(CHAT_KEY);
@@ -1097,6 +1107,147 @@
     });
   }
 
+  // ---------- opening sequence ----------
+  // Plays while the app asks the PC whether it is reachable and paired, so it costs no extra wait: each line ticks when its answer is in.
+  // Full ≈ 2 s, Quick ≈ 0.8 s, Off, or Motion off / reduced motion: none. A tap skips it. It shows no private data.
+  function createBoot() {
+    const el = $('boot');
+    const reduced = !look.motion || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const mode = look.intro;
+    if (mode === 'off' || reduced) { el.remove(); return { line: () => ({ done() {} }), end: async () => {} }; }
+    const t0 = performance.now();
+    let minMs = mode === 'full' ? 2000 : 800, skip = null;
+    el.dataset.mode = mode;
+    el.classList.add('go');
+    // the name decodes from noise, one letter at a time
+    const name = $('boot-name'), word = 'JARVIS', NOISE = '01<>/\\#%&*+=?ΔΣΞΛ';
+    const spans = [...word].map(() => { const s = document.createElement('span'); name.appendChild(s); return s; });
+    const settleAt = spans.map((_, i) => (mode === 'full' ? 380 : 120) + i * (mode === 'full' ? 120 : 40));
+    (function scramble() {
+      const t = performance.now() - t0;
+      let busy = false;
+      spans.forEach((s, i) => {
+        if (t >= settleAt[i]) { if (!s.classList.contains('set')) { s.textContent = word[i]; s.classList.add('set'); } }
+        else { busy = true; s.textContent = t > settleAt[i] - 420 ? NOISE[(Math.random() * NOISE.length) | 0] : ''; }
+      });
+      if (busy && el.isConnected) requestAnimationFrame(scramble);
+    })();
+    const bar = $('boot-bar'), lines = $('boot-lines');
+    let total = 0, settled = 0;
+    const progress = () => { bar.style.width = `${Math.round(((settled + 1) / (total + 1)) * 100)}%`; };
+    el.addEventListener('click', () => { minMs = 0; skip?.(); }, { once: true });
+    return {
+      line(text) {
+        total++;
+        const li = document.createElement('li');
+        const label = document.createElement('span'); label.textContent = text;
+        const state = document.createElement('b'); state.textContent = '···';
+        li.append(label, state);
+        li.style.animationDelay = `${(mode === 'full' ? 700 : 150) + (total - 1) * 110}ms`;
+        lines.appendChild(li);
+        progress();
+        return { done(ok, word) { settled++; li.classList.add(ok ? 'ok' : 'bad'); state.textContent = word || (ok ? 'OK' : 'FAIL'); progress(); } };
+      },
+      async end() {
+        bar.style.width = '100%';
+        const wait = Math.max(0, minMs - (performance.now() - t0));
+        if (wait) await new Promise(res => { const t = setTimeout(res, wait); skip = () => { clearTimeout(t); res(); }; });
+        el.classList.add('out');
+        await new Promise(res => setTimeout(res, mode === 'full' ? 420 : 220));
+        el.remove();
+      },
+    };
+  }
+
+  // ---------- ambient display ----------
+  // A standby clock for the nightstand or the desk: keeps the screen on (Wake Lock), dims after 20 s, and drifts a few pixels every
+  // minute so an OLED screen does not burn in. It needs no session: by default it locks the app as it starts, and a tap goes back
+  // through the fingerprint. It shows the time, date, battery and whether the PC is reachable. Nothing from Jarvis, nothing private.
+  const ambient = (() => {
+    const a = { on: false, tick: null, dimT: null, wake: null, battery: null, idleT: null };
+    const pad = n => String(n).padStart(2, '0');
+    const RING = 2 * Math.PI * 92, SRING = 2 * Math.PI * 84;
+    function draw() {
+      const d = new Date();
+      let h = d.getHours();
+      const ampm = h < 12 ? 'AM' : 'PM';
+      if (!look.amb24) h = h % 12 || 12;
+      $('amb-time').textContent = `${look.amb24 ? pad(h) : h}:${pad(d.getMinutes())}`;
+      $('amb-sec').textContent = look.ambSec ? pad(d.getSeconds()) : '';
+      $('amb-ampm').textContent = look.amb24 ? '' : ampm;
+      $('amb-date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+      $('amb-min').style.strokeDashoffset = String(RING * (1 - (d.getMinutes() * 60 + d.getSeconds()) / 3600));
+      $('amb-secring').style.strokeDashoffset = String(SRING * (1 - d.getSeconds() / 60));
+      $('amb-link').classList.toggle('off', !linked);
+      $('amb-link-text').textContent = linked ? 'Linked' : 'PC unreachable';
+      const b = a.battery;
+      $('amb-batt').textContent = look.ambBatt && b ? `${b.charging ? '⚡︎ ' : ''}${Math.round(b.level * 100)}%` : '';
+      if (d.getSeconds() === 0) drift();
+    }
+    function drift() {
+      if (!look.motion) return;
+      const r = () => Math.round((Math.random() * 2 - 1) * 14);
+      $('amb-stage').style.translate = `${r()}px ${r()}px`;
+    }
+    function wakeDim() {
+      $('ambient').classList.remove('dim');
+      clearTimeout(a.dimT);
+      a.dimT = setTimeout(() => $('ambient').classList.add('dim'), 20000);
+    }
+    async function holdScreen() {
+      try { a.wake = await navigator.wakeLock?.request('screen'); } catch { a.wake = null; }
+    }
+    async function start() {
+      if (a.on) return;
+      a.on = true;
+      clearTimeout(a.idleT);
+      closeSheets();
+      if (token && look.ambLock) lock('Locked for the ambient display.');
+      else { stopTiles(); globe?.pause(); }
+      $('ambient').hidden = false;
+      document.body.classList.add('ambient-on');
+      draw(); drift(); wakeDim();
+      a.tick = setInterval(draw, 1000);
+      buzz(8);
+      await holdScreen();
+    }
+    function stop() {
+      if (!a.on) return;
+      a.on = false;
+      clearInterval(a.tick); clearTimeout(a.dimT);
+      a.wake?.release().catch(() => {}); a.wake = null;
+      $('ambient').hidden = true;
+      $('ambient').classList.remove('dim');
+      document.body.classList.remove('ambient-on');
+      buzz(10);
+      if (token) setTab(look.tab);
+      else if (!$('unlock-go').disabled) unlock();
+      idle();
+    }
+    // "Start on the charger after a minute": only on the lock screen or home, only while charging and visible
+    function idle() {
+      clearTimeout(a.idleT);
+      if (a.on || !look.ambCharge || !a.battery?.charging || document.visibilityState !== 'visible') return;
+      a.idleT = setTimeout(() => { if (!sending && !rec.on && $('sheet').hidden) start(); }, 60000);
+    }
+    function init() {
+      $('ambient').addEventListener('click', () => { if ($('ambient').classList.contains('dim')) wakeDim(); else stop(); });
+      $('ambient-go').addEventListener('click', start);
+      $('lock-ambient').addEventListener('click', start);
+      for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => { if (!a.on) idle(); }, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && a.on) { holdScreen(); wakeDim(); }
+        idle();
+      });
+      navigator.getBattery?.().then(b => {
+        a.battery = b;
+        b.addEventListener('chargingchange', idle);
+        idle();
+      }).catch(() => {});
+    }
+    return { start, stop, idle, init, get on() { return a.on; } };
+  })();
+
   // ---------- start ----------
   async function start() {
     mountOrbs();
@@ -1125,17 +1276,28 @@
     $('composer').addEventListener('submit', e => { e.preventDefault(); const t = $('input'); const v = t.value; t.value = ''; grow(); sendText(v); });
     $('input').addEventListener('input', grow);
     $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); } });
+    ambient.init();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    const boot = createBoot();
+    const lnLink = boot.line('Private tunnel'), lnCore = boot.line('Jarvis core'), lnKey = boot.line('Passkey');
+    let j = null;
     try {
       const r = await fetch('/api/hello', { cache: 'no-store', credentials: 'omit' });
-      const j = await r.json();
-      if (j.paused) paused();
-      else if (j.paired) { show('v-lock'); unlock(); } else show('v-pair');
+      j = await r.json();
+      lnLink.done(true, 'LINKED');
+      lnCore.done(!j.paused, j.paused ? 'PAUSED' : 'ONLINE');
+      lnKey.done(!!j.paired, j.paired ? 'READY' : 'PAIR');
     } catch {
+      setConn(false);
+      lnLink.done(false, 'NO LINK'); lnCore.done(false, '—'); lnKey.done(false, '—');
+    }
+    await boot.end();
+    if (!j) {
       show('v-lock');
       $('lock-msg').textContent = 'Cannot reach the PC. Is it on, with Jarvis and Tailscale running?';
       $('lock-msg').className = 'hint center err';
-    }
+    } else if (j.paused) paused();
+    else if (j.paired) { show('v-lock'); unlock(); } else show('v-pair');
   }
   start();
 })();

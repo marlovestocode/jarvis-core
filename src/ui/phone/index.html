@@ -17,6 +17,32 @@
 <body>
   <div class="bg" aria-hidden="true"><div class="bg-grid"></div><div class="bg-glow"></div></div>
 
+  <!-- OPENING: plays while the app checks the link to the PC; a tap skips it -->
+  <div class="boot" id="boot" aria-hidden="true">
+    <div class="boot-scan"></div>
+    <div class="boot-core">
+      <div class="orb-slot big boot-orb"></div>
+      <div class="boot-name" id="boot-name"></div>
+      <div class="boot-tag">PERSONAL INTELLIGENCE · PRIVATE LINK</div>
+      <ul class="boot-lines" id="boot-lines"></ul>
+    </div>
+    <div class="boot-bar"><span id="boot-bar"></span></div>
+  </div>
+
+  <!-- AMBIENT: a standby clock that keeps the screen on; it shows nothing private, and by default locks the app -->
+  <div class="ambient" id="ambient" role="dialog" aria-label="Ambient display. Tap to wake." hidden>
+    <div class="amb-stage" id="amb-stage">
+      <div class="amb-ring" aria-hidden="true">
+        <svg viewBox="0 0 200 200"><circle class="amb-track" cx="100" cy="100" r="92"/><circle class="amb-min" id="amb-min" cx="100" cy="100" r="92"/><circle class="amb-track thin" cx="100" cy="100" r="84"/><circle class="amb-sec" id="amb-secring" cx="100" cy="100" r="84"/></svg>
+      </div>
+      <div class="orb-slot amb-orb"></div>
+      <div class="amb-clock"><span id="amb-time">--:--</span><span class="amb-s" id="amb-sec"></span><span class="amb-ampm" id="amb-ampm"></span></div>
+      <div class="amb-date" id="amb-date"></div>
+      <div class="amb-status"><span id="amb-link"><span class="dot"></span><span id="amb-link-text">Linked</span></span><span id="amb-batt"></span></div>
+    </div>
+    <div class="amb-hint" id="amb-hint">Tap to wake</div>
+  </div>
+
   <!-- the orb, reused by every screen -->
   <template id="orb-tpl">
     <div class="orb" aria-hidden="true">
@@ -53,6 +79,7 @@
     </section>
     <button class="btn primary wide" id="unlock-go"><span class="btn-glyph">⌾</span> Unlock</button>
     <p class="hint center" id="lock-msg" role="status"></p>
+    <button class="pill lock-amb" id="lock-ambient"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg> Ambient display</button>
   </main>
 
   <!-- CHAT -->
@@ -63,6 +90,7 @@
         <div class="top-title">JARVIS</div>
         <div class="top-sub" id="conn"><span class="dot"></span><span id="conn-text">Linked · private tunnel</span></div>
       </div>
+      <button class="icon-btn" id="ambient-go" aria-label="Ambient display"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
       <button class="icon-btn" id="open-settings" aria-label="Customize"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
       <button class="icon-btn" id="lock-now" aria-label="Lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
     </header>
@@ -150,6 +178,25 @@
       <label class="toggle-row"><span>Background grid</span><input type="checkbox" id="grid"></label>
       <label class="toggle-row"><span>Motion</span><input type="checkbox" id="motion"></label>
       <label class="toggle-row"><span>Haptics</span><input type="checkbox" id="haptics"></label>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Opening</div>
+      <div class="seg" data-key="intro"><button data-v="full">Full</button><button data-v="quick">Quick</button><button data-v="off">Off</button></div>
+      <p class="hint">The start-up sequence while the app checks the private link. A tap skips it.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Ambient display</div>
+      <div class="seg" data-key="ambClock"><button data-v="digital">Digital</button><button data-v="ring">Ring</button><button data-v="minimal">Minimal</button></div>
+      <div class="seg" data-key="ambOrb"><button data-v="on">Orb</button><button data-v="off">No orb</button></div>
+      <label class="toggle-row"><span>24-hour clock</span><input type="checkbox" id="amb24"></label>
+      <label class="toggle-row"><span>Seconds</span><input type="checkbox" id="ambSec"></label>
+      <label class="toggle-row"><span>Battery</span><input type="checkbox" id="ambBatt"></label>
+      <label class="slider-row"><span>Dim to</span><input type="range" id="ambDim" min="15" max="100"></label>
+      <label class="toggle-row"><span>Start on the charger after a minute</span><input type="checkbox" id="ambCharge"></label>
+      <label class="toggle-row"><span>Lock the app when it starts</span><input type="checkbox" id="ambLock"></label>
+      <p class="hint">Ambient keeps the screen on and shows only the time, date, battery and link. Leave the lock on if others can see the phone: with it off, Jarvis stays unlocked while the screen is on.</p>
     </div>
 
     <div class="group">
