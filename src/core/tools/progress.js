@@ -58,10 +58,12 @@ function assess({ request = '', calls = [], results = [], history = [], effectOf
 }
 
 // rounds: a lookup or a simple command needs few; a request that asks for several things gets more room.
-// tokenCap: stop adding rounds once the prompt plus the answers use this much of the context window.
+// tokenCap: stop adding rounds once THIS turn's calls, results and drafts add this many tokens to its first prompt. Not the whole
+// prompt: history is trimmed to fit before every call and fills ~90% of the window on purpose, so a whole-prompt cap fired after
+// one tool in any long chat (2026-12-04).
 function budgetFor({ steps = 1, simple = false, maxToolRounds = 5, contextMax = 0 } = {}) {
   const rounds = simple || steps <= 1 ? Math.min(3, maxToolRounds) : steps >= 3 ? maxToolRounds + 2 : maxToolRounds;
-  return { rounds, tokenCap: contextMax ? Math.floor(contextMax * 0.8) : Infinity };
+  return { rounds, tokenCap: contextMax ? Math.floor(contextMax * 0.5) : Infinity };
 }
 
 // "send it again" is a new action on purpose; a follow-up that merely mentions it, or a question about it, is not

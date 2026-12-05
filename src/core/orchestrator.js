@@ -525,6 +525,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let usage;
       let completionTokens = 0;
       let promptTokens = 0;
+      let firstPromptTokens = 0;   // the first call's prompt: the token cap counts only what this turn adds to it
       // the quick-chat router missed (the draft claims an action or refuses a typed request): redo the turn as a tool turn (the 'escalate' rule)
       const escalate = () => {
         hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'escalated' };
@@ -615,6 +616,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (usage) {
           completionTokens += usage.completionTokens || 0;
           promptTokens = usage.promptTokens || promptTokens;
+          if (!firstPromptTokens) firstPromptTokens = usage.promptTokens || 0;
         }
         if (!round.toolCalls.length) {
           // The checks read the draft before anyone sees or hears it (the reply gate holds it), so they apply to voice as well as text,
@@ -739,7 +741,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // adaptive: read the round heuristically (no model call). The same signal twice, or the token cap, ends the tool use; otherwise a short
         // status note rides the next call, and a dead end (nothing found, wrong tool) widens what is offered through the same discovery path.
         const a = intelligence.adaptive !== false ? progress.step({ calls: round.toolCalls, results }) : null;
-        if (a?.stop || promptTokens + completionTokens > bud.tokenCap) {
+        if (a?.stop || promptTokens - firstPromptTokens + completionTokens > bud.tokenCap) {
           policy.mark('cap');
           nudge = NUDGE_CAP;
           bus.emit('log', { level: 'warn', text: a?.stop ? `Same problem twice (${a.signal}); answering with what the tools returned` : 'Token budget reached; answering with what the tools returned' });

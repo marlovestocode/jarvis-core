@@ -20,7 +20,8 @@ const GAVE_UP = /\b(?:I (?:cannot|can't|can not|am unable|am not able|do not hav
 const nudgeGaveUp = names => `You answered without trying a tool, but these tools are loaded for this request: ${names.join(', ')}. Read-only questions need no confirmation. Pick the one that fits and call it now, then answer from its result. Only say you cannot do it if none of them fits.`;
 const NUDGE_CLAIM = 'Your last reply said something was done, or stated what is playing, without calling a tool. Call the tool that does it or checks it now, then answer only from its result. If no tool fits, say you cannot do that.';
 const nudgeGround = figs => `Your reply gave figures that appear in no tool result or message, or sit under a different label there: ${figs.join(', ')}. Answer again using only the numbers the tools returned, each next to the label the tool gave it, or say you could not confirm them.`;
-const NUDGE_CAP = 'You have used all the tool rounds you are allowed. Answer the user now with what the tool results above gave you, and say plainly what you could not get.';
+// It used to end "say plainly what you could not get": sent after a tool that worked, the small model made up a failure (2026-12-04).
+const NUDGE_CAP = 'Stop calling tools. Answer the user now from the tool results above. Mention something you could not get only if a tool failed or none was called for it.';
 const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one; answer from what you know or say you cannot do it.';
 // Typed text is not a transcript: "I did not catch that" on a typed request is a router miss, not a mishearing.
 const REFUSAL = /\b(?:did ?n[o']?t|didn't) catch\b|\bsay it again\b/i;

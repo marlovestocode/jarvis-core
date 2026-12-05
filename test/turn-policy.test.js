@@ -135,5 +135,8 @@ test('limits: "model" and "cap" are counted once each; mark() uses one up', () =
   p.mark('cap');
   assert.equal(p.fired('cap'), true);
   assert.equal(p.take('cap'), false, 'the loop already ended itself early: no second last chance');
-  assert.match(NUDGE_CAP, /used all the tool rounds/);
+  assert.match(NUDGE_CAP, /Stop calling tools/);
+  // 2026-12-04: "say plainly what you could not get" on every cap made the model invent a failure after a tool that worked
+  assert.doesNotMatch(NUDGE_CAP, /say plainly what you could not get/);
+  assert.match(NUDGE_CAP, /only if a tool failed/);
 });

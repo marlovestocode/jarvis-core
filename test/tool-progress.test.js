@@ -88,7 +88,7 @@ test('budgetFor', () => {
   assert.equal(budgetFor({ steps: 3 }).rounds, 7);
   assert.equal(budgetFor({ steps: 3, simple: true }).rounds, 3);
   assert.equal(budgetFor({ steps: 1, maxToolRounds: 2 }).rounds, 2);
-  assert.equal(budgetFor({ steps: 1, contextMax: 8000 }).tokenCap, 6400);
+  assert.equal(budgetFor({ steps: 1, contextMax: 8000 }).tokenCap, 4000);   // what this turn may add, not the whole prompt
   assert.equal(budgetFor({ steps: 1 }).tokenCap, Infinity);
 });
 

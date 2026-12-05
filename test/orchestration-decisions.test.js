@@ -208,7 +208,7 @@ test('runtime: at the tool-round limit the model gets one last round with no too
   assert.equal(res.reply, 'Here is what I have.');
   assert.equal(res.error, undefined);
   assert.equal(t.fp.calls.at(-1).tools, undefined);
-  assert.match(t.fp.calls.at(-1).messages.at(-1).content, /tool rounds/);
+  assert.match(t.fp.calls.at(-1).messages.at(-1).content, /Stop calling tools/);
   t.done();
 });
 
