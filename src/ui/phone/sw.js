@@ -2,7 +2,7 @@
 // Jarvis phone app service worker: keeps the app shell so the app opens (to its lock screen) even when the PC is unreachable.
 // Network first for the shell, so an update on the PC shows at the next open. /api/* is never cached or touched.
 // Push (Phase 3): the PC's ping carries no data, so the notification is a fixed line; the words are fetched after unlocking.
-const CACHE = 'jarvis-shell-v4';
+const CACHE = 'jarvis-shell-v5';
 const SHELL = ['/', '/app.js', '/app.css', '/globe.js', '/rec-worklet.js', '/globe-earth.png', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

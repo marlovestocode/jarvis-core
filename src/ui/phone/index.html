@@ -161,15 +161,18 @@
   <aside class="sheet" id="sheet" aria-label="Customize" hidden>
     <div class="sheet-handle"></div>
     <h2 class="sheet-title">CUSTOMIZE</h2>
+    <div class="sheet-tabs" id="cust-tabs" role="tablist">
+      <button type="button" data-tab="look">Look</button><button type="button" data-tab="home">Home</button><button type="button" data-tab="screens">Screens</button><button type="button" data-tab="chat">Chat</button><button type="button" data-tab="alerts">Alerts</button><button type="button" data-tab="safety">Safety</button>
+    </div>
 
-    <div class="group">
+    <div class="group" data-tab="look">
       <div class="group-label">Accent</div>
       <div class="swatches" id="swatches"></div>
       <label class="slider-row"><span>Hue</span><input type="range" id="hue" min="0" max="359"></label>
       <label class="slider-row"><span>Glow</span><input type="range" id="glow" min="0" max="100"></label>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="look">
       <div class="group-label">Look</div>
       <div class="seg" data-key="surface"><button data-v="glass">Glass</button><button data-v="solid">Solid</button><button data-v="oled">OLED</button></div>
       <div class="seg" data-key="density"><button data-v="cozy">Cozy</button><button data-v="compact">Compact</button></div>
@@ -177,22 +180,29 @@
       <label class="slider-row"><span>Text</span><input type="range" id="textsize" min="85" max="130"></label>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="look">
       <div class="group-label">Orb</div>
-      <div class="seg" data-key="hero"><button data-v="full">Summary card</button><button data-v="slim">Slim</button><button data-v="off">No card</button></div>
       <div class="seg" data-key="orb"><button data-v="rings">Rings</button><button data-v="arc">Arc</button><button data-v="pulse">Pulse</button><button data-v="off">Off</button></div>
       <label class="toggle-row"><span>Background grid</span><input type="checkbox" id="grid"></label>
       <label class="toggle-row"><span>Motion</span><input type="checkbox" id="motion"></label>
       <label class="toggle-row"><span>Haptics</span><input type="checkbox" id="haptics"></label>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="home">
+      <div class="group-label">Summary card</div>
+      <div class="seg" data-key="hero"><button data-v="full">Full</button><button data-v="slim">Slim</button><button data-v="off">No card</button></div>
+      <p class="hint">The card at the top of Home: time, weather at home, alerts and the link. Tap any part for details.</p>
+      <button class="btn" type="button" id="cust-edit-tiles">Arrange tiles</button>
+      <button class="btn" type="button" id="cust-presets">Tile presets</button>
+    </div>
+
+    <div class="group" data-tab="screens">
       <div class="group-label">Opening</div>
       <div class="seg" data-key="intro"><button data-v="full">Full</button><button data-v="quick">Quick</button><button data-v="off">Off</button></div>
       <p class="hint">The start-up sequence while the app checks the private link. A tap skips it.</p>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="screens">
       <div class="group-label">Ambient display</div>
       <div class="seg" data-key="ambClock"><button data-v="digital">Digital</button><button data-v="ring">Ring</button><button data-v="minimal">Minimal</button></div>
       <div class="seg" data-key="ambOrb"><button data-v="on">Orb</button><button data-v="off">No orb</button></div>
@@ -205,13 +215,13 @@
       <p class="hint">Ambient keeps the screen on and shows only the time, date, battery and link. Leave the lock on if others can see the phone: with it off, Jarvis stays unlocked while the screen is on.</p>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="chat">
       <div class="group-label">Quick asks</div>
       <div class="chip-editor" id="chip-editor"></div>
       <form class="chip-add" id="chip-add"><input id="chip-new" maxlength="60" placeholder="Add a quick ask"><button class="btn small" type="submit">Add</button></form>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="safety">
       <div class="group-label">Privacy</div>
       <div class="seg" data-key="autolock"><button data-v="0">Lock at once</button><button data-v="30">30 s</button><button data-v="120">2 min</button></div>
       <label class="toggle-row"><span>Keep this chat on the phone</span><input type="checkbox" id="keep"></label>
@@ -219,13 +229,13 @@
       <label class="toggle-row"><span>Type replies out</span><input type="checkbox" id="typeout"></label>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="chat">
       <div class="group-label">Voice</div>
       <div class="seg" data-key="speak"><button data-v="off">Silent</button><button data-v="voice">Answer voice with voice</button><button data-v="always">Always speak</button></div>
       <p class="hint">Hold the mic, talk, let go. The PC hears it (Whisper) and answers in Jarvis's own voice.</p>
     </div>
 
-    <div class="group">
+    <div class="group" data-tab="alerts">
       <div class="group-label">Alerts</div>
       <button class="btn" id="push-btn"><span class="btn-glyph">◉</span> <span id="push-btn-text">Turn on alerts on this phone</span></button>
       <p class="hint" id="push-info">Reminders, leave-by, storms and strangers at the door. The ping carries no words; the app fetches them from your PC when you open it.</p>
@@ -233,7 +243,7 @@
       <p class="hint">Rounded to about 1 km, sent only when a tile or the globe asks, never kept.</p>
     </div>
 
-    <div class="group danger">
+    <div class="group danger" data-tab="safety">
       <div class="group-label">Emergency</div>
       <button class="btn danger" id="panic"><span class="btn-glyph">!</span> Lock down phone access</button>
       <p class="hint">Ends every session and pauses the phone app until you resume it on the PC, or send <b>resume phone</b> to the Discord bot. Lost the phone? Send <b>unpair phone</b>.</p>
@@ -248,6 +258,7 @@
   <aside class="sheet" id="tile-sheet" aria-label="Edit tile" hidden>
     <div class="sheet-handle"></div>
     <h2 class="sheet-title" id="tile-sheet-title">TILE</h2>
+    <div class="tiles tile-preview" id="tile-preview" aria-hidden="true"></div>
     <div class="group">
       <div class="group-label">Name</div>
       <input class="text-input" id="tile-name" maxlength="24" placeholder="Tile name">
