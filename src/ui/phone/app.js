@@ -1,0 +1,1141 @@
+'use strict';
+// Jarvis phone app (plan docs/superpowers/plans/2026-12-05-phone-app.md). Plain JS, no framework, no third-party code.
+// Security: the session token lives in this variable only, never in storage, so closing the app locks it. Server text is put into
+// the page as text nodes only (never innerHTML). Look settings are kept in localStorage (they are not private); the chat is kept only
+// when "Keep this chat on the phone" is on.
+(() => {
+  const $ = id => document.getElementById(id);
+  const LOOK_KEY = 'jarvis.look.v1', CHAT_KEY = 'jarvis.chat.v1';
+  const DEFAULT_LOOK = {
+    hue: 193, glow: 65, surface: 'glass', density: 'cozy', corners: 'sharp', textsize: 100, orb: 'rings',
+    grid: true, motion: true, haptics: true, autolock: '30', keep: false, typeout: true, tab: 'home', speak: 'voice', shareLoc: false,
+    globe: { style: 'holo', night: true, grid: true, spin: true },
+    chips: ['status', 'Weather today', 'Top news', 'research', 'What did we talk about yesterday?'],
+  };
+  const SWATCHES = [['Arc', 193], ['Ion', 172], ['Emerald', 145], ['Gold', 38], ['Ember', 14], ['Crimson', 350], ['Violet', 268], ['Azure', 215]];
+
+  let token = null;
+  let lockTimer = null;
+  let sending = false;
+  let look = loadLook();
+
+  // ---------- small helpers ----------
+  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+  const buzz = ms => { if (look.haptics && navigator.vibrate) navigator.vibrate(ms); };
+
+  function toast(text, ms = 2600) {
+    const t = $('toast');
+    t.textContent = text;
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, ms);
+  }
+
+  async function api(path, body, { auth = false } = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (auth && token) headers.Authorization = `Bearer ${token}`;
+    let r;
+    try {
+      r = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body || {}), credentials: 'omit', cache: 'no-store' });
+    } catch {
+      setConn(false);
+      throw new Error('Cannot reach the PC. Is it on, with Jarvis and Tailscale running?');
+    }
+    setConn(true);
+    const text = await r.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch { /* the gate answers plain text */ }
+    if (r.status === 401 && auth) { lock('Locked after being idle.'); throw new Error('locked'); }
+    if (r.status === 423) { paused(); throw new Error('locked'); }
+    if (!r.ok) throw new Error(j?.error || text.slice(0, 200) || `HTTP ${r.status}`);
+    return j;
+  }
+
+  function setConn(ok) {
+    const c = $('conn');
+    if (!c) return;
+    c.classList.toggle('off', !ok);
+    $('conn-text').textContent = ok ? 'Linked · private tunnel' : 'PC unreachable';
+  }
+
+  // ---------- views ----------
+  function show(view) {
+    for (const v of ['v-pair', 'v-lock', 'v-chat']) $(v).hidden = v !== view;
+    if (view !== 'v-lock') document.querySelector('.lock-hero').classList.remove('paused');
+  }
+
+  function mountOrbs() {
+    const tpl = $('orb-tpl');
+    for (const slot of document.querySelectorAll('.orb-slot')) if (!slot.firstChild) slot.appendChild(tpl.content.cloneNode(true));
+  }
+
+  // ---------- pairing ----------
+  function renderCode() {
+    const v = $('pair-code').value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 8);
+    $('pair-code').value = v;
+    const boxes = $('code-boxes');
+    boxes.textContent = '';
+    for (let i = 0; i < 8; i++) {
+      const s = document.createElement('span');
+      s.textContent = v[i] || '';
+      if (v[i]) s.className = 'on';
+      else if (i === v.length && document.activeElement === $('pair-code')) s.className = 'cursor';
+      boxes.appendChild(s);
+    }
+  }
+
+  async function pair(ev) {
+    ev.preventDefault();
+    const msg = $('pair-msg');
+    msg.className = 'hint';
+    const code = $('pair-code').value;
+    if (code.length !== 8) { msg.textContent = 'The code has 8 characters.'; msg.className = 'hint err'; return; }
+    if (!window.PublicKeyCredential) { msg.textContent = 'This browser has no passkeys. Use Chrome on Android.'; msg.className = 'hint err'; return; }
+    $('pair-go').disabled = true;
+    try {
+      msg.textContent = 'Checking the code…';
+      const o = await api('/api/pair/start', { code });
+      msg.textContent = 'Confirm with your fingerprint or PIN…';
+      const cred = await navigator.credentials.create({ publicKey: {
+        ...o,
+        challenge: unb64u(o.challenge),
+        user: { ...o.user, id: unb64u(o.user.id) },
+        excludeCredentials: (o.excludeCredentials || []).map(c => ({ ...c, id: unb64u(c.id) })),
+      } });
+      const r = cred.response;
+      if (typeof r.getPublicKey !== 'function' || !r.getPublicKey()) throw new Error('This phone did not give a usable passkey. Update Chrome and try again.');
+      await api('/api/pair/finish', {
+        challenge: o.challenge, credId: b64u(cred.rawId), alg: r.getPublicKeyAlgorithm(),
+        clientData: b64u(r.clientDataJSON), authData: b64u(r.getAuthenticatorData()), publicKey: b64u(r.getPublicKey()),
+        name: $('pair-name').value,
+      });
+      buzz([12, 40, 12]);
+      msg.textContent = 'Paired. Unlocking…';
+      await unlock();
+    } catch (err) {
+      msg.textContent = err.name === 'NotAllowedError' ? 'Cancelled. Press the button to try again.' : err.message;
+      msg.className = 'hint err';
+      buzz(80);
+    } finally { $('pair-go').disabled = false; }
+  }
+
+  // ---------- unlock / lock ----------
+  async function unlock() {
+    const msg = $('lock-msg');
+    msg.className = 'hint center';
+    msg.textContent = '';
+    $('unlock-go').disabled = true;
+    try {
+      const o = await api('/api/unlock/start');
+      const a = await navigator.credentials.get({ publicKey: {
+        challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: 'required', timeout: o.timeout,
+        allowCredentials: o.allowCredentials.map(c => ({ ...c, id: unb64u(c.id) })),
+      } });
+      const r = a.response;
+      const out = await api('/api/unlock/finish', {
+        challenge: o.challenge, credId: b64u(a.rawId), clientData: b64u(r.clientDataJSON), authData: b64u(r.authenticatorData), signature: b64u(r.signature),
+      });
+      token = out.token;
+      buzz(15);
+      show('v-chat');
+      restoreChat();
+      setTab(look.tab);
+      checkInbox();
+      // the home-screen shortcut ("Status") opens /?ask=status: ask it once, then drop it from the address
+      const ask = new URLSearchParams(location.search).get('ask');
+      if (ask) { window.history.replaceState(null, '', '/'); sendText(ask.slice(0, 200)); }
+    } catch (err) {
+      show('v-lock');
+      msg.textContent = err.name === 'NotAllowedError' ? 'Cancelled.' : err.message;
+      msg.className = 'hint center err';
+    } finally { $('unlock-go').disabled = false; }
+  }
+
+  // panic lock in force (from the phone, the PC or Discord): the app stays on its lock screen, the unlock button off
+  function paused() {
+    token = null;
+    if (!look.keep) clearLog();
+    show('v-lock');
+    document.querySelector('.lock-hero').classList.add('paused');
+    $('lock-sub').textContent = 'Phone access is paused.';
+    $('lock-msg').textContent = 'Resume it on the PC (Settings → PHONE) or send "resume phone" to the Discord bot, then reopen the app.';
+    $('lock-msg').className = 'hint center';
+    $('unlock-go').disabled = true;
+  }
+
+  async function panic() {
+    if (!confirm('Lock down phone access now? Every session ends and the app stays paused until you resume it on the PC or from Discord.')) return;
+    try { await api('/api/panic', {}, { auth: true }); } catch { /* paused anyway, or locked */ }
+    closeSheets();
+    buzz([30, 60, 30]);
+    paused();
+  }
+
+  function lock(reason) {
+    if (token) { const t = token; token = null; fetch('/api/lock', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: '{}', keepalive: true }).catch(() => {}); }
+    if (!look.keep) clearLog();
+    show('v-lock');
+    $('lock-sub').textContent = reason || 'Locked. Your fingerprint or PIN opens it.';
+    stopTiles();
+    globe?.pause();
+    here = null;
+    speaking?.pause();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(lockTimer);
+    if (document.visibilityState === 'visible' && token) checkInbox();
+    if (document.visibilityState === 'hidden' && rec.on) { rec.cancel = true; recStop(); }
+    if (document.visibilityState === 'hidden' && token) {
+      const s = Number(look.autolock);
+      if (s === 0) lock(); else lockTimer = setTimeout(() => lock(), s * 1000);
+    }
+  });
+
+  // ---------- chat ----------
+  // **bold** and `code` only; everything else stays plain text
+  function rich(el, text) {
+    const re = /(\*\*[^*\n]{1,400}\*\*|`[^`\n]{1,400}`)/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const tag = m[0][0] === '*' ? 'b' : 'code';
+      const n = document.createElement(tag);
+      n.textContent = tag === 'b' ? m[0].slice(2, -2) : m[0].slice(1, -1);
+      el.appendChild(n);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  const chatLog = [];
+  function addMsg(who, text, { err = false, save = true, at = Date.now(), typeout = false, voice = false, image = null, notice = false } = {}) {
+    $('empty').hidden = true;
+    const d = document.createElement('div');
+    d.className = `msg ${who}${err ? ' err' : ''}${notice ? ' notice' : ''}`;
+    if (image) { const im = document.createElement('img'); im.className = 'shot'; im.alt = 'Your photo'; im.src = image; d.appendChild(im); }
+    const body = document.createElement('span');
+    d.appendChild(body);
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = `${who === 'me' ? (voice ? 'You · spoken' : image ? 'You · photo' : 'You') : notice ? 'Jarvis · alert' : 'Jarvis'} · ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    $('log').appendChild(d);
+    // "type replies out": the finished reply is revealed quickly, about 1.5 s at most, then shown with its formatting
+    if (typeout && look.typeout && look.motion && text.length > 1) {
+      d.classList.add('typed');
+      const total = text.length, ms = Math.min(1500, 12 * total), t0 = performance.now();
+      const tick = now => {
+        const n = Math.min(total, Math.ceil(total * (now - t0) / ms));
+        body.textContent = text.slice(0, n);
+        d.scrollIntoView({ block: 'end' });
+        if (n < total) requestAnimationFrame(tick);
+        else { body.textContent = ''; rich(body, text); d.classList.remove('typed'); d.appendChild(meta); }
+      };
+      requestAnimationFrame(tick);
+    } else { rich(body, text); d.appendChild(meta); }
+    d.scrollIntoView({ block: 'end' });
+    if (save && !err) { chatLog.push({ who, text, at }); if (chatLog.length > 200) chatLog.shift(); if (look.keep) localStorage.setItem(CHAT_KEY, JSON.stringify(chatLog)); }
+  }
+
+  function clearLog() {
+    chatLog.length = 0;
+    localStorage.removeItem(CHAT_KEY);
+    for (const n of [...$('log').querySelectorAll('.msg, .typing')]) n.remove();
+    $('empty').hidden = false;
+  }
+
+  function restoreChat() {
+    if (!look.keep || chatLog.length) return;
+    try { for (const m of JSON.parse(localStorage.getItem(CHAT_KEY) || '[]')) addMsg(m.who, m.text, { at: m.at }); } catch { /* none */ }
+  }
+
+  // what a tool step looks like on the phone; an unknown tool shows as "Using <name>"
+  const STEPS = {
+    get_weather: 'Checking the weather', weather_alerts: 'Checking weather alerts', weather_threat: 'Checking for storms', web_search: 'Searching the web', web_open: 'Reading a page',
+    read_article: 'Reading the article', lookup_knowledge: 'Looking it up', news_headlines: 'Reading the headlines', sports_scores: 'Checking scores',
+    calculate: 'Calculating', solve_equation: 'Solving', convert_units: 'Converting', date_calc: 'Working out the dates', get_lyrics: 'Finding the lyrics',
+    recall_chats: 'Searching past chats', memory_about: 'Checking memory', memory_list: 'Checking memory', list_show: 'Opening your lists', list_add: 'Adding to the list',
+    list_remove: 'Updating the list', jarvis_status: 'Checking myself', self_diagnostics: 'Running diagnostics', get_system_stats: 'Reading PC health', process_top: 'Checking processes',
+    connectivity_status: 'Checking the connection', get_time: 'Checking the time', find_tools: 'Finding the right tool', more_skills: 'Loading skills',
+  };
+  const stepText = s => STEPS[s.status] || (/^stockman_/.test(s.status) ? 'Checking StockMan' : `Using ${s.status.replace(/_/g, ' ')}`);
+
+  // POST /api/chat (or /api/voice) as a stream of JSON lines: { heard } (voice), { status } steps, then { reply } or { error }
+  async function chatStream(text, onStep, { path = '/api/chat', body = { text }, onHeard = () => {} } = {}) {
+    let r;
+    try {
+      r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson', Authorization: `Bearer ${token}` }, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+    } catch { setConn(false); throw new Error('Cannot reach the PC. Is it on, with Jarvis and Tailscale running?'); }
+    setConn(true);
+    if (r.status === 401) { lock('Locked after being idle.'); throw new Error('locked'); }
+    if (r.status === 423) { paused(); throw new Error('locked'); }
+    if (!r.ok || !r.body) { const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* text */ } throw new Error(j?.error || `HTTP ${r.status}`); }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '', reply = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const lineText = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        if (!lineText.trim()) continue;
+        let m; try { m = JSON.parse(lineText); } catch { continue; }
+        if (typeof m.error === 'string') throw new Error(m.error);
+        if (typeof m.heard === 'string') onHeard(m.heard);
+        else if (typeof m.status === 'string') onStep(m);
+        else if (typeof m.reply === 'string') reply = m.reply;
+      }
+      if (done) break;
+    }
+    if (reply === null) throw new Error('The PC stopped answering. Try again.');
+    return reply;
+  }
+
+  // the "thinking" bubble with its step line; returns { step(s), done() }
+  function thinking() {
+    const typing = document.createElement('div');
+    typing.className = 'typing';
+    typing.innerHTML = '<div class="bars"><i></i><i></i><i></i><i></i></div>';   // fixed markup, no data
+    const step = document.createElement('div');
+    step.className = 'step';
+    step.hidden = true;
+    typing.appendChild(step);
+    $('log').appendChild(typing);
+    typing.scrollIntoView({ block: 'end' });
+    document.body.classList.add('thinking');
+    return {
+      say(t) { step.hidden = false; step.textContent = t; typing.scrollIntoView({ block: 'end' }); },
+      done() { typing.remove(); document.body.classList.remove('thinking'); },
+    };
+  }
+
+  // one spoken turn: the recording goes to the PC, Whisper's words come back first, then the reply
+  async function sendVoice(pcmB64) {
+    if (sending) return;
+    sending = true;
+    $('send').disabled = true;
+    const t = thinking();
+    t.say('Listening back…');
+    try {
+      const out = await chatStream('', s => t.say(stepText(s)), {
+        path: '/api/voice', body: { audio: pcmB64 },
+        onHeard: h => { if (h) { t.done(); addMsg('me', h, { voice: true }); const t2 = thinking(); t.say = t2.say; t.done = t2.done; t.say('Thinking…'); } },
+      });
+      t.done();
+      addMsg('ai', out || '…', { typeout: true });
+      buzz(10);
+      if (look.speak !== 'off' && out) speakReply(out);
+    } catch (err) {
+      t.done();
+      if (err.message !== 'locked') addMsg('ai', err.message, { err: true });
+    } finally { sending = false; $('send').disabled = false; }
+  }
+
+  async function sendText(text) {
+    text = text.trim();
+    if (!text || sending) return;
+    sending = true;
+    $('send').disabled = true;
+    addMsg('me', text);
+    buzz(8);
+    const typing = document.createElement('div');
+    typing.className = 'typing';
+    typing.innerHTML = '<div class="bars"><i></i><i></i><i></i><i></i></div>';   // fixed markup, no data
+    const step = document.createElement('div');
+    step.className = 'step';
+    step.hidden = true;
+    typing.appendChild(step);
+    $('log').appendChild(typing);
+    typing.scrollIntoView({ block: 'end' });
+    document.body.classList.add('thinking');
+    try {
+      // the reply streams as steps ("Checking the weather"), then the finished reply; the PC only ever sends a reply its claim guard released
+      const out = await chatStream(text, s => { step.hidden = false; step.textContent = stepText(s); typing.scrollIntoView({ block: 'end' }); });
+      typing.remove();
+      addMsg('ai', out || '…', { typeout: true });
+      buzz(10);
+      if (look.speak === 'always' && out) speakReply(out);
+    } catch (err) {
+      if (err.message !== 'locked') addMsg('ai', err.message, { err: true });
+    } finally {
+      typing.remove();
+      document.body.classList.remove('thinking');
+      sending = false;
+      $('send').disabled = false;
+    }
+  }
+
+  function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 140)}px`; }
+
+  function renderChips() {
+    const box = $('chips');
+    box.textContent = '';
+    for (const c of look.chips) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip'; b.textContent = c;
+      b.addEventListener('click', () => sendText(c));
+      box.appendChild(b);
+    }
+    box.hidden = !look.chips.length;
+    const ed = $('chip-editor');
+    ed.textContent = '';
+    look.chips.forEach((c, i) => {
+      const s = document.createElement('span');
+      s.className = 'chip';
+      s.appendChild(document.createTextNode(c));
+      const x = document.createElement('button');
+      x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Remove ${c}`);
+      x.addEventListener('click', () => { look.chips.splice(i, 1); saveLook(); });
+      s.appendChild(x);
+      ed.appendChild(s);
+    });
+  }
+
+  // ---------- look ----------
+  function loadLook() {
+    try { return { ...DEFAULT_LOOK, ...JSON.parse(localStorage.getItem(LOOK_KEY) || '{}') }; } catch { return { ...DEFAULT_LOOK }; }
+  }
+  function saveLook() { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); applyLook(); }
+
+  function applyLook() {
+    const r = document.documentElement;
+    r.style.setProperty('--h', String(look.hue));
+    r.style.setProperty('--glow', String(look.glow / 100));
+    r.style.setProperty('--fs', String(look.textsize / 100));
+    r.dataset.surface = look.surface; r.dataset.density = look.density; r.dataset.corners = look.corners; r.dataset.orb = look.orb;
+    r.dataset.grid = look.grid ? 'on' : 'off'; r.dataset.motion = look.motion ? 'on' : 'off';
+    document.querySelector('meta[name="theme-color"]').content = look.surface === 'oled' ? '#000000' : '#020910';
+    $('hue').value = look.hue; $('glow').value = look.glow; $('textsize').value = look.textsize;
+    $('grid').checked = look.grid; $('motion').checked = look.motion; $('haptics').checked = look.haptics; $('keep').checked = look.keep; $('typeout').checked = look.typeout;
+    for (const seg of document.querySelectorAll('.seg[data-key]')) for (const b of seg.children) b.classList.toggle('on', String(look[seg.dataset.key]) === b.dataset.v);
+    $('share-loc').checked = !!look.shareLoc;
+    syncGlobeControls();
+    for (const s of document.querySelectorAll('.swatch')) s.classList.toggle('on', Number(s.dataset.h) === Number(look.hue));
+    renderChips();
+  }
+
+  function buildSheet() {
+    const sw = $('swatches');
+    for (const [name, h] of SWATCHES) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'swatch'; b.dataset.h = h; b.title = name; b.setAttribute('aria-label', name);
+      b.style.background = `hsl(${h} 100% 62%)`; b.style.color = `hsl(${h} 100% 62%)`;
+      b.addEventListener('click', () => { look.hue = h; buzz(6); saveLook(); });
+      sw.appendChild(b);
+    }
+    for (const [id, key] of [['hue', 'hue'], ['glow', 'glow'], ['textsize', 'textsize']]) $(id).addEventListener('input', e => { look[key] = Number(e.target.value); saveLook(); });
+    for (const key of ['grid', 'motion', 'haptics', 'typeout']) $(key).addEventListener('change', e => { look[key] = e.target.checked; saveLook(); });
+    $('keep').addEventListener('change', e => {
+      look.keep = e.target.checked;
+      if (look.keep) localStorage.setItem(CHAT_KEY, JSON.stringify(chatLog)); else localStorage.removeItem(CHAT_KEY);
+      saveLook();
+    });
+    for (const seg of document.querySelectorAll('.seg[data-key]')) seg.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      look[seg.dataset.key] = b.dataset.v;
+      buzz(6);
+      saveLook();
+    });
+    $('chip-add').addEventListener('submit', e => {
+      e.preventDefault();
+      const v = $('chip-new').value.trim();
+      if (v && look.chips.length < 12 && !look.chips.includes(v)) { look.chips.push(v); saveLook(); }
+      $('chip-new').value = '';
+    });
+    $('reset-look').addEventListener('click', () => { const { keep, chips, shareLoc } = look; look = { ...DEFAULT_LOOK, keep, chips, shareLoc }; saveLook(); toast('Look reset'); });
+    $('share-loc').addEventListener('change', e => { look.shareLoc = e.target.checked; if (!look.shareLoc) here = null; saveLook(); });
+    $('push-btn').addEventListener('click', togglePush);
+    const close = closeSheets;
+    $('panic').addEventListener('click', panic);
+    $('open-settings').addEventListener('click', () => { $('sheet').hidden = false; $('scrim').hidden = false; syncPush(); });
+    $('close-sheet').addEventListener('click', close);
+    $('scrim').addEventListener('click', close);
+  }
+
+  function closeSheets() { for (const id of ['sheet', 'tile-sheet', 'pick-sheet', 'preset-sheet', 'scrim']) $(id).hidden = true; }
+  function openSheet(id) { closeSheets(); $(id).hidden = false; $('scrim').hidden = false; }
+
+  // ---------- tabs ----------
+  function setTab(tab) {
+    tab = ['chat', 'globe'].includes(tab) ? tab : 'home';
+    for (const t of ['home', 'chat', 'globe']) { $(`pane-${t}`).hidden = tab !== t; $(`tab-${t}`).setAttribute('aria-selected', String(tab === t)); }
+    if (look.tab !== tab) { look.tab = tab; localStorage.setItem(LOOK_KEY, JSON.stringify(look)); }
+    if (tab === 'home') startTiles(); else stopTiles();
+    if (tab === 'globe') openGlobe(); else globe?.pause();
+  }
+
+  // ---------- home tiles ----------
+  // Each tile: { id, kind, size: s|m|t|l, hue: number|null (null = app accent), style: glass|solid|outline|glow, show: full|compact|big,
+  // refresh: minutes, title, ask }. Kept in localStorage (layout only, no data). Data comes from POST /api/tile (a fixed table of
+  // read-only tools on the PC) and is shown as text nodes only.
+  const TILES_KEY = 'jarvis.tiles.v1';
+  const ICONS = {
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    weather: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z"/>',
+    alerts: '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+    news: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+    lists: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    jarvis: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+    ask: '<path d="M4 12h13M12 5l7 7-7 7"/>',
+    here: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  };
+  const KINDS = {
+    clock: { name: 'Clock', blurb: 'Time and date, big.', size: 'm', refresh: 1, local: true },
+    weather: { name: 'Weather', blurb: 'Now and today at home.', size: 's', refresh: 15 },
+    alerts: { name: 'Storm alerts', blurb: 'Active weather alerts for home.', size: 'm', refresh: 10 },
+    news: { name: 'Headlines', blurb: 'The top three stories.', size: 'l', refresh: 30 },
+    lists: { name: 'Lists', blurb: 'Your lists at a glance.', size: 's', refresh: 5 },
+    pc: { name: 'PC health', blurb: 'CPU, memory and GPU load.', size: 's', refresh: 1 },
+    jarvis: { name: 'Jarvis', blurb: 'Model, voice and services.', size: 'm', refresh: 5 },
+    ask: { name: 'Quick ask', blurb: 'One tap asks your question.', size: 'm', refresh: 60, local: true },
+    here: { name: 'Weather here', blurb: 'Weather where the phone is.', size: 's', refresh: 15, geo: true },
+  };
+  const DEFAULT_TILES = [
+    { kind: 'clock', size: 'm', hue: null, style: 'glow' },
+    { kind: 'weather', size: 's', hue: 38, style: 'glass' },
+    { kind: 'pc', size: 's', hue: 145, style: 'glass' },
+    { kind: 'alerts', size: 'm', hue: 350, style: 'outline' },
+    { kind: 'ask', size: 'm', hue: 268, style: 'glow', ask: 'How does my day look?', title: 'My day' },
+    { kind: 'news', size: 'l', hue: null, style: 'glass' },
+  ];
+  let tiles = [];   // loaded in initTiles()
+  let editing = false;
+  const tileTimers = new Map();
+  const tileData = new Map();   // kind → { text, at, ok }
+  let editingId = null;
+
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  function loadTiles() {
+    try {
+      const t = JSON.parse(localStorage.getItem(TILES_KEY) || 'null');
+      if (Array.isArray(t)) return t.filter(x => x && KINDS[x.kind]);
+    } catch { /* default */ }
+    return DEFAULT_TILES.map(x => ({ id: uid(), refresh: KINDS[x.kind].refresh, show: 'full', title: '', ask: '', ...x }));
+  }
+  const saveTiles = () => localStorage.setItem(TILES_KEY, JSON.stringify(tiles));
+  const svg = (paths, cls = 'ic') => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', cls); s.innerHTML = paths; return s; };   // fixed icon markup only
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'now' : m < 60 ? `${m}m` : `${Math.round(m / 60)}h`; };
+
+  function meter(label, pct) {
+    const m = el('div', 'meter');
+    const r = 22, c = 2 * Math.PI * r;
+    m.appendChild(svg(`<circle class="trk" cx="26" cy="26" r="${r}"/><circle class="val" cx="26" cy="26" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - Math.min(100, pct) / 100)).toFixed(1)}"/>`, ''));
+    m.firstChild.setAttribute('viewBox', '0 0 52 52');
+    m.appendChild(el('span', '', `${pct}%`));
+    m.appendChild(el('em', '', label));
+    return m;
+  }
+
+  // a big number from the text, by kind
+  function bigOf(kind, text) {
+    if (kind === 'weather' || kind === 'here') { const m = /(-?\d+(?:\.\d+)?)\s*°\s*([FC])?/.exec(text); return m ? [Math.round(Number(m[1])), `°${m[2] || ''}`] : null; }
+    const m = /(-?\d[\d,]*(?:\.\d+)?)\s*(%|°[FC]?)?/.exec(text);
+    return m ? [m[1], m[2] || ''] : null;
+  }
+
+  function renderTile(t) {
+    const k = KINDS[t.kind];
+    const n = el('button', `tile ${t.size} ${t.style || 'glass'} ${t.show || 'full'}`);
+    n.type = 'button';
+    n.dataset.id = t.id;
+    if (t.hue !== null && t.hue !== undefined) n.style.setProperty('--th', String(t.hue));
+    const head = el('div', 'tile-head');
+    head.appendChild(svg(ICONS[t.kind]));
+    head.appendChild(el('span', '', t.title || k.name));
+    n.appendChild(head);
+    if (t.kind === 'clock') {
+      const d = new Date();
+      n.appendChild(el('div', 'tile-clock', d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
+      n.appendChild(el('div', 'tile-sub', d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })));
+      return n;
+    }
+    if (t.kind === 'ask') {
+      const a = el('div', 'tile-ask');
+      a.appendChild(el('span', '', t.ask || 'Tap Edit to set a question'));
+      a.appendChild(svg(ICONS.ask, ''));
+      n.appendChild(a);
+      return n;
+    }
+    const d = tileData.get(t.kind);
+    if (!d) { n.classList.add('loading'); n.appendChild(el('div', 'tile-text', '…')); return n; }
+    head.appendChild(el('span', 'age', ago(d.at)));
+    if (t.kind === 'pc') {
+      const pct = re => { const m = re.exec(d.text); return m ? Math.min(100, Number(m[1])) : null; };
+      const vals = [['CPU', pct(/CPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['RAM', pct(/(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['GPU', pct(/GPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)]].filter(v => v[1] !== null);
+      if (vals.length) {
+        const box = el('div', 'tile-meters');
+        for (const [lab, v] of vals.slice(0, t.size === 's' ? 2 : 3)) box.appendChild(meter(lab, Math.round(v)));
+        n.appendChild(box);
+        if (t.show === 'full' && (t.size === 't' || t.size === 'l')) n.appendChild(el('div', 'tile-text', d.text));
+        return n;
+      }
+    }
+    const big = (t.kind === 'weather' || t.kind === 'here' || t.show === 'big') ? bigOf(t.kind, d.text) : null;
+    if (big) { const b = el('div', 'tile-big', String(big[0])); if (big[1]) b.appendChild(el('small', '', big[1])); n.appendChild(b); }
+    n.appendChild(el('div', 'tile-text', d.text));
+    return n;
+  }
+
+  function renderTiles() {
+    const box = $('tiles');
+    box.classList.toggle('editing', editing);
+    box.replaceChildren(...tiles.map(renderTile));
+    $('add-tile').hidden = !editing;
+    $('presets-open').hidden = !editing;
+    $('edit-tiles').textContent = editing ? 'Done' : 'Edit';
+    $('edit-tiles').setAttribute('aria-pressed', String(editing));
+    const h = new Date().getHours();
+    $('greet').textContent = h < 5 ? 'Late night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  }
+
+  async function fetchTile(kind) {
+    if (KINDS[kind].local || !token) return;
+    try {
+      let r;
+      if (KINDS[kind].geo) {
+        const pos = await position();
+        if (!pos) { tileData.set(kind, { text: look.shareLoc ? 'Location is not available right now.' : 'Turn on "Share my location" in Customize → Alerts.', at: Date.now(), ok: false }); if (!$('pane-home').hidden) renderTiles(); return; }
+        r = await api('/api/here', pos, { auth: true });
+      } else r = await api('/api/tile', { kind }, { auth: true });
+      tileData.set(kind, { text: r.text, at: r.at || Date.now(), ok: r.ok });
+    } catch (err) {
+      if (err.message === 'locked') return;
+      tileData.set(kind, { text: 'Not available right now.', at: Date.now(), ok: false });
+    }
+    if (!$('pane-home').hidden) renderTiles();
+  }
+
+  function startTiles() {
+    stopTiles();
+    renderTiles();
+    // one timer per kind, at the shortest refresh any tile of that kind asks for; the clock ticks every 20 s
+    const every = new Map();
+    for (const t of tiles) every.set(t.kind, Math.min(every.get(t.kind) ?? Infinity, Math.max(1, Number(t.refresh) || KINDS[t.kind].refresh)));
+    for (const [kind, min] of every) {
+      if (KINDS[kind].local) continue;
+      const d = tileData.get(kind);
+      if (!d || Date.now() - d.at > min * 60000) fetchTile(kind);
+      tileTimers.set(kind, setInterval(() => { if (document.visibilityState === 'visible') fetchTile(kind); }, min * 60000));
+    }
+    if (every.has('clock')) tileTimers.set('clock', setInterval(() => { if (!editing) renderTiles(); }, 20000));
+  }
+  function stopTiles() { for (const t of tileTimers.values()) clearInterval(t); tileTimers.clear(); }
+
+  // ---- tap, edit, drag ----
+  function onTileTap(t) {
+    if (editing) { openTileEditor(t.id); return; }
+    buzz(6);
+    if (t.kind === 'ask') { if (t.ask) { setTab('chat'); sendText(t.ask); } else openTileEditor(t.id); return; }
+    if (t.kind === 'clock') return;
+    tileData.delete(t.kind);
+    renderTiles();
+    fetchTile(t.kind);
+  }
+
+  function initDrag() {
+    const box = $('tiles');
+    let drag = null;   // { id, startX, startY, ghost, node, moved, timer, long }
+    box.addEventListener('pointerdown', e => {
+      const node = e.target.closest('.tile');
+      if (!node) return;
+      drag = { id: node.dataset.id, startX: e.clientX, startY: e.clientY, node, moved: false, ghost: null, long: false };
+      // a long press outside edit mode opens edit mode on this tile
+      drag.timer = setTimeout(() => { if (drag && !drag.moved && !editing) { drag.long = true; editing = true; buzz(20); renderTiles(); openTileEditor(drag.id); } }, 550);
+    });
+    box.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 8) {
+        drag.moved = true;
+        clearTimeout(drag.timer);
+        if (!editing) { drag = null; return; }   // a scroll, not a drag
+        const r = drag.node.getBoundingClientRect();
+        drag.ghost = drag.node.cloneNode(true);
+        drag.ghost.classList.add('drag-ghost');
+        Object.assign(drag.ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+        document.body.appendChild(drag.ghost);
+        drag.node.classList.add('dragging');
+        drag.offX = drag.startX - r.left; drag.offY = drag.startY - r.top;
+        box.setPointerCapture(e.pointerId);
+        buzz(10);
+      }
+      if (drag?.ghost) {
+        e.preventDefault();
+        drag.ghost.style.left = `${e.clientX - drag.offX}px`;
+        drag.ghost.style.top = `${e.clientY - drag.offY}px`;
+        for (const n of box.querySelectorAll('.drop-target')) n.classList.remove('drop-target');
+        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tile');
+        if (over && over !== drag.node) over.classList.add('drop-target');
+      }
+    });
+    const end = e => {
+      if (!drag) return;
+      clearTimeout(drag.timer);
+      const d = drag;
+      drag = null;
+      if (d.ghost) {
+        d.ghost.remove();
+        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tile');
+        if (over && over.dataset.id !== d.id) {
+          const from = tiles.findIndex(x => x.id === d.id), to = tiles.findIndex(x => x.id === over.dataset.id);
+          const [it] = tiles.splice(from, 1);
+          tiles.splice(to, 0, it);
+          saveTiles();
+          buzz(12);
+        }
+        renderTiles();
+        return;
+      }
+      if (!d.moved && !d.long && e.type === 'pointerup') { const t = tiles.find(x => x.id === d.id); if (t) onTileTap(t); }
+    };
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+    box.addEventListener('click', e => e.preventDefault());
+    box.addEventListener('keydown', e => { const node = e.target.closest('.tile'); if (node && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); const t = tiles.find(x => x.id === node.dataset.id); if (t) onTileTap(t); } });
+  }
+
+  function segBind(id, key, after) {
+    $(id).addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const t = tiles.find(x => x.id === editingId); if (!t) return;
+      t[key] = b.dataset.v; buzz(5); saveTiles(); syncTileEditor(); renderTiles(); if (after) after(t);
+    });
+  }
+
+  function syncTileEditor() {
+    const t = tiles.find(x => x.id === editingId);
+    if (!t) return;
+    $('tile-sheet-title').textContent = `${KINDS[t.kind].name.toUpperCase()} TILE`;
+    $('tile-name').value = t.title || '';
+    $('tile-name').placeholder = KINDS[t.kind].name;
+    $('tile-ask-group').hidden = t.kind !== 'ask';
+    $('tile-ask').value = t.ask || '';
+    for (const [id, key] of [['tile-size', 'size'], ['tile-style', 'style'], ['tile-show', 'show']]) for (const b of $(id).children) b.classList.toggle('on', b.dataset.v === (t[key] || ''));
+    $('tile-theme').checked = t.hue === null || t.hue === undefined;
+    $('tile-hue').value = t.hue ?? look.hue;
+    for (const s of $('tile-swatches').children) s.classList.toggle('on', Number(s.dataset.h) === t.hue);
+    const local = KINDS[t.kind].local;
+    $('tile-refresh').disabled = local;
+    $('tile-refresh').value = t.refresh || KINDS[t.kind].refresh;
+    $('tile-refresh-txt').textContent = local ? 'This tile needs no data from the PC.' : `Refreshes every ${t.refresh} minute${t.refresh === 1 ? '' : 's'} while Home is open.`;
+  }
+
+  function openTileEditor(id) { editingId = id; syncTileEditor(); openSheet('tile-sheet'); }
+
+  function buildTileEditor() {
+    for (const [name, h] of SWATCHES) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'swatch'; b.dataset.h = h; b.title = name; b.setAttribute('aria-label', name);
+      b.style.background = `hsl(${h} 100% 62%)`; b.style.color = `hsl(${h} 100% 62%)`;
+      b.addEventListener('click', () => { const t = tiles.find(x => x.id === editingId); if (!t) return; t.hue = h; buzz(5); saveTiles(); syncTileEditor(); renderTiles(); });
+      $('tile-swatches').appendChild(b);
+    }
+    segBind('tile-size', 'size');
+    segBind('tile-style', 'style');
+    segBind('tile-show', 'show');
+    const field = (id, key, max) => $(id).addEventListener('input', e => { const t = tiles.find(x => x.id === editingId); if (!t) return; t[key] = e.target.value.slice(0, max); saveTiles(); renderTiles(); });
+    field('tile-name', 'title', 24);
+    field('tile-ask', 'ask', 120);
+    $('tile-hue').addEventListener('input', e => { const t = tiles.find(x => x.id === editingId); if (!t) return; t.hue = Number(e.target.value); saveTiles(); syncTileEditor(); renderTiles(); });
+    $('tile-theme').addEventListener('change', e => { const t = tiles.find(x => x.id === editingId); if (!t) return; t.hue = e.target.checked ? null : look.hue; saveTiles(); syncTileEditor(); renderTiles(); });
+    $('tile-refresh').addEventListener('input', e => { const t = tiles.find(x => x.id === editingId); if (!t) return; t.refresh = Number(e.target.value); saveTiles(); syncTileEditor(); });
+    $('tile-refresh').addEventListener('change', () => { if (!$('pane-home').hidden) startTiles(); });
+    $('tile-remove').addEventListener('click', () => { tiles = tiles.filter(x => x.id !== editingId); saveTiles(); closeSheets(); buzz(15); renderTiles(); toast('Tile removed'); });
+    $('tile-done').addEventListener('click', () => { closeSheets(); renderTiles(); });
+  }
+
+  function buildPicker() {
+    const grid = $('pick-grid');
+    for (const [kind, k] of Object.entries(KINDS)) {
+      const b = el('button', 'pick');
+      b.type = 'button';
+      b.appendChild(svg(ICONS[kind], ''));
+      b.appendChild(el('b', '', k.name));
+      b.appendChild(el('span', '', k.blurb));
+      b.addEventListener('click', () => {
+        if (tiles.length >= 16) { toast('16 tiles is the most'); return; }
+        const t = { id: uid(), kind, size: k.size, hue: null, style: 'glass', show: 'full', refresh: k.refresh, title: '', ask: '' };
+        tiles.push(t);
+        saveTiles();
+        buzz(10);
+        startTiles();
+        if (kind === 'ask') openTileEditor(t.id); else closeSheets();
+      });
+      grid.appendChild(b);
+    }
+  }
+
+  function initTiles() {
+    tiles = loadTiles();
+    buildTileEditor();
+    buildPicker();
+    initDrag();
+    $('edit-tiles').addEventListener('click', () => { editing = !editing; buzz(8); renderTiles(); });
+    $('add-tile').addEventListener('click', () => openSheet('pick-sheet'));
+    initPresets();
+  }
+
+  // ---------- voice: hold to talk (Phase 2) ----------
+  // 16 kHz mono 16-bit PCM, made in the audio thread (rec-worklet.js), sent as one message when the button is let go. Nothing is
+  // recorded unless the button is held; the mic is released at once after.
+  const rec = { on: false, ctx: null, stream: null, node: null, chunks: [], n: 0, t0: 0, timer: 0, cancel: false, x0: 0 };
+  const MAX_SEC = 30;
+
+  async function recStart(e) {
+    if (rec.on || sending) return;
+    e.preventDefault();
+    rec.on = true; rec.cancel = false; rec.chunks = []; rec.n = 0; rec.x0 = e.clientX;
+    $('mic').setPointerCapture?.(e.pointerId);
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (!rec.on) { recRelease(); return; }   // let go before the mic opened
+      try { rec.ctx = new AudioContext({ sampleRate: 16000 }); } catch { rec.ctx = new AudioContext(); }
+      await rec.ctx.audioWorklet.addModule('/rec-worklet.js');
+      const src = rec.ctx.createMediaStreamSource(rec.stream);
+      rec.node = new AudioWorkletNode(rec.ctx, 'rec');
+      rec.node.port.onmessage = ev => {
+        const { pcm, peak } = ev.data;
+        if (rec.n < 16000 * MAX_SEC) { rec.chunks.push(pcm); rec.n += pcm.length; }
+        $('rec-ring').style.setProperty('--lvl', String(Math.min(1, peak * 3)));
+      };
+      src.connect(rec.node);
+      rec.t0 = performance.now();
+      $('rec').hidden = false; $('rec').classList.remove('cancel');
+      $('rec-hint').textContent = 'Release to send · slide left to cancel';
+      document.body.classList.add('recording');
+      buzz(12);
+      rec.timer = setInterval(() => {
+        const s = Math.floor((performance.now() - rec.t0) / 1000);
+        $('rec-time').textContent = `0:${String(s).padStart(2, '0')}`;
+        if (s >= MAX_SEC) recStop();
+      }, 200);
+    } catch (err) {
+      recRelease();
+      toast(err.name === 'NotAllowedError' ? 'Microphone blocked. Allow it in Chrome site settings.' : 'Could not open the microphone.');
+    }
+  }
+  function recMove(e) {
+    if (!rec.on || !rec.t0) return;
+    const c = e.clientX - rec.x0 < -70;
+    if (c !== rec.cancel) { rec.cancel = c; $('rec').classList.toggle('cancel', c); $('rec-hint').textContent = c ? 'Release to cancel' : 'Release to send · slide left to cancel'; buzz(6); }
+  }
+  function recRelease() {
+    clearInterval(rec.timer);
+    try { rec.node?.disconnect(); } catch { /* gone */ }
+    rec.stream?.getTracks().forEach(t => t.stop());
+    rec.ctx?.close().catch(() => {});
+    rec.node = null; rec.stream = null; rec.ctx = null; rec.on = false; rec.t0 = 0;
+    $('rec').hidden = true;
+    document.body.classList.remove('recording');
+  }
+  function recStop() {
+    if (!rec.on) return;
+    const started = rec.t0, cancel = rec.cancel, chunks = rec.chunks, n = rec.n;
+    recRelease();
+    if (!started || cancel) { if (cancel) toast('Cancelled'); return; }
+    if (n < 16000 * 0.4) { toast('Hold the mic while you talk'); return; }
+    const pcm = new Int16Array(n);
+    let o = 0;
+    for (const c of chunks) for (let i = 0; i < c.length && o < n; i++) { const v = Math.max(-1, Math.min(1, c[i])); pcm[o++] = v < 0 ? v * 32768 : v * 32767; }
+    buzz(8);
+    sendVoice(bytesB64(new Uint8Array(pcm.buffer)));
+  }
+  function bytesB64(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  // a reply in Jarvis's own voice: Kokoro on the PC makes the audio; nothing is spoken by the phone's own voice
+  let speaking = null;
+  async function speakReply(text) {
+    try {
+      speaking?.pause();
+      const r = await fetch('/api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ text: text.slice(0, 1200) }), credentials: 'omit', cache: 'no-store' });
+      if (!r.ok) { if (r.status === 503) toast('Jarvis\'s voice is not available on the PC'); return; }
+      const url = URL.createObjectURL(await r.blob());
+      speaking = new Audio(url);
+      speaking.onended = () => URL.revokeObjectURL(url);
+      document.body.classList.add('speaking');
+      speaking.addEventListener('ended', () => document.body.classList.remove('speaking'));
+      speaking.addEventListener('pause', () => document.body.classList.remove('speaking'));
+      await speaking.play();
+    } catch { document.body.classList.remove('speaking'); }
+  }
+
+  // ---------- photos (Phase 4) ----------
+  // made smaller on the phone (1024 px, JPEG) before it leaves; the PC keeps it in memory for one look only
+  async function sendPhoto(file) {
+    if (!file || sending) return;
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { toast('That picture could not be read'); return; }
+    const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    let q = 0.82, url = c.toDataURL('image/jpeg', q);
+    while (url.length > 1.9e6 && q > 0.4) { q -= 0.12; url = c.toDataURL('image/jpeg', q); }
+    const question = $('input').value.trim().slice(0, 500);
+    $('input').value = ''; grow();
+    sending = true; $('send').disabled = true;
+    addMsg('me', question || 'What is this?', { image: url, save: false });
+    const t = thinking();
+    t.say('Looking at the photo');
+    try {
+      const r = await api('/api/photo', { image: url.slice(url.indexOf(',') + 1), text: question }, { auth: true });
+      t.done();
+      addMsg('ai', r.reply || '…', { typeout: true });
+      if (look.speak === 'always' && r.reply) speakReply(r.reply);
+    } catch (err) { t.done(); if (err.message !== 'locked') addMsg('ai', err.message, { err: true }); }
+    finally { sending = false; $('send').disabled = false; }
+  }
+
+  // ---------- location (Phase 4) ----------
+  // only when "Share my location" is on; kept in this variable while the app is open, rounded before it leaves
+  let here = null;
+  function position() {
+    if (!look.shareLoc || !navigator.geolocation) return Promise.resolve(null);
+    if (here && Date.now() - here.at < 10 * 60000) return Promise.resolve({ lat: here.lat, lon: here.lon });
+    return new Promise(resolve => navigator.geolocation.getCurrentPosition(
+      p => { here = { lat: Math.round(p.coords.latitude * 100) / 100, lon: Math.round(p.coords.longitude * 100) / 100, at: Date.now() }; resolve({ lat: here.lat, lon: here.lon }); },
+      () => resolve(null), { enableHighAccuracy: false, maximumAge: 10 * 60000, timeout: 15000 }));
+  }
+
+  // ---------- alerts: inbox and push (Phase 3) ----------
+  async function checkInbox() {
+    if (!token) return;
+    try {
+      const r = await api('/api/inbox', {}, { auth: true });
+      const items = r.items || [];
+      for (const it of items) addMsg('ai', it.text, { at: it.at, notice: true });
+      if (items.length) { buzz([10, 50, 10]); toast(items.length === 1 ? '1 alert from Jarvis' : `${items.length} alerts from Jarvis`); }
+    } catch { /* locked or offline: next time */ }
+  }
+
+  async function pushSub() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+    const reg = await navigator.serviceWorker.ready;
+    return reg.pushManager.getSubscription();
+  }
+  async function syncPush() {
+    const sub = await pushSub().catch(() => null);
+    $('push-btn-text').textContent = sub ? 'Alerts are on · turn off' : 'Turn on alerts on this phone';
+    $('push-btn').classList.toggle('on', !!sub);
+  }
+  async function togglePush() {
+    try {
+      if (!('PushManager' in window)) { toast('This browser cannot get push alerts. Install the app from Chrome.'); return; }
+      const reg = await navigator.serviceWorker.ready;
+      const old = await reg.pushManager.getSubscription();
+      if (old) { await old.unsubscribe(); await api('/api/push/unsubscribe', {}, { auth: true }); toast('Alerts off'); return; }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Notifications are blocked for this app'); return; }
+      const { key, on } = await api('/api/push/key', {}, { auth: true });
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+      await api('/api/push/subscribe', { endpoint: sub.endpoint }, { auth: true });
+      toast(on ? 'Alerts on' : 'Alerts on here. Also switch on "Push alerts" in Settings → PHONE on the PC.', on ? 2600 : 5000);
+    } catch (err) { if (err.message !== 'locked') toast(err.message || 'Could not change alerts'); }
+    finally { syncPush(); }
+  }
+
+  // ---------- globe (Phase 5) ----------
+  let globe = null, globeHome = null;
+  function syncGlobeControls() {
+    const g = look.globe || DEFAULT_LOOK.globe;
+    for (const b of $('globe-style').children) b.classList.toggle('on', b.dataset.v === g.style);
+    $('globe-night').checked = g.night; $('globe-grid').checked = g.grid; $('globe-spin').checked = g.spin;
+    globe?.set({ ...g, hue: look.hue });
+  }
+  function saveGlobe(patch) { look.globe = { ...(look.globe || DEFAULT_LOOK.globe), ...patch }; localStorage.setItem(LOOK_KEY, JSON.stringify(look)); syncGlobeControls(); }
+  async function openGlobe() {
+    if (!window.JarvisGlobe) return;
+    if (!globe) {
+      globe = window.JarvisGlobe.mount($('globe'), { ...look.globe, hue: look.hue });
+      globe.ready.catch(err => { $('globe-info').textContent = err.message; });
+      $('globe-style').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { buzz(5); saveGlobe({ style: b.dataset.v }); } });
+      for (const k of ['night', 'grid', 'spin']) $(`globe-${k}`).addEventListener('change', e => saveGlobe({ [k]: e.target.checked }));
+      $('globe-home').addEventListener('click', () => { if (globeHome) { buzz(6); globe.flyTo(globeHome.lat, globeHome.lon); } else toast('No home is set on the PC'); });
+      $('globe-me').addEventListener('click', async () => {
+        if (!look.shareLoc) { toast('Turn on "Share my location" in Customize → Alerts'); return; }
+        const p = await position();
+        if (!p) { toast('Location is not available'); return; }
+        buzz(6); globePins(); globe.flyTo(p.lat, p.lon);
+      });
+    } else globe.resume();
+    try {
+      const g = await api('/api/globe', {}, { auth: true });
+      globeHome = g.home || null;
+      if (globeHome) globe.set({ home: globeHome });
+      if (globeHome && !openGlobe.flown) { openGlobe.flown = true; globe.flyTo(globeHome.lat, globeHome.lon); }
+    } catch { /* offline: the globe still turns */ }
+    globePins();
+    fetchTile('alerts').then(globePins);
+  }
+  function globePins() {
+    if (!globe) return;
+    const a = tileData.get('alerts');
+    const storm = a && a.ok && !/no active/i.test(a.text);
+    const pins = [];
+    if (globeHome) pins.push({ ...globeHome, label: globeHome.name, alert: storm });
+    if (here && look.shareLoc) pins.push({ lat: here.lat, lon: here.lon, label: 'You', color: 'hsl(145 90% 60%)' });
+    globe.pins(pins);
+    const sun = window.JarvisGlobe.subsolar();
+    $('globe-info').textContent = `${storm ? 'Weather alert at home. ' : ''}Sun overhead near ${Math.abs(sun.lat).toFixed(0)}°${sun.lat >= 0 ? 'N' : 'S'}, ${Math.abs(sun.lon).toFixed(0)}°${sun.lon >= 0 ? 'E' : 'W'}.`;
+  }
+
+  // ---------- tile presets ----------
+  // A layout is tiles only (kinds, sizes, colors, styles, names, quick-ask text): no data. Ready-made ones below; up to 8 of your own
+  // (localStorage), and a layout code to copy to another phone, checked field by field when it is loaded.
+  const PRESETS_KEY = 'jarvis.presets.v1', UNDO_KEY = 'jarvis.tiles.undo';
+  const T = (kind, size, hue, style, extra = {}) => ({ kind, size, hue, style, show: 'full', ...extra });
+  const BUILT = [
+    { name: 'Command deck', hue: 193, tiles: [T('clock', 'm', null, 'glow'), T('weather', 's', 38, 'glass'), T('pc', 's', 145, 'glass'), T('alerts', 'm', 350, 'outline'), T('ask', 'm', 268, 'glow', { ask: 'How does my day look?', title: 'My day' }), T('news', 'l', null, 'glass')] },
+    { name: 'Storm watch', hue: 350, tiles: [T('alerts', 'l', 350, 'glow'), T('weather', 's', 215, 'solid'), T('here', 's', 172, 'solid'), T('ask', 'm', 38, 'outline', { ask: 'Is a storm coming?', title: 'Storm check' })] },
+    { name: 'Minimal', hue: 215, tiles: [T('clock', 'l', null, 'outline', { show: 'big' }), T('weather', 'm', null, 'outline', { show: 'compact' })] },
+    { name: 'On the road', hue: 145, tiles: [T('here', 'm', 145, 'glow'), T('ask', 'm', 38, 'glass', { ask: 'When should I leave?', title: 'Leave by' }), T('alerts', 'm', 350, 'outline', { show: 'compact' }), T('lists', 's', 268, 'glass')] },
+    { name: 'Night ops', hue: 268, tiles: [T('clock', 'm', 268, 'solid', { show: 'big' }), T('pc', 'm', 268, 'outline'), T('jarvis', 'm', 268, 'outline', { show: 'compact' }), T('news', 't', 268, 'solid', { show: 'compact' })] },
+    { name: 'Gold rush', hue: 38, tiles: [T('weather', 'm', 38, 'glow', { show: 'big' }), T('news', 'l', 38, 'glass'), T('lists', 's', 14, 'solid'), T('pc', 's', 38, 'outline')] },
+  ];
+  const ONE_OF = { size: ['s', 'm', 't', 'l'], style: ['glass', 'solid', 'outline', 'glow'], show: ['full', 'compact', 'big'] };
+  function cleanTile(x) {
+    if (!x || typeof x !== 'object' || !Object.hasOwn(KINDS, x.kind)) return null;
+    const pick = (k, d) => (ONE_OF[k].includes(x[k]) ? x[k] : d);
+    const hue = x.hue === null || x.hue === undefined ? null : Number.isInteger(x.hue) && x.hue >= 0 && x.hue < 360 ? x.hue : null;
+    const refresh = Number.isInteger(x.refresh) && x.refresh >= 1 && x.refresh <= 60 ? x.refresh : KINDS[x.kind].refresh;
+    const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').slice(0, n) : '');
+    return { id: uid(), kind: x.kind, size: pick('size', KINDS[x.kind].size), hue, style: pick('style', 'glass'), show: pick('show', 'full'), refresh, title: str(x.title, 24), ask: str(x.ask, 120) };
+  }
+  function cleanLayout(list) {
+    if (!Array.isArray(list)) return null;
+    const out = list.slice(0, 16).map(cleanTile).filter(Boolean);
+    return out.length ? out : null;
+  }
+  const strip = t => ({ kind: t.kind, size: t.size, hue: t.hue, style: t.style, show: t.show, refresh: t.refresh, title: t.title || undefined, ask: t.ask || undefined });
+  const mine = () => { try { const a = JSON.parse(localStorage.getItem(PRESETS_KEY) || '[]'); return Array.isArray(a) ? a.slice(0, 8) : []; } catch { return []; } };
+
+  function applyLayout(list, hue) {
+    const clean = cleanLayout(list);
+    if (!clean) { toast('That layout has no tiles I know'); return false; }
+    localStorage.setItem(UNDO_KEY, JSON.stringify(tiles));
+    tiles = clean;
+    saveTiles();
+    if (Number.isInteger(hue) && hue >= 0 && hue < 360) { look.hue = hue; saveLook(); }
+    $('preset-undo').hidden = false;
+    buzz([8, 30, 8]);
+    startTiles();
+    return true;
+  }
+
+  function presetCard(p, { onDelete } = {}) {
+    const b = el('button', 'preset');
+    b.type = 'button';
+    b.style.setProperty('--th', String(p.hue ?? look.hue));
+    const mini = el('div', 'preset-mini');
+    for (const t of (cleanLayout(p.tiles) || []).slice(0, 8)) {
+      const m = el('i', `pm ${t.size} ${t.style}`);
+      if (t.hue !== null) m.style.setProperty('--th', String(t.hue));
+      mini.appendChild(m);
+    }
+    b.appendChild(mini);
+    b.appendChild(el('b', '', p.name));
+    b.appendChild(el('span', '', `${p.tiles.length} tile${p.tiles.length === 1 ? '' : 's'}`));
+    b.addEventListener('click', () => { if (applyLayout(p.tiles, p.hue)) toast(`${p.name} loaded`); });
+    if (onDelete) {
+      const x = el('span', 'preset-x', '×');
+      x.setAttribute('role', 'button'); x.setAttribute('aria-label', `Delete ${p.name}`);
+      x.addEventListener('click', e => { e.stopPropagation(); onDelete(); });
+      b.appendChild(x);
+    }
+    return b;
+  }
+
+  function renderPresets() {
+    $('preset-built').replaceChildren(...BUILT.map(p => presetCard(p)));
+    const m = mine();
+    $('preset-mine').replaceChildren(...(m.length ? m.map((p, i) => presetCard(p, { onDelete: () => { const a = mine(); a.splice(i, 1); localStorage.setItem(PRESETS_KEY, JSON.stringify(a)); renderPresets(); toast('Preset deleted'); } })) : [el('p', 'hint', 'Save the layout you have now to keep it here.')]));
+    $('preset-undo').hidden = !localStorage.getItem(UNDO_KEY);
+  }
+
+  function initPresets() {
+    $('presets-open').addEventListener('click', () => { renderPresets(); openSheet('preset-sheet'); });
+    $('preset-done').addEventListener('click', closeSheets);
+    $('preset-save').addEventListener('submit', e => {
+      e.preventDefault();
+      const name = $('preset-name').value.trim().slice(0, 24) || `Layout ${mine().length + 1}`;
+      const a = mine().filter(p => p.name !== name);
+      if (a.length >= 8) { toast('8 saved layouts is the most. Delete one first.'); return; }
+      a.push({ name, hue: look.hue, tiles: tiles.map(strip) });
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(a));
+      $('preset-name').value = '';
+      buzz(10); renderPresets(); toast(`Saved "${name}"`);
+    });
+    $('preset-copy').addEventListener('click', async () => {
+      const code = `JL1.${btoa(unescape(encodeURIComponent(JSON.stringify({ hue: look.hue, tiles: tiles.map(strip) }))))}`;
+      $('preset-code').value = code;
+      try { await navigator.clipboard.writeText(code); toast('Layout code copied'); } catch { $('preset-code').select(); toast('Select and copy the code'); }
+    });
+    $('preset-load').addEventListener('click', () => {
+      const raw = $('preset-code').value.trim();
+      let obj = null;
+      try { if (/^JL1\.[A-Za-z0-9+/=]{4,20000}$/.test(raw)) obj = JSON.parse(decodeURIComponent(escape(atob(raw.slice(4))))); } catch { obj = null; }
+      if (!obj || !applyLayout(obj.tiles, obj.hue)) { toast('That is not a layout code'); return; }
+      $('preset-code').value = '';
+      toast('Layout loaded');
+    });
+    $('preset-undo').addEventListener('click', () => {
+      try {
+        const prev = cleanLayout(JSON.parse(localStorage.getItem(UNDO_KEY) || 'null'));
+        if (!prev) return;
+        localStorage.removeItem(UNDO_KEY);
+        tiles = prev; saveTiles(); startTiles(); renderPresets(); toast('Back to your last layout');
+      } catch { /* nothing to undo */ }
+    });
+  }
+
+  // ---------- start ----------
+  async function start() {
+    mountOrbs();
+    buildSheet();
+    applyLook();
+    renderCode();
+    $('pair-code').addEventListener('input', renderCode);
+    $('pair-code').addEventListener('focus', renderCode);
+    $('pair-code').addEventListener('blur', renderCode);
+    $('code-boxes').addEventListener('click', () => $('pair-code').focus());
+    $('pair-form').addEventListener('submit', pair);
+    $('unlock-go').addEventListener('click', unlock);
+    $('tab-home').addEventListener('click', () => { buzz(5); setTab('home'); });
+    $('tab-chat').addEventListener('click', () => { buzz(5); setTab('chat'); });
+    $('tab-globe').addEventListener('click', () => { buzz(5); setTab('globe'); });
+    $('mic').addEventListener('pointerdown', recStart);
+    $('mic').addEventListener('pointermove', recMove);
+    $('mic').addEventListener('pointerup', recStop);
+    $('mic').addEventListener('pointercancel', () => { rec.cancel = true; recStop(); });
+    $('mic').addEventListener('contextmenu', e => e.preventDefault());
+    $('photo-btn').addEventListener('click', () => $('photo-in').click());
+    $('photo-in').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { setTab('chat'); sendPhoto(f); } });
+    $('scrim').addEventListener('click', closeSheets);
+    initTiles();
+    $('lock-now').addEventListener('click', () => { buzz(10); lock(); });
+    $('composer').addEventListener('submit', e => { e.preventDefault(); const t = $('input'); const v = t.value; t.value = ''; grow(); sendText(v); });
+    $('input').addEventListener('input', grow);
+    $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); } });
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    try {
+      const r = await fetch('/api/hello', { cache: 'no-store', credentials: 'omit' });
+      const j = await r.json();
+      if (j.paused) paused();
+      else if (j.paired) { show('v-lock'); unlock(); } else show('v-pair');
+    } catch {
+      show('v-lock');
+      $('lock-msg').textContent = 'Cannot reach the PC. Is it on, with Jarvis and Tailscale running?';
+      $('lock-msg').className = 'hint center err';
+    }
+  }
+  start();
+})();

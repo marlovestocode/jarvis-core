@@ -510,3 +510,67 @@
   });
   refresh().catch(() => {});
 })();
+
+// Settings → PHONE: phone access on/off, a pair code, paired phones, blocked devices and refused attempts (src/core/phone).
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = window.jarvis.settings.phone;
+  if (!P) { $('s-phone').hidden = true; return; }
+  const mk = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  let codeTimer = null;
+
+  function render(s) {
+    if (!s) { $('s-phone').hidden = true; return; }
+    $('phoneOn').checked = s.running;
+    $('phoneState').textContent = s.lastError ? `Not running: ${s.lastError}` : s.running ? `On. Listening on this PC only (127.0.0.1:${s.port}).${s.ownerLogin ? ` Owner account: ${s.ownerLogin}.` : ''}` : 'Off.';
+    $('phoneServe').textContent = s.serveCommand;
+    $('phoneServeWrap').hidden = !s.running;
+    $('phoneCode').disabled = !s.running;
+    $('phoneNotify').checked = s.notifyUnlock !== false;
+    $('phonePush').checked = !!s.push?.on;
+    $('phoneTestPush').disabled = !s.push?.on || !s.push?.phones;
+    $('phoneTestPush').title = s.push?.phones ? '' : 'Turn on alerts in the phone app first (Customize → Alerts).';
+    $('phonePaused').hidden = !s.paused;
+    $('phonePaused').textContent = s.paused ? `Phone access is PAUSED (locked down from ${s.paused.from} at ${when(s.paused.at)}).` : '';
+    $('phonePanic').hidden = !!s.paused;
+    $('phoneResume').hidden = !s.paused;
+    showCode(s.code);
+    $('phoneDevices').replaceChildren(...(s.devices.length ? s.devices.map(d => {
+      const b = mk('button', { type: 'button', textContent: 'UNPAIR' });
+      b.addEventListener('click', async () => { if (confirm(`Unpair ${d.name}? It stops working at once.`)) { await P.unpair(d.id); refresh(); } });
+      return mk('li', {}, mk('span', { textContent: `${d.name} · paired ${when(d.pairedAt)} · last seen ${when(d.lastSeen)}` }), b);
+    }) : [mk('li', { textContent: 'None yet.' })]));
+    $('phoneBlocked').replaceChildren(...(s.blocked.length ? s.blocked.map(b => {
+      const u = mk('button', { type: 'button', textContent: 'UNBLOCK' });
+      u.addEventListener('click', async () => { await P.unblock(b.key); refresh(); });
+      return mk('li', {}, mk('span', { textContent: `${b.login || b.key} · ${b.until === null ? 'until you unblock' : `until ${when(b.until)}`} · ${b.reason}` }), u);
+    }) : [mk('li', { textContent: 'Nobody.' })]));
+    $('phoneAttempts').replaceChildren(...(s.attempts.length ? s.attempts.slice(0, 20).map(a => mk('li', { textContent: `${when(a.t)} · ${a.login || a.key} · ${a.why}` })) : [mk('li', { textContent: 'None.' })]));
+  }
+
+  function showCode(c) {
+    clearInterval(codeTimer);
+    const el = $('phoneCodeShow');
+    if (!c) { el.textContent = ''; return; }
+    const tick = () => {
+      const left = Math.max(0, Math.round((c.expiresAt - Date.now()) / 1000));
+      el.textContent = left ? `${c.code.slice(0, 4)} ${c.code.slice(4)}  ·  ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
+      if (!left) clearInterval(codeTimer);
+    };
+    tick();
+    codeTimer = setInterval(tick, 1000);
+  }
+
+  const refresh = async () => render(await P.status());
+  $('phoneOn').addEventListener('change', async e => render(await P.enable(e.target.checked)));
+  $('phoneCode').addEventListener('click', async () => { await P.code(); refresh(); });
+  $('phonePanic').addEventListener('click', async () => { if (confirm('Lock down phone access now? Every phone session ends and the app stays paused until you resume it.')) render(await P.panic()); });
+  $('phoneResume').addEventListener('click', async () => render(await P.resume()));
+  $('phoneNotify').addEventListener('change', async e => { e.target.checked = await P.notifyUnlock(e.target.checked); });
+  $('phonePush').addEventListener('change', async e => render(await P.push(e.target.checked)));
+  $('phoneTestPush').addEventListener('click', async () => { await P.testPush(); });
+  $('phoneCopy').addEventListener('click', () => window.jarvis.copy($('phoneServe').textContent));
+  refresh().catch(() => {});
+  setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 5000);
+})();

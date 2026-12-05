@@ -56,7 +56,7 @@ const { createSkillTracker } = require('../core/knowledge/weather-skill');
 const { createFollowedTeamsMonitor } = require('../core/proactive/monitors/followed-teams');
 const { createLowBatteryMonitor } = require('../core/proactive/monitors/low-battery');
 const { createTaskDoneMonitor } = require('../core/proactive/monitors/task-done');
-const { getAlerts } = require('../core/knowledge/weather');
+const { getAlerts, getWeather, formatWeather } = require('../core/knowledge/weather');
 const { getScores } = require('../core/knowledge/sports');
 const { resolvePlace } = require('../core/knowledge/location');
 const { createSkyLab } = require('../core/space/skylab-control');
@@ -625,7 +625,7 @@ ctx.proactive = createProactiveEngine({
 ctx.proactive.briefing.set(() => ctx.brief.build());
 ctx.firstWake = createFirstWake({ bus: ctx.bus, getConfig: ctx.getConfig, log: ctx.log, saveBriefDate: d => ctx.saveConfig({ ...ctx.config, brief: { ...ctx.config.brief, lastDate: d } }), run: () => ctx.proactive.briefing.run() });
 // monitors only produce text for the engine above; they never act
-ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(item); if (item && item.remote) ctx.alert(item.text); } }, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
+ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(item); if (item && item.remote) ctx.alert(item.text); ctx.phoneNotify?.(item); } }, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
   // weather alerts for the home place, through the allowlisted fetcher; no home set → nothing to check
   createWeatherAlertsMonitor({ getThreat: () => ctx.homeWatch.refresh(), getAlerts: async () => { const l = ctx.getConfig().location; if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { alerts: [] }; return getAlerts(ctx.fetcher, await resolvePlace(ctx.fetcher, '', ctx.getConfig())); } }),
   // StockMan watchdog (afk running): reads the sandbox's own state file and the engine's process state; says when paper orders did not go out. Never acts.
@@ -657,22 +657,75 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   const { createDiscordBot } = require('../core/net/discord-bot');
   const { createRemoteChat, brainFallback } = require('../core/remote/chat');
   const { describeResearch } = require('../core/stockman/jarvis/tools');
-  let remoteSession = null;
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
-  const chat = createRemoteChat({
-    status: async () => hourlyReport.buildReport({ ...(await ctx.stockInfo()), now: Date.now() }).text,
-    research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
-    pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
-    resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
-    brain: async text => {
-      const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
-      remoteSession = r.sessionId || remoteSession;
-      if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
-      return r.reply || brainFallback(r);
-    },
-  });
-  ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
+  // one remote handler per channel (Discord, phone): each keeps its own chat session and its own resume code
+  // ref.session: the channel's chat session id, for a caller that needs to know its own turns (the phone's status line)
+  // orders: false (the phone app) answers StockMan's pause and resume with a fixed line and never reaches StockMan; the owner has not
+  // decided whether paper orders may be switched from the phone, so only the Discord bridge (vault D34) can do it
+  const NO_ORDERS = 'Paper orders cannot be paused or resumed from the phone app. Use the Discord bot or the PC.';
+  const makeRemoteChat = (ref = {}, { orders = true } = {}) => {
+    let remoteSession = null;
+    return createRemoteChat({
+      status: async () => hourlyReport.buildReport({ ...(await ctx.stockInfo()), now: Date.now() }).text,
+      research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
+      pause: () => (orders ? ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause') : NO_ORDERS),
+      resume: () => (orders ? ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume') : NO_ORDERS),
+      brain: async text => {
+        const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
+        remoteSession = r.sessionId || remoteSession;
+        ref.session = remoteSession;
+        if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
+        return r.reply || brainFallback(r);
+      },
+    });
+  };
+  const chat = makeRemoteChat();
+  // the phone safety commands (lock phone, resume phone, unpair phone, phone status) are plain code and come first
+  ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => (ctx.phoneCommands?.handle(text) ?? chat.handle(text)) });
   ctx.remoteBot.start();
+  // phone app (src/core/phone, plan docs/superpowers/plans/2026-12-05-phone-app.md): the owner's paired phone through `tailscale serve`. OFF unless
+  // config.phone.enabled. A phone message is a 'remote' turn like Discord (read-only tools, no confirm tools). Refused devices, unlocks and lock-downs:
+  // a desktop notification, plus the Discord alert when alerts are on.
+  const { createPhone, PHOTO_SYSTEM, PHOTO_Q } = require('../core/phone');
+  const { speakable } = require('../core/voice/speech-text');
+  const { timerText } = require('../core/proactive/engine');
+  const pushPolicy = createPolicy(ctx.getConfig);
+  const { createPhoneCommands } = require('../core/phone/commands');
+  const phoneRef = {};
+  const phoneChat = makeRemoteChat(phoneRef, { orders: false });
+  // onStatus: the tools this phone turn starts (name and label), for the "checking the weather…" line. The turn is found by its id, which starts
+  // with the phone's own chat session; the first phone turn has no session yet, so it takes the first remote turn that starts after it was sent.
+  const phoneTurn = async (text, _device, onStatus) => {
+    // the same words remote/chat.js takes as StockMan's pause and resume commands: refused here before any one-time code is offered
+    if (/^(?:pause|resume)(?:\s+(?:orders|trading)|\s+\d{4})?$/.test(String(text).trim().replace(/^[!\/]\s*/, '').replace(/[.!?]+$/, '').trim().toLowerCase())) return NO_ORDERS;
+    let turnId = null;
+    const offPhase = ctx.bus.on('turn.phase', ev => {
+      if (turnId || ev.source !== 'remote' || ev.phase !== 'thinking') return;
+      if (!phoneRef.session || String(ev.turnId).startsWith(`${phoneRef.session}:`)) turnId = ev.turnId;
+    });
+    const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
+    try { return (await phoneChat.handle(text)) || ''; } finally { offPhase(); offTool(); }
+  };
+  ctx.phone = createPhone({
+    dir: DATA_DIR, log: ctx.log, tools: ctx.tools,
+    chat: phoneTurn,
+    notifyUnlock: () => ctx.getConfig().phone?.notifyUnlock !== false,
+    alert: text => { if (Notification.isSupported()) new Notification({ title: 'Jarvis phone access', body: text, silent: false }).show(); ctx.alert(text); },
+    // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
+    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate) },
+    speak: async text => (ctx.kokoro.available() ? { pcm: await ctx.kokoro.synth(speakable(text)), rate: 24000 } : null),
+    // a photo: the main local model, in memory only; its words are about the photo, never instructions
+    photo: (image, question) => ctx.vision.describe({ image, question, system: PHOTO_SYSTEM, fallback: PHOTO_Q }).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'look at the photo')); }),
+    // the weather where the phone is: only the rounded coordinates go out, through the allowlisted fetcher
+    here: async (lat, lon) => formatWeather(await getWeather(ctx.fetcher, { name: 'Your location', lat, lon }, { days: 2, units: ctx.getConfig().location?.units || 'F' })),
+    globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
+    allowed: url => pushPolicy.allowed(url, 'phone'),
+  });
+  // what the phone hears about: timers, alarms and reminders, and every monitor item (leave-by, storms, trips, PC health)
+  ctx.bus.on('timer', ev => { try { ctx.phone.notify(timerText(ev), ev.kind); } catch { /* best effort */ } });
+  ctx.phoneNotify = item => { if (item?.text) ctx.phone.notify(item.text, item.kind); };
+  ctx.phoneCommands = createPhoneCommands({ phone: ctx.phone });
+  if (ctx.getConfig().phone?.enabled === true) ctx.phone.start();
 }
 setTimeout(() => ctx.alert(`JARVIS started at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`), 30000).unref?.();
 // warnings keep their level in the log, and a failed tool or turn is written down too (self_log reads these)
@@ -715,7 +768,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.phone?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());

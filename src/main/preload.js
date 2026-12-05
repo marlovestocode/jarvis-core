@@ -19,6 +19,18 @@ contextBridge.exposeInMainWorld('jarvis', {
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     health: () => ipcRenderer.invoke('settings:health'),
+    phone: {
+      status: () => ipcRenderer.invoke('phone:status'),
+      enable: on => ipcRenderer.invoke('phone:enable', on === true),
+      code: () => ipcRenderer.invoke('phone:code'),
+      unpair: id => ipcRenderer.invoke('phone:unpair', String(id)),
+      unblock: key => ipcRenderer.invoke('phone:unblock', String(key)),
+      panic: () => ipcRenderer.invoke('phone:panic'),
+      resume: () => ipcRenderer.invoke('phone:resume'),
+      notifyUnlock: on => ipcRenderer.invoke('phone:notifyUnlock', on === true),
+      push: on => ipcRenderer.invoke('phone:push', on === true),
+      testPush: () => ipcRenderer.invoke('phone:testPush'),
+    },
     set: patch => ipcRenderer.invoke('settings:set', patch),
     capture: on => ipcRenderer.invoke('settings:capture', !!on),
     places: query => ipcRenderer.invoke('settings:places', String(query)),

@@ -1,0 +1,344 @@
+'use strict';
+// The phone app's server (plan docs/superpowers/plans/2026-12-05-phone-app.md). Binds 127.0.0.1 only: `tailscale serve` is the one
+// way in, and it brings HTTPS (the ts.net certificate), the Tailscale login header and the tunnel. Nothing listens on a LAN or public address.
+// Every request goes through gate.check first; a refused one gets the fixed REFUSAL text, nothing else.
+//   GET  /, /app.js, /app.css, /sw.js, /manifest.webmanifest, /icons/*    the PWA (a fixed table: no path from the URL reaches the disk)
+//   GET  /api/hello                    { paired } so the app knows whether to show "pair" or "unlock"
+//   POST /api/pair/start  { code }     WebAuthn create options     | a wrong code is a strike
+//   POST /api/pair/finish { ...cred }  { device }
+//   POST /api/unlock/start             WebAuthn get options
+//   POST /api/unlock/finish { ...sig } { token, device }             | a bad signature is a strike
+//   POST /api/lock                     ends the session
+//   POST /api/chat { text }            { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
+//                                      With Accept: application/x-ndjson: one JSON line per step ({ status: tool name, label }), then { reply }.
+//                                      Only the finished reply is ever sent: it is released by the turn's claim guard, never token by token.
+//   POST /api/tile { kind }            { kind, ok, text, at } a home tile (tiles.js: a fixed table of read-only tools)
+//   POST /api/panic                    the phone's own lock-down button: every session ends and phone access pauses until the owner resumes it
+//   POST /api/voice { audio }          hold-to-talk (Phase 2): audio is base64 16 kHz mono 16-bit PCM, at most 30 s. Whisper on the PC turns it
+//                                      into text, then the same turn as /api/chat; NDJSON: { heard }, step lines, { reply }
+//   POST /api/speak { text }           audio/wav of the text in Jarvis's own voice (Kokoro on the PC), for a reply the phone reads aloud
+//   POST /api/photo { image, text }    a JPEG (base64, at most 1.5 MB) and an optional question; the main local model describes it. Kept in memory
+//                                      for that one look, never written to disk; the answer is untrusted text about the photo, shown as text
+//   POST /api/push/key                 { key } the VAPID public key the phone subscribes with (Phase 3)
+//   POST /api/push/subscribe { endpoint }   this phone's push address (only fcm.googleapis.com is accepted); pings carry no text
+//   POST /api/push/unsubscribe
+//   POST /api/inbox                    { items } what Jarvis had for the phone (reminders, leave-by, storms, refused devices), then cleared
+//   POST /api/here { lat, lon }        { text } the weather where the phone is (Phase 4); rounded to about 1 km, used for that one lookup, not kept
+//   POST /api/globe                    { home } the home pin for the light globe (Phase 5)
+// While phone access is paused (panic), pair, unlock, chat and tiles answer 423; the app shows why.
+// POSTs need Content-Type application/json, a body ≤ 16 KB (voice 1.4 MB, photo 2.1 MB) and an Origin equal to https://<this host>.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REFUSAL } = require('./gate');
+const { rpOf } = require('./pairing');
+
+const HOST = '127.0.0.1';
+const DEFAULT_PORT = 47820;
+const BODY_MAX = 16 * 1024;
+const DRAIN_MAX = 3 * 1024 * 1024;
+const VOICE_RATE = 16000, VOICE_SEC = 30;
+const VOICE_BYTES = VOICE_RATE * 2 * VOICE_SEC;
+const PHOTO_BYTES = 1536 * 1024;
+const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192 };
+const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const SPEAK_MAX = 1200;
+const TEXT_MAX = 2000;
+const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
+
+const STATIC = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/app.css', ['app.css', 'text/css; charset=utf-8']],
+  ['/sw.js', ['sw.js', 'text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/icons/icon.svg', ['icons/icon.svg', 'image/svg+xml']],
+  ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
+  ['/icons/icon-512.png', ['icons/icon-512.png', 'image/png']],
+  ['/icons/maskable-512.png', ['icons/maskable-512.png', 'image/png']],
+  ['/rec-worklet.js', ['rec-worklet.js', 'text/javascript; charset=utf-8']],
+  ['/globe.js', ['globe.js', 'text/javascript; charset=utf-8']],
+  ['/globe-earth.png', ['globe-earth.png', 'image/png']],
+]);
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)',
+  'Strict-Transport-Security': 'max-age=31536000',
+};
+
+function createPhoneServer({
+  gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
+  voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null,
+}) {
+  for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
+  const busy = new Set();   // device ids with a chat turn running
+  let server = null;
+
+  function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+    const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': buf.length, ...extra });
+    res.end(buf);
+  }
+  const refuse = res => send(res, 403, REFUSAL, 'text/plain; charset=utf-8', { 'Cache-Control': 'no-store', Connection: 'close' });
+  const json = (res, status, obj) => send(res, status, obj, 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+
+  function readJson(req, max = BODY_MAX) {
+    return new Promise(resolve => {
+      const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (type !== 'application/json') { req.resume(); return resolve({ error: 'json only' }); }
+      const chunks = []; let size = 0, done = false;
+      req.on('data', c => {
+        size += c.length;
+        if (size > DRAIN_MAX) { req.destroy(); return; }   // past this it is not a phone, stop reading
+        if (done) return;
+        if (size > max) { done = true; chunks.length = 0; return resolve({ error: 'too large' }); }   // keep draining so the answer can be read
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        if (done) return;
+        done = true;
+        try { const v = JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(v && typeof v === 'object' && !Array.isArray(v) ? { body: v } : { error: 'not an object' }); } catch { resolve({ error: 'bad json' }); }
+      });
+      req.on('error', () => { if (!done) { done = true; resolve({ error: 'read failed' }); } });
+    });
+  }
+
+  function serveStatic(res, pathname) {
+    const entry = STATIC.get(pathname);
+    if (!entry || !staticDir) return false;
+    let buf;
+    try { buf = fs.readFileSync(path.join(staticDir, entry[0])); } catch { return false; }
+    // the service worker and the page must not be cached across updates without a check; icons can be
+    const cache = pathname.startsWith('/icons/') ? 'public, max-age=86400' : 'no-cache';
+    send(res, 200, buf, entry[1], { 'Cache-Control': cache, ...(pathname === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}) });
+    return true;
+  }
+
+  // one phone turn: the text comes from getText (typed, or what Whisper heard), then the remote chat; streams steps when asked
+  async function runTurn(req, res, device, getText) {
+    if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
+    busy.add(device.id);
+    const stream = /application\/x-ndjson/.test(String(req.headers.accept || ''));
+    const line = obj => { try { res.write(`${JSON.stringify(obj)}\n`); } catch { /* the phone went away */ } };
+    const lines = [];   // not streaming: the heard text still goes back, in the one JSON answer
+    const put = stream ? line : obj => lines.push(obj);
+    if (stream) res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    const onStatus = stream ? s => { if (s && typeof s.status === 'string') line({ status: s.status.slice(0, 60), label: String(s.label || '').slice(0, 80) }); } : () => {};
+    const finish = (obj, status = 200) => { if (stream) { line(obj); return res.end(); } return json(res, status, Object.assign({}, ...lines, obj)); };
+    try {
+      const text = await getText(put);
+      if (!text) return finish({ reply: '', heard: '', error: "I didn't catch that. Try again." });
+      const reply = await chat(text, device, onStatus);
+      return finish({ reply: typeof reply === 'string' ? reply : '' });
+    } catch (err) {
+      log(`phone: turn failed: ${String(err?.message || err).slice(0, 160)}`);
+      return finish({ error: 'Something went wrong on the PC. Try again.' }, 500);
+    } finally { busy.delete(device.id); }
+  }
+
+  const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
+
+  async function handle(req, res) {
+    const door = gate.check(req);
+    if (!door.ok) return refuse(res);
+    const id = door.id;
+    const rp = rpOf(req.headers.host);
+    if (!rp) { gate.strike(id, 'bad Host header'); return refuse(res); }
+    let url;
+    try { url = new URL(req.url, rp.origin); } catch { return json(res, 400, { error: 'bad url' }); }
+    const p = url.pathname;
+
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      if (p === '/api/hello') return json(res, 200, { app: 'jarvis-phone', paired: pairing.list().length > 0, paused: isPaused() === true });
+      if (serveStatic(res, p)) return;
+      return json(res, 404, { error: 'not found' });
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
+    // a page on another origin cannot post here (the WebAuthn origin check covers pairing, this covers chat)
+    if (req.headers.origin !== rp.origin) { gate.strike(id, 'foreign Origin'); return refuse(res); }
+    const { body, error } = await readJson(req, ROUTE_MAX[p] || BODY_MAX);
+    if (error) return json(res, 400, { error });
+
+    if (isPaused() === true && p !== '/api/lock') return json(res, 423, { error: PAUSED, paused: true });
+
+    switch (p) {
+      case '/api/pair/start': {
+        const r = pairing.startPair(id, body.code, rp);
+        if (!r.ok) { if (/code/.test(r.why)) gate.strike(id, r.why); else gate.record(id, r.why); return json(res, 400, { error: r.why }); }
+        return json(res, 200, r.options);
+      }
+      case '/api/pair/finish': {
+        const r = pairing.finishPair(id, body, rp, body.name);
+        if (!r.ok) { gate.strike(id, `pairing failed: ${r.why}`); return json(res, 400, { error: r.why }); }
+        log(`phone: paired ${r.device.name}`);
+        return json(res, 200, { device: r.device });
+      }
+      case '/api/unlock/start': {
+        const r = pairing.startUnlock(id, rp);
+        return r.ok ? json(res, 200, r.options) : json(res, 400, { error: r.why });
+      }
+      case '/api/unlock/finish': {
+        const r = pairing.finishUnlock(id, body, rp);
+        if (!r.ok) { gate.strike(id, `unlock failed: ${r.why}`); return json(res, 401, { error: r.why }); }
+        try { onUnlock(r.device); } catch (err) { log(`phone: unlock notice failed: ${err.message}`); }
+        return json(res, 200, { token: r.token, device: r.device, idleMs: r.idleMs });
+      }
+      case '/api/lock': {
+        const tok = bearer(req);
+        if (tok) pairing.endSession(tok);
+        return json(res, 200, { ok: true });
+      }
+      case '/api/chat': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) { gate.record(id, 'chat without a live session'); return json(res, 401, { error: 'locked' }); }
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text || text.length > TEXT_MAX) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX} characters` });
+        return runTurn(req, res, device, async () => text);
+      }
+      case '/api/voice': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) { gate.record(id, 'voice without a live session'); return json(res, 401, { error: 'locked' }); }
+        if (!voice) return json(res, 503, { error: 'Voice is not available on the PC.' });
+        const pcm = pcmOf(body.audio);
+        if (!pcm) return json(res, 400, { error: `audio must be 16 kHz 16-bit PCM, 0.3 to ${VOICE_SEC} seconds` });
+        return runTurn(req, res, device, async line => {
+          const heard = String(await voice.transcribe(pcm, VOICE_RATE) || '').trim().slice(0, TEXT_MAX);
+          line({ heard });
+          return heard;
+        });
+      }
+      case '/api/speak': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        const text = typeof body.text === 'string' ? body.text.trim().slice(0, SPEAK_MAX) : '';
+        if (!text) return json(res, 400, { error: 'no text' });
+        if (!speak) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
+        try {
+          const out = await speak(text);
+          if (!out || !(out.pcm instanceof Int16Array) || !out.pcm.length) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
+          return send(res, 200, wavBytes(out.pcm, out.rate), 'audio/wav', { 'Cache-Control': 'no-store' });
+        } catch (err) {
+          log(`phone: speak failed: ${String(err?.message || err).slice(0, 160)}`);
+          return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
+        }
+      }
+      case '/api/photo': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) { gate.record(id, 'photo without a live session'); return json(res, 401, { error: 'locked' }); }
+        if (!photo) return json(res, 503, { error: 'Photos are not available on the PC.' });
+        const img = jpegOf(body.image);
+        if (!img) return json(res, 400, { error: 'image must be a JPEG of at most 1.5 MB' });
+        const q = typeof body.text === 'string' ? body.text.trim().slice(0, 500) : '';
+        if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
+        busy.add(device.id);
+        try { return json(res, 200, { reply: String(await photo(img, q) || '').slice(0, 4000) }); }
+        catch (err) { return json(res, 200, { reply: String(err?.message || 'I could not look at the photo.').slice(0, 300) }); }
+        finally { busy.delete(device.id); }
+      }
+      case '/api/push/key': {
+        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        if (!push) return json(res, 503, { error: 'Push alerts are not available.' });
+        return json(res, 200, { key: push.publicKey(), on: push.enabled() });
+      }
+      case '/api/push/subscribe': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!push) return json(res, 503, { error: 'Push alerts are not available.' });
+        const r = push.subscribe(device.id, body.endpoint);
+        return r.ok ? json(res, 200, { ok: true, on: push.enabled() }) : json(res, 400, { error: r.why });
+      }
+      case '/api/push/unsubscribe': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        push?.unsubscribe(device.id);
+        return json(res, 200, { ok: true });
+      }
+      case '/api/inbox': {
+        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        return json(res, 200, { items: inbox ? inbox.take() : [] });
+      }
+      case '/api/here': {
+        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        const lat = Number(body.lat), lon = Number(body.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return json(res, 400, { error: 'bad location' });
+        if (!here) return json(res, 503, { error: 'Not available.' });
+        // about 1 km: enough for the weather, and all that leaves the PC
+        const r2 = v => Math.round(v * 100) / 100;
+        try { return json(res, 200, { ok: true, text: String(await here(r2(lat), r2(lon)) || '').slice(0, 1200), at: Date.now() }); }
+        catch (err) { log(`phone: here failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 200, { ok: false, text: 'Not available right now.', at: Date.now() }); }
+      }
+      case '/api/globe': {
+        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        return json(res, 200, globe ? globe() : {});
+      }
+      case '/api/tile': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        const t = tiles ? await tiles.get(String(body.kind || '')) : null;
+        return t ? json(res, 200, t) : json(res, 404, { error: 'unknown tile' });
+      }
+      case '/api/panic': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        onPanic(device);
+        return json(res, 200, { ok: true, paused: true });
+      }
+      default: return json(res, 404, { error: 'not found' });
+    }
+  }
+
+  function start() {
+    if (server) return Promise.resolve(server.address());
+    server = http.createServer((req, res) => {
+      handle(req, res).catch(err => { log(`phone: request failed: ${err.message}`); try { if (!res.headersSent) json(res, 500, { error: 'server error' }); else res.end(); } catch { /* gone */ } });
+    });
+    server.headersTimeout = 10000;
+    server.requestTimeout = 120000;   // a chat turn can take a while; the turn budget ends it first
+    server.keepAliveTimeout = 5000;
+    server.maxHeadersCount = 50;
+    return new Promise((resolve, reject) => {
+      server.once('error', err => { server = null; reject(err); });
+      server.listen(port, HOST, () => { log(`phone: listening on ${HOST}:${server.address().port} (reach it only through tailscale serve)`); resolve(server.address()); });
+    });
+  }
+
+  function stop() { if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
+
+  return { start, stop, handle, address: () => server?.address() ?? null };
+}
+
+// base64 → Int16Array of 16 kHz mono PCM, or null (odd length, under 0.3 s or over the limit)
+function pcmOf(b64) {
+  if (typeof b64 !== 'string' || !b64 || b64.length > ROUTE_MAX['/api/voice'] || !B64.test(b64)) return null;
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.length % 2 || buf.length < VOICE_RATE * 2 * 0.3 || buf.length > VOICE_BYTES) return null;
+  const pcm = new Int16Array(buf.length / 2);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = buf.readInt16LE(i * 2);
+  return pcm;
+}
+
+// base64 → a JPEG Buffer (checked by its first bytes), or null
+function jpegOf(b64) {
+  if (typeof b64 !== 'string' || !b64 || b64.length > ROUTE_MAX['/api/photo'] || !B64.test(b64)) return null;
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.length < 100 || buf.length > PHOTO_BYTES || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
+  return buf;
+}
+
+// 16-bit mono PCM → a WAV file
+function wavBytes(pcm, rate) {
+  const data = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
+module.exports = { pcmOf, jpegOf, wavBytes, VOICE_RATE, VOICE_SEC, createPhoneServer, DEFAULT_PORT, HOST, STATIC, SECURITY_HEADERS, TEXT_MAX, PAUSED };

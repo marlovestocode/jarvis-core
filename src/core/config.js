@@ -42,7 +42,7 @@ const DEFAULTS = Object.freeze({
   constrainTools: true,                // repair a tool call that names no tool or has bad arguments with a schema-constrained decode (tools/constrain.js)
   port: 47801,
   // knowledge & live data (spec 2026-11-10-knowledge §3): allowlisted lookups only
-  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
+  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true, phone: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on; phone: the phone app's content-free push ping (fcm.googleapis.com), OFF until you switch it on
   // who the user is: JARVIS addresses them by name and treats this as known (settings or "call me ...")
   user: Object.freeze({ name: '', about: '' }),
   location: Object.freeze({ city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' }),
@@ -85,11 +85,13 @@ const DEFAULTS = Object.freeze({
   brief: Object.freeze({ auto: true, onFirstWake: true, newsCount: 3, lastDate: '' }),
   // trips and commute (spec 2026-12-01): fuel reserve as a fraction of the tank, a break every N minutes of driving, meal windows ['HH:MM','HH:MM'] to
   // suggest a stop in, minutes of buffer before the leave-by time, and stops closer than mergeWithinMin minutes are merged into one
+  // phone app (src/core/phone, plan 2026-12-05-phone-app): its 127.0.0.1 server for `tailscale serve`. OFF until you switch it on in Settings → Phone
+  phone: Object.freeze({ enabled: false, notifyUnlock: true }),   // notifyUnlock: a notice each time the phone app unlocks
   trips: Object.freeze({ reserveFraction: 0.25, breakEveryMin: 120, mealWindows: Object.freeze([Object.freeze(['11:30', '13:30']), Object.freeze(['17:30', '19:30'])]), leaveBufferMin: 5, mergeWithinMin: 30 }),
 });
 
 const VADS = ['silero', 'energy'];
-const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief', 'trips'];
+const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief', 'trips', 'phone'];
 const MODEL_NAME = /^[\w.:-]{1,64}$/;   // an Ollama model tag, e.g. nomic-embed-text:latest
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;   // "22:00"
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
