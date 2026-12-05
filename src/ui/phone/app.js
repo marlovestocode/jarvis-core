@@ -9,7 +9,7 @@
   const DEFAULT_LOOK = {
     hue: 193, glow: 65, surface: 'glass', density: 'cozy', corners: 'sharp', textsize: 100, orb: 'rings',
     grid: true, motion: true, haptics: true, autolock: '30', keep: false, typeout: true, tab: 'home', speak: 'voice', shareLoc: false,
-    intro: 'full', ambClock: 'digital', ambOrb: 'on', amb24: false, ambSec: false, ambBatt: true, ambDim: 45, ambCharge: false, ambLock: true,
+    hero: 'full', intro: 'full', ambClock: 'digital', ambOrb: 'on', amb24: false, ambSec: false, ambBatt: true, ambDim: 45, ambCharge: false, ambLock: true,
     globe: { style: 'holo', night: true, grid: true, spin: true },
     chips: ['status', 'Weather today', 'Top news', 'research', 'What did we talk about yesterday?'],
   };
@@ -195,19 +195,113 @@
   });
 
   // ---------- chat ----------
-  // **bold** and `code` only; everything else stays plain text
-  function rich(el, text) {
-    const re = /(\*\*[^*\n]{1,400}\*\*|`[^`\n]{1,400}`)/g;
+  // Replies as formatted text: headings, lists, tables, quotes, code blocks (with copy), bold, italic, inline code and links. Everything
+  // is built with DOM nodes and textContent, never innerHTML, so nothing in a reply can become markup or script. Links: only http(s),
+  // no user:pass@, opened outside the app, and the real site is always shown next to the words, so a link cannot hide where it goes.
+  const safeUrl = u => { try { const x = new URL(u); return (x.protocol === 'https:' || x.protocol === 'http:') && !x.username && !x.password ? x : null; } catch { return null; } };
+  const siteOf = x => x.hostname.replace(/^www\./, '');
+  function link(parent, label, url) {
+    const x = safeUrl(url);
+    if (!x) { parent.appendChild(document.createTextNode(label || url)); return; }
+    const a = el('a', 'lnk');
+    a.href = x.href; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+    const site = siteOf(x);
+    const bare = !label || label === url;
+    a.appendChild(el('span', 'lnk-t', bare ? site + (x.pathname.length > 1 ? x.pathname.replace(/\/$/, '').slice(0, 28) + (x.pathname.length > 29 ? '…' : '') : '') : label));
+    if (!bare) a.appendChild(el('span', 'lnk-site', site));
+    a.addEventListener('click', e => e.stopPropagation());
+    parent.appendChild(a);
+  }
+  const INLINE = /\*\*([^*\n]{1,400}?)\*\*|__([^_\n]{1,400}?)__|`([^`\n]{1,400})`|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,800})\)|(https?:\/\/[^\s<>"'`]{2,800})|(?<![\w*])\*(?![\s*])([^*\n]{1,300}?)\*(?![\w*])|(?<![\w_])_(?![\s_])([^_\n]{1,300}?)_(?![\w_])/g;
+  function inline(parent, text) {
     let last = 0, m;
-    while ((m = re.exec(text))) {
-      if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
-      const tag = m[0][0] === '*' ? 'b' : 'code';
-      const n = document.createElement(tag);
-      n.textContent = tag === 'b' ? m[0].slice(2, -2) : m[0].slice(1, -1);
-      el.appendChild(n);
+    INLINE.lastIndex = 0;
+    while ((m = INLINE.exec(text))) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       last = m.index + m[0].length;
+      if (m[1] !== undefined || m[2] !== undefined) parent.appendChild(el('b', '', m[1] ?? m[2]));
+      else if (m[3] !== undefined) parent.appendChild(el('code', '', m[3]));
+      else if (m[4] !== undefined) link(parent, m[4], m[5]);
+      else if (m[6] !== undefined) {
+        // a bare address: sentence punctuation after it is not part of it
+        const url = m[6].replace(/[.,;:!?)\]]+$/, '');
+        link(parent, '', url);
+        last = m.index + url.length;
+      } else parent.appendChild(el('i', '', m[7] ?? m[8]));
     }
-    if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+  function para(parent, lines) {
+    const p = el('p');
+    lines.forEach((ln, k) => { if (k) p.appendChild(el('br')); inline(p, ln); });
+    parent.appendChild(p);
+  }
+  const LIST = /^(\s*)([-*•+]|\d{1,3}[.)])\s+(.*)$/;
+  const cells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  function rich(root, text) {
+    root.classList.add('md');
+    const lines = String(text).replace(/\r/g, '').split('\n');
+    let buf = [];
+    const flush = () => { if (buf.length) { para(root, buf); buf = []; } };
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      let m;
+      if ((m = /^\s*```\s*([\w+-]*)/.exec(ln))) {
+        flush();
+        const code = [];
+        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+        const box = el('div', 'codeblock');
+        const bar = el('div', 'code-bar', m[1] || 'code');
+        const copy = el('button', 'code-copy', 'Copy');
+        copy.type = 'button';
+        copy.addEventListener('click', e => { e.stopPropagation(); navigator.clipboard?.writeText(code.join('\n')).then(() => { copy.textContent = 'Copied'; buzz(8); setTimeout(() => { copy.textContent = 'Copy'; }, 1500); }).catch(() => toast('Copy is not allowed here')); });
+        bar.appendChild(copy);
+        box.append(bar, el('pre', '', code.join('\n')));
+        root.appendChild(box);
+      } else if (!ln.trim()) flush();
+      else if ((m = /^(#{1,4})\s+(.+)$/.exec(ln))) { flush(); const h = el('div', `h h${m[1].length}`); inline(h, m[2].replace(/\s*#+$/, '')); root.appendChild(h); }
+      else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)) { flush(); root.appendChild(el('hr')); }
+      else if (/^\s*\|.*\|/.test(ln) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || '')) {
+        flush();
+        const wrap = el('div', 'tbl'), table = el('table'), head = el('tr');
+        for (const c of cells(ln)) { const th = el('th'); inline(th, c); head.appendChild(th); }
+        table.appendChild(head);
+        for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) {
+          const tr = el('tr');
+          for (const c of cells(lines[i])) { const td = el('td'); inline(td, c); tr.appendChild(td); }
+          table.appendChild(tr);
+        }
+        i--;
+        wrap.appendChild(table);
+        root.appendChild(wrap);
+      } else if (/^\s*>/.test(ln)) {
+        flush();
+        const q = el('blockquote'), body = [];
+        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) body.push(lines[i].replace(/^\s*>\s?/, ''));
+        i--;
+        para(q, body);
+        root.appendChild(q);
+      } else if (LIST.test(ln)) {
+        flush();
+        const ordered = /\d/.test(LIST.exec(ln)[2]);
+        const list = el(ordered ? 'ol' : 'ul');
+        let item = null;
+        for (; i < lines.length; i++) {
+          const lm = LIST.exec(lines[i]);
+          if (lm) {
+            item = el('li');
+            if (lm[1].length >= 2) item.className = 'sub';
+            inline(item, lm[3]);
+            list.appendChild(item);
+          } else if (item && /^\s{2,}\S/.test(lines[i])) { item.appendChild(el('br')); inline(item, lines[i].trim()); }
+          else break;
+        }
+        i--;
+        if (ordered) { const first = Number(/\d+/.exec(LIST.exec(ln)[2])[0]); if (first > 1) list.start = first; }
+        root.appendChild(list);
+      } else buf.push(ln);
+    }
+    flush();
   }
 
   const chatLog = [];
@@ -216,11 +310,12 @@
     const d = document.createElement('div');
     d.className = `msg ${who}${err ? ' err' : ''}${notice ? ' notice' : ''}`;
     if (image) { const im = document.createElement('img'); im.className = 'shot'; im.alt = 'Your photo'; im.src = image; d.appendChild(im); }
-    const body = document.createElement('span');
+    const body = document.createElement('div');
     d.appendChild(body);
     const meta = document.createElement('span');
     meta.className = 'meta';
     meta.textContent = `${who === 'me' ? (voice ? 'You · spoken' : image ? 'You · photo' : 'You') : notice ? 'Jarvis · alert' : 'Jarvis'} · ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    if (!err) d.addEventListener('click', () => { if (window.getSelection()?.isCollapsed !== false) openMsgDetail(who, text, at, notice); });
     $('log').appendChild(d);
     // "type replies out": the finished reply is revealed quickly, about 1.5 s at most, then shown with its formatting
     if (typeout && look.typeout && look.motion && text.length > 1) {
@@ -406,7 +501,7 @@
     r.style.setProperty('--fs', String(look.textsize / 100));
     r.dataset.surface = look.surface; r.dataset.density = look.density; r.dataset.corners = look.corners; r.dataset.orb = look.orb;
     r.dataset.grid = look.grid ? 'on' : 'off'; r.dataset.motion = look.motion ? 'on' : 'off';
-    r.dataset.ambClock = look.ambClock; r.dataset.ambOrb = look.ambOrb;
+    r.dataset.hero = look.hero; r.dataset.ambClock = look.ambClock; r.dataset.ambOrb = look.ambOrb;
     r.style.setProperty('--amb-dim', String(look.ambDim / 100));
     for (const k of AMB_TOGGLES) $(k).checked = !!look[k];
     $('ambDim').value = look.ambDim;
@@ -461,7 +556,7 @@
     $('scrim').addEventListener('click', close);
   }
 
-  function closeSheets() { for (const id of ['sheet', 'tile-sheet', 'pick-sheet', 'preset-sheet', 'scrim']) $(id).hidden = true; }
+  function closeSheets() { for (const id of ['sheet', 'tile-sheet', 'pick-sheet', 'preset-sheet', 'detail-sheet', 'scrim']) $(id).hidden = true; }
   function openSheet(id) { closeSheets(); $(id).hidden = false; $('scrim').hidden = false; }
 
   // ---------- tabs ----------
@@ -501,7 +596,6 @@
     here: { name: 'Weather here', blurb: 'Weather where the phone is.', size: 's', refresh: 15, geo: true },
   };
   const DEFAULT_TILES = [
-    { kind: 'clock', size: 'm', hue: null, style: 'glow' },
     { kind: 'weather', size: 's', hue: 38, style: 'glass' },
     { kind: 'pc', size: 's', hue: 145, style: 'glass' },
     { kind: 'alerts', size: 'm', hue: 350, style: 'outline' },
@@ -535,6 +629,11 @@
     m.appendChild(el('span', '', `${pct}%`));
     m.appendChild(el('em', '', label));
     return m;
+  }
+
+  function pcMeters(text) {
+    const pct = re => { const m = re.exec(text); return m ? Math.round(Math.min(100, Number(m[1]))) : null; };
+    return [['CPU', pct(/CPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['RAM', pct(/(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['GPU', pct(/GPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)]].filter(v => v[1] !== null);
   }
 
   // a big number from the text, by kind
@@ -571,11 +670,10 @@
     if (!d) { n.classList.add('loading'); n.appendChild(el('div', 'tile-text', '…')); return n; }
     head.appendChild(el('span', 'age', ago(d.at)));
     if (t.kind === 'pc') {
-      const pct = re => { const m = re.exec(d.text); return m ? Math.min(100, Number(m[1])) : null; };
-      const vals = [['CPU', pct(/CPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['RAM', pct(/(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)], ['GPU', pct(/GPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%/i)]].filter(v => v[1] !== null);
+      const vals = pcMeters(d.text);
       if (vals.length) {
         const box = el('div', 'tile-meters');
-        for (const [lab, v] of vals.slice(0, t.size === 's' ? 2 : 3)) box.appendChild(meter(lab, Math.round(v)));
+        for (const [lab, v] of vals.slice(0, t.size === 's' ? 2 : 3)) box.appendChild(meter(lab, v));
         n.appendChild(box);
         if (t.show === 'full' && (t.size === 't' || t.size === 'l')) n.appendChild(el('div', 'tile-text', d.text));
         return n;
@@ -583,9 +681,11 @@
     }
     const big = (t.kind === 'weather' || t.kind === 'here' || t.show === 'big') ? bigOf(t.kind, d.text) : null;
     if (big) { const b = el('div', 'tile-big', String(big[0])); if (big[1]) b.appendChild(el('small', '', big[1])); n.appendChild(b); }
-    n.appendChild(el('div', 'tile-text', d.text));
+    // the preview is plain: markdown marks would show as symbols in a 3-line clamp; the detail sheet shows it formatted
+    n.appendChild(el('div', 'tile-text', plainOf(d.text)));
     return n;
   }
+  const plainOf = t => String(t).replace(/\*\*|__|`/g, '').replace(/^\s*#{1,4}\s+/gm, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1');
 
   function renderTiles() {
     const box = $('tiles');
@@ -595,6 +695,7 @@
     $('presets-open').hidden = !editing;
     $('edit-tiles').textContent = editing ? 'Done' : 'Edit';
     $('edit-tiles').setAttribute('aria-pressed', String(editing));
+    renderHero();
     const h = new Date().getHours();
     $('greet').textContent = h < 5 ? 'Late night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   }
@@ -622,13 +723,15 @@
     // one timer per kind, at the shortest refresh any tile of that kind asks for; the clock ticks every 20 s
     const every = new Map();
     for (const t of tiles) every.set(t.kind, Math.min(every.get(t.kind) ?? Infinity, Math.max(1, Number(t.refresh) || KINDS[t.kind].refresh)));
+    // the summary card shows the weather and alerts even when no tile does
+    if (look.hero !== 'off') for (const kind of ['weather', 'alerts']) if (!every.has(kind)) every.set(kind, KINDS[kind].refresh);
     for (const [kind, min] of every) {
       if (KINDS[kind].local) continue;
       const d = tileData.get(kind);
       if (!d || Date.now() - d.at > min * 60000) fetchTile(kind);
       tileTimers.set(kind, setInterval(() => { if (document.visibilityState === 'visible') fetchTile(kind); }, min * 60000));
     }
-    if (every.has('clock')) tileTimers.set('clock', setInterval(() => { if (!editing) renderTiles(); }, 20000));
+    if (every.has('clock') || look.hero !== 'off') tileTimers.set('clock', setInterval(() => { if (!editing) renderTiles(); }, 20000));
   }
   function stopTiles() { for (const t of tileTimers.values()) clearInterval(t); tileTimers.clear(); }
 
@@ -637,10 +740,108 @@
     if (editing) { openTileEditor(t.id); return; }
     buzz(6);
     if (t.kind === 'ask') { if (t.ask) { setTab('chat'); sendText(t.ask); } else openTileEditor(t.id); return; }
-    if (t.kind === 'clock') return;
-    tileData.delete(t.kind);
-    renderTiles();
-    fetchTile(t.kind);
+    if (t.kind === 'clock') { ambient.start(); return; }
+    openTileDetail(t);
+  }
+
+  // ---------- details: tap a tile, the summary card or a message ----------
+  function openDetail({ icon, title, sub, big, meters, text, actions, reading = false }) {
+    $('detail-icon').replaceChildren(...(icon ? [svg(icon)] : []));
+    $('detail-title').textContent = title;
+    $('detail-sub').textContent = sub || '';
+    const bx = $('detail-big');
+    bx.replaceChildren();
+    if (meters?.length) { const box = el('div', 'tile-meters'); for (const [l, v] of meters) box.appendChild(meter(l, v)); bx.appendChild(box); }
+    else if (big) { const b = el('div', 'tile-big', String(big[0])); if (big[1]) b.appendChild(el('small', '', big[1])); bx.appendChild(b); }
+    bx.hidden = !bx.firstChild;
+    const body = $('detail-body');
+    body.replaceChildren();
+    body.className = `detail-body${reading ? ' reading' : ''}`;
+    if (text) rich(body, text);
+    body.hidden = !text;
+    const act = $('detail-actions');
+    act.replaceChildren();
+    for (const [label, fn, primary] of actions) {
+      const b = el('button', `btn${primary ? ' primary' : ''}`, label);
+      b.type = 'button';
+      b.addEventListener('click', () => { buzz(6); fn(); });
+      act.appendChild(b);
+    }
+    if ($('detail-sheet').hidden) openSheet('detail-sheet');
+    $('detail-sheet').scrollTop = 0;
+  }
+  // what "Ask Jarvis for more" asks, by tile kind; fixed words, so nothing from a tile's data is sent back as a question
+  const DEEPER = {
+    weather: 'Give me the detailed forecast for today and tomorrow at home: temperatures, rain chance, wind and anything to plan around.',
+    alerts: 'Explain the active weather alerts for home: what each means, when, and what I should do.',
+    news: 'Brief me on the top stories in more detail, with the source of each.',
+    lists: 'Show me all my lists in full.',
+    pc: 'How is my PC doing right now? Explain the CPU, memory and GPU load and anything unusual.',
+    jarvis: 'How are you running right now: your model, voice and services?',
+    here: 'What is the weather like for the rest of today, and should I plan around anything?',
+  };
+  let detailKind = null;
+  function openTileDetail(t) {
+    const k = KINDS[t.kind], d = tileData.get(t.kind);
+    detailKind = t.kind;
+    const every = Math.max(1, Number(t.refresh) || k.refresh);
+    const when = d ? (ago(d.at) === 'now' ? 'Updated just now' : `Updated ${ago(d.at)} ago`) : 'Loading…';
+    openDetail({
+      icon: ICONS[t.kind], title: (t.title || k.name).toUpperCase(),
+      sub: `${d && d.ok === false ? 'Not available · ' : ''}${when} · refreshes every ${every} min`,
+      big: d && (t.kind === 'weather' || t.kind === 'here') ? bigOf(t.kind, d.text) : null,
+      meters: t.kind === 'pc' && d ? pcMeters(d.text) : null,
+      text: d?.text || '',
+      actions: [
+        ['Refresh', async () => { tileData.delete(t.kind); openTileDetail(t); await fetchTile(t.kind); if (!$('detail-sheet').hidden && detailKind === t.kind) openTileDetail(t); }],
+        ...(t.id ? [['Edit tile', () => openTileEditor(t.id)]] : []),
+        ['Ask Jarvis for more', () => { closeSheets(); setTab('chat'); sendText(DEEPER[t.kind]); }, true],
+      ],
+    });
+    if (!d) fetchTile(t.kind).then(() => { if (!$('detail-sheet').hidden && detailKind === t.kind) openTileDetail(t); });
+  }
+  function openMsgDetail(who, text, at, notice) {
+    detailKind = null;
+    const words = text.trim().split(/\s+/).length;
+    const ai = who !== 'me';
+    const actions = [['Copy', () => navigator.clipboard?.writeText(text).then(() => toast('Copied')).catch(() => toast('Copy is not allowed here'))]];
+    if (navigator.share) actions.push(['Share', () => navigator.share({ text }).catch(() => {})]);
+    if (ai && token) actions.push(['Read aloud', () => speakReply(text)]);
+    if (ai && token && !notice) actions.push(['Go deeper', () => { closeSheets(); sendText(`Go deeper on this, with specifics and the reasoning behind it:\n"${text.slice(0, 400)}"`); }, true]);
+    if (!ai && token) actions.push(['Ask again', () => { closeSheets(); sendText(text); }, true]);
+    openDetail({
+      title: ai ? (notice ? 'ALERT' : 'JARVIS') : 'YOU',
+      sub: `${new Date(at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${words} word${words === 1 ? '' : 's'}`,
+      text, actions, reading: true,
+    });
+  }
+
+  // ---------- summary card ----------
+  // Time, date, the weather at home and the first alert line, from the same tile data (no extra tool). Tap a part for its details.
+  function renderHero() {
+    if (look.hero === 'off') return;
+    const now = new Date();
+    $('hc-time').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('hc-date').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    const w = tileData.get('weather'), wb = w?.ok ? bigOf('weather', w.text) : null;
+    const hw = $('hc-weather');
+    hw.replaceChildren();
+    // "Abilene, TX now: 72°F, clear, feels like 70." → "clear, feels like 70" under the big number
+    if (wb) { const b = el('div', 'hc-temp', String(wb[0])); b.appendChild(el('small', '', wb[1])); hw.appendChild(b); hw.appendChild(el('div', 'hc-cond', firstLine(w.text.replace(/^[^:\n]{0,48}:\s*/, '').replace(/^-?\d+(?:\.\d+)?\s*°\s*[FC]?[,.]?\s*/, ''), 48))); }
+    const row = $('hc-row');
+    row.replaceChildren();
+    const chip = (cls, text, kind) => { const c = el('span', `hc-chip ${cls}`, text); c.dataset.kind = kind; row.appendChild(c); };
+    const a = tileData.get('alerts');
+    if (a?.ok) { const quiet = /\bno\b[^.\n]{0,30}\balerts?\b|\bnone\b/i.test(a.text); chip(quiet ? 'calm' : 'warn', quiet ? 'No weather alerts' : firstLine(a.text, 42), 'alerts'); }
+    chip(linked ? 'ok' : 'warn', linked ? 'Linked' : 'PC unreachable', 'link');
+  }
+  const firstLine = (t, n) => { const f = String(t).split(/\n|(?<=\.)\s/)[0].replace(/[*_`#>]/g, '').trim(); return f.length > n ? `${f.slice(0, n - 1)}…` : f; };
+  function onHeroTap(e) {
+    if (editing) return;
+    const kind = e.target.closest('.hc-chip')?.dataset.kind || (e.target.closest('.hc-weather') ? 'weather' : null);
+    buzz(6);
+    if (kind === 'weather' || kind === 'alerts') openTileDetail(tiles.find(x => x.kind === kind) || { kind, refresh: KINDS[kind].refresh, title: '' });
+    else if (kind !== 'link') ambient.start();
   }
 
   function initDrag() {
@@ -782,6 +983,7 @@
     buildPicker();
     initDrag();
     $('edit-tiles').addEventListener('click', () => { editing = !editing; buzz(8); renderTiles(); });
+    $('home-hero').addEventListener('click', onHeroTap);
     $('add-tile').addEventListener('click', () => openSheet('pick-sheet'));
     initPresets();
   }
@@ -1006,6 +1208,8 @@
     { name: 'Minimal', hue: 215, tiles: [T('clock', 'l', null, 'outline', { show: 'big' }), T('weather', 'm', null, 'outline', { show: 'compact' })] },
     { name: 'On the road', hue: 145, tiles: [T('here', 'm', 145, 'glow'), T('ask', 'm', 38, 'glass', { ask: 'When should I leave?', title: 'Leave by' }), T('alerts', 'm', 350, 'outline', { show: 'compact' }), T('lists', 's', 268, 'glass')] },
     { name: 'Night ops', hue: 268, tiles: [T('clock', 'm', 268, 'solid', { show: 'big' }), T('pc', 'm', 268, 'outline'), T('jarvis', 'm', 268, 'outline', { show: 'compact' }), T('news', 't', 268, 'solid', { show: 'compact' })] },
+    { name: 'Morning brief', hue: 193, tiles: [T('weather', 'm', 38, 'glow', { show: 'big' }), T('alerts', 'm', 350, 'outline', { show: 'compact' }), T('ask', 'l', 193, 'glass', { ask: 'Brief me on my day: weather, reminders, anything I should know.', title: 'Brief me' }), T('news', 't', null, 'glass'), T('lists', 't', 145, 'solid')] },
+    { name: 'Mission control', hue: 172, tiles: [T('pc', 'l', 172, 'glow'), T('jarvis', 'm', 172, 'outline'), T('alerts', 'm', 350, 'outline', { show: 'compact' }), T('ask', 's', 38, 'solid', { ask: 'Anything unusual on the PC?', title: 'Check PC' }), T('clock', 's', null, 'solid', { show: 'big' })] },
     { name: 'Gold rush', hue: 38, tiles: [T('weather', 'm', 38, 'glow', { show: 'big' }), T('news', 'l', 38, 'glass'), T('lists', 's', 14, 'solid'), T('pc', 's', 38, 'outline')] },
   ];
   const ONE_OF = { size: ['s', 'm', 't', 'l'], style: ['glass', 'solid', 'outline', 'glow'], show: ['full', 'compact', 'big'] };

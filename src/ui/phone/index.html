@@ -107,6 +107,11 @@
         <button class="pill" id="presets-open" hidden>Presets</button>
         <button class="pill" id="edit-tiles" aria-pressed="false">Edit</button>
       </div>
+      <button type="button" class="hero-card" id="home-hero" aria-label="Today at a glance">
+        <div class="hc-main"><div class="hc-time" id="hc-time"></div><div class="hc-date" id="hc-date"></div></div>
+        <div class="hc-weather" id="hc-weather"></div>
+        <div class="hc-row" id="hc-row"></div>
+      </button>
       <div class="tiles" id="tiles"></div>
       <button class="add-tile" id="add-tile" hidden><span>+</span> Add a tile</button>
     </section>
@@ -174,6 +179,7 @@
 
     <div class="group">
       <div class="group-label">Orb</div>
+      <div class="seg" data-key="hero"><button data-v="full">Summary card</button><button data-v="slim">Slim</button><button data-v="off">No card</button></div>
       <div class="seg" data-key="orb"><button data-v="rings">Rings</button><button data-v="arc">Arc</button><button data-v="pulse">Pulse</button><button data-v="off">Off</button></div>
       <label class="toggle-row"><span>Background grid</span><input type="checkbox" id="grid"></label>
       <label class="toggle-row"><span>Motion</span><input type="checkbox" id="motion"></label>
@@ -271,6 +277,14 @@
       <button class="btn danger" id="tile-remove">Remove</button>
       <button class="btn primary" id="tile-done">Done</button>
     </div>
+  </aside>
+
+  <aside class="sheet detail" id="detail-sheet" aria-label="Details" hidden>
+    <div class="sheet-handle"></div>
+    <div class="detail-head"><span class="detail-icon" id="detail-icon"></span><div class="detail-titles"><h2 class="sheet-title" id="detail-title"></h2><div class="detail-sub" id="detail-sub"></div></div></div>
+    <div class="detail-big" id="detail-big"></div>
+    <div class="detail-body" id="detail-body"></div>
+    <div class="detail-actions" id="detail-actions"></div>
   </aside>
 
   <aside class="sheet" id="pick-sheet" aria-label="Add a tile" hidden>
