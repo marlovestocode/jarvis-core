@@ -20,7 +20,8 @@ function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } =
   const cfg = () => (getConfig().vision || {});
   const ollama = () => (getConfig().ollama || {});
 
-  async function describe({ image, question, signal } = {}) {
+  // system / fallback: another task than a screenshot (the phone app's photos pass their own)
+  async function describe({ image, question, signal, system = SYSTEM, fallback = DEFAULT_Q } = {}) {
     if (!Buffer.isBuffer(image) || !image.length) throw new Error('No image to look at');
     const h = localOrigin(ollama().host);
     if (!h) throw new Error('Ollama host must be local');
@@ -30,8 +31,8 @@ function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } =
       model, stream: false, think: false, keep_alive: String(ollama().keepAlive || '30m'),
       options: { temperature: 0.1, num_predict: Number(cfg().maxTokens) || 300 },
       messages: [
-        { role: 'system', content: SYSTEM },
-        { role: 'user', content: String(question || '').trim().slice(0, 500) || DEFAULT_Q, images: [image.toString('base64')] },
+        { role: 'system', content: system },
+        { role: 'user', content: String(question || '').trim().slice(0, 500) || fallback, images: [image.toString('base64')] },
       ],
     };
     const limit = AbortSignal.timeout(timeoutMs);
