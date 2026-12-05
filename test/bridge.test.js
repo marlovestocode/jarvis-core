@@ -823,3 +823,93 @@ test('public stream: the old draw shapes and ops are unchanged by the region fie
   const got = await globeOut(sent);
   sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s));
 });
+
+// ---- plan 22: GET /ai/globe/summary (a pull route: the line is free text and never goes on the stream) ----
+
+test('summary: the route exists only when the bridge is given a summary', async () => {
+  const { br } = await boot();
+  assert.equal((await req(br.port, { path: '/ai/globe/summary' })).status, 404);
+  await br.close();
+});
+
+test('summary: 200 with the line and its source, no-store; 204 for nothing to say; 503 when the facts fail', async () => {
+  let answer = { line: 'HEAVY AIR TRAFFIC OVER TEXAS', source: 'model' };
+  const summary = { wordsOn: () => true, line: async () => { if (answer instanceof Error) throw answer; return answer; } };
+  const { br } = await boot({ summary, summaryRate: { perSec: 100, burst: 100 } });
+  let r = await req(br.port, { path: '/ai/globe/summary' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body), { line: 'HEAVY AIR TRAFFIC OVER TEXAS', source: 'model' });
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.match(r.headers['content-type'], /json/);
+  answer = { line: 'WATCHING PLANES IN TEXAS', source: 'template', extra: 'dropped', t: 5 };
+  r = await req(br.port, { path: '/ai/globe/summary' });
+  assert.deepEqual(JSON.parse(r.body), { line: 'WATCHING PLANES IN TEXAS', source: 'template' }, 'only the line and the source go out');
+  answer = null;
+  r = await req(br.port, { path: '/ai/globe/summary' });
+  assert.equal(r.status, 204); assert.equal(r.body, '');
+  answer = { line: 'X'.repeat(300), source: 'model' };
+  assert.equal(JSON.parse((await req(br.port, { path: '/ai/globe/summary' })).body).line.length, 48, 'cut at 48 characters');
+  answer = { line: '', source: 'model' };
+  assert.equal((await req(br.port, { path: '/ai/globe/summary' })).status, 204);
+  answer = { line: 'A B', source: 'bogus' };
+  assert.equal(JSON.parse((await req(br.port, { path: '/ai/globe/summary' })).body).source, 'template');
+  answer = new Error('feeds');
+  assert.equal((await req(br.port, { path: '/ai/globe/summary' })).status, 503);
+  await br.close();
+});
+
+test('summary: only a page with no Origin or file:// (not localhost, not null); words off is 403 and nothing is asked', async () => {
+  let asked = 0, words = true;
+  const summary = { wordsOn: () => words, line: async () => { asked++; return { line: 'WATCHING PLANES IN TEXAS', source: 'template' }; } };
+  const { br } = await boot({ summary });
+  assert.equal((await req(br.port, { path: '/ai/globe/summary' })).status, 200);
+  assert.equal((await req(br.port, { path: '/ai/globe/summary', headers: { origin: 'file://' } })).status, 200);
+  const before = asked;
+  assert.equal((await req(br.port, { path: '/ai/globe/summary', headers: { origin: 'http://localhost:3000' } })).status, 403);
+  assert.equal((await req(br.port, { path: '/ai/globe/summary', headers: { origin: 'http://127.0.0.1:5179' } })).status, 403);
+  assert.equal((await req(br.port, { path: '/ai/globe/summary', headers: { origin: 'null' } })).status, 403);
+  assert.equal(asked, before, 'a refused origin asks for nothing');
+  words = false;
+  const r = await req(br.port, { path: '/ai/globe/summary' });
+  assert.equal(r.status, 403);
+  assert.deepEqual(JSON.parse(r.body), { error: 'words off' });
+  assert.equal(asked, before, 'words off: no facts, no model');
+  await br.close();
+});
+
+test('summary: 429 past the bucket (1 a second, burst 3); a refused request does not spend a token', async () => {
+  const summary = { wordsOn: () => true, line: async () => ({ line: 'WATCHING PLANES IN TEXAS', source: 'template' }) };
+  const { br } = await boot({ summary });
+  for (let i = 0; i < 3; i++) assert.equal((await req(br.port, { path: '/ai/globe/summary', headers: { origin: 'http://localhost:1' } })).status, 403);
+  const codes = [];
+  for (let i = 0; i < 5; i++) codes.push((await req(br.port, { path: '/ai/globe/summary' })).status);
+  assert.deepEqual(codes.slice(0, 3), [200, 200, 200]);
+  assert.deepEqual(codes.slice(3), [429, 429]);
+  const tight = await boot({ summary, summaryRate: { perSec: 1, burst: 1 } });
+  assert.equal((await req(tight.br.port, { path: '/ai/globe/summary' })).status, 200);
+  assert.equal((await req(tight.br.port, { path: '/ai/globe/summary' })).status, 429);
+  await tight.br.close();
+  await br.close();
+});
+
+test('summary: there is no summary event type on the stream: an emitted one is reduced to { type, t }', async () => {
+  const { bus, br } = await boot();
+  const p = stream(br.port, evs => evs.some(e => e.event === 'summary'));
+  await new Promise(r => setTimeout(r, 60));
+  bus.emit('summary', { line: 'HEAVY AIR TRAFFIC OVER TEXAS', source: 'model', text: 'x' });
+  const { events } = await p;
+  const e = events.find(x => x.event === 'summary');
+  assert.deepEqual(Object.keys(e.data).sort(), ['t', 'type']);
+  assert.ok(!JSON.stringify(events).includes('HEAVY AIR'));
+  await br.close();
+});
+
+test('summary: a request puts nothing on the bus and the route is not the stream', async () => {
+  const seen = [];
+  const summary = { wordsOn: () => true, line: async () => ({ line: 'WATCHING PLANES IN TEXAS', source: 'template' }) };
+  const { bus, br } = await boot({ summary });
+  bus.on('*', ev => seen.push(ev));
+  await req(br.port, { path: '/ai/globe/summary' });
+  assert.equal(seen.length, 0);
+  await br.close();
+});

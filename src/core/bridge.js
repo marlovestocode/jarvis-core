@@ -18,6 +18,9 @@
 //   POST /ai/globe/state              the wallpaper's view: mode, camera centre, layers on, selection (core/globe/view-state.js; JSON ≤ 2 KB,
 //                                     5 a second, burst 10; 204, or 400 with the field name). Numbers, enums and ids only. Kept in memory for
 //                                     30 s: never written, logged or re-broadcast. jarvis-desktop docs/jarvis-core-globe-link-routes.md §2
+//   GET  /ai/globe/summary            one caption for the Explore view ("HEAVY AIR TRAFFIC OVER TEXAS"), only given a `summary` hook. { line, source: 'model' | 'template' }, 204 for nothing
+//                                     to say. Free text, so a pull route and never on the stream. Same origin rule as labels, and only while cortex.wallpaperLabels is on
+//                                     (403 { error: 'words off' }); 1 a second, burst 3 (429). jarvis-desktop docs/jarvis-core-view-summary-routes.md
 //   GET  /ai/globe/tools, POST /ai/globe/tool   the globe over MCP, only when given an `mcp` hook (src/mcp/route.js): off unless mcp.json says so, never with an
 //                                     Origin header, a bearer token that is new at every core start, no CORS headers. docs/specs/2026-12-01-globe-mcp.md
 // Host/Origin rules copied from sysmon-widget/src/main/bridge.js (okHost, okOrigin).
@@ -110,6 +113,7 @@ const idList = v => String(v || '').split(',').map(Number).filter(Number.isInteg
 // media = { words(), command(body) → { code, body? }, queue(), playlists() → { code, body } } | null: the wallpaper's music player (core/media/wallpaper.js)
 // activity = { list({ words }), explain(id) → Promise<string | null>, wordsOn() } | null: the Activity panel's journal (core/activity/journal.js)
 // mcp = { owns(url), handle(req, res) } | null: the globe over MCP (src/mcp/route.js). It decides everything for its two paths itself (switches, Origin, token); only the Host rule is applied here first.
+// summary = { line() → Promise<{ line, source } | null>, wordsOn() } | null: GET /ai/globe/summary (core/globe/summary.js createSummaryService). The route exists only when it is given.
 // viewState = { set(body) → { ok: true } | { ok: false, field } } | null: where POST /ai/globe/state puts what the wallpaper shows (core/globe/view-state.js)
 const MEDIA_BODY_MAX = 1024;
 const GLOBE_BODY_MAX = 2048;
@@ -124,7 +128,7 @@ function bucket({ perSec, burst }) {
     return true;
   };
 }
-async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, viewState = null, mcp = null, mediaRate = { perSec: 10, burst: 5 }, globeRate = { perSec: 5, burst: 10 } }) {
+async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PORTS, pingMs = 15000, clientMaxBuffer = CLIENT_MAX_BUFFER, brain = null, dashboard = null, stockman = null, radar = null, media = null, activity = null, viewState = null, summary = null, mcp = null, mediaRate = { perSec: 10, burst: 5 }, globeRate = { perSec: 5, burst: 10 }, summaryRate = { perSec: 1, burst: 3 } }) {
   const clients = new Set();
   let dropped = 0;
   let port = null;
@@ -132,7 +136,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
   let lastProvider = null;
   let lastWeather = null;      // replayed to a wallpaper that connects later, so the threat level and warning outlines are there at once
   let lastMedia = null;        // the same for the music player: what YouTube Music is doing, without waiting for the next read
-  const takeMedia = bucket(mediaRate), takeGlobe = bucket(globeRate);   // POST /ai/media and POST /ai/globe/state each have their own
+  const takeMedia = bucket(mediaRate), takeGlobe = bucket(globeRate), takeSummary = bucket(summaryRate);   // POST /ai/media and POST /ai/globe/state each have their own
   let explaining = false;   // one explanation at a time: each is a model call
   const lastLevel = new Map(); // source -> time sent
   const BOOT_REPLAY_MS = 20000;
@@ -327,6 +331,21 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
       Promise.resolve().then(() => activity.explain(id))
         .then(text => (text == null ? json(404, { error: 'unknown' }) : json(200, { text: String(text).slice(0, 2000) })), () => json(503, { error: 'failed' }))
         .finally(() => { explaining = false; });
+      return;
+    }
+    if (summary && url === '/ai/globe/summary') {
+      // words about where the user is looking: the strict origin of the activity journal and the memory labels, and the same words switch. It reads feeds and may ask the model, so it has its own small bucket.
+      if (!okLabelOrigin(origin)) { res.writeHead(403, cors); return res.end(); }
+      const json = (code, body) => { res.writeHead(code, body ? { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } : { ...cors, 'Cache-Control': 'no-store' }); res.end(body ? JSON.stringify(body) : undefined); };
+      let words = false;
+      try { words = !!summary.wordsOn(); } catch { /* off */ }
+      if (!words) return json(403, { error: 'words off' });
+      if (!takeSummary()) return json(429, { error: 'busy' });
+      Promise.resolve().then(() => summary.line()).then(out => {
+        const line = out && typeof out.line === 'string' ? out.line.slice(0, 48) : '';
+        if (!line) return json(204);
+        json(200, { line, source: out.source === 'model' ? 'model' : 'template' });
+      }, () => json(503, { error: 'failed' }));
       return;
     }
     if (url === '/ai/brain/labels' && brain) {

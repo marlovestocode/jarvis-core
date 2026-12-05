@@ -90,6 +90,8 @@ const { createWebAudit } = require('../core/web/audit');
 const { createWeb } = require('../core/web/service');
 const { createKiwix } = require('../core/knowledge/kiwix');
 const { startBridge } = require('../core/bridge');
+const { createSummaryService } = require('../core/globe/summary');
+const { describeView } = require('../core/globe/entity');
 const { createActivityJournal, explainMessages } = require('../core/activity/journal');
 const { createEngineRegistries } = require('../core/voice/engines');
 const { createSpeechHost, windowsTts, windowsStt, windowsWake } = require('../core/voice/windows-speech');
@@ -729,6 +731,16 @@ app.whenReady().then(async () => {
     ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
     media: ctx.wallpaperMedia,
     viewState: ctx.viewState,
+    // GET /ai/globe/summary (plan 22): one caption for the Explore view. Facts from the bridges the view tools already read (no sleep: a sleeping feed is left out, not waited for);
+    // the words only while cortex.wallpaperLabels is on. The model is the arbiter's background view, called only when it is already in the GPU and nothing else is running.
+    summary: createSummaryService({
+      viewState: ctx.viewState,
+      describe: state => { const l = ctx.getConfig().location; return describeView(state, { localBridges: ctx.localBridges, home: Number.isFinite(l?.lat) && Number.isFinite(l?.lon) ? { lat: l.lat, lon: l.lon } : null, now: Date.now }); },
+      model: () => { const p = ctx.providers.get(ctx.config.provider); return p && p.id !== 'null' ? p : null; },
+      wordsOn: () => ctx.getConfig().cortex?.wallpaperLabels !== false,
+      busy: () => !!ctx.orchestrator?.busy || !!ctx.presence.presence().busy || ctx.arbiter.stats().holder !== null,
+      log: ctx.log,
+    }),
     // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
     activity: {
       list: o => ctx.activity.list(o),

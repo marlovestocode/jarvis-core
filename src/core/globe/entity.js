@@ -7,7 +7,7 @@
 //     Entity  = { kind, title, facts: Array<[label, value]>, notes: string[], sources: string[], ageMs: number | null, stale: boolean, env, lead: string }   (ageMs, stale and env: the freshness of that one contact, the feed's age plus its own row age)
 //     Missing = { missing: true, kind, why: 'gone' | 'warming' | 'not-running' | 'off' | 'unconfigured' | 'old' | 'bad' }
 //   describeView(state, deps) -> Promise<View>        never throws; a failed read becomes a note
-//     View = { mode, where: 'home' | 'near-home' | 'place' | 'none', place, spanDeg, sizeText, layersOn, counts, capped, clause, notes }   (clause: one freshness clause for every counted layer that is old)
+//     View = { mode, where: 'home' | 'near-home' | 'place' | 'none', place, placeKind: 'state' | 'country' | 'sea' | 'coords' | null, staleLayers: string[] (counted layers whose data is stale), spanDeg, sizeText, layersOn, counts, capped, clause, notes }   (clause: one freshness clause for every counted layer that is old)
 //   entityText(entity) -> string   viewText(view) -> string   missingLine(missing) -> string        (pure: the sentence templates)
 //
 // Rules this file keeps:
@@ -501,6 +501,7 @@ async function countView(state, on, d, view) {
   ]);
   const world = wr && (wr.ok && isObj(wr.body) ? { body: wr.body } : { why: wr.ok ? 'bad' : whyOf(wr) });
   const counts = {}, envs = [];
+  view.staleLayers = [];
   for (const layer of wanted) {
     const got = layer === 'flights' ? fl : layer === 'ships' ? sh : world;
     let body = got && got.body, why = got && got.why;
@@ -515,7 +516,9 @@ async function countView(state, on, d, view) {
       if (res.error) { view.notes.push(layerNote(layer, 'bad')); continue; }
       counts[layer] = res.total;
       if (res.capped) view.capped.push(layer);
-      envs.push(got.env || a.ctx.env);
+      const env = got.env || a.ctx.env;
+      envs.push(env);
+      if (env && env.stale === true) view.staleLayers.push(layer);     // the view summary leaves a stale count out (plan 22)
     } catch { view.notes.push(layerNote(layer, 'bad')); }
   }
   view.counts = Object.keys(counts).length ? counts : null;
@@ -524,7 +527,7 @@ async function countView(state, on, d, view) {
 
 async function describeView(state, deps) {
   const d = normDeps(deps);
-  const view = { mode: null, where: 'none', place: null, spanDeg: null, sizeText: null, layersOn: [], counts: null, capped: [], clause: '', notes: [] };
+  const view = { mode: null, where: 'none', place: null, placeKind: null, staleLayers: [], spanDeg: null, sizeText: null, layersOn: [], counts: null, capped: [], clause: '', notes: [] };
   try {
     if (!isObj(state) || typeof state.mode !== 'string') return view;
     view.mode = state.mode;
@@ -539,7 +542,7 @@ async function describeView(state, deps) {
     else if (c) {
       const p = placeOf(c.lat, c.lon, { home: d.home });
       if (p.nearHome) view.where = 'near-home';
-      else if (p.text) { view.where = 'place'; view.place = p.text; }
+      else if (p.text) { view.where = 'place'; view.place = p.text; view.placeKind = p.kind; }
     }
     if (c && span !== null) {
       if (span <= COUNT_MAX_SPAN) await countView({ center: c, spanDeg: span }, on, d, view);

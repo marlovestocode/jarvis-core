@@ -1054,3 +1054,32 @@ test('whats_this wake: no health call for a fresh read, a cancelled turn or a de
   await describeView(STATE({ layers: ['flights'] }), deps(b2));
   assert.equal(n, 0);
 });
+
+// ---- plan 22: the two fields the view summary reads (placeKind, staleLayers) ----
+
+test('describeView: placeKind is the kind placeOf found (state, country, sea, coords), null near home, at home and with no place', async () => {
+  const at = async (lat, lon, extra = {}) => describeView(STATE({ center: { lat, lon }, layers: [], ...extra }), deps(bridges(viewRoutes())));
+  assert.equal((await at(32.9, -95.0)).placeKind, 'state');
+  assert.equal((await at(64.1, 26.3)).placeKind, 'country');
+  assert.equal((await at(35.5, -40.5)).placeKind, 'sea');
+  assert.equal((await at(0.2, 121.5)).placeKind, 'coords');
+  assert.equal((await at(32.7777 + 5 / 69.09, -97.3333)).placeKind, null, 'near home');
+  assert.equal((await at(32.9, -95.0, { mode: 'home' })).placeKind, null);
+  assert.equal((await describeView({ mode: 'system', layers: [] }, deps(bridges(viewRoutes())))).placeKind, null);
+  assert.equal((await describeView(null, deps(bridges(viewRoutes())))).placeKind, null);
+});
+
+test('describeView: staleLayers lists the counted layers whose data is stale, and nothing else', async () => {
+  const fresh = await describeView(STATE(), deps(bridges(viewRoutes())));
+  assert.deepEqual(fresh.staleLayers, []);
+  const old = clone(FL.snapshot); old.age = 8 * 60000;
+  const v = await describeView(STATE({ layers: ['flights', 'ships'] }), deps(bridges(viewRoutes({ 'flights /flights': old }))));
+  assert.deepEqual(v.staleLayers, ['flights']);
+  assert.ok(Number.isFinite(v.counts.flights), 'the count is still there: the summary leaves it out, not the view');
+  assert.ok(!/this is from/.test(viewText(fresh)));
+  const w = clone(WO); w.sources.quakes.stale = true; w.sources.quakes.at = w.t - 7 * 3600000;
+  const q = await describeView(STATE({ layers: ['flights', 'quakes'] }), deps(bridges(viewRoutes({ 'flights /flights': old, 'world /world': w }))));
+  assert.deepEqual(q.staleLayers.sort(), ['flights', 'quakes']);
+  const none = await describeView(STATE({ layers: [] }), deps(bridges(viewRoutes())));
+  assert.deepEqual(none.staleLayers, []);
+});
