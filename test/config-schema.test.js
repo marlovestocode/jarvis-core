@@ -19,7 +19,7 @@ test('defaults and their meaning are unchanged: the security switches keep their
   assert.equal(DEFAULTS.speakerGate, true);
   assert.equal(DEFAULTS.provider, 'null');
   assert.equal(DEFAULTS.configVersion, CONFIG_VERSION);
-  assert.equal(CONFIG_VERSION, 2);
+  assert.equal(CONFIG_VERSION, 3);
 });
 
 test('a v0 file (no configVersion) loads with its values unchanged and is not logged as a problem', () => {
@@ -33,8 +33,8 @@ test('a v0 file (no configVersion) loads with its values unchanged and is not lo
   assert.equal(c.online.finance, true);
   assert.equal(c.speakerMode, 'block');
   assert.equal(c.user.name, 'Sam');
-  assert.equal(c.configVersion, 2);
-  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)', 'config: migrated config.json from version 1 to 2 (voice piper to kokoro)']);
+  assert.equal(c.configVersion, 3);
+  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)', 'config: migrated config.json from version 1 to 2 (voice piper to kokoro)', 'config: migrated config.json from version 2 to 3 (screen vision on the main model)']);
 });
 
 test('the file gains configVersion on the next save, and a current file loads silently', () => {
@@ -42,7 +42,7 @@ test('the file gains configVersion on the next save, and a current file loads si
   put(d, { voiceRate: 1.1 });
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, undefined);
   saveConfig(d, loadConfig(d));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 3);
   const lines = [];
   assert.equal(loadConfig(d, { log: l => lines.push(l) }).voiceRate, 1.1);
   assert.deepEqual(lines, []);
@@ -59,6 +59,15 @@ test('v1 -> v2: a saved Piper voice moves to Kokoro once; another choice is kept
   put(d, { configVersion: 2, engines: { tts: 'piper' } });
   assert.equal(loadConfig(d).engines.tts, 'piper');
   assert.deepEqual(migrate({ configVersion: 1 }).raw, { configVersion: 1 }, 'a file with no engines is left alone');
+});
+
+test('v2 to v3: screen vision moves to the main model; the old default capture size 1280 becomes 1024, a hand-set size stays', () => {
+  const d = tmp();
+  put(d, { configVersion: 2, vision: { model: 'jarvis-vision', keepAlive: '1m', maxEdge: 1280 } });
+  const c = loadConfig(d);
+  assert.deepEqual(c.vision, { maxEdge: 1024, maxTokens: 300 });
+  assert.equal(migrate({ configVersion: 2, vision: { maxEdge: 800 } }).raw.vision.maxEdge, 800);
+  assert.deepEqual(migrate({ configVersion: 2 }).raw, { configVersion: 2 }, 'a file with no vision is left alone');
 });
 
 test('migrations: ordered, one step each, and every version up to the current one has a step', () => {

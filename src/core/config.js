@@ -6,7 +6,7 @@ const { DEFAULT_MONITORS, cleanMonitors, clampNumber } = require('./proactive/mo
 const { createConfigSchema } = require('./config-schema');
 
 // The version this build writes. Raise it only with a migration below (from: the old version) that turns an old file into the new shape.
-const CONFIG_VERSION = 2;
+const CONFIG_VERSION = 3;
 
 const DEFAULTS = Object.freeze({
   configVersion: CONFIG_VERSION,       // set by save/load, never by hand; see MIGRATIONS
@@ -78,8 +78,8 @@ const DEFAULTS = Object.freeze({
   library: Object.freeze({ dir: 'C:\\JarvisData\\library' }),
   // live state: windowTitle puts the title of the window in front into the live picture (it can hold private text; never sent on any stream or into the prompt)
   livestate: Object.freeze({ windowTitle: false }),
-  // screen vision: the small local vision model that reads the screen on request (scripts/Modelfile.jarvis-vision); it leaves VRAM after keepAlive so the main model keeps the GPU
-  vision: Object.freeze({ model: 'jarvis-vision', keepAlive: '1m', maxEdge: 1280, maxTokens: 400 }),
+  // screen vision: the main model reads the screen (no second model in VRAM); captures are shrunk to maxEdge px on the long side first
+  vision: Object.freeze({ maxEdge: 1024, maxTokens: 300 }),
   // morning brief (core/brief): auto = offer it on the first wake of the day; lastDate = local day it last ran ('YYYY-MM-DD' or '')
   brief: Object.freeze({ auto: true, onFirstWake: true, newsCount: 3, lastDate: '' }),
   // trips and commute (spec 2026-12-01): fuel reserve as a fraction of the tank, a break every N minutes of driving, meal windows ['HH:MM','HH:MM'] to
@@ -135,6 +135,9 @@ const MIGRATIONS = Object.freeze([
   // Kokoro replaced Piper as the voice (2026-11-29); Piper was the default, so a file saying piper moves once. Choosing Piper again in
   // Settings after this sticks, since the file is then version 2.
   { from: 1, to: 2, name: 'voice piper to kokoro', run: raw => (isObj(raw.engines) && raw.engines.tts === 'piper' ? { ...raw, engines: { ...raw.engines, tts: 'kokoro' } } : raw) },
+  // The main model now reads the screen (2026-12-05): vision.model and vision.keepAlive are gone (merge() drops them), and the old
+  // default capture size 1280 moves once to the new, faster 1024. Any other size was set by hand and stays.
+  { from: 2, to: 3, name: 'screen vision on the main model', run: raw => (isObj(raw.vision) && raw.vision.maxEdge === 1280 ? { ...raw, vision: { ...raw.vision, maxEdge: 1024 } } : raw) },
 ]);
 
 // -> { raw, from, to } with raw migrated step by step; a file newer than this build is read as it is (unknown keys are dropped by merge())
