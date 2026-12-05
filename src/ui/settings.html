@@ -45,11 +45,13 @@
       <label class="row"><span>Text to speech</span><select id="tts"></select></label>
       <label class="row"><span>Wake word engine</span><select id="wake"></select></label>
       <label class="row"><span>Wake on "Jarvis"</span><input type="checkbox" class="hud-switch" id="wakeEnabled"></label>
-      <label class="row"><span>Only my voice wakes "Jarvis"</span><input type="checkbox" class="hud-switch" id="speakerGate"></label>
+      <label class="row"><span>Only known voices wake "Jarvis"</span><input type="checkbox" class="hud-switch" id="speakerGate"></label>
       <label class="row"><span>Other voices</span><select id="speakerMode"><option value="guest">Answer as a guest</option><option value="block">Ignore them</option></select></label>
       <label class="row"><span>Learn my voice as I use it</span><input type="checkbox" class="hud-switch" id="speakerLearn"></label>
-      <label class="row"><span id="voiceState">Your voice</span><span><button type="button" id="voiceEnroll">Enroll</button> <button type="button" id="voiceAdd" hidden title="Let another person's voice count as yours">Add another person</button> <button type="button" id="voiceClear" hidden>Remove</button></span></label>
+      <label class="row"><span id="voiceState">Your voice</span><span><button type="button" id="voiceEnroll">Enroll</button> <button type="button" id="voiceAdd" hidden title="Add a resident (e.g. Mom) or a family visitor. They never count as you and never see your data.">Add another person</button> <button type="button" id="voiceClear" hidden>Remove</button></span></label>
       <label class="row"><span>Name for the next voice</span><input type="text" id="voiceName" maxlength="40" placeholder="e.g. Alex"></label>
+      <label class="row"><span>Their role</span><select id="voiceRole"><option value="resident">Resident (lives here)</option><option value="family" selected>Family visitor</option></select></label>
+      <label class="row"><span>They agreed: JARVIS keeps a voiceprint (numbers, no audio) and forgets them when asked</span><input type="checkbox" id="voiceConsent"></label>
       <p class="hint" id="voiceDetail"></p>
       <ul class="items" id="voiceList"></ul>
       <label class="row"><span>Log what I listen to</span><input type="checkbox" class="hud-switch" id="logPlays"></label>

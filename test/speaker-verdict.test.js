@@ -180,23 +180,24 @@ test('enroll: append keeps old prints and adds new ones; default replaces', asyn
   assert.deepEqual(sp.counts(), { enrolled: 2, learned: 0 });
 });
 
-test('enroll: append over the cap drops oldest learned first, then oldest enrolled', async () => {
-  const prints = [...Array.from({ length: 20 }, (_, i) => axis(i)), ...Array.from({ length: 10 }, (_, i) => axis(100 + i))];
-  const a = make(prints, prints.map((_, i) => i >= 20));
+test('enroll: over a person\'s cap drops their oldest learned first, then their oldest enrolled; appending never drops another person', async () => {
+  const prints = [...Array.from({ length: 20 }, (_, i) => axis(i)), ...Array.from({ length: 13 }, (_, i) => axis(100 + i))];
+  const a = make(prints, prints.map((_, i) => i >= 20));   // 33 prints of one person: loading caps them at 30
+  assert.deepEqual(a.sp.counts(), { enrolled: 20, learned: 10 });
   const clips = [{ pcm: secs(2), rate: 16000 }, { pcm: secs(2), rate: 16000 }, { pcm: secs(2), rate: 16000 }];
   a.voice.queue = [axis(50), axis(50), axis(50)];
   await a.sp.enroll(clips, { append: true });
-  assert.deepEqual(a.sp.counts(), { enrolled: 23, learned: 7 });
-  assert.equal(a.read().prints[20][103], 1, 'oldest learned (axes 100-102) went first');
+  assert.deepEqual(a.sp.counts(), { enrolled: 23, learned: 10 }, 'the new person adds; the owner keeps all 30');
+  const f = a.read();
+  assert.equal(f.prints[20][103], 1, 'oldest learned (axes 100-102) went first');
 
-  const p2 = [...Array.from({ length: 29 }, (_, i) => axis(i)), axis(100)];
-  const b = make(p2, p2.map((_, i) => i === 29));
-  b.voice.queue = [axis(50), axis(50), axis(50)];
-  await b.sp.enroll(clips, { append: true });
+  const p2 = Array.from({ length: 32 }, (_, i) => axis(i));
+  const b = make(p2);
   assert.deepEqual(b.sp.counts(), { enrolled: 30, learned: 0 });
-  const f = b.read();
-  assert.equal(f.prints[0][2], 1, 'oldest enrolled (axes 0,1) dropped');
-  assert.equal(f.prints[0][0], 0);
+  b.voice.queue = [axis(50), axis(50)];
+  await b.sp.enroll(clips.slice(0, 2), { append: true });
+  const g = b.read();
+  assert.equal(g.prints[0][2], 1, 'oldest enrolled (axes 0,1) dropped');
 });
 
 test('file: a legacy file without learned loads as all enrolled; a corrupt file is not enrolled', async () => {

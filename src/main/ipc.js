@@ -98,7 +98,7 @@ function registerIpc(ctx) {
   // guided enrolment: the sentences to read, listen to one, finish (append = add another person), cancel
   h('speaker:phrases', () => require('../core/voice/speaker/enroll').PHRASES);
   h('speaker:record', async () => ({ ...(await ctx.enrollPhrase()), ...voiceStatus() }));
-  h('speaker:finish', async o => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '' }); return { ...r, ...voiceStatus() }; });
+  h('speaker:finish', async o => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '', role: o && (o.role === 'resident' || o.role === 'family') ? o.role : 'family' }); return { ...r, ...voiceStatus() }; });
   h('speaker:cancel', () => { ctx.enrollCancel(); return voiceStatus(); });
   h('speaker:remove', id => { ctx.speaker.remove(String(id || '')); return voiceStatus(); });
   h('speaker:clear', () => { ctx.speaker.clear(); return voiceStatus(); });
