@@ -71,22 +71,37 @@ test('screen_look: empty capture and vision errors are reported, bad mode refuse
   await assert.rejects(() => setup().run({ mode: 'region' }), /screen or window|mode/);
 });
 
-test('vision client: local-only host, images field, keep_alive, errors', async () => {
+test('vision client: uses the main model, local-only host, images field, its keep_alive, no thinking, errors', async () => {
   const calls = [];
-  const cfg = { ollama: { host: 'http://127.0.0.1:11434' }, vision: { model: 'jarvis-vision', keepAlive: '1m' } };
+  const cfg = { ollama: { host: 'http://127.0.0.1:11434', model: 'jarvis-worker:latest', keepAlive: '30m' }, vision: { maxTokens: 300 } };
   const ok = createVisionClient({ getConfig: () => cfg, fetch: async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); return { ok: true, json: async () => ({ message: { content: ' hello ' } }) }; } });
   assert.equal(await ok.describe({ image: Buffer.from('x'), question: 'q' }), 'hello');
   assert.equal(calls[0].url, 'http://127.0.0.1:11434/api/chat');
-  assert.equal(calls[0].body.model, 'jarvis-vision');
-  assert.equal(calls[0].body.keep_alive, '1m');
+  assert.equal(calls[0].body.model, 'jarvis-worker:latest');   // no second model: the one already in VRAM
+  assert.equal(calls[0].body.keep_alive, '30m');                // the main model's own, so a look never unloads it
+  assert.equal(calls[0].body.think, false);
+  assert.equal(calls[0].body.options.num_predict, 300);
   assert.equal(calls[0].body.messages[1].images[0], Buffer.from('x').toString('base64'));
   await assert.rejects(() => ok.describe({ image: Buffer.alloc(0) }), /No image/);
 
-  const remote = createVisionClient({ getConfig: () => ({ ...cfg, ollama: { host: 'http://evil.example:11434' } }), fetch: async () => { throw new Error('must not call'); } });
+  const remote = createVisionClient({ getConfig: () => ({ ...cfg, ollama: { ...cfg.ollama, host: 'http://evil.example:11434' } }), fetch: async () => { throw new Error('must not call'); } });
   await assert.rejects(() => remote.describe({ image: Buffer.from('x') }), /local/);
+  const noModel = createVisionClient({ getConfig: () => ({ ollama: { host: 'http://127.0.0.1:11434' } }), fetch: async () => { throw new Error('must not call'); } });
+  await assert.rejects(() => noModel.describe({ image: Buffer.from('x') }), /No main model/);
 
-  const missing = createVisionClient({ getConfig: () => cfg, fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
-  await assert.rejects(() => missing.describe({ image: Buffer.from('x') }), /not in Ollama/);
+  const fail = (status, error) => createVisionClient({ getConfig: () => cfg, fetch: async () => ({ ok: false, status, json: async () => ({ error }) }) });
+  await assert.rejects(() => fail(404, 'model not found').describe({ image: Buffer.from('x') }), /not in Ollama/);
+  await assert.rejects(() => fail(500, 'model requires more system memory (5.1 GiB) than is available').describe({ image: Buffer.from('x') }), /GPU has no room/);
+  await assert.rejects(() => fail(500, 'CUDA error: out of memory').describe({ image: Buffer.from('x') }), /GPU has no room/);
+  await assert.rejects(() => fail(400, 'this model does not support images').describe({ image: Buffer.from('x') }), /can't read images/);
+  await assert.rejects(() => fail(500, 'something else').describe({ image: Buffer.from('x') }), /something else/);
   const down = createVisionClient({ getConfig: () => cfg, fetch: async () => { throw new Error('ECONNREFUSED'); } });
   await assert.rejects(() => down.describe({ image: Buffer.from('x') }), /not running/);
+  const slow = createVisionClient({ getConfig: () => cfg, timeoutMs: 20, fetch: (u, o) => new Promise((_, rej) => { const keep = setTimeout(() => {}, 5000); o.signal.addEventListener('abort', () => { clearTimeout(keep); rej(o.signal.reason); }); }) });
+  await assert.rejects(() => slow.describe({ image: Buffer.from('x') }), /took too long/);
+});
+
+test('screen_look: has its own time limit above the vision client one (the 10 s runner default cut off cold loads)', () => {
+  const { group } = setup();
+  assert.ok(group.tools[0].timeoutMs >= 45000);
 });

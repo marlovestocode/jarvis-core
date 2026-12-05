@@ -64,7 +64,7 @@ Things to try: *"what's my GPU temperature"*, *"play something by Daft Punk"*, *
 - **🔁 Routines.** Build named routines in Settings → Routines (close apps, open apps, focus assist, volume, output device, brightness, night light, Bluetooth, power plan, music). Say "game mode" to run one. JARVIS snapshots what it changes, so "undo game mode" puts it all back for up to 7 days. Apps are closed politely, never by force.
 - **🧩 Multi-step tasks.** `task_run` turns a job into a stored plan of tool steps with checks; it runs detached, can be paused, resumed, cancelled or re-planned, and announces itself when it ends.
 - **🔔 Proactive monitors.** Opt-in heads-ups: timers soon, CPU/RAM/disk/temperature thresholds, followed teams, low battery, finished tasks. Severe-weather alerts and the StockMan watch are on by default. Quiet hours, a chime, a cooldown and a per-hour cap keep him polite.
-- **👁️ Screen vision.** "What's on my screen?" sends one screenshot to a small local vision model (Qwen2.5-VL 3B) that loads only for that question and then leaves the GPU.
+- **👁️ Screen vision.** "What's on my screen?" sends one shrunk screenshot to the main local model, which can see images, so no second model takes VRAM.
 - **🌍 Globe control.** `globe_focus` flies the wallpaper globe to any city, the Moon, the Sun, any planet or the whole solar system, with real positions and distances.
 - **🎵 Music that knows you.** YouTube Music search, queue, likes and your own playlists (add and remove with undo), plus a private listening log: top artists, skips, replays, when you listen most.
 
@@ -173,7 +173,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
 | `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
-| `space` | `sky_find`, `space_facts` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), and personal space facts (birthday stars, weight on other worlds, relativity) |
+| `space` | `sky_find`, `space_facts`, `sky_tour` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), personal space facts (birthday stars, weight on other worlds, relativity), and a tour guide that opens a Sky Lab view on the wallpaper ("take me somewhere amazing", the Orion Nebula, a black hole, a comet) with facts to narrate |
 
 </details>
 
@@ -188,7 +188,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `connectivity` | `connectivity_status`, `wifi_set` ⚠, `bluetooth_set`, `power_plan_set` ⚠, `focus_assist` | Wi-Fi, Bluetooth, battery, power plan, focus assist |
 | `system` | `get_system_stats`, `process_top` | live CPU, GPU, RAM, VRAM, temperatures, network, disk, and what is using them |
 | `clipboard-capture` | `clipboard_read`, `clipboard_write`, `clipboard_history`, `screenshot` | clipboard and its history, screenshots |
-| `screen-vision` | `screen_look` | read the screen or one window with the local vision model |
+| `screen-vision` | `screen_look` | read the screen or one window with the main local model |
 | `files` | `list_recent_files`, `big_files`, `folder_size`, `file_info`, `search_file_text`, `read_document`, `rename_files` ⚠↩, `organize_by_type` ⚠↩, `copy_files` ↩, `make_folder` ↩, `zip_files` ↩, `unzip` ↩ | find, read (text, PDF, Word) and tidy files, all with undo |
 
 </details>
@@ -281,8 +281,7 @@ Pick it in **Settings → Model** (or `ollama.model` in `config.json`; the defau
 Optional extras:
 
 ```powershell
-ollama pull qwen2.5vl:3b; ollama create jarvis-vision -f scripts/Modelfile.jarvis-vision   # screen reading
-ollama pull nomic-embed-text                                                                # memory embeddings
+ollama pull nomic-embed-text   # memory embeddings
 ```
 
 ### 3 · Speech engines (git-ignored, in `engines/`)
@@ -354,7 +353,7 @@ Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change i
 | `proactive` | on, quiet 22:00–07:00 | spoken notices, monitors, cooldown, hourly cap |
 | `memory` · `cortex.embedModel` | auto-capture on · `nomic-embed-text` | chat summaries into the review queue, recall in answers |
 | `speech` | `human-jarvis` dialect | contractions, pauses, date order, speak typed replies |
-| `vision` | `jarvis-vision`, unloads after 1 min | screen reading model |
+| `vision` | `maxEdge` `1024` | screen reading uses the main model; captures shrink to this size first |
 | `browser.enabled` · `livestate.windowTitle` | `false` · `false` | Chrome skills; whether the front window title enters the live picture |
 | `brief` | offer on first wake | morning brief |
 

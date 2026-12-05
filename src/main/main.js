@@ -421,11 +421,11 @@ try {
 // JARVIS's own introspection tools: the checks read ctx live each time they run (src/main/checks.js)
 const self = { getChecks: () => selfChecks(ctx), about: () => ({ version, electron: process.versions.electron, node: process.versions.node, startedAt: ctx.startedAt, dataDir: DATA_DIR, model: (() => { try { return ctx.getConfig()?.ollama?.model || ''; } catch { return ''; } })(), embedder: (() => { try { return ctx.cortex?.health?.()?.embedder || null; } catch { return null; } })() }), logFile: LOG_FILE, dataDir: DATA_DIR };
 ctx.vision = createVisionClient({ getConfig: () => ctx.config });
-// shrink big captures before the vision model sees them: fewer image tokens, faster answers
+// shrink big captures before the model sees them: fewer image tokens, faster answers
 const visionResize = async png => {
   const img = nativeImage.createFromBuffer(png);
   const { width, height } = img.getSize();
-  const k = (Number(ctx.config.vision?.maxEdge) || 1280) / Math.max(width, height);
+  const k = (Number(ctx.config.vision?.maxEdge) || 1024) / Math.max(width, height);
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
