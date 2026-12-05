@@ -5,6 +5,7 @@ Written from the code as of 2026-11-12; a line marked **not enforced** is a rule
 
 | Data | Owner (the only writer) | Copies and readers | Rule when they differ |
 |---|---|---|---|
+| Voiceprints and voice roles | `<data>/voiceprint.json` via `src/core/voice/speaker/speaker.js` (`ctx.speaker`: `enroll`, `remove`, `clear`, `verify` learning). 256-number prints per person, a name and a role (owner, resident, family); never audio | Settings voice list (`speaker:status`); the voice controller gets a verdict per utterance, the orchestrator only the role word (resident and family get the guest view) | The file wins. Only the first voice enrolled is the owner; an added voice can never become the owner; removing the owner forgets every voice |
 | Settings | `<data>/config.json` via `src/core/config.js` (`ctx.config`, changed only by `ctx.saveConfig` / `settings.applyPatch`) | Settings window and chat UI get a copy from `describe()`; the prompt, tools and voice read `ctx.config` each turn | The file wins; a bad value falls back to the default and is listed by `self_config` |
 | Hotkeys, speaking dialect (`config.speech`), units, home city | `config.json` | The prompt is built from them every turn; speech text uses `dialect.resolve(config.speech)` | There is no second copy |
 | User's name and "about" | `config.user` (settings window, or "call me …" through the memory fast path) | Prompt `userBlock` | Config wins. **Not enforced:** a saved fact that also contains a name is a second copy; I did not trace whether the extractor can write one |

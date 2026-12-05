@@ -109,7 +109,7 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     cortex: { level: oneOf('debug', 'info', 'warn', 'error') },
     memory: { level: oneOf('ok', 'warn', 'critical'), rssMB: num, heapMB: num, externalMB: num, peakMB: num },
     modelfail: { model: word },
-    speaker: { ok: bool, score: num, verdict: oneOf('owner', 'unsure', 'guest') },
+    speaker: { ok: bool, score: num, verdict: oneOf('owner', 'unsure', 'resident', 'family', 'guest') },
     reply: { kind: oneOf('answer', 'question', 'decline', 'confirm'), chars: num },   // the turn's reply was released by the gate: kind and length, never text
     weather: { level: oneOf('none', 'watch', 'warning', 'severe', 'extreme'), kind: oneOf('wind', 'flood', 'storm', 'alert'), etaHours: num, polys: rings },   // the threat level for home and the outlines of active warnings: structural only
     globe: { op: oneOf('focus', 'zoom', 'home', 'time'), target: word, lat: num, lon: num, span: num, dir: num, mode: oneOf('jump', 'run', 'pause', 'now'), ts: num, rate: num },   // where to look: numbers and a continent name, no free text

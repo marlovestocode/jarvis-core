@@ -49,7 +49,7 @@ function dangling(text) {
 const UP = 'Capturing.UserSpeech', WAIT = 'Capturing.ContinuationWait', PLAY = 'Speaking.Playing', AWAIT = 'AwaitingTurn';
 const IDLE_LEAF = { off: 'Idle.Off', ring: 'Idle.WakeRing', listen: 'Idle.WakeListen' };
 const NO_GATE = Object.freeze({ noGate: true });   // no enrolled voice or gate off: nothing to verify
-const RANK = { owner: 0, unsure: 1, guest: 2 };
+const RANK = { owner: 0, unsure: 1, resident: 2, family: 3, guest: 4 };   // a conversation's verdict only moves right
 
 function concat(list) {
   const n = list.reduce((s, c) => s + c.length, 0);
@@ -176,7 +176,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
 
   // ---- speaker verdict per conversation (config.speakerGate, and only once a voice is enrolled) ----
   // The wake utterance sets the conversation verdict (hotkey = owner); every later utterance can only lower it
-  // (owner > unsure > guest). Too-short audio (null) or a model error keeps the verdict. In `block` mode a guest
+  // (owner > unsure > resident > family > guest). Too-short audio (null) or a model error keeps the verdict. In `block` mode a guest
   // utterance is ignored; in `guest` mode it proceeds as a guest. Never carries words: the bus event has no text.
   const gateActive = () => !!(speaker && getConfig().speakerGate && speaker.enrolled());
   // the model call: NO_GATE, null (error / too short) or the speaker's answer. Applied by applyVerdict() when the result event is accepted.

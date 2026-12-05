@@ -347,7 +347,7 @@ Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change i
 | `engines` | `whisper` / `kokoro` / `whisper` | speech-to-text, voice, wake word engines |
 | `wakeEnabled` · `wakeInterrupt` | `false` · `now` | wake word; "Jarvis" while speaking cuts in now or after the sentence |
 | `sttGpu` · `sttModel` · `vad` · `endSilenceMs` | `true` · `ggml-small.en-q5_1.bin` · `silero` · `700` | speech recognition and end-of-turn detection |
-| `speakerGate` · `speakerMode` · `speakerThreshold` | `true` · `guest` · `0.45` | after enrolment: who may command him, and how strict |
+| `speakerGate` · `speakerMode` · `speakerThreshold` · `speakerMargin` | `true` · `guest` · `0.45` · `0.10` | after enrolment: who may command him, how strict, and how far your match must beat other enrolled voices |
 | `online` | all on, except `broker` and `alerts` | master and per-source network switches |
 | `location` · `news.feeds` · `sports.follow` | a default city · 4 feeds · none | weather, headlines and teams |
 | `proactive` | on, quiet 22:00–07:00 | spoken notices, monitors, cooldown, hourly cap |
@@ -369,7 +369,7 @@ Everything lives in `%APPDATA%\jarvis-core` (or `JARVIS_DATA_DIR`). Nothing is u
 | `timers.json` · `routines.json` | pending timers and reminders; saved routines |
 | `music-plays.jsonl` | listening log (turn off with `music.logPlays`) |
 | `actions.log` · `ytm-undo.json` | journaled PC actions and playlist edits, for undo |
-| `voiceprint.json` | your enrolled voice |
+| `voiceprint.json` | enrolled voices (numbers, no audio) with their role: you (owner), resident, family visitor |
 | `link.key` | the secret the Chrome extension pairs with |
 | `web-activity.jsonl` | every web search and page fetch |
 | `stockman.db` · `stockman.*.json` | StockMan's database, settings and sandbox strategy |

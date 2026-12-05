@@ -55,7 +55,7 @@
 
 /** @typedef {{ source: 'mic' | 'tts', rms: number }} LevelEvent */
 /** @typedef {{ text?: string }} WakeEvent */
-/** @typedef {{ ok: boolean, score: number, verdict: 'owner' | 'unsure' | 'guest' }} SpeakerEvent */
+/** @typedef {{ ok: boolean, score: number, verdict: 'owner' | 'unsure' | 'resident' | 'family' | 'guest' }} SpeakerEvent */
 
 // ---- world ----
 

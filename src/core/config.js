@@ -33,6 +33,7 @@ const DEFAULTS = Object.freeze({
   speakerMode: 'guest',                // gate on: 'guest' = an unrecognised voice still gets answers (no personal data or actions), 'block' = it is ignored
   speakerGuestBelow: 0.30,             // a score under this is a guest; between this and speakerThreshold is unsure (config.json only)
   speakerLearn: true,                  // an owner-matched utterance refines the voice profile
+  speakerMargin: 0.10,                 // with more than one voice enrolled, the best match must beat every other person by this much (config.json only)
   speakerLearnAbove: 0.60,             // only a match at least this strong is learned from (config.json only)
   speakerThreshold: 0.45,              // cosine match needed (same voice ~0.8-0.9, another voice ~0.1-0.3)
   micDeviceId: null,
@@ -100,6 +101,7 @@ function okValue(key, def, v) {
   if (key === 'wakeInterrupt') return v === 'now' || v === 'sentence';
   if (key === 'speakerMode') return v === 'guest' || v === 'block';
   if (key === 'speakerGuestBelow') return typeof v === 'number' && v >= 0.1 && v <= 0.5;
+  if (key === 'speakerMargin') return typeof v === 'number' && v >= 0.02 && v <= 0.4;
   if (key === 'speakerLearnAbove') return typeof v === 'number' && v >= 0.5 && v <= 0.95;
   if (key === 'speakerThreshold') return typeof v === 'number' && v >= 0.2 && v <= 0.9;
   if (key === 'sttPrompt') return ['v0', 'v1', 'none'].includes(v);
