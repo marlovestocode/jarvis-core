@@ -118,6 +118,9 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 }
 .code-input::placeholder { color: hsl(var(--h) 30% 60% / .3); text-shadow: none; }
 .code-input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-a), 0 0 calc(18px * var(--glow)) -4px var(--acc); }
+/* the pair screen scrolls, so the phone keyboard never hides the code box */
+#v-pair { overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--kb, 0px) + max(env(safe-area-inset-bottom), 18px)); }
+#v-pair .hero { padding-top: 2vh; }
 #code-count { margin-top: 6px; font-family: var(--mono); letter-spacing: .1em; }
 #code-count.done { color: var(--acc); }
 

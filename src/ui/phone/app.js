@@ -1253,6 +1253,12 @@
     renderCode();
     $('pair-code').addEventListener('input', renderCode);
     $('pair-code').addEventListener('blur', tidyCode);
+    // some browsers lay the keyboard over the page instead of shrinking it: pad by the hidden part so the box can scroll clear of it
+    window.visualViewport?.addEventListener('resize', () => {
+      document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(window.innerHeight - window.visualViewport.height))}px`);
+    });
+    // the keyboard takes half the screen: bring the code box into view once it has opened
+    $('pair-code').addEventListener('focus', () => setTimeout(() => $('pair-code').scrollIntoView({ block: 'center', behavior: 'smooth' }), 350));
     $('pair-form').addEventListener('submit', pair);
     $('unlock-go').addEventListener('click', unlock);
     $('tab-home').addEventListener('click', () => { buzz(5); setTab('home'); });
