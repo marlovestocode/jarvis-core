@@ -129,13 +129,23 @@ function createPush({
 // What Jarvis has for the phone: kept in memory only (a restart empties it), the newest 30, a day at most. take() hands them over and clears.
 function createInbox({ now = Date.now, max = 30, maxAgeMs = 24 * 3600 * 1000 } = {}) {
   let items = [];
+  const waiters = new Set();   // the native app's open waits (wait()), woken by the next add
   return {
     add(text, kind = 'info') {
       const t = String(text || '').trim().slice(0, 500);
       if (!t) return false;
       items.push({ text: t, kind: String(kind).slice(0, 20), at: now() });
       items = items.filter(i => now() - i.at < maxAgeMs).slice(-max);
+      for (const w of waiters) w();
       return true;
+    },
+    // resolves when something is added or after ms, whichever is first
+    wait(ms) {
+      return new Promise(resolve => {
+        const done = () => { clearTimeout(timer); waiters.delete(done); resolve(); };
+        const timer = setTimeout(done, ms);
+        waiters.add(done);
+      });
     },
     take() { const out = items.filter(i => now() - i.at < maxAgeMs); items = []; return out; },
     size: () => items.length,

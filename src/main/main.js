@@ -718,6 +718,17 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     photo: (image, question) => ctx.vision.describe({ image, question, system: PHOTO_SYSTEM, fallback: PHOTO_Q }).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'look at the photo')); }),
     // the weather where the phone is: only the rounded coordinates go out, through the allowlisted fetcher
     here: async (lat, lon) => formatWeather(await getWeather(ctx.fetcher, { name: 'Your location', lat, lon }, { days: 2, units: ctx.getConfig().location?.units || 'F' })),
+    // home weather as data for the native app: 7 days, the next hours, and the alerts with their full text (no polygons)
+    weather: async () => {
+      const cfg = ctx.getConfig(), l = cfg.location;
+      if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { forecast: null, alerts: [] };
+      const home = await resolvePlace(ctx.fetcher, '', cfg);
+      const [forecast, alerts] = await Promise.all([
+        getWeather(ctx.fetcher, home, { days: 7, hourly: true, hours: 24, units: l.units || 'F' }),
+        getAlerts(ctx.fetcher, home).then(a => a.alerts.map(({ rings, ...x }) => x)).catch(() => []),
+      ]);
+      return { forecast, alerts };
+    },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });

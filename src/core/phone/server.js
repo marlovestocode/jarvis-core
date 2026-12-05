@@ -25,6 +25,16 @@
 //   POST /api/inbox                    { items } what Jarvis had for the phone (reminders, leave-by, storms, refused devices), then cleared
 //   POST /api/here { lat, lon }        { text } the weather where the phone is (Phase 4); rounded to about 1 km, used for that one lookup, not kept
 //   POST /api/globe                    { home } the home pin for the light globe (Phase 5)
+// The native Android app (native.js, plan docs/superpowers/plans/2026-12-05-phone-native.md) sends Origin https://<this host> too:
+//   POST /api/pair/start { code, native: true }   { challenge, rpId }
+//   POST /api/pair/native { challenge, key, widgetKey, signature, widgetSignature, name }   { device }   | a bad answer is a strike
+//   POST /api/unlock/start { native: true }        { challenge }
+//   POST /api/unlock/native { deviceId, challenge, signature }   { token, device, idleMs }   | a bad signature is a strike
+//   POST /api/widget/start                         { challenge }
+//   POST /api/widget { deviceId, challenge, signature }   the widget key's read: weather and alert names at home and how many inbox
+//                                      items wait (a count, never their text). No session; nothing personal.     | a bad signature is a strike
+//   POST /api/weather                  { ok, forecast, alerts, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full
+//   POST /api/inbox/wait               like /api/inbox, but waits up to 25 s for something to arrive (the app's live connection)
 // While phone access is paused (panic), pair, unlock, chat and tiles answer 423; the app shows why.
 // POSTs need Content-Type application/json, a body ≤ 16 KB (voice 1.4 MB, photo 2.1 MB) and an Origin equal to https://<this host>.
 const http = require('node:http');
@@ -74,10 +84,12 @@ const SECURITY_HEADERS = {
 
 function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
-  voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null,
+  voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
+  const waiting = new Set();   // device ids with an inbox wait open (one each)
+  const INBOX_WAIT_MS = 25000;
   let server = null;
 
   function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -142,6 +154,25 @@ function createPhoneServer({
     } finally { busy.delete(device.id); }
   }
 
+  // home weather as data for the native app; the text the alerts carry is the NWS's, shown as text only
+  async function weatherData() {
+    if (!weather) return { ok: false, error: 'Not available.' };
+    try { const w = await weather(); return { ok: true, forecast: w.forecast || null, alerts: Array.isArray(w.alerts) ? w.alerts : [], at: Date.now() }; }
+    catch (err) { log(`phone: weather failed: ${String(err?.message || err).slice(0, 120)}`); return { ok: false, error: 'Not available right now.', at: Date.now() }; }
+  }
+  // what a widget may show without the fingerprint: now and today's weather at home, alert names, and how many inbox items wait
+  async function widgetData() {
+    const w = await weatherData();
+    const f = w.forecast;
+    return {
+      ok: w.ok,
+      weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 6) } : null,
+      alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity })),
+      waiting: inbox ? inbox.size() : 0,
+      at: Date.now(),
+    };
+  }
+
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
   async function handle(req, res) {
@@ -169,6 +200,11 @@ function createPhoneServer({
 
     switch (p) {
       case '/api/pair/start': {
+        if (body.native === true) {
+          const r = pairing.startPairNative(id, body.code, rp);
+          if (!r.ok) { if (/code/.test(r.why)) gate.strike(id, r.why); else gate.record(id, r.why); return json(res, 400, { error: r.why }); }
+          return json(res, 200, { challenge: r.challenge, rpId: r.rpId });
+        }
         const r = pairing.startPair(id, body.code, rp);
         if (!r.ok) { if (/code/.test(r.why)) gate.strike(id, r.why); else gate.record(id, r.why); return json(res, 400, { error: r.why }); }
         return json(res, 200, r.options);
@@ -179,7 +215,48 @@ function createPhoneServer({
         log(`phone: paired ${r.device.name}`);
         return json(res, 200, { device: r.device });
       }
+      case '/api/pair/native': {
+        const r = pairing.finishPairNative(id, body, rp, body.name);
+        if (!r.ok) { gate.strike(id, `pairing failed: ${r.why}`); return json(res, 400, { error: r.why }); }
+        log(`phone: paired ${r.device.name} (native app)`);
+        return json(res, 200, { device: r.device });
+      }
+      case '/api/unlock/native': {
+        const r = pairing.finishUnlockNative(id, body, rp);
+        if (!r.ok) { gate.strike(id, `unlock failed: ${r.why}`); return json(res, 401, { error: r.why }); }
+        try { onUnlock(r.device); } catch (err) { log(`phone: unlock notice failed: ${err.message}`); }
+        return json(res, 200, { token: r.token, device: r.device, idleMs: r.idleMs });
+      }
+      case '/api/widget/start': {
+        const r = pairing.startNative(id, rp, 'widget');
+        return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+      }
+      case '/api/widget': {
+        const r = pairing.checkWidget(id, body, rp);
+        if (!r.ok) { gate.strike(id, `widget read refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        return json(res, 200, await widgetData());
+      }
+      case '/api/weather': {
+        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        return json(res, 200, await weatherData());
+      }
+      case '/api/inbox/wait': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!inbox) return json(res, 200, { items: [] });
+        if (waiting.has(device.id)) return json(res, 429, { error: 'already waiting' });
+        waiting.add(device.id);
+        let gone = false;
+        res.on('close', () => { gone = true; });
+        try { if (!inbox.size()) await inbox.wait(INBOX_WAIT_MS); } finally { waiting.delete(device.id); }
+        if (gone) return undefined;   // the phone left: what arrived stays for its next ask
+        return json(res, 200, { items: inbox.take() });
+      }
       case '/api/unlock/start': {
+        if (body.native === true) {
+          const r = pairing.startNative(id, rp, 'unlock');
+          return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+        }
         const r = pairing.startUnlock(id, rp);
         return r.ok ? json(res, 200, r.options) : json(res, 400, { error: r.why });
       }

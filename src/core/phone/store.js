@@ -1,6 +1,6 @@
 'use strict';
 // The phone app's saved state (the only writer): <data>/phone-devices.json and the attempt log <data>/phone-attempts.log.
-//   phone-devices.json  { ownerLogin, devices: [{ id, name, credId, spki, rpId, login, signCount, pairedAt, lastSeen }], blocked: { key: {...} }, paused: { at, from } | null }
+//   phone-devices.json  { ownerLogin, devices: [{ id, name, credId, spki, rpId, login, signCount, pairedAt, lastSeen } or, for the native app, { id, kind: 'native', name, spki, widgetSpki, rpId, login, pairedAt, lastSeen }], blocked: { key: {...} }, paused: { at, from } | null }
 //                       Public keys only. Nothing here is a secret: a copy of it cannot unlock anything.
 //   phone-attempts.log  one JSON line per refused attempt (time, key, Tailscale login, reason). Never request bodies. Rotated at 512 KB,
 //                       one old file kept, lines older than 30 days dropped at rotation.
