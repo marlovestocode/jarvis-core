@@ -18,6 +18,7 @@
     "typescript": "6.0.3"
   },
   "dependencies": {
+    "mathjs": "15.3.0",
     "onnxruntime-node": "1.31.1",
     "phonemizer": "1.2.1"
   }

@@ -7,6 +7,8 @@ const { describeData, regression } = require('../brain/stats');
 const { convert } = require('../brain/units');
 const { lookup } = require('../brain/constants');
 const { dateCalc } = require('../brain/dates');
+const algebra = require('../brain/algebra');
+const mathjs = require('mathjs');
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = description => ({ type: 'string', description });
@@ -26,15 +28,76 @@ const calculate = {
   },
 };
 
+// Algebra: exact answers with the method, the key steps and a check by substitution (brain/algebra.js), so the model can explain
+// the answer without doing any of it in its head. Steps are capped: a long list costs context and the model only needs the key ones.
+const MAX_STEPS = 6;
+const tick = cs => (cs.every(c => c.ok) ? '' : ' CHECK FAILED: do not trust this answer.');
+const checkText = cs => cs.length ? ` Check by substitution: ${cs.map(c => `${c.text} ${c.ok ? '✓' : '✗'}`).join('; ')}.${tick(cs)}` : '';
+const stepText = (methods, steps) => `${methods?.length ? ` Method: ${methods.join('; ')}.` : ''}${steps?.length ? ` Steps: ${steps.slice(0, MAX_STEPS).join('; ')}${steps.length > MAX_STEPS ? '; ...' : ''}.` : ''}`;
+const rootText = (v, r) => `${v} ${r.exact ? '=' : '≈'} ${r.text}${r.mult > 1 ? ` (repeated, multiplicity ${r.mult})` : ''}`;
+
+function describeSolve(src, r) {
+  const v = r.variable;
+  const notes = r.notes?.length ? ` Note: ${r.notes.join('; ')}.` : '';
+  let answer;
+  if (r.kind === 'all') answer = r.solution ? `true for every real ${v}: ${v} in (-∞, ∞)` : `every ${v} is a solution (infinitely many)`;
+  else if (r.kind === 'none') answer = r.solution ? `true for no real ${v} (no solution)` : 'no solution';
+  else if (r.kind === 'interval') answer = `${v} in ${r.solution}${r.exact ? ' (exact)' : ''}`;
+  else {
+    const real = r.real.map(x => rootText(v, x)), cx = r.complex.map(x => rootText(v, x));
+    answer = !real.length ? `No real roots. Complex roots: ${cx.join(', ')}`
+      : `${real.join(' or ')}${r.exact ? ' (exact)' : ''}${cx.length ? `; complex roots: ${cx.join(', ')}` : ''}`;
+  }
+  return `${src}: ${answer}.${notes}${stepText(r.methods, r.steps)}${checkText(r.checks || [])}`;
+}
+
 const solveTool = {
   name: 'solve_equation',
-  hint: 'solve_equation: roots of equations.',
-  description: 'Find all real roots of an equation in one variable numerically, e.g. "x^3 - 2x - 5 = 0" or "cos(t) = t". Searches from..to (default -100..100).',
-  params: obj({ equation: str('equation with one "="'), variable: str('variable name, default x'), from: num('search start'), to: num('search end') }, ['equation']),
+  examples: ['solve this equation for x', 'find the roots of the quadratic', 'solve the inequality', 'what values of x make this true'],
+  hint: 'solve_equation: any equation or inequality in one variable; exact roots, steps and a check. Never solve or explain algebra in your head: use its steps.',
+  description: 'Solve one equation or inequality in one variable, e.g. "2x^2 - 5x - 3 = 0", "x^3 = 8", "x^2 - 4 >= 0", "cos(t) = t". Polynomials of any degree get exact roots (fractions, square roots, complex), the method, the key steps and a check by substitution. Other equations are solved numerically between from and to (default -100..100).',
+  params: obj({ equation: str('one equation or inequality, e.g. "2x^2 - 5x - 3 = 0" or "x^2 < 9"'), variable: str('variable name, default x'), from: num('numeric search start (non-polynomial only)'), to: num('numeric search end (non-polynomial only)') }, ['equation']),
   async run(a) {
-    const r = solve(a.equation, a);
-    if (!r.roots.length) return `No real roots of ${a.equation} for ${r.variable} in [${r.range.join(', ')}]`;
-    return `${a.equation}: ` + r.roots.map(x => `${r.variable} = ${f(x)}`).join(', ');
+    const r = algebra.solveOne(a.equation, { variable: a.variable });
+    if (r.kind !== 'not_polynomial') return describeSolve(a.equation, r);
+    if (r.relation.op && r.relation.op !== '=') throw new Error('Only polynomial inequalities are supported');
+    // not a polynomial: real roots by scanning and bisection (brain/numeric.js), each checked in the original equation
+    const n = solve(a.equation, { ...a, variable: r.variable });
+    if (!n.roots.length) return `No real roots of ${a.equation} for ${n.variable} in [${n.range.join(', ')}] (numeric search; not a polynomial).`;
+    const diff = `(${r.relation.lhs}) - (${r.relation.rhs})`;
+    const checks = n.roots.map(x => {
+      let size;
+      try { size = Math.abs(Number(mathjs.evaluate(diff, { [n.variable]: x }))); } catch { size = NaN; }
+      return { ok: size <= 1e-7 * (1 + Math.abs(x)), text: `${n.variable} = ${f(x)}: left - right = ${size === 0 ? '0' : Number.isFinite(size) ? size.toExponential(1) : 'could not evaluate'}` };
+    });
+    return `${a.equation}: ${n.roots.map(x => `${n.variable} ≈ ${f(x)}`).join(', ')}. Method: numeric (scan for sign changes, then bisection) in [${n.range.join(', ')}]; not a polynomial, so the values are approximate and roots outside the range are not searched.${checkText(checks)}`;
+  },
+};
+
+const systemTool = {
+  name: 'solve_system',
+  examples: ['solve the system of equations', 'two equations two unknowns', 'find x and y'],
+  hint: 'solve_system: linear systems (x, y, z...) exactly, with no-solution and infinitely-many cases.',
+  description: 'Solve a system of linear equations exactly by Gauss-Jordan elimination, e.g. ["x + y = 3", "x - y = 1"]. Says when there is no solution or infinitely many (in terms of a parameter t), shows the row steps and checks the answer in every equation.',
+  params: obj({ equations: { description: 'the equations, one string each', type: 'array', items: { type: 'string' } }, variables: { description: 'optional: the unknowns in order, e.g. ["x", "y"]', type: 'array', items: { type: 'string' } } }, ['equations']),
+  async run({ equations, variables }) {
+    const r = algebra.solveSystem(equations, { variables });
+    const answer = r.kind === 'none' ? 'no solution (the equations contradict each other)'
+      : r.kind === 'infinite' ? `infinitely many solutions: ${r.solution.map(s => `${s.variable} = ${s.value}`).join(', ')} for any ${r.free.join(', ')}`
+      : `${r.solution.map(s => `${s.variable} = ${s.value}`).join(', ')} (exact)`;
+    return `${equations.join('; ')}: ${answer}.${stepText(r.methods, r.steps)}${checkText(r.checks)}`;
+  },
+};
+
+const simplifyTool = {
+  name: 'simplify_expression',
+  examples: ['simplify this expression', 'expand the brackets', 'factor this polynomial', 'multiply out'],
+  hint: 'simplify_expression: simplify, expand or factor an expression (no "=").',
+  description: 'Simplify, expand (multiply out) or factor an algebraic expression with no "=", e.g. "(x+1)^2" expand, "2x^2 - 5x - 3" factor. Factoring works on one-variable polynomials over the rationals. Checks the result equals the input.',
+  params: obj({ expression: str('e.g. "(x + 2)(x - 3)"'), action: { description: 'what to do', type: 'string', enum: ['simplify', 'expand', 'factor'] } }, ['expression', 'action']),
+  async run({ expression, action }) {
+    const r = algebra.transform(expression, action);
+    return `${action} ${expression}: ${r.result}.${stepText(r.methods)}${checkText(r.checks)}`;
   },
 };
 
@@ -115,7 +178,7 @@ const dateTool = {
 };
 
 function skillTools() {
-  return [calculate, solveTool, integrateTool, diffTool, statsTool, unitsTool, constTool, dateTool];
+  return [calculate, solveTool, systemTool, simplifyTool, integrateTool, diffTool, statsTool, unitsTool, constTool, dateTool];
 }
 
 // jarvis_status: this PC's hardware and the state of JARVIS parts. getStatus() is

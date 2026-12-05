@@ -797,13 +797,13 @@
   },
   {
     "name": "solve_equation",
-    "description": "Find all real roots of an equation in one variable numerically, e.g. \"x^3 - 2x - 5 = 0\" or \"cos(t) = t\". Searches from..to (default -100..100).",
+    "description": "Solve one equation or inequality in one variable, e.g. \"2x^2 - 5x - 3 = 0\", \"x^3 = 8\", \"x^2 - 4 >= 0\", \"cos(t) = t\". Polynomials of any degree get exact roots (fractions, square roots, complex), the method, the key steps and a check by substitution. Other equations are solved numerically between from and to (default -100..100).",
     "params": {
       "type": "object",
       "properties": {
         "equation": {
           "type": "string",
-          "description": "equation with one \"=\""
+          "description": "one equation or inequality, e.g. \"2x^2 - 5x - 3 = 0\" or \"x^2 < 9\""
         },
         "variable": {
           "type": "string",
@@ -811,11 +811,11 @@
         },
         "from": {
           "type": "number",
-          "description": "search start"
+          "description": "numeric search start (non-polynomial only)"
         },
         "to": {
           "type": "number",
-          "description": "search end"
+          "description": "numeric search end (non-polynomial only)"
         }
       },
       "required": [
