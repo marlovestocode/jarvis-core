@@ -94,22 +94,24 @@ function registerIpc(ctx) {
   // your voice: enrol (about 12 s of speech), forget, status. Only numbers are stored.
   const voiceStatus = () => ({ available: ctx.speaker.available(), enrolled: ctx.speaker.enrolled(), count: ctx.speaker.count(), enrolling: !!ctx.enrollBuf, voices: ctx.speaker.voices?.() || [] });
   h('speaker:status', () => voiceStatus());
-  h('speaker:enroll', async (_e, o) => { const r = await ctx.enrollVoice({ append: !!(o && o.append) }); return { ...r, ...voiceStatus() }; });
+  h('speaker:enroll', async o => { const r = await ctx.enrollVoice({ append: !!(o && o.append) }); return { ...r, ...voiceStatus() }; });
   // guided enrolment: the sentences to read, listen to one, finish (append = add another person), cancel
   h('speaker:phrases', () => require('../core/voice/speaker/enroll').PHRASES);
   h('speaker:record', async () => ({ ...(await ctx.enrollPhrase()), ...voiceStatus() }));
-  h('speaker:finish', async (_e, o) => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '' }); return { ...r, ...voiceStatus() }; });
+  h('speaker:finish', async o => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '' }); return { ...r, ...voiceStatus() }; });
   h('speaker:cancel', () => { ctx.enrollCancel(); return voiceStatus(); });
-  h('speaker:remove', (_e, id) => { ctx.speaker.remove(String(id || '')); return voiceStatus(); });
+  h('speaker:remove', id => { ctx.speaker.remove(String(id || '')); return voiceStatus(); });
   h('speaker:clear', () => { ctx.speaker.clear(); return voiceStatus(); });
   // while a hotkey field is capturing, release global shortcuts so the keypress reaches the field
   let capturing = false;
+  let watched = null;   // the settings window whose close puts the hotkeys back: one listener per window, not one per capture
   h('settings:capture', on => {
     if (on && !capturing) {
       capturing = true;
       globalShortcut.unregisterAll();
       ctx.hotkeys = { failed: ctx.hotkeys.failed, registered: [] };
-      windows.settings?.once('closed', () => { if (capturing) { capturing = false; ctx.applyHotkeys(); } });
+      const win = windows.settings;
+      if (win && win !== watched) { watched = win; win.once('closed', () => { if (watched === win) watched = null; if (capturing) { capturing = false; ctx.applyHotkeys(); } }); }
     } else if (!on && capturing) {
       capturing = false;
       ctx.applyHotkeys();

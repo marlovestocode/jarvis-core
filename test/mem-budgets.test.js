@@ -252,7 +252,7 @@ function withElectron(stub, load) {
 
 test('mic: waiting for a page that never loads gives up after 10 s and stops polling', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  class BrowserWindow { constructor() { this.webContents = { send() {} }; } loadFile() {} on() {} isDestroyed() { return false; } }
+  class BrowserWindow { constructor() { this.webContents = { send() {}, on() {} }; } loadFile() {} on() {} isDestroyed() { return false; } }
   const { createMic } = withElectron({ BrowserWindow, ipcMain: { on() {} } }, () => require('../src/main/mic'));
   const mic = createMic({ getDeviceId: () => null, onFrame() {}, onStatus() {} });
   let err = null;
@@ -269,7 +269,7 @@ test('windows: the level meter (50 per second while the mic is open) is sent onl
   const sent = [];
   let visible = false;
   class BrowserWindow {
-    constructor() { this.webContents = { send: (ch, p) => sent.push(p.type), isDevToolsOpened: () => false }; }
+    constructor() { this.webContents = { send: (ch, p) => sent.push(p.type), isDevToolsOpened: () => false, on() {} }; }
     setMenu() {} loadFile() {} on() {} isDestroyed() { return false; } isVisible() { return visible; }
   }
   const { createWindows } = withElectron({ app: {}, BrowserWindow, screen: {} }, () => require('../src/main/windows'));
@@ -281,6 +281,25 @@ test('windows: the level meter (50 per second while the mic is open) is sent onl
   visible = true;
   w.sendAll('ai:event', { type: 'level', source: 'mic', rms: 0.1 });
   assert.deepEqual(sent, ['state', 'level']);
+});
+
+test('windows: a chat or settings page that crashes is destroyed, so the next open builds a fresh window', () => {
+  const made = [];
+  class BrowserWindow {
+    constructor() { this.ev = {}; this.destroyed = false; this.webContents = { send() {}, isDevToolsOpened: () => false, on: (ev, fn) => { this.ev[ev] = fn; } }; made.push(this); }
+    setMenu() {} loadFile() {} on() {} once() {} isDestroyed() { return this.destroyed; } destroy() { this.destroyed = true; } isVisible() { return false; }
+  }
+  delete require.cache[require.resolve('../src/main/windows')];   // an earlier test loaded it with another fake BrowserWindow
+  const { createWindows } = withElectron({ app: {}, BrowserWindow, screen: {} }, () => require('../src/main/windows'));
+  const w = createWindows();
+  const first = w.ensureChat();
+  first.ev['render-process-gone']({}, { reason: 'crashed' });
+  assert.ok(first.destroyed);
+  assert.notEqual(w.ensureChat(), first, 'a fresh chat window, not the dead one');
+  const s = w.showSettings();
+  s.ev['render-process-gone']({}, { reason: 'oom' });
+  assert.ok(s.destroyed);
+  assert.equal(made.length, 3);
 });
 
 // ---- silero ----
