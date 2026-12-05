@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +66,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
     val list = rememberLazyListState()
     val clip = LocalClipboardManager.current
     val haptic = rememberHaptics()
+    val openedAt = remember { state.chat.lastOrNull()?.id ?: -1L }
     LaunchedEffect(state.chat.size, state.thinking, state.listening) { val n = list.layoutInfo.totalItemsCount; if (n > 0) list.animateScrollToItem(n - 1) }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -84,7 +86,12 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
             items(state.chat, key = { it.id }) { m ->
-                AnimatedVisibility(true, enter = fadeIn() + slideInVertically(spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow)) { it / 3 }) {
+                // AnimatedVisibility(true) never plays its enter, so new bubbles used to pop in. Start them hidden; the
+                // ones already there when the screen opened stay still.
+                val seen = remember { m.id <= openedAt }
+                val vis = remember { androidx.compose.animation.core.MutableTransitionState(seen).apply { targetState = true } }
+                AnimatedVisibility(vis, Modifier.animateItem(), enter = fadeIn(androidx.compose.animation.core.tween(260)) + slideInVertically(spring(0.78f, Spring.StiffnessMediumLow)) { it / 3 } +
+                    androidx.compose.animation.scaleIn(spring(0.78f, Spring.StiffnessMediumLow), initialScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 1f))) {
                     val copy = Modifier.combinedClickable(onClick = {}, onLongClick = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) })
                     if (m.mine) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Text(m.text, copy.widthIn(max = 300.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
@@ -105,18 +112,24 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     }
                 }
             }
-            if (state.listening) item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { Orb((28 + 16 * state.voice.level).dp, thinking = true) }
+            if (state.listening) item(key = "listening") {
+                Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
+                    // fixed size: the orb swells inside its box with the voice level instead of resizing the row each frame
+                    Orb(44.dp, thinking = true, level = state.voice.level)
                     Spacer(Modifier.size(10.dp))
                     Text("Listening… let go to send", style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
                 }
             }
-            if (state.thinking) item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            if (state.thinking) item(key = "thinking") {
+                Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
                     Orb(28.dp, thinking = true)
                     Spacer(Modifier.size(10.dp))
-                    Text(state.step.ifEmpty { "Thinking" }.let { if (it.endsWith("…")) it else "$it…" }, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
+                    // each tool step slides up over the last one instead of the text swapping in place
+                    androidx.compose.animation.AnimatedContent(state.step.ifEmpty { "Thinking" }.let { if (it.endsWith("…")) it else "$it…" }, transitionSpec = {
+                        (fadeIn(androidx.compose.animation.core.tween(220)) + slideInVertically { it / 2 }) togetherWith (fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutVertically { -it / 2 })
+                    }, label = "step") { s ->
+                        Text(s, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
+                    }
                 }
             }
         }

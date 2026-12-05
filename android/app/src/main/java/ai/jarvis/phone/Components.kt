@@ -130,33 +130,59 @@ fun HudLine(modifier: Modifier = Modifier) {
 @Composable
 fun Dot(color: Color, size: Dp = 7.dp) = Box(Modifier.size(size).clip(CircleShape).background(color))
 
-// ---------- the orb: rings turning at different speeds, a breathing core; faster while Jarvis is thinking ----------
+// The orb's clock. Rings used to be infinite tweens whose length changed with `thinking`, so every switch restarted
+// them and the rings jumped. Now one frame-clock phase runs at a speed that eases between idle and busy, so the
+// rings speed up and settle smoothly at the display's own rate (120 Hz on the S25). The phase is read only while
+// drawing, so a frame costs a redraw, not a recomposition.
 @Composable
-fun Orb(size: Dp, thinking: Boolean = false, modifier: Modifier = Modifier) {
+fun rememberOrbPhase(busy: Boolean): Pair<androidx.compose.runtime.State<Float>, Float> {
+    val energy by animateFloatAsState(if (busy) 1f else 0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessVeryLow), label = "energy")
+    val phase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val e by androidx.compose.runtime.rememberUpdatedState(energy)
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) androidx.compose.runtime.withFrameNanos { n ->
+            if (last != 0L) phase.floatValue = (phase.floatValue + (n - last) / 1e9f * (1f + 1.9f * e)) % 3600f
+            last = n
+        }
+    }
+    return phase to energy
+}
+
+// ---------- the logo ("Halo"): one open ring with a bright head circling a glass lens and a soft core. The ring
+// speeds up and a second, short arc wakes on the inside while Jarvis is thinking; the core swells with the voice
+// level while listening. The launcher icon (res/drawable/ic_fg.xml) is the same drawing at rest. ----------
+@Composable
+fun Orb(size: Dp, thinking: Boolean = false, modifier: Modifier = Modifier, level: Float = 0f) {
     val p = LocalPalette.current
-    val t = rememberInfiniteTransition(label = "orb")
-    val speed = if (thinking) 0.35f else 1f
-    val a1 by t.animateFloat(0f, 360f, infiniteRepeatable(tween((3600 * speed).toInt(), easing = LinearEasing)), label = "a1")
-    val a2 by t.animateFloat(360f, 0f, infiniteRepeatable(tween((5200 * speed).toInt(), easing = LinearEasing)), label = "a2")
-    val a3 by t.animateFloat(0f, 360f, infiniteRepeatable(tween(26000, easing = LinearEasing)), label = "a3")
-    val breathe by t.animateFloat(0.86f, 1f, infiniteRepeatable(tween(if (thinking) 700 else 1600), RepeatMode.Reverse), label = "b")
+    val (phase, energy) = rememberOrbPhase(thinking)
+    val lv by animateFloatAsState(level.coerceIn(0f, 1f), spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMedium), label = "level")
     Canvas(modifier.size(size)) {
+        val s = phase.value
         val r = this.size.minDimension / 2
         val c = center
-        drawCircle(Brush.radialGradient(listOf(p.accent.copy(alpha = 0.35f * p.glow), Color.Transparent), c, r), r, c)
-        drawCircle(Hairline, r * 0.96f, c, style = Stroke(1.dp.toPx()))
-        rotate(a3, c) {
-            drawArc(p.accent.copy(alpha = 0.35f), 0f, 300f, false, Offset(c.x - r * 0.72f, c.y - r * 0.72f), Size(r * 1.44f, r * 1.44f),
-                style = Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3f, 9f))))
+        val line = maxOf(1.6.dp.toPx(), r * 0.032f)
+        val breathe = 0.94f + 0.06f * kotlin.math.sin(s * 2.4f) + 0.24f * lv
+        fun box(k: Float) = Offset(c.x - r * k, c.y - r * k) to Size(r * 2 * k, r * 2 * k)
+        drawCircle(Brush.radialGradient(listOf(p.accent.copy(alpha = (0.30f + 0.14f * energy + 0.2f * lv) * p.glow), Color.Transparent), c, r), r, c)
+        drawCircle(Color.White.copy(alpha = 0.09f), r * 0.90f, c, style = Stroke(0.8.dp.toPx()))
+        // the ring: 245 degrees, fading in from its tail to a white head
+        rotate(s * 62f, c) {
+            val (o, z) = box(0.70f)
+            drawArc(Brush.sweepGradient(0f to Color.Transparent, 0.42f to p.accent, 0.68f to Color.White, 0.7f to Color.Transparent, center = c), 0f, 245f, false, o, z, style = Stroke(line, cap = StrokeCap.Round))
         }
-        rotate(a1, c) {
-            drawArc(Brush.sweepGradient(listOf(Color.Transparent, p.accent), c), 0f, 120f, false, Offset(c.x - r * 0.86f, c.y - r * 0.86f), Size(r * 1.72f, r * 1.72f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
+        // the busy arc: invisible at rest, fades in while thinking
+        if (energy > 0.01f) rotate(-s * 140f, c) {
+            val (o, z) = box(0.58f)
+            drawArc(p.accentSoft.copy(alpha = 0.75f * energy), 30f, 70f, false, o, z, style = Stroke(line * 0.8f, cap = StrokeCap.Round))
         }
-        rotate(a2, c) {
-            drawArc(Sun.copy(alpha = 0.75f), 200f, 70f, false, Offset(c.x - r * 0.58f, c.y - r * 0.58f), Size(r * 1.16f, r * 1.16f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
-        }
-        val core = r * 0.26f * breathe
-        drawCircle(Brush.radialGradient(listOf(Color.White, p.accentSoft, p.accent, Color.Transparent), c, core * 1.6f), core * 1.6f, c)
+        // the glass lens with a faint highlight across its top
+        drawCircle(Color.White.copy(alpha = 0.04f), r * 0.50f, c)
+        drawCircle(Color.White.copy(alpha = 0.18f), r * 0.50f, c, style = Stroke(0.7.dp.toPx()))
+        val (ho, hz) = box(0.44f)
+        drawArc(Color.White.copy(alpha = 0.16f), 205f, 130f, false, ho, hz, style = Stroke(0.9.dp.toPx(), cap = StrokeCap.Round))
+        val core = r * 0.24f * breathe
+        drawCircle(Brush.radialGradient(0f to Color.White, 0.35f to p.accentSoft, 0.7f to p.accent.copy(alpha = 0.9f), 1f to Color.Transparent, center = c, radius = core), core, c)
     }
 }
 

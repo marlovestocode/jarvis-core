@@ -1,6 +1,38 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#FFB896FF" android:strokeWidth="2" android:fillColor="#00000000" android:pathData="M54,30a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
-    <path android:strokeColor="#FF9D6BFF" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M54,36a18,18 0,0 1,18 18" />
-    <path android:fillColor="#FFE9DFFF" android:pathData="M54,46a8,8 0,1 1,0 16a8,8 0,1 1,0 -16z" />
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- "Halo": the same drawing as Orb() in Components.kt, at rest. Kept inside the 66dp safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- soft glow -->
+    <path android:pathData="M54,22a32,32 0,1 1,0 64a32,32 0,1 1,0 -64z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="54" android:gradientRadius="32"
+                android:startColor="#409D6BFF" android:endColor="#009D6BFF" />
+        </aapt:attr>
+    </path>
+    <!-- the open ring: 245 degrees from 200 to 85, brightening to a white head -->
+    <path android:pathData="M29.57,45.11 A26,26 0 1,1 56.27,79.9" android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="sweep" android:centerX="54" android:centerY="54">
+                <item android:offset="0" android:color="#FFB896FF" />
+                <item android:offset="0.236" android:color="#FFFFFFFF" />
+                <item android:offset="0.24" android:color="#009D6BFF" />
+                <item android:offset="0.556" android:color="#009D6BFF" />
+                <item android:offset="1" android:color="#FFB896FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- glass lens and its highlight -->
+    <path android:pathData="M54,36a18,18 0,1 1,0 36a18,18 0,1 1,0 -36z" android:fillColor="#0AFFFFFF" android:strokeColor="#38FFFFFF" android:strokeWidth="0.9" />
+    <path android:pathData="M39.5,47.24 A16,16 0 0,1 68.5,47.24" android:strokeColor="#29FFFFFF" android:strokeWidth="1" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- core -->
+    <path android:pathData="M54,43a11,11 0,1 1,0 22a11,11 0,1 1,0 -22z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="54" android:gradientRadius="11">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="0.35" android:color="#FFD5C2FF" />
+                <item android:offset="0.7" android:color="#E69D6BFF" />
+                <item android:offset="1" android:color="#009D6BFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

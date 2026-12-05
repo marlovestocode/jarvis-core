@@ -16,8 +16,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.launch
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,7 +104,13 @@ class MainActivity : FragmentActivity() {
             }
             JarvisTheme(state) {
                 Backdrop {
-                    AnimatedContent(state.phase, transitionSpec = { (fadeIn(tween(420)) + scaleIn(initialScale = 0.96f)) togetherWith (fadeOut(tween(220)) + scaleOut(targetScale = 1.04f)) }, label = "phase") { ph ->
+                    // unlocking zooms through: the lock screen grows and fades as the app settles in from slightly small;
+                    // locking runs the other way. Springs, so an interrupted change never snaps.
+                    AnimatedContent(state.phase, transitionSpec = {
+                        val forward = targetState == Phase.Ready
+                        (fadeIn(tween(380, delayMillis = 60)) + scaleIn(spring(0.86f, Spring.StiffnessLow), initialScale = if (forward) 0.92f else 1.06f)) togetherWith
+                            (fadeOut(tween(240)) + scaleOut(spring(1f, Spring.StiffnessLow), targetScale = if (forward) 1.10f else 0.94f))
+                    }, label = "phase") { ph ->
                         when (ph) {
                             Phase.Pair -> PairScreen(state, ::authorize)
                             Phase.Locked -> LockScreen(state, ::authorize)
@@ -145,7 +157,12 @@ fun Shell(state: AppState) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
                     if (open != null) Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask)
                     else Box(Modifier.fillMaxSize()) {
-                        AnimatedContent(tab, transitionSpec = { (fadeIn(tween(260)) + slideInVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { it / 24 }) togetherWith fadeOut(tween(160)) }, label = "tab") { t ->
+                        // tabs slide the way the pill moves, a short distance, so the change reads as direction, not travel
+                        AnimatedContent(tab, transitionSpec = {
+                            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                            (fadeIn(tween(240, delayMillis = 40)) + slideInHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { dir * it / 10 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { -dir * it / 14 })
+                        }, label = "tab") { t ->
                             when (t) {
                                 Tab.Home -> HomeScreen(state, homeList, topInset + 68, bottomInset + 96, open = { haptic(TAP); overlay = it }, ask = ask)
                                 Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, topInset + 68, bottomInset + 86) }
@@ -179,14 +196,39 @@ private fun TopBar(state: AppState, modifier: Modifier) {
     }
 }
 
+// One lit pill that glides to the picked tab (it used to jump), stretching a little on the way like a liquid.
 @Composable
 private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
     val p = LocalPalette.current
-    Row(modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xE6121019)).border(0.6.dp, Hairline, RoundedCornerShape(30.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val spots = remember { androidx.compose.runtime.mutableStateMapOf<Tab, androidx.compose.ui.geometry.Rect>() }
+    val target = spots[tab]
+    val edgeL = remember { androidx.compose.animation.core.Animatable(0f) }
+    val edgeR = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(target) {
+        val to = target ?: return@LaunchedEffect
+        if (!placed) { edgeL.snapTo(to.left); edgeR.snapTo(to.right); placed = true; return@LaunchedEffect }
+        // the leading edge is quick and the trailing edge follows, so the pill stretches toward where it is going
+        val fast = spring<Float>(0.8f, Spring.StiffnessMedium)
+        val slow = spring<Float>(0.85f, Spring.StiffnessMediumLow)
+        val goingRight = to.left > edgeL.value
+        kotlinx.coroutines.coroutineScope {
+            launch { edgeL.animateTo(to.left, if (goingRight) slow else fast) }
+            launch { edgeR.animateTo(to.right, if (goingRight) fast else slow) }
+        }
+    }
+    Row(modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xE6121019)).border(0.6.dp, Hairline, RoundedCornerShape(30.dp))
+        .drawBehind {
+            val l = edgeL.value; val r = edgeR.value
+            if (target != null && r > l) drawRoundRect(p.accent.copy(alpha = 0.24f), androidx.compose.ui.geometry.Offset(l, target.top), androidx.compose.ui.geometry.Size(r - l, target.height),
+                androidx.compose.ui.geometry.CornerRadius(target.height / 2))
+        }
+        .padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (t in Tab.entries) {
             val on = t == tab
-            Box(Modifier.clip(RoundedCornerShape(26.dp)).background(if (on) p.accent.copy(alpha = 0.22f) else Color.Transparent).clickable { onPick(t) }.padding(horizontal = 18.dp, vertical = 11.dp)) {
-                Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, color = if (on) Color.White else Muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium))
+            val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else Muted, tween(220), label = "tabInk")
+            Box(Modifier.onGloballyPositioned { spots[t] = it.boundsInParent() }.clip(RoundedCornerShape(26.dp)).clickable { if (!on) onPick(t) }.padding(horizontal = 18.dp, vertical = 11.dp)) {
+                Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, color = ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium))
             }
         }
     }
