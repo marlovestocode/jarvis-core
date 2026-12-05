@@ -16,6 +16,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,9 +76,10 @@ fun WeatherScreen(w: Weather?) {
             Spacer(Modifier.height(6.dp))
             val lo = w.days.mapNotNull { it.low }.minOrNull() ?: 0
             val hi = w.days.mapNotNull { it.high }.maxOrNull() ?: 1
+            var openDay by remember { mutableStateOf<Int?>(null) }
             w.days.forEachIndexed { i, d ->
                 if (i > 0) Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
-                DayRow(d, i, lo, hi, if (i == 0) w.temp else null)
+                DayRow(d, i, lo, hi, if (i == 0) w.temp else null, open = openDay == i, unitW = w.unitW) { openDay = if (openDay == i) null else i }
             }
         }
         // the details, as readouts
@@ -116,11 +130,13 @@ private fun AlertCard(a: Alert) {
 @Composable
 private fun Hourly(hours: List<Hour>) {
     val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    var sel by remember { mutableStateOf(0) }
     val temps = hours.map { it.temp ?: 0 }
     val lo = temps.min(); val hi = maxOf(temps.max(), lo + 1)
     val step = 52.dp
     Box(Modifier.horizontalScroll(rememberScrollState())) {
-        Canvas(Modifier.width(step * hours.size).height(150.dp)) {
+        Canvas(Modifier.width(step * hours.size).height(150.dp).pointerInput(hours.size) { detectTapGestures { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) } }) {
             val sx = step.toPx()
             val top = 26.dp.toPx(); val bottom = size.height - 44.dp.toPx()
             fun y(t: Int) = bottom - (bottom - top) * (t - lo) / (hi - lo).toFloat()
@@ -133,10 +149,11 @@ private fun Hourly(hours: List<Hour>) {
             drawPath(fill, Brush.verticalGradient(listOf(Sun.copy(alpha = 0.22f), Color.Transparent), top, bottom))
             drawPath(line, Brush.horizontalGradient(listOf(Sun, p.accent)), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
             val paint = android.graphics.Paint().apply { isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
+            run { val x = sx * sel + sx / 2; drawRoundRect(Color.White.copy(alpha = 0.06f), Offset(x - sx / 2 + 3.dp.toPx(), 0f), Size(sx - 6.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())) }
             hours.forEachIndexed { i, h ->
                 val x = sx * i + sx / 2
                 val t = temps[i]
-                drawCircle(if (i == 0) Color.White else Sun, (if (i == 0) 4f else 2.5f).dp.toPx(), Offset(x, y(t)))
+                drawCircle(if (i == sel) Color.White else Sun, (if (i == sel) 4.5f else 2.5f).dp.toPx(), Offset(x, y(t)))
                 paint.textSize = 12.sp.toPx(); paint.color = android.graphics.Color.WHITE
                 drawContext.canvas.nativeCanvas.drawText("$t°", x, y(t) - 9.dp.toPx(), paint)
                 val r = h.rain ?: 0
@@ -150,6 +167,13 @@ private fun Hourly(hours: List<Hour>) {
             }
         }
     }
+    val h = hours[sel]
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth()) {
+        Readout(if (sel == 0) "Now" else hourLabel(h.time).let { it.dropLast(1) + (if (it.endsWith("a")) " am" else " pm") }, "${h.temp ?: "–"}°", Modifier.weight(1f))
+        Readout("Rain", "${h.rain ?: 0}%", Modifier.weight(1f))
+        Readout("Sky", h.cond.replaceFirstChar { it.uppercase() }, Modifier.weight(1.6f))
+    }
 }
 
 private fun hourLabel(t: String): String {
@@ -159,8 +183,10 @@ private fun hourLabel(t: String): String {
 
 // one day: name, rain chance, low, a range bar placed in the week's span (Apple Weather's idea), high
 @Composable
-private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?) {
+private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, unitW: String, onClick: () -> Unit) {
     val name = if (i == 0) "Today" else runCatching { LocalDate.parse(d.date).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }.getOrDefault(d.date)
+    val haptic = rememberHaptics()
+    Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptic(TICK); onClick() }) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(62.dp))
         Box(Modifier.width(44.dp)) { if ((d.rain ?: 0) >= 20) Text("${d.rain}%", style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFF7FA6FF))) }
@@ -173,5 +199,21 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?) {
             if (now != null) drawCircle(Color.White, size.height * 0.9f, Offset(size.width * (now - lo) / span, size.height / 2))
         }
         Text("${d.high ?: "–"}°", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(44.dp).padding(start = 10.dp))
+    }
+    AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Column(Modifier.padding(bottom = 14.dp)) {
+            Text(d.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp))
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Readout("Rain", "${d.rain ?: 0}%", Modifier.weight(1f))
+                Readout("Wind", "${d.windMax ?: "–"} $unitW", Modifier.weight(1f))
+                Readout("UV", d.uv?.let { "%.0f".format(it) } ?: "–", Modifier.weight(0.7f))
+            }
+            if (d.sunrise.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth()) { Readout("Sunrise", clock(d.sunrise), Modifier.weight(1f)); Readout("Sunset", clock(d.sunset), Modifier.weight(1.7f)) }
+            }
+        }
+    }
     }
 }

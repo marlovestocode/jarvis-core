@@ -53,7 +53,7 @@ fun rememberNow(): Long {
 fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open: (String) -> Unit, ask: (String) -> Unit) {
     val now = rememberNow()
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Hero(state, now) { open("weather") } }
+        item { Hero(state, now) { open("weather@hero") } }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 WeatherTile(state.weather, Modifier.weight(1f)) { open("weather") }
@@ -76,7 +76,7 @@ private fun Hero(state: AppState, now: Long, onWeather: () -> Unit) {
     Column {
         Label(when { h < 5 -> "Late night"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }, color = p.accentSoft)
         Spacer(Modifier.height(10.dp))
-        Glass(Modifier.fillMaxWidth(), onClick = onWeather, pad = 22.dp, radius = 30.dp) {
+        Glass(Modifier.expand("weather@hero").fillMaxWidth(), onClick = onWeather, pad = 22.dp, radius = 30.dp) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.Bottom) {
@@ -116,7 +116,7 @@ private fun TileHead(icon: Ic, name: String, at: Long?, color: Color = Muted) {
 
 @Composable
 private fun WeatherTile(w: Weather?, modifier: Modifier, onClick: () -> Unit) {
-    Glass(modifier.height(176.dp), onClick = onClick, tint = Sun) {
+    Glass(modifier.expand("weather").height(176.dp), onClick = onClick, tint = Sun) {
         TileHead(Ic.Cloud, "Weather", w?.at, Sun.copy(alpha = 0.9f))
         Spacer(Modifier.height(10.dp))
         if (w == null) { Text("Loading…", style = MaterialTheme.typography.bodyMedium); return@Glass }
@@ -145,7 +145,7 @@ fun Spark(values: List<Int>, color: Color, modifier: Modifier) {
 @Composable
 private fun PcTile(t: Tile?, modifier: Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Glass(modifier.height(176.dp), onClick = onClick) {
+    Glass(modifier.expand("pc").height(176.dp), onClick = onClick) {
         TileHead(Ic.Cpu, "PC health", t?.at)
         Spacer(Modifier.weight(1f))
         val m = t?.let { meters(it.text) }.orEmpty()
@@ -157,7 +157,7 @@ private fun PcTile(t: Tile?, modifier: Modifier, onClick: () -> Unit) {
 
 @Composable
 private fun TextTile(kind: String, t: Tile?, lines: Int = 3, tint: Color? = null, onClick: () -> Unit) {
-    Glass(Modifier.fillMaxWidth(), onClick = onClick, tint = tint) {
+    Glass(Modifier.expand(kind).fillMaxWidth(), onClick = onClick, tint = tint) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { TileHead(TILE_ICONS[kind] ?: Ic.Spark, TILE_NAMES[kind] ?: kind, t?.at, tint ?: Muted) }
             Spacer(Modifier.width(8.dp))

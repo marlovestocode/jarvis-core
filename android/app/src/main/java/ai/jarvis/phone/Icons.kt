@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // Thin line icons drawn on a 24-unit grid, in the style of SF Symbols' light weight.
-enum class Ic { Lock, Sliders, Send, Back, Chevron, Cloud, Alert, Cpu, News, List, Spark, Sun, Drop, Wind, Close }
+enum class Ic { Lock, Sliders, Send, Back, Chevron, Cloud, Alert, Cpu, News, List, Spark, Sun, Drop, Wind, Close, Mic }
 
 @Composable
 fun Icon(ic: Ic, color: Color = Ink, size: Dp = 22.dp, modifier: Modifier = Modifier) {
@@ -32,6 +32,7 @@ fun Icon(ic: Ic, color: Color = Ink, size: Dp = 22.dp, modifier: Modifier = Modi
             Ic.Send -> { line(12f, 20f, 12f, 4.5f); line(6f, 10.5f, 12f, 4.5f, 18f, 10.5f) }
             Ic.Back -> line(15f, 4.5f, 7.5f, 12f, 15f, 19.5f)
             Ic.Chevron -> line(9.5f, 6f, 15.5f, 12f, 9.5f, 18f)
+            Ic.Mic -> { drawRoundRect(color, Offset(9 * u, 3 * u), Size(6 * u, 11 * u), CornerRadius(3 * u), style = st); drawArc(color, 0f, 180f, false, Offset(5.5f * u, 6.5f * u), Size(13 * u, 11 * u), style = st); line(12f, 17.5f, 12f, 21f) }
             Ic.Close -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             Ic.Cloud -> drawPath(Path().apply {
                 moveTo(7 * u, 18 * u); lineTo(17 * u, 18 * u)

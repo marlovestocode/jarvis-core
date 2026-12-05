@@ -43,6 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -62,7 +65,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
     val list = rememberLazyListState()
     val clip = LocalClipboardManager.current
     val haptic = rememberHaptics()
-    LaunchedEffect(state.chat.size, state.thinking) { if (state.chat.isNotEmpty()) list.animateScrollToItem(state.chat.size + if (state.thinking) 1 else 0) }
+    LaunchedEffect(state.chat.size, state.thinking, state.listening) { val n = list.layoutInfo.totalItemsCount; if (n > 0) list.animateScrollToItem(n - 1) }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             if (state.chat.isEmpty()) item {
@@ -93,8 +96,20 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                         Column(Modifier.weight(1f)) {
                             if (m.notice) { Label("For you", color = Sun); Spacer(Modifier.height(6.dp)) }
                             Rich(m.text)
+                            if (!m.notice) {
+                                val on = state.speakingId == m.id && state.voice.speaking
+                                Text(if (on) "■  Stop" else "▶  Listen", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).clickable { haptic(TAP); if (on) state.hush() else state.say(m.text, m.id) }.padding(horizontal = 4.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(color = Faint))
+                            }
                         }
                     }
+                }
+            }
+            if (state.listening) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { Orb((28 + 16 * state.voice.level).dp, thinking = true) }
+                    Spacer(Modifier.size(10.dp))
+                    Text("Listening… let go to send", style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
                 }
             }
             if (state.thinking) item {
@@ -123,8 +138,31 @@ private fun Composer(state: AppState, bottom: Int) {
         }
         Spacer(Modifier.size(8.dp))
         val ready = text.isNotBlank() && !state.thinking
+        if (text.isBlank()) MicButton(state) else
         Box(Modifier.size(48.dp).clip(CircleShape).background(if (ready) p.accent else Color.White.copy(alpha = 0.07f)).clickable(enabled = ready) { send() }, contentAlignment = Alignment.Center) {
             Icon(Ic.Send, if (ready) Color.White else Faint, 20.dp)
         }
+    }
+}
+
+// hold to talk: press and hold, speak, let go to send. Asks for the microphone the first time.
+@Composable
+private fun MicButton(state: AppState) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (state.listening) 1.25f + 0.25f * state.voice.level else 1f, androidx.compose.animation.core.spring(0.5f, 500f), label = "mic")
+    Box(Modifier.size(48.dp).scale(scale).clip(CircleShape).background(if (state.listening) p.accent else Color.White.copy(alpha = 0.07f))
+        .pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { ask.launch(android.Manifest.permission.RECORD_AUDIO); return@detectTapGestures }
+                if (state.thinking) return@detectTapGestures
+                haptic(CONFIRM); state.startTalking()
+                tryAwaitRelease()
+                state.stopTalking(); haptic(TAP)
+            })
+        }, contentAlignment = Alignment.Center) {
+        Icon(Ic.Mic, if (state.listening) Color.White else Muted, 20.dp)
     }
 }

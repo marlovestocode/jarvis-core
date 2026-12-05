@@ -21,6 +21,7 @@ enum class Phase { Pair, Locked, Ready, Paused }
  * weather and PC health so the home screen fills at once. Never saved: the session token and the chat (memory only, as before).
  */
 class AppState(ctx: Context, private val scope: CoroutineScope) {
+    val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
@@ -36,7 +37,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var hue by mutableStateOf(prefs.getFloat("hue", 268f))
     var materialYou by mutableStateOf(prefs.getBoolean("materialYou", false))
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
-    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).apply() }
+    var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
+    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("readAloud", readAloud).apply() }
 
     // data
     var weather by mutableStateOf(prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() })
@@ -44,6 +46,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         prefs.getString("pc", null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { put("pc", Tile("pc", true, it.optString("text"), "", it.optLong("at"))) }
     }
     var linked by mutableStateOf<Boolean?>(null)
+    /** PC load samples while the app is open (time, CPU, RAM, GPU), for the PC health graph; memory only, about the last hour. */
+    val pcHistory = mutableStateListOf<PcSample>()
 
     // chat
     val chat = mutableStateListOf<Msg>()
@@ -136,7 +140,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val (text, source) = cleanTool(j.optString("text"))
                 val t = Tile(kind, j.optBoolean("ok"), text.ifEmpty { j.optString("text") }, source, j.optLong("at", System.currentTimeMillis()))
                 tiles[kind] = t
-                if (kind == "pc" && t.ok) prefs.edit().putString("pc", JSONObject().put("text", t.text).put("at", t.at).toString()).apply()
+                if (kind == "pc" && t.ok) {
+                    prefs.edit().putString("pc", JSONObject().put("text", t.text).put("at", t.at).toString()).apply()
+                    val m = meters(t.text).toMap()
+                    if (pcHistory.lastOrNull()?.at != t.at) { pcHistory.add(PcSample(t.at, m["CPU"], m["RAM"], m["GPU"])); while (pcHistory.size > 120) pcHistory.removeAt(0) }
+                }
             }.onFailure { onFail(it) }
         }
     }
@@ -156,6 +164,46 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // ---------- voice ----------
+    var listening by mutableStateOf(false)
+    /** Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message. */
+    fun startTalking() {
+        if (listening || thinking) return
+        voice.stopPlaying()
+        listening = true
+        scope.launch {
+            val pcm = try { voice.record() } finally { listening = false }
+            if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
+            thinking = true; step = "Listening"
+            val mine = add(true, "…")
+            try {
+                val last = api.stream("/api/voice", JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))) { line ->
+                    if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
+                    else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
+                }
+                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
+                add(false, reply)
+                if (last.optString("reply").isNotEmpty()) say(reply)   // asked by voice: answered by voice
+            } catch (e: Exception) {
+                onFail(e)
+                add(false, if (e is ApiError) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+            } finally { thinking = false; step = "" }
+        }
+    }
+    fun stopTalking() = voice.stop()
+
+    var speakingId by mutableStateOf<Long?>(null)
+    /** A reply read aloud in Jarvis's voice (Kokoro on the PC). */
+    fun say(text: String, id: Long? = null) {
+        scope.launch {
+            runCatching {
+                speakingId = id
+                voice.play(api.postBytes("/api/speak", JSONObject().put("text", plain(text).take(1200))))
+            }.onFailure { onFail(it) }
+        }
+    }
+    fun hush() { voice.stopPlaying(); speakingId = null }
+
     // ---------- chat ----------
     fun send(text: String) {
         val q = text.trim()
@@ -169,6 +217,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 add(false, reply)
+                if (readAloud && last.optString("reply").isNotEmpty()) say(reply)
             } catch (e: Exception) {
                 onFail(e)
                 add(false, if (e is ApiError) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
@@ -176,7 +225,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false) { chat.add(Msg(nextId++, mine, text, System.currentTimeMillis(), notice)) }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice)); return id }
+    private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
     private fun onFail(e: Throwable) {
         when {

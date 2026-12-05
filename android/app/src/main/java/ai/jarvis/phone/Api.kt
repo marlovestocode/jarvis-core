@@ -24,6 +24,17 @@ class Api(val host: String) {
             json
         }
 
+    /** A POST whose answer is bytes (Jarvis's voice as WAV). */
+    suspend fun postBytes(path: String, body: JSONObject): ByteArray = withContext(Dispatchers.IO) {
+        val c = open("POST", path, 60000)
+        try {
+            write(c, body)
+            val status = c.responseCode
+            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
+            c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
+
     /** A chat turn: one JSON line per step (onLine), then the final { reply }. */
     suspend fun stream(path: String, body: JSONObject, onLine: suspend (JSONObject) -> Unit): JSONObject =
         withContext(Dispatchers.IO) {

@@ -47,6 +47,8 @@ data class Weather(
     }
 }
 
+data class PcSample(val at: Long, val cpu: Int?, val ram: Int?, val gpu: Int?)
+
 data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
 
 data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false)
@@ -70,3 +72,18 @@ fun meters(text: String): List<Pair<String, Int>> = listOf(
     "RAM" to Regex("""(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
     "GPU" to Regex("""GPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
 ).mapNotNull { (k, re) -> re.find(text)?.groupValues?.get(1)?.toDoubleOrNull()?.let { k to Math.round(minOf(100.0, it)).toInt() } }
+
+/** One headline from news_headlines: 1. "Title" (Source, when) | summary */
+data class Story(val title: String, val source: String, val time: String, val summary: String)
+fun stories(text: String): List<Story> = text.lines().mapNotNull { ln ->
+    Regex("""^\s*\d+\.\s+"(.+?)"\s+\(([^,()]+),\s*([^)]*)\)(?:\s*\|\s*(.*))?$""").find(ln)?.groupValues?.let { Story(it[1], it[2].trim(), it[3].trim(), it[4].trim()) }
+}
+
+/** "CPU 23% (55°C); GPU 12%; RAM 61%; network down 1 MB/s up 2 kB/s; drives C: 40% used." → label/value rows */
+fun statRows(text: String): List<Pair<String, String>> = text.trim().trimEnd('.').split("; ").mapNotNull { part ->
+    val p = part.trim()
+    if (p.isEmpty()) null else {
+        val k = p.substringBefore(' ')
+        k.replaceFirstChar { it.uppercase() } to p.substringAfter(' ', "")
+    }
+}

@@ -77,6 +77,19 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
         }
         item {
             Glass(Modifier.fillMaxWidth()) {
+                Label("Voice")
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Read replies aloud", style = MaterialTheme.typography.bodyLarge)
+                        Text("Typed questions too. Spoken ones are always answered aloud.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(state.readAloud, { haptic(TICK); state.readAloud = it; state.saveLook() }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+                }
+            }
+        }
+        item {
+            Glass(Modifier.fillMaxWidth()) {
                 Label("Connection")
                 Spacer(Modifier.height(12.dp))
                 Readout("PC", state.host)

@@ -115,10 +115,11 @@ class MainActivity : FragmentActivity() {
 
 enum class Tab(val title: String) { Home("Home"), Chat("Chat"), You("You") }
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun Shell(state: AppState) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var overlay by rememberSaveable { mutableStateOf<String?>(null) }
+    var overlay by rememberSaveable { mutableStateOf<String?>(null) }   // the key of the card that is open, e.g. "pc" or "weather@hero"
     val haptic = rememberHaptics()
     val density = LocalDensity.current
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp().value.toInt() }
@@ -127,19 +128,24 @@ fun Shell(state: AppState) {
     BackHandler(overlay != null || tab != Tab.Home) { if (overlay != null) overlay = null else tab = Tab.Home }
     val ask = { q: String -> overlay = null; tab = Tab.Chat; state.send(q) }
 
-    Box(Modifier.fillMaxSize()) {
-        AnimatedContent(tab, transitionSpec = { (fadeIn(tween(260)) + slideInVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { it / 24 }) togetherWith fadeOut(tween(160)) }, label = "tab") { t ->
-            when (t) {
-                Tab.Home -> HomeScreen(state, homeList, topInset + 68, bottomInset + 96, open = { overlay = it }, ask = ask)
-                Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, topInset + 68, bottomInset + 86) }
-                Tab.You -> SettingsScreen(state, topInset + 68, bottomInset + 96)
+    androidx.compose.animation.SharedTransitionLayout {
+        androidx.compose.runtime.CompositionLocalProvider(LocalShared provides this) {
+            AnimatedContent(overlay, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "expand") { open ->
+                androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
+                    if (open != null) Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask)
+                    else Box(Modifier.fillMaxSize()) {
+                        AnimatedContent(tab, transitionSpec = { (fadeIn(tween(260)) + slideInVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { it / 24 }) togetherWith fadeOut(tween(160)) }, label = "tab") { t ->
+                            when (t) {
+                                Tab.Home -> HomeScreen(state, homeList, topInset + 68, bottomInset + 96, open = { haptic(TAP); overlay = it }, ask = ask)
+                                Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, topInset + 68, bottomInset + 86) }
+                                Tab.You -> SettingsScreen(state, topInset + 68, bottomInset + 96)
+                            }
+                        }
+                        TopBar(state, Modifier.align(Alignment.TopCenter))
+                        TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); tab = it }
+                    }
+                }
             }
-        }
-        TopBar(state, Modifier.align(Alignment.TopCenter))
-        TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); tab = it }
-        AnimatedVisibility(overlay != null, enter = slideInVertically(spring(Spring.DampingRatioLowBouncy * 1.6f, Spring.StiffnessMediumLow)) { it } + fadeIn(), exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(240))) {
-            val kind = overlay
-            Detail(state, kind ?: "weather", onClose = { overlay = null }, ask = ask)
         }
     }
 }
@@ -174,47 +180,3 @@ private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
     }
 }
 
-// full-screen details: the weather, or one tile's text in full with its source
-private val DEEPER = mapOf(
-    "weather" to "Give me the detailed forecast for today and tomorrow at home: temperatures, rain chance, wind and anything to plan around.",
-    "alerts" to "Explain the active weather alerts for home: what each means, when, and what I should do.",
-    "news" to "Brief me on the top stories in more detail, with the source of each.",
-    "lists" to "Show me all my lists in full.",
-    "pc" to "How is my PC doing right now? Explain the CPU, memory and GPU load and anything unusual.",
-)
-
-@Composable
-private fun Detail(state: AppState, kind: String, onClose: () -> Unit, ask: (String) -> Unit) {
-    Box(Modifier.fillMaxSize().background(LocalPalette.current.bg)) {
-        Backdrop {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)).clickable(onClick = onClose), contentAlignment = Alignment.Center) { Icon(Ic.Back, Ink, 18.dp) }
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (kind == "weather") "Weather" else TILE_NAMES[kind] ?: kind, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(6.dp))
-                if (kind == "weather") WeatherScreen(state.weather)
-                else {
-                    val t = state.tiles[kind]
-                    Glass(Modifier.fillMaxWidth(), pad = 20.dp) {
-                        if (kind == "pc" && t != null) {
-                            val m = meters(t.text)
-                            if (m.isNotEmpty()) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { m.forEach { (k, v) -> Ring(k, v, 72.dp, if (v > 85) Warn else LocalPalette.current.accent) } }; Spacer(Modifier.height(18.dp)); HudLine(); Spacer(Modifier.height(16.dp)) }
-                        }
-                        if (t == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium) else Rich(t.text)
-                        if (t != null) {
-                            Spacer(Modifier.height(16.dp))
-                            Text("Updated ${ago(t.at)}${if (ago(t.at) == "now") "" else " ago"}${if (t.source.isNotEmpty()) " · from ${t.source}" else ""}", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp, color = Faint))
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Glass(Modifier.fillMaxWidth(), onClick = { state.refreshTile(kind) }, radius = 18.dp) { Text("Refresh", style = MaterialTheme.typography.titleMedium) }
-                }
-                Spacer(Modifier.height(12.dp))
-                PrimaryButton("Ask Jarvis for more") { ask(DEEPER[kind] ?: "Tell me more.") }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
-}
