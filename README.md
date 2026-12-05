@@ -64,7 +64,7 @@ Things to try: *"what's my GPU temperature"*, *"play something by Daft Punk"*, *
 - **🔁 Routines.** Build named routines in Settings → Routines (close apps, open apps, focus assist, volume, output device, brightness, night light, Bluetooth, power plan, music). Say "game mode" to run one. JARVIS snapshots what it changes, so "undo game mode" puts it all back for up to 7 days. Apps are closed politely, never by force.
 - **🧩 Multi-step tasks.** `task_run` turns a job into a stored plan of tool steps with checks; it runs detached, can be paused, resumed, cancelled or re-planned, and announces itself when it ends.
 - **🔔 Proactive monitors.** Opt-in heads-ups: timers soon, CPU/RAM/disk/temperature thresholds, followed teams, low battery, finished tasks. Severe-weather alerts and the StockMan watch are on by default. Quiet hours, a chime, a cooldown and a per-hour cap keep him polite.
-- **👁️ Screen vision.** "What's on my screen?" sends one shrunk screenshot to the main local model, which can see images, so no second model takes VRAM.
+- **👁️ Screen vision.** "What's on my screen?" reads the front window's text first (Windows UI Automation, milliseconds, no GPU). Only when that text is thin, or the question is about how something looks, does it send one shrunk screenshot to the main local model, which can see images.
 - **🌍 Globe control.** `globe_focus` flies the wallpaper globe to any city, the Moon, the Sun, any planet or the whole solar system, with real positions and distances.
 - **🎵 Music that knows you.** YouTube Music search, queue, likes and your own playlists (add and remove with undo), plus a private listening log: top artists, skips, replays, when you listen most.
 
@@ -188,7 +188,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `connectivity` | `connectivity_status`, `wifi_set` ⚠, `bluetooth_set`, `power_plan_set` ⚠, `focus_assist` | Wi-Fi, Bluetooth, battery, power plan, focus assist |
 | `system` | `get_system_stats`, `process_top` | live CPU, GPU, RAM, VRAM, temperatures, network, disk, and what is using them |
 | `clipboard-capture` | `clipboard_read`, `clipboard_write`, `clipboard_history`, `screenshot` | clipboard and its history, screenshots |
-| `screen-vision` | `screen_look` | read the screen or one window with the main local model |
+| `screen-vision` | `screen_look` | read the screen or one window: its text first, the picture only when needed |
 | `files` | `list_recent_files`, `big_files`, `folder_size`, `file_info`, `search_file_text`, `read_document`, `rename_files` ⚠↩, `organize_by_type` ⚠↩, `copy_files` ↩, `make_folder` ↩, `zip_files` ↩, `unzip` ↩ | find, read (text, PDF, Word) and tidy files, all with undo |
 
 </details>

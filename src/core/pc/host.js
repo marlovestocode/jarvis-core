@@ -14,6 +14,7 @@ const LIMIT_MS = {
   ping: QUICK_MS, windows: QUICK_MS, foreground: QUICK_MS, monitors: QUICK_MS, place: QUICK_MS, moveToMonitor: QUICK_MS,
   desktopSwitch: QUICK_MS, desktopMove: QUICK_MS, alive: QUICK_MS, closeMain: QUICK_MS, kill: QUICK_MS, focus: QUICK_MS,
   brightness: QUICK_MS, setBrightness: QUICK_MS, displays: QUICK_MS, nightLight: QUICK_MS, battery: QUICK_MS, powerPlans: QUICK_MS,
+  windowText: QUICK_MS,   // the host stops reading after 2.5 s; the first call also compiles the reader
   processTop: 15000, setPowerPlan: QUICK_MS, focusAssist: QUICK_MS, clipboardRead: QUICK_MS, clipboardWrite: QUICK_MS, lock: QUICK_MS,
 };
 const POWER = ['shutdown', 'restart', 'sleep'];
@@ -142,6 +143,14 @@ function createPcHost({ request }) {
       const r = await call('screenshot', args);
       if (!r || !Number.isFinite(r.w) || !Number.isFinite(r.h)) throw new Error('The screenshot failed');
       return r.clipboard === true ? { clipboard: true, w: r.w, h: r.h } : { path: String(r.path || ''), w: r.w, h: r.h };
+    }),
+    // { text, nodes, cut }: the window's visible text (UI Automation), at most maxChars; outside text, so callers treat it as untrusted
+    windowText: wrap(async (hwnd, { maxChars = 6000 } = {}) => {
+      needId(hwnd, 'hwnd');
+      if (!(Number.isInteger(maxChars) && maxChars >= 100 && maxChars <= 20000)) throw new Error('Bad text limit');
+      const r = await call('windowText', { hwnd, max: maxChars });
+      if (!r || typeof r.text !== 'string') throw new Error('The window text could not be read');
+      return { text: r.text.slice(0, maxChars), nodes: Number.isInteger(r.nodes) ? r.nodes : 0, cut: r.cut === true };
     }),
     lock: wrap(async () => (await call('lock')) === true),
     power: wrap(async mode => {
