@@ -307,3 +307,64 @@ test('app actions: the trip as data, nulls when nothing is planned', async () =>
     assert.strictEqual((await n.req('/api/routines', { token })).status, 503);
   } finally { n.done(); }
 });
+
+// ---- grocery prices on the lists (src/core/prices); synthetic stores, items and prices only
+test('app prices: a list comes with prices and usual items; checked off counts as bought; usual items one tap away', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-prices-'));
+  const lists = require('../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') });
+  const prices = require('../src/core/prices').createPrices({ dataDir: dir, lists, getConfig: () => ({ online: { prices: false } }) });
+  const reads = [];
+  const receipt = async img => { reads.push(img.length); return { store: 'Walmart', date: '2026-11-02', lines: [{ text: 'MILK', name: 'milk', price: 3.48, qty: 1 }], total: 3.48, sum: 3.48 }; };
+  const s = await setup({ lists, prices, receipt });
+  try {
+    assert.strictEqual((await s.req('/api/receipt/save', { body: { store: 'Walmart', lines: [] } })).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    // a receipt: read (nothing saved), then saved as confirmed
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200)]).toString('base64');
+    assert.strictEqual((await s.req('/api/receipt/read', { body: { image: 'bm90IGEganBlZw==' }, token })).status, 400);
+    const draft = await s.req('/api/receipt/read', { body: { image: jpeg }, token });
+    assert.strictEqual(draft.json.ok, true);
+    assert.strictEqual(draft.json.lines[0].name, 'milk');
+    assert.deepStrictEqual(prices.book.pricesOf('milk'), [], 'reading saves nothing');
+    const saved = await s.req('/api/receipt/save', { body: { store: 'Walmart', date: '2026-11-02', lines: [{ text: 'MILK', name: 'milk', price: 3.48 }, { name: 'eggs', price: '2.99' }] }, token });
+    assert.strictEqual(saved.status, 200, saved.text);
+    assert.strictEqual(saved.json.lines, 2);
+    // the list with prices, and usual items not on it
+    await s.req('/api/list/add', { body: { name: 'Grocery', items: ['milk', 'bread'] }, token });
+    const l = (await s.req('/api/list', { body: { name: 'grocery' }, token })).json;
+    assert.deepStrictEqual(l.items, ['milk', 'bread']);
+    assert.strictEqual(l.priced.items[0].best.price, 3.48);
+    assert.strictEqual(l.priced.items[1].best, null);
+    assert.deepStrictEqual(l.priced.stores.map(x => x.store), ['Walmart']);
+    assert.deepStrictEqual(l.usuals.map(u => u.name), ['eggs']);
+    // checked off in the store: off the list and counted as bought
+    assert.strictEqual((await s.req('/api/list/remove', { body: { name: 'Grocery', item: 'bread', bought: true }, token })).json.ok, true);
+    assert.ok(prices.book.usuals('grocery').some(u => u.name === 'bread'));
+    // one tap: the usual items onto the list
+    const u = await s.req('/api/list/usual', { body: { name: 'Grocery' }, token });
+    assert.ok(u.json.added.includes('eggs'), u.text);
+    assert.deepStrictEqual((await s.req('/api/list/suggest', { body: { text: 'eg' }, token })).json.names, ['eggs']);
+    const h = (await s.req('/api/price', { body: { item: 'Milk' }, token })).json;
+    assert.deepStrictEqual(h.buys.map(b => [b.store, b.price]), [['Walmart', 3.48]]);
+    assert.strictEqual(h.regional, null, 'the regional switch is off');
+    const st = (await s.req('/api/price/stores', { body: { store: 'Walmart', pin: 'pin' }, token })).json;
+    assert.strictEqual(st.stores[0].pinned, true);
+    assert.strictEqual(st.receipts[0].id, saved.json.id);
+    assert.strictEqual((await s.req('/api/receipt/undo', { body: { id: saved.json.id }, token })).json.ok, true);
+    assert.deepStrictEqual(prices.book.pricesOf('milk'), []);
+    assert.strictEqual((await s.req('/api/receipt/undo', { body: { id: saved.json.id }, token })).status, 404);
+  } finally { s.done(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('app prices: without the price book the old list answers stay as they were', async () => {
+  const s = await setup({ lists: fakeLists() });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    await s.req('/api/list/add', { body: { name: 'Grocery', items: ['milk'] }, token });
+    assert.deepStrictEqual((await s.req('/api/list', { body: { name: 'grocery' }, token })).json, { name: 'Grocery', items: ['milk'] });
+    assert.strictEqual((await s.req('/api/list/usual', { body: { name: 'grocery' }, token })).status, 503);
+    assert.strictEqual((await s.req('/api/receipt/read', { body: { image: 'x' }, token })).status, 503);
+  } finally { s.done(); }
+});

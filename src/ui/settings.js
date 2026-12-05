@@ -79,7 +79,7 @@
     $('errors').hidden = !errs.length;
     $('errors').textContent = errs.join(' · ');
     if ($('mic').dataset.loaded) $('mic').value = c.micDeviceId || '';
-    for (const [key, id] of Object.entries({ enabled: 'onlineEnabled', weather: 'onlineWeather', news: 'onlineNews', sports: 'onlineSports', wiki: 'onlineWiki', web: 'onlineWeb' })) {
+    for (const [key, id] of Object.entries({ enabled: 'onlineEnabled', weather: 'onlineWeather', news: 'onlineNews', sports: 'onlineSports', wiki: 'onlineWiki', web: 'onlineWeb', prices: 'onlinePrices' })) {
       $(id).checked = !!c.online[key];
       $(id).disabled = key !== 'enabled' && !c.online.enabled;
     }
@@ -280,7 +280,7 @@
   $('dialect').addEventListener('change', e => save({ speech: { dialect: e.target.value } }));
   $('contractions').addEventListener('change', e => save({ speech: { contractions: e.target.checked } }));
   $('rate').addEventListener('change', e => save({ voiceRate: Number(e.target.value) }));
-  for (const [key, id] of Object.entries({ enabled: 'onlineEnabled', weather: 'onlineWeather', news: 'onlineNews', sports: 'onlineSports', wiki: 'onlineWiki', web: 'onlineWeb' })) $(id).addEventListener('change', e => save({ online: { [key]: e.target.checked } }));
+  for (const [key, id] of Object.entries({ enabled: 'onlineEnabled', weather: 'onlineWeather', news: 'onlineNews', sports: 'onlineSports', wiki: 'onlineWiki', web: 'onlineWeb', prices: 'onlinePrices' })) $(id).addEventListener('change', e => save({ online: { [key]: e.target.checked } }));
   $('units').addEventListener('change', e => save({ location: { units: e.target.value } }));
   $('placeForm').addEventListener('submit', async e => {
     e.preventDefault();

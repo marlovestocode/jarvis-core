@@ -737,6 +737,10 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       undo: name => ctx.routines.undo(name),
     } : null,
     lists: ctx.lists || null,
+    // grocery prices on those lists (src/core/prices, kept apart from StockMan): a receipt photo is read by the main local model in memory only,
+    // and its words are only a draft the owner checks before anything is saved
+    prices: ctx.prices || null,
+    receipt: ctx.prices ? require('../core/prices/receipt').createReceiptReader({ describe: o => ctx.vision.describe(o).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'read the receipt')); }), book: ctx.prices.book }) : null,
     // the planned trip and the commute as data (the same facts trip_status speaks); no calendar titles
     trip: async () => {
       if (!ctx.trips) return null;

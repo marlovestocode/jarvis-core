@@ -46,6 +46,16 @@
 //   POST /api/list/add { name, items }   /api/list/remove { name, item }   the same store the list tools use
 //   POST /api/list/clear { name, challenge?, signature? }    needs the confirmation, like list_clear asks first on the PC
 //   POST /api/trip                                 { plan, commute } the planned trip and the commute as data, or nulls
+// Grocery prices on the lists (src/core/prices; owner-approved 2026-12-05, kept apart from StockMan). With the price book on the PC:
+//   POST /api/list { name }                        also { priced, usuals }: each item's best known price, totals at the usual stores, the usual items not on it
+//   POST /api/list/remove { name, item, bought }   bought: true when checked off in the store, so it counts toward the usual items
+//   POST /api/list/usual { name, all? }            puts the usual items (those due again, or all) on the list: { added, dupes, total }
+//   POST /api/list/suggest { text }                { names } known items for what is being typed
+//   POST /api/price { item }                       { name, buys: [{ store, price, date }], regional } one item's price history
+//   POST /api/price/stores { store?, pin? }        { stores, receipts } the usual stores; with store + pin ('pin' | 'hide' | null) changes one
+//   POST /api/receipt/read { image }               a receipt photo (JPEG, like /api/photo) → a draft { store, date, lines, total, sum }; nothing saved
+//   POST /api/receipt/save { store, date, lines }  the draft as the owner fixed it → { id, store, date, lines, total }
+//   POST /api/receipt/undo { id }                  takes a saved receipt back out
 // While phone access is paused (panic), pair, unlock, chat and tiles answer 423; the app shows why.
 // POSTs need Content-Type application/json, a body ≤ 16 KB (voice 1.4 MB, photo 2.1 MB) and an Origin equal to https://<this host>.
 const http = require('node:http');
@@ -61,7 +71,7 @@ const DRAIN_MAX = 3 * 1024 * 1024;
 const VOICE_RATE = 16000, VOICE_SEC = 30;
 const VOICE_BYTES = VOICE_RATE * 2 * VOICE_SEC;
 const PHOTO_BYTES = 1536 * 1024;
-const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192 };
+const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024 };
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const SPEAK_MAX = 1200;
 const TEXT_MAX = 2000;
@@ -96,7 +106,7 @@ const SECURITY_HEADERS = {
 function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null,
-  routines = null, lists = null, trip = null,
+  routines = null, lists = null, trip = null, prices = null, receipt = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -212,18 +222,33 @@ function createPhoneServer({
       const out = await routines.run(r.name, { confirmed: r.closes });
       return json(res, 200, { ok: !!out?.ok, text: String(out?.text || '') });
     }
+    if (p.startsWith('/api/price') || p.startsWith('/api/receipt') || p === '/api/list/suggest') return priceAction(p, body, device, res);
     if (!lists) return json(res, 503, { error: 'Lists are not available on the PC.' });
     if (p === '/api/lists') return json(res, 200, { lists: lists.names() });
     const name = nameOf(body.name);
     if (!name) return json(res, 400, { error: 'Which list?' });
-    if (p === '/api/list') return json(res, 200, lists.get(name) || { name, items: [] });
+    if (p === '/api/list') {
+      const l = lists.get(name) || { name, items: [] };
+      if (!prices) return json(res, 200, l);
+      const est = prices.priceList(l.name) || { items: [], stores: [] };
+      return json(res, 200, { ...l, priced: est, usuals: prices.book.usuals(l.name, { exclude: l.items, limit: 16 }) });
+    }
+    if (p === '/api/list/usual') {
+      if (!prices) return json(res, 503, { error: 'Prices are not available on the PC.' });
+      const r = prices.addUsual(name, { all: body.all === true });
+      log(`phone: usual items added to ${name} from ${device.name}`);
+      const text = r.none ? 'No usual items yet. Check items off in the store or scan a receipt, and Jarvis learns them.'
+        : r.added.length ? `Added ${r.added.length} usual item${r.added.length === 1 ? '' : 's'}.` : 'Your usual items are already on the list.';
+      return json(res, 200, { ok: true, ...r, text });
+    }
     if (p === '/api/list/add') {
       const items = (Array.isArray(body.items) ? body.items : [body.items]).filter(x => typeof x === 'string' && x.trim()).slice(0, 50);
       if (!items.length) return json(res, 400, { error: 'Nothing to add.' });
       try { return json(res, 200, { ok: true, ...lists.add(name, items) }); } catch (err) { return json(res, 400, { error: String(err.message).slice(0, 120) }); }
     }
     if (p === '/api/list/remove') {
-      const r = lists.remove(name, String(body.item ?? '').slice(0, 200));
+      const item = String(body.item ?? '').slice(0, 200);
+      const r = body.bought === true && prices ? prices.checkOff(name, item) : lists.remove(name, item);
       return json(res, 200, { ok: !!r.removed?.length, ...r });
     }
     const l = lists.get(name);
@@ -231,6 +256,48 @@ function createPhoneServer({
     if (!confirmed(body, device, id, rp, res, `clear:${l.name}`, `Clear the ${l.name} list? Its ${l.items.length} item${l.items.length === 1 ? '' : 's'} will be gone.`)) return undefined;
     log(`phone: list ${l.name} cleared from ${device.name}`);
     return json(res, 200, { ok: true, ...lists.clear(l.name) });
+  }
+
+  // Grocery prices: the price book is written only through its own verbs (book.js); a receipt is read in memory and saved only as the owner
+  // confirmed it. Names and prices from the phone are cleaned and bounded by the book.
+  async function priceAction(p, body, device, res) {
+    if (!prices) return json(res, 503, { error: 'Prices are not available on the PC.' });
+    const book = prices.book;
+    if (p === '/api/list/suggest') return json(res, 200, { names: book.suggest(String(body.text ?? '').slice(0, 60)) });
+    if (p === '/api/price') {
+      const item = String(body.item ?? '').trim().slice(0, 80);
+      if (!item) return json(res, 400, { error: 'Which item?' });
+      return json(res, 200, { ...(book.history(item) || { name: item, buys: [] }), regional: prices.regionalPrice(item) });
+    }
+    if (p === '/api/price/stores') {
+      if (typeof body.store === 'string' && body.store.trim()) {
+        const how = body.pin === 'pin' || body.pin === 'hide' ? body.pin : null;
+        try { book.pinStore(body.store.slice(0, 40), how); } catch (err) { return json(res, 400, { error: String(err.message).slice(0, 120) }); }
+      }
+      return json(res, 200, { stores: book.usualStores(8), receipts: book.receipts(10) });
+    }
+    if (p === '/api/receipt/read') {
+      if (!receipt) return json(res, 503, { error: 'Reading receipts is not available on the PC.' });
+      const img = jpegOf(body.image, '/api/receipt/read');
+      if (!img) return json(res, 400, { error: 'image must be a JPEG of at most 1.5 MB' });
+      if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
+      busy.add(device.id);
+      try { return json(res, 200, { ok: true, ...(await receipt(img)) }); }
+      catch (err) { return json(res, 200, { ok: false, error: String(err?.message || 'I could not read that receipt.').slice(0, 300) }); }
+      finally { busy.delete(device.id); }
+    }
+    if (p === '/api/receipt/save') {
+      try {
+        const r = book.addReceipt({ store: body.store, date: body.date, lines: Array.isArray(body.lines) ? body.lines.slice(0, 80) : [], list: typeof body.list === 'string' ? body.list : 'grocery' });
+        log(`phone: receipt saved from ${device.name} (${r.lines} lines)`);
+        return json(res, 200, { ok: true, ...r });
+      } catch (err) { return json(res, 400, { error: String(err.message).slice(0, 120) }); }
+    }
+    if (p === '/api/receipt/undo') {
+      const r = book.removeReceipt(String(body.id ?? '').slice(0, 40));
+      return r.found ? json(res, 200, { ok: true, ...r }) : json(res, 404, { error: 'That receipt is not in the price book.' });
+    }
+    return json(res, 404, { error: 'not found' });
   }
 
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
@@ -309,6 +376,8 @@ function createPhoneServer({
       }
       case '/api/routines': case '/api/routine/run': case '/api/routine/undo':
       case '/api/lists': case '/api/list': case '/api/list/add': case '/api/list/remove': case '/api/list/clear':
+      case '/api/list/usual': case '/api/list/suggest': case '/api/price': case '/api/price/stores':
+      case '/api/receipt/read': case '/api/receipt/save': case '/api/receipt/undo':
       case '/api/trip': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -476,8 +545,8 @@ function pcmOf(b64) {
 }
 
 // base64 → a JPEG Buffer (checked by its first bytes), or null
-function jpegOf(b64) {
-  if (typeof b64 !== 'string' || !b64 || b64.length > ROUTE_MAX['/api/photo'] || !B64.test(b64)) return null;
+function jpegOf(b64, route = '/api/photo') {
+  if (typeof b64 !== 'string' || !b64 || b64.length > ROUTE_MAX[route] || !B64.test(b64)) return null;
   const buf = Buffer.from(b64, 'base64');
   if (buf.length < 100 || buf.length > PHOTO_BYTES || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
   return buf;

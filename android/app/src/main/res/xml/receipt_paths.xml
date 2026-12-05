@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the one place the camera may write a receipt photo (Grocery.kt deletes it once it is sent) -->
+<paths>
+    <cache-path name="receipts" path="receipts/" />
+</paths>
