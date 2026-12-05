@@ -38,8 +38,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var hue by mutableStateOf(prefs.getFloat("hue", 268f))
     var materialYou by mutableStateOf(prefs.getBoolean("materialYou", false))
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
+    /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
+    var disc by mutableStateOf(prefs.getBoolean("disc", false))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
-    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("readAloud", readAloud).apply() }
+    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
 
     // data
     var weather by mutableStateOf(prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() })
@@ -226,6 +228,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
     fun stopTalking() = voice.stop()
+
+    /** What the mark shows: your voice first, then his, then thinking. */
+    val mood: Mood get() = when { listening -> Mood.Listen; voice.talking -> Mood.Talk; thinking -> Mood.Think; else -> Mood.Idle }
 
     var speakingId by mutableStateOf<Long?>(null)
     /** A reply read aloud in Jarvis's voice (Kokoro on the PC). */

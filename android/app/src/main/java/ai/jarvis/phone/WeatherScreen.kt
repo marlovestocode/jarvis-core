@@ -186,7 +186,7 @@ private fun hourLabel(t: String): String {
 private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, unitW: String, onClick: () -> Unit) {
     val name = if (i == 0) "Today" else runCatching { LocalDate.parse(d.date).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }.getOrDefault(d.date)
     val haptic = rememberHaptics()
-    Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptic(TICK); onClick() }) {
+    Column(Modifier.tap(kind = null, scale = 0.98f) { haptic(TICK); onClick() }.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(62.dp))
         Box(Modifier.width(44.dp)) { if ((d.rain ?: 0) >= 20) Text("${d.rain}%", style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFF7FA6FF))) }

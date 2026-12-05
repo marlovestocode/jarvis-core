@@ -2,6 +2,7 @@ package ai.jarvis.phone
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -69,7 +71,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
     val openedAt = remember { state.chat.lastOrNull()?.id ?: -1L }
     LaunchedEffect(state.chat.size, state.thinking, state.listening) { val n = list.layoutInfo.totalItemsCount; if (n > 0) list.animateScrollToItem(n - 1) }
     Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.chat.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Orb(96.dp)
@@ -87,49 +89,42 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
             }
             items(state.chat, key = { it.id }) { m ->
                 // AnimatedVisibility(true) never plays its enter, so new bubbles used to pop in. Start them hidden; the
-                // ones already there when the screen opened stay still.
+                // ones already there when the screen opened stay still. No placement animation: a reply typed out
+                // grows every frame, and a lagging item below it used to slide over it.
                 val seen = remember { m.id <= openedAt }
                 val vis = remember { androidx.compose.animation.core.MutableTransitionState(seen).apply { targetState = true } }
-                AnimatedVisibility(vis, Modifier.animateItem(), enter = fadeIn(androidx.compose.animation.core.tween(260)) + slideInVertically(spring(0.78f, Spring.StiffnessMediumLow)) { it / 3 } +
-                    androidx.compose.animation.scaleIn(spring(0.78f, Spring.StiffnessMediumLow), initialScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 1f))) {
-                    val copy = Modifier.combinedClickable(onClick = {}, onLongClick = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) })
-                    if (m.mine) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                        Text(m.text, copy.widthIn(max = 300.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
-                            .background(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.55f), p.accent.copy(alpha = 0.32f)))).padding(horizontal = 16.dp, vertical = 11.dp),
-                            style = MaterialTheme.typography.bodyLarge.copy(color = Color.White))
-                    } else Row(copy) {
-                        Box(Modifier.padding(top = 4.dp).size(8.dp).clip(CircleShape).background(if (m.notice) Sun else p.accent))
-                        Spacer(Modifier.size(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            if (m.notice) { Label("For you", color = Sun); Spacer(Modifier.height(6.dp)) }
-                            Rich(m.text)
-                            if (!m.notice) {
-                                val on = state.speakingId == m.id && state.voice.speaking
-                                Text(if (on) "■  Stop" else "▶  Listen", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).clickable { haptic(TAP); if (on) state.hush() else state.say(m.text, m.id) }.padding(horizontal = 4.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelMedium.copy(color = Faint))
-                            }
-                        }
-                    }
+                AnimatedVisibility(vis, Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), enter = fadeIn(androidx.compose.animation.core.tween(260)) + slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it / 4 } +
+                    androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 0f))) {
+                    val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
+                    if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
+                    else ReplyCard(state, m, onCopy = copy)
                 }
             }
             if (state.listening) item(key = "listening") {
-                Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
-                    // fixed size: the orb swells inside its box with the voice level instead of resizing the row each frame
-                    Orb(44.dp, thinking = true, level = state.voice.level)
-                    Spacer(Modifier.size(10.dp))
-                    Text("Listening… let go to send", style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
+                Box(Modifier.fillMaxWidth().animateItem(placementSpec = null), contentAlignment = Alignment.CenterEnd) {
+                    Row(Modifier.clip(MINE).border(0.8.dp, p.accent.copy(alpha = 0.55f), MINE).background(p.accent.copy(alpha = 0.10f)).padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        // fixed size: the mark swells inside its box with the voice level instead of resizing the row each frame
+                        Orb(40.dp, mood = Mood.Listen, level = { state.voice.level })
+                        Spacer(Modifier.width(8.dp))
+                        Text("Listening… let go to send", style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
+                    }
                 }
             }
             if (state.thinking) item(key = "thinking") {
-                Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
-                    Orb(28.dp, thinking = true)
-                    Spacer(Modifier.size(10.dp))
+                Card(Modifier.animateItem(placementSpec = null), tint = p.accent, header = {
+                    Orb(22.dp, mood = Mood.Think)
+                    Spacer(Modifier.width(8.dp))
+                    Label("Jarvis", color = p.accentSoft)
+                }) {
                     // each tool step slides up over the last one instead of the text swapping in place
                     androidx.compose.animation.AnimatedContent(state.step.ifEmpty { "Thinking" }.let { if (it.endsWith("…")) it else "$it…" }, transitionSpec = {
                         (fadeIn(androidx.compose.animation.core.tween(220)) + slideInVertically { it / 2 }) togetherWith (fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutVertically { -it / 2 })
                     }, label = "step") { s ->
-                        Text(s, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
+                        Text(s, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft, fontSize = 13.sp))
                     }
+                    Spacer(Modifier.height(12.dp))
+                    ScanLine()
                 }
             }
         }
@@ -143,7 +138,8 @@ private fun Composer(state: AppState, bottom: Int) {
     val haptic = rememberHaptics()
     var text by remember { mutableStateOf("") }
     val send = { if (text.isNotBlank() && !state.thinking) { haptic(TAP); state.send(text); text = "" } }
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = bottom.dp, top = 6.dp), verticalAlignment = Alignment.Bottom) {
+    // the composer sits on a fade, so messages scrolling under it dissolve instead of colliding with the field
+    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to p.bg.copy(alpha = 0.85f), 1f to p.bg.copy(alpha = 0.95f))).padding(start = 14.dp, end = 14.dp, bottom = bottom.dp, top = 14.dp), verticalAlignment = Alignment.Bottom) {
         Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.07f)).border(0.6.dp, Hairline, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 13.dp)) {
             if (text.isEmpty()) Text("Message Jarvis", style = MaterialTheme.typography.bodyLarge.copy(color = Faint))
             BasicTextField(text, { text = it.take(2000) }, textStyle = MaterialTheme.typography.bodyLarge, cursorBrush = SolidColor(p.accent), maxLines = 6,
@@ -152,7 +148,7 @@ private fun Composer(state: AppState, bottom: Int) {
         Spacer(Modifier.size(8.dp))
         val ready = text.isNotBlank() && !state.thinking
         if (text.isBlank()) MicButton(state) else
-        Box(Modifier.size(48.dp).clip(CircleShape).background(if (ready) p.accent else Color.White.copy(alpha = 0.07f)).clickable(enabled = ready) { send() }, contentAlignment = Alignment.Center) {
+        Box(Modifier.tap(enabled = ready, kind = null) { send() }.size(48.dp).clip(CircleShape).background(if (ready) p.accent else Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
             Icon(Ic.Send, if (ready) Color.White else Faint, 20.dp)
         }
     }
@@ -177,5 +173,88 @@ private fun MicButton(state: AppState) {
             })
         }, contentAlignment = Alignment.Center) {
         Icon(Ic.Mic, if (state.listening) Color.White else Muted, 20.dp)
+    }
+}
+
+// ---------- the conversation's pieces ----------
+// Your messages: accent bubbles on the right with the tail at the bottom right. Jarvis: frosted cards on the left
+// with a header (his mark, name, time) and a footer of actions, the tail at the top left by his mark.
+private val MINE = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)
+private val HIS = RoundedCornerShape(6.dp, 22.dp, 22.dp, 22.dp)
+private val TIME = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+
+@Composable
+private fun MineBubble(text: String, modifier: Modifier) {
+    val p = LocalPalette.current
+    Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
+        Text(text, modifier.clip(MINE)
+            .background(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.62f), p.accent.copy(alpha = 0.40f))))
+            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))), MINE)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(color = Color.White))
+    }
+}
+
+@Composable
+private fun Card(modifier: Modifier = Modifier, tint: Color, header: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit, body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().padding(end = 22.dp)) {
+        Row(Modifier.padding(start = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, content = header)
+        Column(Modifier.fillMaxWidth().clip(HIS)
+            .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.10f), Color.White.copy(alpha = 0.025f))))
+            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.17f), Color.White.copy(alpha = 0.04f))), HIS)
+            .padding(horizontal = 16.dp, vertical = 14.dp), content = body)
+    }
+}
+
+@Composable
+private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    val tint = if (m.notice) Sun else p.accent
+    Card(tint = tint, header = {
+        if (m.notice) Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { Dot(Sun, 8.dp) } else MarkGlyph(22.dp)
+        Spacer(Modifier.width(8.dp))
+        Label(if (m.notice) "For you" else "Jarvis", color = if (m.notice) Sun else p.accentSoft)
+        Spacer(Modifier.width(8.dp))
+        Label(TIME.format(java.util.Date(m.at)), color = Faint)
+    }) {
+        Rich(m.text)
+        if (!m.notice) {
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val on = state.speakingId == m.id && state.voice.talking
+                Chip(if (on) "Stop" else "Listen", if (on) Ic.Close else Ic.Spark, lit = on) { haptic(TAP); if (on) state.hush() else state.say(m.text, m.id) }
+                Chip("Copy", Ic.List) { onCopy() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, icon: Ic, lit: Boolean = false, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.tap(kind = null, scale = 0.92f, onClick = onClick).heightIn(min = 36.dp).clip(shape).background(if (lit) p.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
+        .border(0.6.dp, if (lit) p.accent.copy(alpha = 0.6f) else Hairline, shape).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, if (lit) p.accentSoft else Muted, 14.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium.copy(color = if (lit) Ink else Muted))
+    }
+}
+
+// a thin HUD line with a light running along it while Jarvis works
+@Composable
+private fun ScanLine() {
+    val p = LocalPalette.current
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "scan")
+    val x by t.animateFloat(-0.3f, 1.3f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.FastOutSlowInEasing)), label = "x")
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+        drawRect(Color.White.copy(alpha = 0.06f))
+        val w = size.width * 0.3f
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, p.accentSoft, Color.Transparent), startX = size.width * x - w / 2, endX = size.width * x + w / 2),
+            topLeft = androidx.compose.ui.geometry.Offset(size.width * x - w / 2, 0f), size = androidx.compose.ui.geometry.Size(w, size.height))
     }
 }

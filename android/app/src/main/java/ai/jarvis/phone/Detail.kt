@@ -64,10 +64,10 @@ fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> U
         Backdrop {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)).clickable(onClick = onClose), contentAlignment = Alignment.Center) { Icon(Ic.Back, Ink, 18.dp) }
+                    Box(Modifier.tap(kind = null, onClick = onClose).size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) { Icon(Ic.Back, Ink, 18.dp) }
                     Spacer(Modifier.width(12.dp))
                     Text(if (kind == "weather") "Weather" else TILE_NAMES[kind] ?: kind, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                    if (kind != "weather") Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)).clickable { state.refreshTile(kind) }, contentAlignment = Alignment.Center) { Icon(Ic.Spark, Muted, 18.dp) }
+                    if (kind != "weather") Box(Modifier.tap { state.refreshTile(kind) }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) { Icon(Ic.Spark, Muted, 18.dp) }
                 }
                 Spacer(Modifier.height(6.dp))
                 when (kind) {

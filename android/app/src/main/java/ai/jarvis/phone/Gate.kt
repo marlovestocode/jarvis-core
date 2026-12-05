@@ -117,7 +117,7 @@ fun LockScreen(state: AppState, authorize: Authorize) {
     LaunchedEffect(state.unlockNudge) { go() }   // the prompt comes up by itself on opening, and again once a down PC is back
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Spacer(Modifier.weight(1f))
-        Orb(180.dp, thinking = state.working)
+        Orb(180.dp, mood = if (state.working) Mood.Think else Mood.Idle)
         Spacer(Modifier.height(32.dp))
         Text("J A R V I S", style = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono, fontWeight = FontWeight.Light, letterSpacing = 4.sp))
         Spacer(Modifier.height(8.dp))

@@ -52,15 +52,55 @@ class Voice(private val ctx: Context) {
     suspend fun play(wav: ByteArray) = withContext(Dispatchers.Main) {
         stopPlaying()
         val f = File.createTempFile("jarvis-say", ".wav", ctx.cacheDir)
-        withContext(Dispatchers.IO) { f.writeBytes(wav) }
+        withContext(Dispatchers.IO) { f.writeBytes(wav); env = envelope(wav) }
         player = MediaPlayer().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             setDataSource(f.absolutePath)
-            setOnCompletionListener { it.release(); if (player === it) player = null; f.delete() }
+            setOnCompletionListener { it.release(); if (player === it) { player = null; talking = false }; f.delete() }
             prepare(); start()
         }
+        talking = true
     }
 
-    fun stopPlaying() { player?.let { runCatching { it.stop(); it.release() } }; player = null }
+    fun stopPlaying() { player?.let { runCatching { it.stop(); it.release() } }; player = null; talking = false }
     val speaking get() = player?.isPlaying == true
+
+    /** True while a reply is being read aloud; the mark switches to its talking state. */
+    var talking by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    @Volatile private var env = FloatArray(0)
+    /** How loud the reply is right now (0..1), from the clip's own envelope at the playback position. Main thread. */
+    fun outLevel(): Float {
+        val p = player ?: return 0f
+        val ms = runCatching { p.currentPosition }.getOrDefault(0)
+        return env.getOrElse(ms / ENV_MS) { 0f }
+    }
+}
+
+const val ENV_MS = 40
+
+/** Loudness per 40 ms of a 16-bit PCM WAV, scaled so the loudest frame is 1. Empty for anything else. */
+fun envelope(wav: ByteArray, frameMs: Int = ENV_MS): FloatArray {
+    if (wav.size < 44 || String(wav, 0, 4, Charsets.US_ASCII) != "RIFF") return FloatArray(0)
+    val b = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    var pos = 12; var rate = 0; var channels = 1; var bits = 0; var dataAt = -1; var dataLen = 0
+    while (pos + 8 <= wav.size) {
+        val id = String(wav, pos, 4, Charsets.US_ASCII); val len = b.getInt(pos + 4)
+        if (len < 0) return FloatArray(0)
+        if (id == "fmt " && pos + 24 <= wav.size) { channels = b.getShort(pos + 10).toInt(); rate = b.getInt(pos + 12); bits = b.getShort(pos + 22).toInt() }
+        else if (id == "data") { dataAt = pos + 8; dataLen = minOf(len, wav.size - dataAt); break }
+        pos += 8 + len + (len and 1)
+    }
+    if (dataAt < 0 || rate <= 0 || bits != 16 || channels < 1) return FloatArray(0)
+    val frameBytes = rate * frameMs / 1000 * channels * 2
+    if (frameBytes <= 0) return FloatArray(0)
+    val out = FloatArray(dataLen / frameBytes) { fr ->
+        var sum = 0.0; var n = 0; var i = dataAt + fr * frameBytes
+        val end = i + frameBytes
+        while (i + 1 < end) { val s = b.getShort(i).toDouble(); sum += s * s; n++; i += 2 }
+        kotlin.math.sqrt(sum / maxOf(n, 1)).toFloat()
+    }
+    val peak = out.maxOrNull() ?: 0f
+    if (peak > 0f) for (i in out.indices) out[i] /= peak
+    return out
 }

@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -73,7 +75,12 @@ fun Backdrop(content: @Composable BoxScope.() -> Unit) {
     Box(Modifier.fillMaxSize().background(p.bg)) {
         Canvas(Modifier.fillMaxSize().blur(90.dp)) {
             drawCircle(p.accent.copy(alpha = 0.22f * p.glow), radius = size.width * 0.55f, center = Offset(size.width * (0.15f + 0.2f * drift), size.height * 0.12f))
-            drawCircle(Color(0xFF3A6BFF).copy(alpha = 0.10f * p.glow), radius = size.width * 0.5f, center = Offset(size.width * (0.95f - 0.2f * drift), size.height * 0.75f))
+            drawCircle(p.glow2.copy(alpha = (if (p.disc) 0.16f else 0.10f) * p.glow), radius = size.width * 0.5f, center = Offset(size.width * (0.95f - 0.2f * drift), size.height * 0.75f))
+        }
+        // the Disc's bezel: fine gold rings around the top bar's mark, as if the app sits inside the Disc's face
+        if (p.disc) Canvas(Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.5f, size.height * 0.04f)
+            for (i in 1..7) drawCircle(p.accentSoft.copy(alpha = 0.055f - i * 0.006f), radius = size.width * (0.22f + i * 0.17f), center = c, style = Stroke(0.7.dp.toPx()))
         }
         content()
     }
@@ -85,6 +92,7 @@ fun Glass(
     modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, tint: Color? = null, radius: Dp = 26.dp, pad: Dp = 18.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val p = LocalPalette.current
     val haptic = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -96,11 +104,23 @@ fun Glass(
             .scale(s)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(accent.copy(alpha = if (tint != null) 0.14f else 0.075f), Color.White.copy(alpha = 0.025f))))
-            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.04f))), shape)
+            .border(0.6.dp, Brush.verticalGradient(listOf(p.edge.copy(alpha = if (p.disc) 0.30f else 0.20f), p.edge.copy(alpha = 0.04f))), shape)
             .then(if (onClick != null) Modifier.clickable(src, null) { haptic(TAP); onClick() } else Modifier)
             .padding(pad),
         content = content,
     )
+}
+
+// ---------- every small button: it dips and dims under your finger with a spring and a haptic tick, then acts. Put it
+// first in the modifier chain so the whole button (background included) moves. kind = null when the action already
+// gives its own haptic. ----------
+fun Modifier.tap(enabled: Boolean = true, kind: Int? = TAP, scale: Float = 0.9f, onClick: () -> Unit): Modifier = composed {
+    val haptic = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val s by animateFloatAsState(if (pressed && enabled) scale else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tap")
+    graphicsLayer { scaleX = s; scaleY = s; alpha = 1f - (1f - s) / (1f - scale).coerceAtLeast(0.01f) * 0.25f }
+        .clickable(src, null, enabled = enabled) { kind?.let(haptic); onClick() }
 }
 
 // ---------- small type ----------
@@ -129,62 +149,6 @@ fun HudLine(modifier: Modifier = Modifier) {
 
 @Composable
 fun Dot(color: Color, size: Dp = 7.dp) = Box(Modifier.size(size).clip(CircleShape).background(color))
-
-// The orb's clock. Rings used to be infinite tweens whose length changed with `thinking`, so every switch restarted
-// them and the rings jumped. Now one frame-clock phase runs at a speed that eases between idle and busy, so the
-// rings speed up and settle smoothly at the display's own rate (120 Hz on the S25). The phase is read only while
-// drawing, so a frame costs a redraw, not a recomposition.
-@Composable
-fun rememberOrbPhase(busy: Boolean): Pair<androidx.compose.runtime.State<Float>, Float> {
-    val energy by animateFloatAsState(if (busy) 1f else 0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessVeryLow), label = "energy")
-    val phase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val e by androidx.compose.runtime.rememberUpdatedState(energy)
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        var last = 0L
-        while (true) androidx.compose.runtime.withFrameNanos { n ->
-            if (last != 0L) phase.floatValue = (phase.floatValue + (n - last) / 1e9f * (1f + 1.9f * e)) % 3600f
-            last = n
-        }
-    }
-    return phase to energy
-}
-
-// ---------- the logo ("Halo"): one open ring with a bright head circling a glass lens and a soft core. The ring
-// speeds up and a second, short arc wakes on the inside while Jarvis is thinking; the core swells with the voice
-// level while listening. The launcher icon (res/drawable/ic_fg.xml) is the same drawing at rest. ----------
-@Composable
-fun Orb(size: Dp, thinking: Boolean = false, modifier: Modifier = Modifier, level: Float = 0f) {
-    val p = LocalPalette.current
-    val (phase, energy) = rememberOrbPhase(thinking)
-    val lv by animateFloatAsState(level.coerceIn(0f, 1f), spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMedium), label = "level")
-    Canvas(modifier.size(size)) {
-        val s = phase.value
-        val r = this.size.minDimension / 2
-        val c = center
-        val line = maxOf(1.6.dp.toPx(), r * 0.032f)
-        val breathe = 0.94f + 0.06f * kotlin.math.sin(s * 2.4f) + 0.24f * lv
-        fun box(k: Float) = Offset(c.x - r * k, c.y - r * k) to Size(r * 2 * k, r * 2 * k)
-        drawCircle(Brush.radialGradient(listOf(p.accent.copy(alpha = (0.30f + 0.14f * energy + 0.2f * lv) * p.glow), Color.Transparent), c, r), r, c)
-        drawCircle(Color.White.copy(alpha = 0.09f), r * 0.90f, c, style = Stroke(0.8.dp.toPx()))
-        // the ring: 245 degrees, fading in from its tail to a white head
-        rotate(s * 62f, c) {
-            val (o, z) = box(0.70f)
-            drawArc(Brush.sweepGradient(0f to Color.Transparent, 0.42f to p.accent, 0.68f to Color.White, 0.7f to Color.Transparent, center = c), 0f, 245f, false, o, z, style = Stroke(line, cap = StrokeCap.Round))
-        }
-        // the busy arc: invisible at rest, fades in while thinking
-        if (energy > 0.01f) rotate(-s * 140f, c) {
-            val (o, z) = box(0.58f)
-            drawArc(p.accentSoft.copy(alpha = 0.75f * energy), 30f, 70f, false, o, z, style = Stroke(line * 0.8f, cap = StrokeCap.Round))
-        }
-        // the glass lens with a faint highlight across its top
-        drawCircle(Color.White.copy(alpha = 0.04f), r * 0.50f, c)
-        drawCircle(Color.White.copy(alpha = 0.18f), r * 0.50f, c, style = Stroke(0.7.dp.toPx()))
-        val (ho, hz) = box(0.44f)
-        drawArc(Color.White.copy(alpha = 0.16f), 205f, 130f, false, ho, hz, style = Stroke(0.9.dp.toPx(), cap = StrokeCap.Round))
-        val core = r * 0.24f * breathe
-        drawCircle(Brush.radialGradient(0f to Color.White, 0.35f to p.accentSoft, 0.7f to p.accent.copy(alpha = 0.9f), 1f to Color.Transparent, center = c, radius = core), core, c)
-    }
-}
 
 // ---------- a ring meter (PC load) ----------
 @Composable

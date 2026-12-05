@@ -181,8 +181,10 @@ fun Shell(state: AppState) {
 
 @Composable
 private fun TopBar(state: AppState, modifier: Modifier) {
-    Row(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xF205050A), Color(0x0005050A)))).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Orb(36.dp, thinking = state.thinking)
+    // a solid bar with a short fade below it: messages scroll under the fade, never under the title or the clock
+    Column(modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().background(LocalPalette.current.bg.copy(alpha = 0.96f)).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Orb(36.dp, mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("JARVIS", style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, letterSpacing = 3.sp, fontWeight = FontWeight.Medium))
@@ -192,7 +194,9 @@ private fun TopBar(state: AppState, modifier: Modifier) {
                 Text(if (state.linked == false) "PC unreachable" else "Linked · private", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp))
             }
         }
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)).clickable { state.lock() }, contentAlignment = Alignment.Center) { Icon(Ic.Lock, Muted, 18.dp) }
+        Box(Modifier.tap(kind = CONFIRM) { state.lock() }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { Icon(Ic.Lock, Muted, 18.dp) }
+    }
+    Box(Modifier.fillMaxWidth().height(22.dp).background(Brush.verticalGradient(listOf(LocalPalette.current.bg.copy(alpha = 0.96f), LocalPalette.current.bg.copy(alpha = 0f)))))
     }
 }
 
@@ -217,17 +221,17 @@ private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
             launch { edgeR.animateTo(to.right, if (goingRight) fast else slow) }
         }
     }
-    Row(modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xE6121019)).border(0.6.dp, Hairline, RoundedCornerShape(30.dp))
+    // drawBehind comes after the padding so it draws in the same space the tabs report their bounds in (it used to sit 5 dp off)
+    Row(modifier.clip(RoundedCornerShape(30.dp)).background(LocalPalette.current.bar.copy(alpha = 0.94f)).border(0.6.dp, if (LocalPalette.current.disc) DiscGold.copy(alpha = 0.28f) else Hairline, RoundedCornerShape(30.dp)).padding(5.dp)
         .drawBehind {
             val l = edgeL.value; val r = edgeR.value
             if (target != null && r > l) drawRoundRect(p.accent.copy(alpha = 0.24f), androidx.compose.ui.geometry.Offset(l, target.top), androidx.compose.ui.geometry.Size(r - l, target.height),
                 androidx.compose.ui.geometry.CornerRadius(target.height / 2))
-        }
-        .padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (t in Tab.entries) {
             val on = t == tab
             val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else Muted, tween(220), label = "tabInk")
-            Box(Modifier.onGloballyPositioned { spots[t] = it.boundsInParent() }.clip(RoundedCornerShape(26.dp)).clickable { if (!on) onPick(t) }.padding(horizontal = 18.dp, vertical = 11.dp)) {
+            Box(Modifier.onGloballyPositioned { spots[t] = it.boundsInParent() }.tap(kind = null, scale = 0.92f) { if (!on) onPick(t) }.clip(RoundedCornerShape(26.dp)).padding(horizontal = 18.dp, vertical = 11.dp)) {
                 Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, color = ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium))
             }
         }
