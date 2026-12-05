@@ -60,8 +60,9 @@ private val GPU = Color(0xFF5BE3D0)
 @Composable
 fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> Unit) {
     val kind = key.substringBefore('@')
-    Box(Modifier.expand(key).fillMaxSize().clip(RoundedCornerShape(26.dp)).background(LocalPalette.current.bg)) {
-        Backdrop {
+    // no second field here: the app's own field shows through, so opening a card starts no new simulation
+    Box(Modifier.expand(key).fillMaxSize().clip(RoundedCornerShape(26.dp)).background(LocalPalette.current.bg.copy(alpha = 0.72f))) {
+        run {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.tap(kind = null, onClick = onClose).size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) { Icon(Ic.Back, Ink, 18.dp) }

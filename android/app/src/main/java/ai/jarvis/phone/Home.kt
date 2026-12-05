@@ -103,6 +103,7 @@ private fun Hero(state: AppState, now: Long, onWeather: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val alerts = state.weather?.alerts.orEmpty()
                 if (state.weather != null) Pill(if (alerts.isEmpty()) "No alerts" else alerts.first().event, if (alerts.isEmpty()) Good else Warn)
+                state.weather?.let { w -> sunNext(w, h * 60 + SimpleDateFormat("m", Locale.getDefault()).format(d).toInt())?.let { Pill(it, Sun) } }
                 Pill(when (state.linked) { true -> "Linked"; false -> "PC unreachable"; null -> "Linking…" }, if (state.linked == false) Warn else p.accent)
             }
         }
@@ -134,8 +135,16 @@ private fun WeatherTile(w: Weather?, tag: Pair<String, Long>?, modifier: Modifie
         TileHead(Ic.Cloud, "Weather", w?.at, Sun.copy(alpha = 0.9f), tag)
         Spacer(Modifier.height(10.dp))
         if (w == null) { Text("Loading…", style = MaterialTheme.typography.bodyMedium); return@Glass }
-        Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
-        Text(w.summary, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 17.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
+            Spacer(Modifier.width(8.dp))
+            w.today?.let { Text("H ${it.high ?: "–"}°  L ${it.low ?: "–"}°", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), modifier = Modifier.padding(bottom = 8.dp)) }
+        }
+        Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // the next thing worth knowing (not the alert: the alerts card has that)
+        insights(w).firstOrNull { w.alerts.none { a -> it.startsWith(a.event) } }?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, color = Sun.copy(alpha = 0.9f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Spacer(Modifier.weight(1f))
         Spark(w.hours.mapNotNull { it.temp }.take(12), Sun, Modifier.fillMaxWidth().height(22.dp))
     }
@@ -164,7 +173,14 @@ private fun PcTile(t: Tile?, tag: Pair<String, Long>?, modifier: Modifier, onCli
         Spacer(Modifier.weight(1f))
         val m = t?.let { meters(it.text) }.orEmpty()
         if (m.isEmpty()) Text(if (t == null) "Loading…" else t.text, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
-        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { m.take(2).forEach { (k, v) -> Ring(k, v, 58.dp, if (v > 85) Warn else p.accent) } }
+        else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { m.take(2).forEach { (k, v) -> Ring(k, v, 54.dp, if (v > 85) Warn else p.accent) } }
+            Spacer(Modifier.height(8.dp))
+            val high = m.filter { it.second > 85 }.map { it.first }
+            val gpu = m.firstOrNull { it.first == "GPU" }?.second
+            Text(if (high.isEmpty()) "All normal" + (gpu?.let { " · GPU $it%" } ?: "") else "${high.joinToString(" and ")} high · " + m.first { it.first == high.first() }.second + "%",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, color = if (high.isEmpty()) Good else Warn), maxLines = 1, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         Spacer(Modifier.weight(1f))
     }
 }
@@ -178,7 +194,15 @@ private fun TextTile(kind: String, t: Tile?, tag: Pair<String, Long>?, lines: In
             Icon(Ic.Chevron, Faint, 14.dp)
         }
         Spacer(Modifier.height(10.dp))
-        Text(t?.text?.let(::plain) ?: "Loading…", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = Ink.copy(alpha = 0.88f)), maxLines = lines, overflow = TextOverflow.Ellipsis)
+        val top = if (kind == "news") t?.text?.let(::stories).orEmpty().take(3) else emptyList()
+        if (top.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            top.forEach { s ->
+                Column {
+                    Text(s.source.uppercase() + (if (s.time.isNotBlank()) "  ·  " + s.time else ""), style = MaterialTheme.typography.labelSmall.copy(color = LocalPalette.current.accentSoft.copy(alpha = 0.8f), letterSpacing = 1.sp), maxLines = 1)
+                    Text(s.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp, color = Ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else Text(t?.text?.let(::plain) ?: "Loading…", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = Ink.copy(alpha = 0.88f)), maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
 }
 

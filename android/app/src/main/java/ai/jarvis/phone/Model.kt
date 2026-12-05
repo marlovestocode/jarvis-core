@@ -120,3 +120,45 @@ data class TripInfo(val plan: TripPlan?, val commute: Commute?) {
         }
     }
 }
+
+// ---------- what matters in the weather, in a few plain lines (most important first) ----------
+/** "3 pm" from "2026-12-05T15:00". */
+fun hourName(t: String): String {
+    val h = t.substringAfter('T').take(2).toIntOrNull() ?: return t
+    return "${if (h % 12 == 0) 12 else h % 12} ${if (h < 12) "am" else "pm"}"
+}
+
+/** "5:42 pm" from "17:42". */
+fun clock12(hhmm: String): String {
+    val parts = hhmm.substringAfter('T').split(":")
+    val h = parts.getOrNull(0)?.toIntOrNull() ?: return hhmm
+    val m = parts.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0
+    return "${if (h % 12 == 0) 12 else h % 12}:${"%02d".format(m)} ${if (h < 12) "am" else "pm"}"
+}
+
+fun insights(w: Weather): List<String> = buildList {
+    w.alerts.firstOrNull()?.let { add(it.event + (it.ends.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${clock12(e)}" } ?: "")) }
+    val later = w.hours.drop(1)
+    val wet = later.firstOrNull { (it.rain ?: 0) >= 30 }
+    when {
+        wet != null -> add("Rain likely around ${hourName(wet.time)} (${wet.rain}%)")
+        (w.today?.rain ?: 0) >= 20 -> add("${w.today?.rain}% chance of rain today")
+        later.isNotEmpty() -> add("Dry for the next ${later.size + 1} hours")
+    }
+    val t0 = w.days.getOrNull(0)?.high; val t1 = w.days.getOrNull(1)?.high
+    if (t0 != null && t1 != null && kotlin.math.abs(t1 - t0) >= 8) add("Tomorrow ${kotlin.math.abs(t1 - t0)}° ${if (t1 < t0) "cooler" else "warmer"}")
+    if ((w.gusts ?: 0) >= 25) add("Gusts to ${w.gusts} ${w.unitW}")
+    w.today?.uv?.let { if (it >= 7) add("UV ${"%.0f".format(it)}, high around midday") }
+    if ((w.aqi ?: 0) > 100) add("Air quality ${w.aqiCat.lowercase()}")
+}.take(3)
+
+/** The next sunrise or sunset from now: "Sunset 5:42 pm". */
+fun sunNext(w: Weather, nowHm: Int): String? {
+    val d = w.today ?: return null
+    fun hm(s: String) = s.substringAfter('T').split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (it.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0) }
+    return when {
+        d.sunrise.isNotEmpty() && nowHm < hm(d.sunrise) -> "Sunrise ${clock12(d.sunrise)}"
+        d.sunset.isNotEmpty() && nowHm < hm(d.sunset) -> "Sunset ${clock12(d.sunset)}"
+        else -> w.days.getOrNull(1)?.sunrise?.takeIf { it.isNotEmpty() }?.let { "Sunrise ${clock12(it)}" }
+    }
+}

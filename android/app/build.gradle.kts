@@ -39,6 +39,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
+        // R8-optimised like release, but signed with the debug key: it installs over the debug app on the phone (same
+        // signature, so the Keystore pairing keys survive) and runs Compose at release speed. Debug Compose is several
+        // times slower and is what made opening cards stutter.
+        create("smooth") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

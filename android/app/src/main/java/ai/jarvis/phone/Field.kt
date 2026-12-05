@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -67,6 +68,7 @@ class Field {
     // drawing scratch, sized with the grid so a frame allocates nothing
     internal var e = FloatArray(0); internal var px = FloatArray(0); internal var py = FloatArray(0); internal var lines = FloatArray(0)
     internal val buf = Array(6) { FloatArray(0) }; internal val cnt = IntArray(6)
+    internal var sinC = FloatArray(0); internal var cosC = FloatArray(0); internal var sinR = FloatArray(0); internal var cosR = FloatArray(0)
     private var scrollV = 0f; private var sweepDir = 0; private var sweepX = 0f
     internal var reveal = 1f; private var revealing = false
     internal var think = 0f; internal var voice = 0f
@@ -80,6 +82,8 @@ class Field {
         val k = cols * rows
         u = FloatArray(k); p = FloatArray(k); n = FloatArray(k); e = FloatArray(k); px = FloatArray(k); py = FloatArray(k); lines = FloatArray(k * 8)
         for (b in 0 until 6) buf[b] = FloatArray(k * 2)
+        sinC = FloatArray(cols); cosC = FloatArray(cols); sinR = FloatArray(rows); cosR = FloatArray(rows)
+        for (r in 0 until rows) { val a = y(r) / h * 9f; sinR[r] = sin(a); cosR[r] = kotlin.math.cos(a) }
     }
     internal fun x(c: Int, r: Int) = (c - 1) * sp + if (r % 2 == 1) sp / 2 else 0f
     internal fun y(r: Int) = (r - 1) * sp * 0.9f
@@ -112,7 +116,7 @@ class Field {
             for (r in 1 until rows - 1) for (c in 1 until cols - 1) {
                 val i = r * cols + c
                 val lap = u[i - 1] + u[i + 1] + u[i - cols] + u[i + cols] - 4 * u[i]
-                n[i] = (2 * u[i] - p[i] + 0.22f * lap) * 0.972f
+                n[i] = (2 * u[i] - p[i] + 0.3f * lap) * 0.95f
             }
             val o = p; p = u; u = n; n = o
         }
@@ -137,13 +141,14 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
     val density = LocalDensity.current
     LaunchedEffect(f) {
         val t0 = withFrameNanos { it }; var last = t0
-        while (true) withFrameNanos { now -> f.tick((now - t0) / 1e9f, ((now - last) / 1e9f).coerceAtMost(0.05f)); last = now }
+        // the field runs at 60 Hz whatever the screen's rate: half the work on a 120 Hz phone, and the UI keeps its full rate
+        while (true) withFrameNanos { now -> if (now - last >= 15_500_000L) { f.tick((now - t0) / 1e9f, ((now - last) / 1e9f).coerceAtMost(0.05f)); last = now } }
     }
     val paints = remember { Array(6) { android.graphics.Paint().apply { isAntiAlias = true; strokeCap = android.graphics.Paint.Cap.ROUND } } }
     val linePaint = remember { android.graphics.Paint().apply { isAntiAlias = true } }
     CompositionLocalProvider(LocalField provides f) {
         Box(Modifier.fillMaxSize().background(p.bg)
-            .onSizeChanged { f.resize(it.width.toFloat(), it.height.toFloat(), with(density) { 14.dp.toPx() }) }
+            .onSizeChanged { f.resize(it.width.toFloat(), it.height.toFloat(), with(density) { 18.dp.toPx() }) }
             // touches ripple the field; the event is only watched, never taken, so every button still gets it
             .pointerInput(f) {
                 awaitPointerEventScope {
@@ -158,7 +163,8 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
                     }
                 }
             }) {
-            Canvas(Modifier.fillMaxSize()) {
+            // its own layer: redrawing the field never redraws the cards above it
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
                 f.frame.intValue   // read: redraw each simulated frame
                 if (f.cols == 0) return@Canvas
                 val core = f.anchors["core"]?.center ?: Offset(size.width * 0.12f, size.height * 0.06f)
@@ -169,19 +175,24 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
                 var nl = 0
                 val t = f.frame.intValue / 60f
                 val u = f.u; val cols = f.cols
+                // the idle drift sin(a·x − b·y + ωt), split into per-column and per-row parts so each dot costs two multiplies
+                val sc = f.sinC; val cc = f.cosC; val sr = f.sinR; val cr = f.cosR
+                for (c in 0 until cols) { val a = f.x(c, 0) / size.width * 7f + t * 0.45f; sc[c] = sin(a); cc[c] = kotlin.math.cos(a) }
+                val far = f.think > 0.01f || f.reveal < 1f
                 for (r in 1 until f.rows - 1) for (c in 1 until cols - 1) {
                     val i = r * cols + c
                     val gx = u[i + 1] - u[i - 1]; val gy = u[i + cols] - u[i - cols]
                     val x = f.x(c, r) + gx * f.sp * 0.08f; val y = f.y(r) + gy * f.sp * 0.08f
-                    val dc = hypot(x - core.x, y - core.y)
                     // the mark's own idle drift, scaled up to the whole screen
-                    var s = 0.5f + 0.5f * sin(x / size.width * 7f - y / size.height * 9f + t * 0.45f)
+                    var s = 0.5f + 0.5f * (sc[c] * cr[r] - cc[c] * sr[r])
                     var v = 0.10f + 0.14f * s * s
-                    // thinking: light travels inward along the field to the mark
-                    s = max(0f, sin(dc / f.sp * 0.6f + t * 4.2f)); s *= s; s *= s; s *= s
-                    v += f.think * 0.25f * s * max(0f, 1f - dc / (size.width * 1.8f))
+                    if (far) {
+                        val dc = hypot(x - core.x, y - core.y)
+                        // thinking: light travels inward along the field to the mark
+                        if (f.think > 0.01f) { s = max(0f, sin(dc / f.sp * 0.6f + t * 4.2f)); s *= s; s *= s; s *= s; v += f.think * 0.25f * s * max(0f, 1f - dc / (size.width * 1.8f)) }
+                        v *= ((f.reveal * size.height * 1.2f - dc) / (f.sp * 8)).coerceIn(0f, 1f)
+                    }
                     v += min(0.7f, abs(u[i]) * 0.8f)
-                    v *= ((f.reveal * size.height * 1.2f - dc) / (f.sp * 8)).coerceIn(0f, 1f)
                     e[i] = v * g; px[i] = x; py[i] = y
                     val b = when { v < 0.12f -> 0; v < 0.2f -> 1; v < 0.32f -> 2; v < 0.5f -> 3; v < 0.75f -> 4; else -> 5 }
                     val k = cnt[b]; buf[b][k * 2] = x; buf[b][k * 2 + 1] = y; cnt[b] = k + 1
