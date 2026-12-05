@@ -21,7 +21,7 @@ function brainFallback(r) {
 function createRemoteChat({ brain, status, research, pause, resume, now = Date.now, code = () => String(1000 + Math.floor(Math.random() * 9000)) } = {}) {
   for (const [n, f] of Object.entries({ brain, status, research, pause, resume })) if (typeof f !== 'function') throw new TypeError(`remote chat needs ${n}`);
   let pending = null;       // { code, until }
-  const HELP = ['**Jarvis by chat**', '`status` : the report, now', '`research` : the research agent\'s picks', '`pause` : stop paper orders now', '`resume` : start them again (asks for a code)', 'Anything else: ask me in plain words. I can look things up, news, weather, math, lyrics, your lists, past chats, StockMan and my own status. I do not act on the PC from here (apps, files, music, timers, windows, settings).'].join('\n');
+  const HELP = ['**Jarvis by chat**', '`status` : the report, now', '`research` : the research agent\'s picks', '`pause` : stop paper orders now', '`resume` : start them again (asks for a code)', 'Anything else: ask me in plain words. I can look things up, news, weather, math, lyrics, your lists, your timers and reminders, past chats, StockMan and my own status. I do not act on the PC from here (apps, files, music, setting timers, windows, settings).'].join('\n');
 
   async function handle(text) {
     const raw = String(text ?? '').trim();

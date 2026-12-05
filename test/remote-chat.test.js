@@ -154,7 +154,7 @@ const { toolDeps } = require('./helpers/tool-deps');
 const { createTaskTools } = require('../src/core/tools/tasks');
 const { loadGroups, buildCatalog } = require('../src/core/skills');
 const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC. This is a rule for chat, not a fault: nothing is broken or disconnected, and retrying will not change it.";
-const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
+const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc', 'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status'];
@@ -162,7 +162,7 @@ const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'look
 const MUST_DENY = ['open_app', 'close_app', 'focus_window', 'list_windows', 'find_files', 'open_path', 'move_files', 'delete_to_recycle_bin', 'set_system_volume', 'lock_screen', 'power', 'window_arrange', 'end_unresponsive_app',
   'clipboard_read', 'clipboard_write', 'clipboard_history', 'screenshot', 'screen_look', 'read_document', 'search_file_text', 'list_recent_files', 'copy_files', 'zip_files', 'browser_open_url', 'browser_read_page', 'browser_history_search',
   'media_control', 'youtube_music', 'ytm_play_library', 'set_timer', 'set_alarm', 'set_reminder', 'cancel_timer', 'monitor_set', 'routine_close', 'task_run', 'task_control', 'globe_focus', 'open_dashboard', 'self_log',
-  'audio_output_set', 'brightness_set', 'wifi_set', 'bluetooth_set', 'remember', 'forget_memory', 'list_clear'];
+  'audio_output_set', 'brightness_set', 'wifi_set', 'bluetooth_set', 'remember', 'forget_memory', 'list_clear', 'phone_card'];
 test('remote over the real catalog: the allowed list runs, every other tool is refused with the chat text, and the PC-side tools are all in the refused set', async () => {
   const d = toolDeps(); d.tasks = createTaskTools({ runner: {} });
   const cat = buildCatalog(loadGroups(d)), called = [];

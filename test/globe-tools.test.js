@@ -84,7 +84,7 @@ test('the group: loads with a localBridges dependency, not without; after knowle
   assert.ok(cat.ids.includes('globe'));
   // after knowledge (a tie goes to the earlier group) and after the original groups: appended last, as the catalog tests expect for new groups
   assert.ok(cat.ids.indexOf('globe') > cat.ids.indexOf('knowledge'));
-  assert.equal(cat.ids[cat.ids.length - 1], 'globe');
+  assert.equal(cat.ids.filter(id => id !== 'phone').at(-1), 'globe');   // phone (2026-12-05) was appended after it
   const { localBridges, ...bare } = deps;
   assert.ok(!buildCatalog(loadGroups(bare)).ids.includes('globe'));
   assert.ok(buildCatalog(loadGroups(bare)).missing.some(m => m.id === 'globe' && !m.error));

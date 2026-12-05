@@ -33,7 +33,8 @@
 //   POST /api/widget/start                         { challenge }
 //   POST /api/widget { deviceId, challenge, signature }   the widget key's read: weather and alert names at home and how many inbox
 //                                      items wait (a count, never their text). No session; nothing personal.     | a bad signature is a strike
-//   POST /api/weather                  { ok, forecast, alerts, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full
+//   POST /api/weather                  { ok, forecast, alerts, glance, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full,
+//                                      and the lines Jarvis put on the weather card (glance.js)
 //   POST /api/inbox/wait               like /api/inbox, but waits up to 25 s for something to arrive (the app's live connection)
 // Actions from the native app (owner-approved 2026-12-05: the phone may change lists and run routines while unlocked). A risky one needs a
 // fresh fingerprint: the answer is { confirm, action } and the app signs that action text with the main key (pairing.checkConfirm).
@@ -95,7 +96,7 @@ const SECURITY_HEADERS = {
 
 function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
-  voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null,
+  voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null, glance = null,
   routines = null, lists = null, trip = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
@@ -169,7 +170,7 @@ function createPhoneServer({
   // home weather as data for the native app; the text the alerts carry is the NWS's, shown as text only
   async function weatherData() {
     if (!weather) return { ok: false, error: 'Not available.' };
-    try { const w = await weather(); return { ok: true, forecast: w.forecast || null, alerts: Array.isArray(w.alerts) ? w.alerts : [], at: Date.now() }; }
+    try { const w = await weather(); return { ok: true, forecast: w.forecast || null, alerts: Array.isArray(w.alerts) ? w.alerts : [], glance: glance ? glance.get() : [], at: Date.now() }; }
     catch (err) { log(`phone: weather failed: ${String(err?.message || err).slice(0, 120)}`); return { ok: false, error: 'Not available right now.', at: Date.now() }; }
   }
   // what a widget may show without the fingerprint: now and today's weather at home, alert names, and how many inbox items wait

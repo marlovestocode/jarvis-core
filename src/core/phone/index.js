@@ -12,6 +12,7 @@
 //   here(lat, lon)     → text                                the weather at the phone's place (Phase 4)
 //   globe()            → { home: { name, lat, lon } }        the home pin for the light globe (Phase 5)
 //   weather()          → { forecast, alerts }                home weather as data for the native app (knowledge/weather.js shapes)
+//   glance             → phone/glance.js: the lines Jarvis put on the app's weather card (phone_card), sent with the weather
 //   allowed(url)       → the network policy for push pings (source 'phone', switch online.phone); fetch for tests
 // notify(text, kind) puts a line in the phone's inbox and pings the phone (push.js: an empty ping, the text stays on the PC).
 const path = require('node:path');
@@ -35,7 +36,7 @@ const PHOTO_Q = 'What is in this photo? Name the main things and read any import
 
 function createPhone({
   dir, chat, tools = null, alert = () => {}, notifyUnlock = () => true, log = () => {}, port = PHONE_PORT, now = Date.now,
-  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, routines = null, lists = null, trip = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
+  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
 }) {
   const store = createPhoneStore({ dir, now, log });
   const inbox = createInbox({ now });
@@ -74,7 +75,7 @@ function createPhone({
   }
 
   const server = createPhoneServer({
-    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, routines, lists, trip, push, inbox,
+    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, push, inbox,
     isPaused: () => !!store.get().paused,
     onPanic: device => panic(`the phone "${device.name}"`),
     onUnlock: device => { if (notifyUnlock()) alert(`Your phone "${device.name}" unlocked Jarvis at ${clock(now())}. Not you? Send \`lock phone\` to the Discord bot, or unpair it in Settings → PHONE.`); },
