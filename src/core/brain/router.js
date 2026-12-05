@@ -56,6 +56,10 @@ const GLOBE_Q = new RegExp(
     /\bany fires (?:are )?(?:over|above|near|in|burning)\b/.source,
     /\bany flights (?:are )?(?:over|above|near|overhead|in the air|airborne)\b/.source,
     /\b(?:flights|fires) (?:are |is )?(?:over|above|near|in the air|overhead|burning)\b/.source,
+    // transit (the one agency the user set up): "where's the 7 bus", "how many buses are running", "the nearest tram"; not a stop, a ticket or a schedule
+    /\bwhere(?:['’]s| is| are) (?:the |my )?(?:(?:route|number|line) )?[a-z]?\d{1,3}[a-z]? (?:bus|tram|metro|streetcar|train)\b(?! (?:to|from|stop|station|pass|ticket|schedule|fare|timetable))/.source,
+    /\bhow many (?:buses|trams|streetcars) (?:are )?(?:running|moving|near|nearby|out|on (?:the )?road|in service|right now)\b/.source,
+    /\b(?:nearest|closest) (?:bus|tram|streetcar)\b(?! (?:stop|station|pass|ticket|schedule|fare|timetable))/.source,
   ].join('|')
   + '))', 'i');
 // A follow-up with no noun and no FACT word ("which of those is the closest?", "show me the fastest"). Anchored, so a noun after the superlative, or no

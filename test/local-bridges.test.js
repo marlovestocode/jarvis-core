@@ -123,12 +123,13 @@ test('each bridge allows exactly the paths in the spec §1.1 table, and no other
     world: ['/world', '/world/health', '/world/layer', '/world/radio'],
     ocean: ['/x/sst', '/x/health'],
     smoke: ['/smoke', '/smoke/health'],
+    transit: ['/transit', '/transit/health'],
   };
   assert.deepEqual(Object.keys(ROUTES).sort(), Object.keys(TABLE).sort());
   for (const name of Object.keys(TABLE)) assert.deepEqual([...ROUTES[name]].sort(), [...TABLE[name]].sort(), name);
   assert.ok(Object.isFrozen(ROUTES) && Object.values(ROUTES).every(Object.isFrozen));
   // and the client agrees with that list: every path of every other bridge, and the sleep routes, are refused
-  const everything = [...new Set([...Object.values(TABLE).flat(), '/ships/sleep', '/lightning/sleep', '/flights/sleep'])];
+  const everything = [...new Set([...Object.values(TABLE).flat(), '/ships/sleep', '/lightning/sleep', '/flights/sleep', '/transit/sleep'])];
   const { bridges, f } = make();
   for (const name of Object.keys(TABLE)) {
     for (const p of everything.filter(p => !TABLE[name].includes(p))) {
@@ -603,4 +604,22 @@ test('/world/radio: the genre words are the 20 of the wallpaper bridge, and the 
   for (const key of ['cc', 'lat', 'lon', 'km', 'genre', 'q', 'n']) assert.ok(new RegExp('`' + key + '`').test(row), `the doc row names ${key}`);
   assert.ok(/No `id` key/.test(row), 'the doc says there is no id key');
   assert.equal(RADIO_GENRES.length, 20);
+});
+
+// Plan 17 task 4: the transit bridge (47816). Core only ever reads it: a bare GET /transit never wakes its poll, there is no sleep route, no query is allowed.
+test('transit: port 47816, only /transit and /transit/health, no query (so core never wakes the poll), a bad health shape refuses, a body over 2 MB is cut off', async () => {
+  assert.deepEqual([...ROUTES.transit].sort(), ['/transit', '/transit/health']);
+  const okHealth = { ok: true, configured: true, state: 'ok', asleep: false, vehicles: 3, extra: 'ignored' };
+  const { bridges, f } = make({ '/transit': json({ configured: true, state: 'ok', vehicles: [] }), '/transit/health': json(okHealth) });
+  const r = await bridges.get('transit', '/transit');
+  assert.equal(r.ok, true);
+  const c = f.calls.find(x => new URL(x.url).pathname === '/transit');
+  assert.equal(new URL(c.url).port, '47816'); assert.equal(new URL(c.url).search, '', 'a bare read: no ?on=1');
+  assert.equal(c.init.method || 'GET', 'GET');
+  assert.equal((await bridges.get('transit', '/transit', { on: '1' })).ok, false, 'a query is refused');
+  assert.equal((await bridges.get('transit', '/transit/sleep')).reason, 'path not allowed');
+  const bad = make({ '/transit': json({ vehicles: [] }), '/transit/health': json({ ok: true, configured: 'yes', state: 'ok', asleep: false, vehicles: 3 }) });
+  assert.equal((await bad.bridges.get('transit', '/transit')).ok, false, 'a health answer of the wrong shape');
+  const big = make({ '/transit': json('{"vehicles":["' + 'x'.repeat(2 * 1024 * 1024 + 10) + '"]}'), '/transit/health': json(okHealth) });
+  assert.equal((await big.bridges.get('transit', '/transit')).ok, false, 'over the 2 MB cap');
 });

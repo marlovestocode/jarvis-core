@@ -11,7 +11,7 @@ const HOST = '127.0.0.1';
 const TIMEOUT_MS = 2000;
 const HEALTH_RECHECK_MS = 60 * 1000;
 const CAP_DEFAULT = 512 * 1024;
-const CAP_SNAPSHOT = 2 * 1024 * 1024;   // /flights /ships /lightning /x/sst (spec §1.3: /ships alone is 1.1 MB)
+const CAP_SNAPSHOT = 2 * 1024 * 1024;   // /flights /ships /lightning /x/sst /transit (spec §1.3: /ships alone is 1.1 MB; a big city's /transit is up to 1.5 MB)
 
 const HEX6 = /^[0-9a-f]{6}$/i;
 const CALLSIGN = /^[A-Z0-9]{3,8}$/i;
@@ -47,6 +47,13 @@ const BRIDGES = new Map([
     port: 47808, health: '/ships/health',
     shape: shape({ configured: isBool, connected: isBool, asleep: isBool, ships: isNum, messages: isNum }),
     routes: { '/ships': { cap: CAP_SNAPSHOT }, '/ships/info': { query: { mmsi: { re: MMSI } } }, '/ships/health': {} },
+  }],
+  // plan 17: the transit bridge (the one agency the user set up). A bare GET /transit never wakes its poll (only the wallpaper's ?on=1 does, and core's table has no `on` key), so a voice
+  // question never makes the bridge ask the agency. `/transit/sleep` is not here, like the other sleep routes.
+  ['transit', {
+    port: 47816, health: '/transit/health',
+    shape: shape({ configured: isBool, state: isStr, asleep: isBool, vehicles: isNum }),
+    routes: { '/transit': { cap: CAP_SNAPSHOT }, '/transit/health': {} },
   }],
   ['lightning', {
     port: 47809, health: '/lightning/health',

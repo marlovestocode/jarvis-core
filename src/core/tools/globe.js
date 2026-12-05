@@ -45,11 +45,11 @@ const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
 const { createDrawTools } = require('./globe-draw');
 
-const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
-const LAYER_WORD = { flights: 'planes', ships: 'ships', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
-const NOUN = { flights: ['plane', 'planes'], ships: ['ship', 'ships'], quakes: ['quake', 'quakes'], fires: ['fire', 'fires'], disasters: ['disaster alert', 'disaster alerts'] };
-const SOURCE = { flights: 'live flights feed', ships: 'live ships feed', quakes: 'live quake feed', fires: 'live fire feed', disasters: 'live disaster feed' };
-const FEED = { flights: { bridge: 'flights', path: '/flights', label: 'flights feed' }, ships: { bridge: 'ships', path: '/ships', label: 'ships feed' } };
+const LAYERS = ['flights', 'ships', 'transit', 'quakes', 'fires', 'disasters'];
+const LAYER_WORD = { flights: 'planes', ships: 'ships', transit: 'transit vehicles', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
+const NOUN = { flights: ['plane', 'planes'], ships: ['ship', 'ships'], transit: ['vehicle', 'vehicles'], quakes: ['quake', 'quakes'], fires: ['fire', 'fires'], disasters: ['disaster alert', 'disaster alerts'] };
+const SOURCE = { flights: 'live flights feed', ships: 'live ships feed', transit: 'live transit feed', quakes: 'live quake feed', fires: 'live fire feed', disasters: 'live disaster feed' };
+const FEED = { flights: { bridge: 'flights', path: '/flights', label: 'flights feed' }, ships: { bridge: 'ships', path: '/ships', label: 'ships feed' }, transit: { bridge: 'transit', path: '/transit', label: 'transit feed' } };
 const WORLD = { bridge: 'world', path: '/world', label: 'world feed' };
 const NOT_LOADED = { quakes: 'quake', fires: 'fire', disasters: 'disaster' };
 
@@ -82,6 +82,7 @@ const NO_STATE = 'Could not tell what is on the globe: the wallpaper has not tol
 const NOTHING_SELECTED = 'Nothing is selected on the globe, so here is what the view shows.';
 const LOOKUP_FAILED = 'Could not look that up.';
 const CANT_POINT = "I can't point the globe at a quake, fire or alert yet.";
+const CANT_POINT_VEHICLE = "I can't point the globe at a bus, tram or train yet.";
 const CANT_POINT_ONE = "I can't point the globe at that one (its id is not usable).";
 const NO_LIST = "Could not follow up: I don't have a recent list; ask me again.";
 const COUNT_ONLY = 'Could not follow up: I only gave a count, not a list. Ask me for the list first.';
@@ -113,18 +114,20 @@ const plural = (n, layerNoun) => (n === 1 ? layerNoun[0] : layerNoun[1]);
 
 // ---- sanitising: outside text is cut down to what it needs ----
 const CALLSIGN_RE = /^[A-Z0-9]{1,8}$/;
+const ROUTE_RE = /^[A-Za-z0-9 .\/-]{1,12}$/;                                   // a transit route's short name (the agency's text): spoken only when it fits this
 const SHIP_NAME_RE = /^[A-Za-z0-9 .'&\/-]{1,20}$/;
 const DEST_RE = /^[A-Z0-9 .'&\/-]{1,20}$/;
 
 // ---- the filter: one table, key -> type, range or enum, layers, and the engine field it becomes ----
+const TRANSIT_MODE_LIST = ['bus', 'tram', 'metro', 'train', 'ferry', 'other'];
 const SHIP_CLASSES = ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'military', 'other'];
 const EVENT_TYPES = ['EQ', 'TC', 'FL', 'VO', 'DR', 'WF'];
 const F = (layers, field, op, t, extra = {}) => ({ layers, field, op, t, ...extra });
 const FILTER = {
   altitude_above_ft: F(['flights'], 'altitudeFt', 'gt', 'num', { min: 0 }),
   altitude_below_ft: F(['flights'], 'altitudeFt', 'lt', 'num', { min: 0 }),
-  speed_above_kt: F(['flights', 'ships'], 'speedKt', 'gt', 'num', { min: 0 }),
-  speed_below_kt: F(['flights', 'ships'], 'speedKt', 'lt', 'num', { min: 0 }),
+  speed_above_kt: F(['flights', 'ships', 'transit'], 'speedKt', 'gt', 'num', { min: 0 }),
+  speed_below_kt: F(['flights', 'ships', 'transit'], 'speedKt', 'lt', 'num', { min: 0 }),
   vertical_rate_above_fpm: F(['flights'], 'verticalFpm', 'gt', 'num', { min: 0 }),
   vertical_rate_below_fpm: F(['flights'], 'verticalFpm', 'lt', 'num', { min: 0 }),
   airline: F(['flights'], 'airlinePrefix', 'eq', 'airline'),
@@ -135,6 +138,9 @@ const FILTER = {
   ship_class: F(['ships'], 'shipClass', 'eq', 'enum', { values: SHIP_CLASSES }),
   destination: F(['ships'], 'destination', 'eq', 'str'),
   flag: F(['ships'], 'flag', 'eq', 'flag'),
+  route: F(['transit'], 'route', 'eq', 'route'),
+  mode: F(['transit'], 'mode', 'eq', 'enum', { values: TRANSIT_MODE_LIST }),
+  delay_above_min: F(['transit'], 'delayMin', 'gt', 'num', { min: 0 }),
   magnitude_above: F(['quakes'], 'mag', 'gt', 'num', { min: 0, max: 10 }),
   newer_than_hours: F(['quakes', 'disasters'], 'ageMin', 'lt', 'num', { over: 0 }),
   acres_above: F(['fires'], 'acres', 'gt', 'num', { min: 0 }),
@@ -146,7 +152,7 @@ const FILTER_KEYS = Object.keys(FILTER);
 
 // An airline name or a three-letter code becomes the callsign prefix: src/core/globe/airlines.js (the 56-entry table of the wallpaper's flight filter; a name that is not in it
 // and is not three letters asks for the code).
-const forWords = layers => layers.map(l => LAYER_WORD[l]).join(' and ');
+const forWords = layers => { const w = layers.map(l => LAYER_WORD[l]); return w.length < 3 ? w.join(' and ') : `${w.slice(0, -1).join(', ')} and ${w[w.length - 1]}`; };
 const MEANING = { 7700: 'general emergency', 7600: 'radio failure', 7500: 'unlawful interference' };   // what the code is, as in the squawk-watch spec: never "in distress" or "hijacked"
 
 // one value -> { value } | { error }   (coerces numbers and booleans sent as text)
@@ -179,6 +185,7 @@ function checkValue(key, spec, v) {
     default: {                                                                      // 'str' and 'airline'
       const s = typeof v === 'string' ? v.trim() : null;
       if (s === null || s.length < 1 || s.length > 40) return { error: `${key} must be text of 1 to 40 characters.` };
+      if (spec.t === 'route') return ROUTE_RE.test(s) ? { value: s } : { error: `${key} must be a route name of 1 to 12 letters, digits or . / -.` };
       if (spec.t === 'airline') { const c = airlineCode(s); return c ? { value: c } : { error: 'give me the three-letter code of the airline, like DAL.' }; }
       return { value: s };
     }
@@ -229,13 +236,13 @@ const SORTS = {
   closest: { layers: LAYERS },
   highest: { layers: ['flights'], by: { flights: ['altitudeFt', 'desc'] } },
   lowest: { layers: ['flights'], by: { flights: ['altitudeFt', 'asc'] } },
-  fastest: { layers: ['flights', 'ships'], by: { flights: ['speedKt', 'desc'], ships: ['speedKt', 'desc'] } },
-  slowest: { layers: ['flights', 'ships'], by: { flights: ['speedKt', 'asc'], ships: ['speedKt', 'asc'] } },
+  fastest: { layers: ['flights', 'ships', 'transit'], by: { flights: ['speedKt', 'desc'], ships: ['speedKt', 'desc'], transit: ['speedKt', 'desc'] } },
+  slowest: { layers: ['flights', 'ships', 'transit'], by: { flights: ['speedKt', 'asc'], ships: ['speedKt', 'asc'], transit: ['speedKt', 'asc'] } },
   biggest: { layers: ['quakes', 'fires'], by: { quakes: ['mag', 'desc'], fires: ['acres', 'desc'] } },
   newest: { layers: ['quakes', 'disasters'], by: { quakes: ['ageMin', 'asc'], disasters: ['ageMin', 'asc'] } },
 };
 const SORT_WORDS = Object.keys(SORTS);
-const DEFAULT_SORT = { flights: 'highest', ships: 'fastest', quakes: 'biggest', fires: 'biggest', disasters: 'newest' };
+const DEFAULT_SORT = { flights: 'highest', ships: 'fastest', transit: 'fastest', quakes: 'biggest', fires: 'biggest', disasters: 'newest' };
 const CLOSEST_WHERE = 'closest to where? say near me or name a city.';
 
 // word + layer + reference point -> { sort } | { error }
@@ -265,6 +272,8 @@ function filterPhrases(entries, layer) {
       case 'callsign_starts_with': out.push(`with callsigns starting ${safeWords(value, 20).toUpperCase()}`); break;
       case 'destination': out.push(`reporting ${safeWords(value, 20) || 'that place'} as their destination, by name or code`); break;
       case 'flag': out.push(`with the ${value} flag`); break;
+      case 'route': out.push(`on route ${safeWords(value, 12) || 'that route'}`); break;
+      case 'delay_above_min': out.push(`more than ${value} min late`); break;
       case 'magnitude_above': out.push(`above magnitude ${value}`); break;
       case 'newer_than_hours': out.push(value === 1 ? 'in the last hour' : `in the last ${value} hours`); break;
       case 'acres_above': out.push(`over ${fmt(value)} acres`); break;
@@ -276,10 +285,12 @@ function filterPhrases(entries, layer) {
   return out;
 }
 const CLASS_NOUN = { cargo: ['cargo ship', 'cargo ships'], tanker: ['tanker', 'tankers'], passenger: ['passenger ship', 'passenger ships'], fishing: ['fishing vessel', 'fishing vessels'], pleasure: ['pleasure craft', 'pleasure craft'], tug: ['tug', 'tugs'], military: ['military-type ship', 'military-type ships'], other: ['other ship', 'other ships'] };
+const MODE_NOUN = { bus: ['bus', 'buses'], tram: ['tram', 'trams'], metro: ['metro train', 'metro trains'], train: ['train', 'trains'], ferry: ['ferry', 'ferries'], other: ['other vehicle', 'other vehicles'] };
 const EVENT_NAME = { EQ: 'earthquake', TC: 'tropical cyclone', FL: 'flood', VO: 'volcano', DR: 'drought', WF: 'wildfire' };
 function nounFor(layer, entries, n) {
   const get = k => entries.find(e => e.key === k)?.value;
   if (layer === 'ships' && get('ship_class')) return plural(n, CLASS_NOUN[get('ship_class')]);
+  if (layer === 'transit' && get('mode')) return plural(n, MODE_NOUN[get('mode')]);
   if (layer === 'flights' && typeof get('military') === 'boolean') return get('military') ? plural(n, ['military plane', 'military planes']) : 'non-military planes';
   if (layer === 'disasters' && (get('alert_level') || get('event_type'))) {
     const type = get('event_type') ? `${EVENT_NAME[get('event_type')]} alert` : 'disaster alert';
@@ -291,7 +302,9 @@ function nounFor(layer, entries, n) {
 // one clause per filtered field some in-area records do not report: "4 ships report no destination yet"
 const MISSING = {
   altitudeFt: (n, inArea) => `${n} ${n === 1 ? 'plane has' : 'planes have'} no altitude reported`,
-  speedKt: (n, inArea, layer) => (layer === 'ships' ? `${n} ${n === 1 ? 'ship has' : 'ships have'} no speed reported` : `${n} ${n === 1 ? 'plane has' : 'planes have'} no ground speed reported`),
+  speedKt: (n, inArea, layer) => (layer === 'ships' ? `${n} ${n === 1 ? 'ship has' : 'ships have'} no speed reported` : layer === 'transit' ? `${n} ${n === 1 ? 'vehicle has' : 'vehicles have'} no speed reported` : `${n} ${n === 1 ? 'plane has' : 'planes have'} no ground speed reported`),
+  route: n => `${n} ${n === 1 ? 'vehicle has' : 'vehicles have'} no route given`,
+  delayMin: n => `${n} ${n === 1 ? 'vehicle reports' : 'vehicles report'} no delay`,
   shipClass: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no type yet`,
   destination: n => `${n} ${n === 1 ? 'ship reports' : 'ships report'} no destination yet`,
   flag: n => `${n} ${n === 1 ? 'ship has' : 'ships have'} no flag on record`,
@@ -332,6 +345,13 @@ function itemParts(layer, it) {
     if (finite(it.speedKt)) parts.push(`${fmt(it.speedKt)} kt`);
     if (it.destination) parts.push(`reports ${DEST_RE.test(it.destination) ? it.destination : "a destination I can't read"}`);
     if (typeof it.flag === 'string' && /^[A-Z]{2}$/.test(it.flag)) parts.push(`flag ${it.flag}`);
+  } else if (layer === 'transit') {
+    // the route's short name is the agency's text: spoken only when it fits ROUTE_RE; the mode comes from a fixed table; the long name is never spoken
+    const r = typeof it.route === 'string' && ROUTE_RE.test(it.route.trim()) ? it.route.trim() : null;
+    parts.push(r ? `route ${r}` : 'a vehicle with no route');
+    if (it.mode && it.mode !== 'other') parts.push(it.mode);
+    if (finite(it.speedKt)) parts.push(`${fmt(it.speedKt * 1.15078)} mph`);
+    if (finite(it.delayMin)) { const m = Math.max(1, Math.round(Math.abs(it.delayMin))); parts.push(it.delayMin === 0 ? 'on time' : it.delayMin > 0 ? `${m} min late` : `${m} min early`); }
   } else if (layer === 'quakes') {
     if (finite(it.mag)) parts.push(`magnitude ${it.mag.toFixed(1)}`);
     const place = cleanText(it.place); if (place) parts.push(place);
@@ -378,7 +398,7 @@ function itemLines(layer, items, area, sortWord) {
 // How old a feed's answer is (thresholds, ages and the one clause) is globe/feed-words.js (plan 25, spec §13): envelope() on each body, clause() on the answer. This file keeps none of it.
 
 // the plan-01 client's refusal, or a body that is not usable -> the line the model says (the words are globe/feed-words.js, shared with the entity code)
-const FEED_KIND = { flights: 'flight', ships: 'ship', world: 'point' };
+const FEED_KIND = { flights: 'flight', ships: 'ship', transit: 'transit', world: 'point' };
 const feedLine = (feed, why) => missingLine({ kind: FEED_KIND[feed.bridge], why });
 const failureLine = (feed, res) => feedLine(feed, whyOf(res));
 
@@ -472,7 +492,9 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     if (!res || !res.ok) return { line: failureLine(feed, res) };
     const body = res.body;
     if (!isObj(body)) return { line: feedLine(feed, 'bad') };
-    if (layer === 'flights' || layer === 'ships') {
+    if (layer === 'transit') {
+      if (!Array.isArray(body.vehicles)) return { line: feedLine(feed, 'bad') };                    // an empty list is a real answer (none right now); not set up / off / not answering are refused below, from adapt
+    } else if (layer === 'flights' || layer === 'ships') {
       const rows = layer === 'flights' ? body.planes : body.ships;
       // the source decides, not `configured`: a bridge with no OpenSky login that serves the military feed is up, for military questions
       const milOnly = layer === 'flights' && body.source === MIL_ONLY;
@@ -487,6 +509,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     }
     let a;
     try { a = adapt(layer, body); } catch { return { line: feedLine(feed, 'bad') }; }
+    if (a.blocked) return { line: `Could not answer: ${a.blocked}.` };
     return { a, body };
   }
 
@@ -526,7 +549,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
 
   // area phrase as spoken after the noun: a sea reads "in the" for ships, quakes and fires
   function areaWords(layer, phrase) {
-    if (!phrase) return 'worldwide';
+    if (!phrase) return layer === 'transit' ? 'on the transit feed' : 'worldwide';
     return layer === 'flights' ? phrase : phrase.replace(/^over the /, 'in the ');
   }
 
@@ -587,6 +610,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   // show: true -> one select for the first item, then the line the view state allows
   async function showLine(layer, item, signal) {
     if (!item) return '';
+    if (layer === 'transit') return CANT_POINT_VEHICLE;
     if (layer !== 'flights' && layer !== 'ships') return CANT_POINT;
     const key = String(item.id);
     if (!KEY_RE.test(key)) return CANT_POINT_ONE;
@@ -950,16 +974,16 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     {
       name: 'globe_count', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
       examples: ['how many planes are over Texas', 'how many planes are in the air right now', 'how many ships are in the Gulf of Mexico', 'any planes squawking 7700', 'how many tankers are near me', 'how many earthquakes in the last day'],
-      hint: 'globe_count: how many planes, ships, quakes, fires or disasters are in a place right now; use it, never lookup_knowledge, for live counts',
-      description: 'Count what the live globe feeds show right now: planes, ships, quakes (M4.5 and up, 48 hours), US wildfires or disaster alerts, in a country, US state, sea or city (place), near the user (near_me), or worldwide when neither is given. Optional filter. Read-only; it does not move the globe.',
+      hint: 'globe_count: how many planes, ships, buses, trams, trains, quakes, fires or disasters are in a place right now; use it, never lookup_knowledge, for live counts',
+      description: 'Count what the live globe feeds show right now: planes, ships, buses and trams (transit), quakes (M4.5 and up, 48 hours), US wildfires or disaster alerts, in a country, US state, sea or city (place), near the user (near_me), or worldwide when neither is given. Optional filter. Read-only; it does not move the globe.',
       params: schema(['layer'], 'count'),
       run: (args, ctx) => ask('count', args, ctx?.signal),
     },
     {
       name: 'globe_list', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
-      examples: ['which planes are above 40,000 feet near me', 'which ships are heading to Houston', 'what was the biggest earthquake today', 'any wildfires over 10,000 acres', 'list the planes over Texas', 'show me the fastest ships near me'],
-      hint: 'globe_list: which planes, ships, quakes or fires (biggest, highest, fastest, nearest) in a place right now',
-      description: 'List the top planes, ships, quakes, fires or disaster alerts in a place right now, sorted (default: nearest for a city or near me, else highest planes, fastest ships, biggest quakes and fires, newest alerts). Optional filter; limit 1 to 10 (default 5). Set show true only when the user asks to see the first one on the globe.',
+      examples: ['which planes are above 40,000 feet near me', 'which ships are heading to Houston', 'what was the biggest earthquake today', 'any wildfires over 10,000 acres', "where's the 7 bus", 'show me the fastest ships near me'],
+      hint: "globe_list: which planes, ships, buses, trams, quakes or fires (biggest, highest, fastest, nearest) in a place right now; a bus: layer transit",
+      description: 'List the top planes, ships, buses and trams (layer transit, filter route), quakes, fires or disaster alerts in a place right now, sorted (default: nearest for a city or near me, else highest planes, fastest ships, biggest quakes and fires, newest alerts). Optional filter; limit 1 to 10 (default 5). Set show true only when the user asks to see the first one on the globe.',
       params: schema(['layer'], 'list'),
       run: (args, ctx) => ask('list', args, ctx?.signal),
     },
@@ -1035,11 +1059,12 @@ const FILTER_SCHEMA = {
   type: 'object', description: 'optional; only keys that fit the layer', additionalProperties: false,
   properties: {
     altitude_above_ft: n('planes, feet'), altitude_below_ft: n('planes, feet'),
-    speed_above_kt: n('planes, ships, knots'), speed_below_kt: n('planes, ships, knots'),
+    speed_above_kt: n('knots'), speed_below_kt: n('knots'),
     vertical_rate_above_fpm: n('planes, feet per minute'), vertical_rate_below_fpm: n('planes, feet per minute'),
     airline: s('planes: name or 3-letter code, e.g. Delta, DAL'), callsign_starts_with: s('planes'),
     military: { type: 'boolean', description: 'planes' }, squawk: s('planes: 7700'), type_code: s('planes: B738'),
     ship_class: { type: 'string', enum: SHIP_CLASSES, description: 'ships' }, destination: s('ships: port name'), flag: s('ships: 2 letters'),
+    route: s('transit, e.g. 7'), mode: { type: 'string', enum: TRANSIT_MODE_LIST, description: 'transit' }, delay_above_min: n('transit, min'),
     magnitude_above: n('quakes'), newer_than_hours: n('quakes, disasters; "today" is 24'),
     acres_above: n('fires'), contained_below_pct: n('fires'),
     alert_level: { type: 'string', enum: ['red', 'orange', 'green'], description: 'disasters' }, event_type: { type: 'string', enum: EVENT_TYPES, description: 'disasters' },

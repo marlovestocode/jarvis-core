@@ -207,7 +207,32 @@ const DISASTERS = {
   },
   unavailable: {},
 };
-const MANIFESTS = { flights: FLIGHTS, ships: SHIPS, quakes: QUAKES, fires: FIRES, disasters: DISASTERS };
+// Transit (plan 17): the transit bridge's /transit rows are [id, routeIdx, lat, lon, bearing|null, speedMs|null, ageS, delayS|null, dir|null], routeIdx 1-based into body.routes
+// ([routeId, short, long, modeCode, colour]; 0 = no route), modeCode 0 other, 1 bus, 2 tram, 3 metro, 4 train, 5 ferry (jarvis-desktop tools/transit-bridge.js). `route` matches the route's
+// SHORT name (its id when it has none), exactly and without regard to case or surrounding spaces, never a prefix: "7" does not match "70". Route names are the agency's text: the engine
+// keeps them raw; the tool speaks only the short name and the mode, cut down.
+const TRANSIT_MODES = ['other', 'bus', 'tram', 'metro', 'train', 'ferry'];
+const routeOf = (r, ctx) => (Number.isInteger(r[1]) && r[1] >= 1 && ctx.routes ? ctx.routes[r[1] - 1] : null) || null;
+const routeShort = (r, ctx) => { const x = routeOf(r, ctx); return x ? text(x[1]) || text(x[0]) : null; };
+const routeKey = s => s.trim().toLowerCase();
+const TRANSIT = {
+  id: r => r[0], lat: r => r[2], lon: r => r[3],
+  fields: {
+    route: { type: 'string', ops: ['eq', 'in'], get: routeShort,
+      compile(op, value) {
+        if (op === 'in') { if (!(Array.isArray(value) && value.length && value.every(x => typeof x === 'string' && x.trim()))) return { error: 'BAD_QUERY', detail: 'route needs route names' }; }
+        else if (!(typeof value === 'string' && value.trim())) return { error: 'BAD_QUERY', detail: 'route needs a route name' };
+        const want = new Set((op === 'in' ? value : [value]).map(routeKey));
+        return (r, ctx) => { const s = routeShort(r, ctx); return s !== null && want.has(routeKey(s)); };
+      } },
+    mode: strField((r, ctx) => { const x = routeOf(r, ctx); return TRANSIT_MODES[x && Number.isInteger(x[3]) && x[3] >= 0 && x[3] < TRANSIT_MODES.length ? x[3] : 0]; }, { ops: ['eq', 'in'] }),   // no static route list: everything is `other`
+    speedKt: numField(r => (finite(r[5]) ? r[5] / MS_PER_KT : null)),                       // null when the feed gave none: never 0
+    delayMin: numField(r => (finite(r[7]) ? r[7] / 60 : null), { unit: 'min', unavailableReason: 'the transit feed is not sending delays' }),   // 0 is "on time"; negative is early
+    routeName: shown((r, ctx) => { const x = routeOf(r, ctx); return x ? text(x[2]) : null; }),
+  },
+  unavailable: {},
+};
+const MANIFESTS = { flights: FLIGHTS, ships: SHIPS, transit: TRANSIT, quakes: QUAKES, fires: FIRES, disasters: DISASTERS };
 const manifestOf = layer => (typeof layer === 'string' && Object.hasOwn(MANIFESTS, layer) ? MANIFESTS[layer] : null);     // own keys only: 'constructor' is not a layer
 
 // ---- adapt ----
@@ -218,7 +243,7 @@ const arr = v => (Array.isArray(v) ? v : []);
 function adapt(layer, body) {
   if (!manifestOf(layer)) throw new Error(`unknown layer: ${layer}`);
   const b = body && typeof body === 'object' ? body : {};
-  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, env: null, milEnv: null, source: null, emergencies: null, dests: null, unavailable: new Set(), unavailableReasons: {}, capped: false, bridgeSource: null, milState: null, milAgeMs: null };
+  const ctx = { t: finite(b.t) ? b.t : null, dataAt: null, ageMs: null, stale: false, env: null, milEnv: null, source: null, emergencies: null, dests: null, unavailable: new Set(), unavailableReasons: {}, capped: false, bridgeSource: null, milState: null, milAgeMs: null, routes: null, blocked: null };
   let records, ageMs = null, source;
   if (layer === 'flights') {
     records = arr(b.planes); source = 'flights';
@@ -245,6 +270,17 @@ function adapt(layer, body) {
     if (Array.isArray(b.dests)) ctx.dests = b.dests.map(normaliseDestination);          // once, here, not once per row
     else { ctx.unavailable.add('destination'); ctx.unavailable.add('flag'); }
     ctx.capped = Math.max(finite(b.count) ? b.count : 0, records.length) >= SHIP_CAP;
+  } else if (layer === 'transit') {
+    records = arr(b.vehicles); source = 'transit'; ctx.routes = arr(b.routes);
+    ctx.env = envelope('transit', b);
+    ageMs = ctx.env.ageMs; ctx.dataAt = ctx.t; ctx.stale = ctx.env.stale;
+    // a body that is not a held answer at all: said plainly, with nothing listed (the tool refuses with this text). The bridge reports `unconfigured` with no request ever made, `offline` after
+    // its own failures, and `asleep` when the layer is off in the wallpaper (a bare read never wakes it, so what it holds is old and is not served as a list).
+    if (b.configured === false || b.state === 'unconfigured') ctx.blocked = 'transit is not set up';
+    else if (b.state === 'offline') ctx.blocked = 'the transit feed is not answering';
+    else if (b.asleep === true) ctx.blocked = 'the transit layer is off, turn it on in the globe';
+    // delays come from a second feed that many agencies do not publish: with none on any row the field is unavailable, never 0
+    if (!records.some(r => Array.isArray(r) && finite(r[7]))) { ctx.unavailable.add('delayMin'); ctx.unavailableReasons.delayMin = 'the transit feed is not sending delays'; }
   } else {
     const key = layer === 'disasters' ? 'gdacs' : layer;
     source = key;
@@ -261,7 +297,7 @@ function adapt(layer, body) {
     }
   }
   ctx.ageMs = ageMs; ctx.source = source;
-  return { records, ctx, unavailable: ctx.unavailable, capped: ctx.capped, ageMs, stale: ctx.stale, source };
+  return { records, ctx, unavailable: ctx.unavailable, capped: ctx.capped, ageMs, stale: ctx.stale, source, blocked: ctx.blocked };
 }
 
 // ---- runQuery ----
@@ -513,4 +549,4 @@ function createFollowUp({ now } = {}) {
   return { keep, refine, first, peek };
 }
 
-module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, shipClassOf, MANIFESTS, STALE_MS };
+module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, shipClassOf, TRANSIT_MODES, MANIFESTS, STALE_MS };

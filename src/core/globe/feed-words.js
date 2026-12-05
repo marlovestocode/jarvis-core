@@ -45,13 +45,13 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // stale when the bridge's age is over this, or unknown. The world feeds (quakes, fires, disasters, launches) use the bridge's own `stale` flag instead: core keeps no copy of their `every`.
 // A reader of another feed (lightning 3 min, ...) adds its row here with its first tool. radio_play and radio_stop make no freshness claim: they say only what the page confirmed.
-const FRESH_MS = Object.freeze({ flights: 5 * 60000, military: 4 * 60000, ships: 10 * 60000 });
+const FRESH_MS = Object.freeze({ flights: 5 * 60000, military: 4 * 60000, ships: 10 * 60000, transit: 2 * 60000 });   // transit: the bridge polls every 15 s and drops a vehicle silent for 5 min
 const CEILING_MS = 30 * 60000;      // OpenSky planes and ships older than this are not counted, listed or described (the ships bridge drops a silent vessel at the same age)
 const QUIET_MS = 5 * 60000;         // a world source the bridge flags stale (or whose last run failed) says so only when its data is at least this old
 const WAKE_WAIT_MS = 3000;          // a paused bridge is not down: wait this long for its poll
 const WAKE_POLL_MS = 500;
 
-const LABELS = Object.freeze({ flights: 'the flights feed', military: 'the military list', ships: 'the ships feed', quakes: 'the quake feed', fires: 'the fire feed', disasters: 'the disaster feed', launches: 'the launch list' });
+const LABELS = Object.freeze({ flights: 'the flights feed', military: 'the military list', ships: 'the ships feed', transit: 'the transit feed', quakes: 'the quake feed', fires: 'the fire feed', disasters: 'the disaster feed', launches: 'the launch list' });
 const WORLD_KEY = Object.freeze({ quakes: 'quakes', fires: 'fires', disasters: 'gdacs' });
 
 const make = (feed, ageMs, stale, o) => ({ feed, label: LABELS[feed], ageMs, stale, failing: false, tooOld: false, answeredAt: null, ...o });
@@ -66,6 +66,16 @@ function envelope(feed, body, opts) {
     const stale = ageMs === null || ageMs > FRESH_MS[feed];
     return make(feed, ageMs, stale, { failing: feed === 'ships' && stale && body.connected === false && o.settled === true, tooOld: ageMs !== null && ageMs > CEILING_MS,
       answeredAt: feedAge !== null && num(body.t) ? body.t + feedAge : null });
+  }
+  if (feed === 'transit') {
+    // the transit bridge serves no feed age of its own: the age is the newest vehicle's report age (the rows' own ageS, as of the bridge's snapshot); the bridge's note that the
+    // agency's own feed is old (state 'stale', reason 'old feed') makes it stale whatever the rows say. No rows: nothing to age.
+    const rows = Array.isArray(body.vehicles) ? body.vehicles : [];
+    let youngest = null;
+    for (const r of rows) { const a = Array.isArray(r) ? r[6] : null; if (known(a) && (youngest === null || a < youngest)) youngest = a; }
+    const ageMs = youngest === null ? null : youngest * 1000 + (known(o.ageS) ? o.ageS * 1000 : 0);
+    const old = body.state === 'stale' && body.reason === 'old feed';
+    return make(feed, ageMs, old || (ageMs !== null && ageMs > FRESH_MS.transit), {});
   }
   if (feed === 'military') {
     const mil = isObj(body.mil) ? body.mil : null;
@@ -162,7 +172,7 @@ const WAKE_PICK = Object.freeze({
   quakes: h => h.sources?.quakes?.at, fires: h => h.sources?.fires?.at, disasters: h => h.sources?.gdacs?.at,
 });
 
-const FEED_OF = { flight: { label: 'flights feed', thing: 'plane', setup: 'no OpenSky login' }, ship: { label: 'ships feed', thing: 'ship', setup: 'no AIS key' },
+const FEED_OF = { transit: { label: 'transit feed', thing: null, setup: 'no transit.json' }, flight: { label: 'flights feed', thing: 'plane', setup: 'no OpenSky login' }, ship: { label: 'ships feed', thing: 'ship', setup: 'no AIS key' },
   point: { label: 'world feed', thing: null, setup: null }, launch: { label: 'launch list', thing: null, setup: null }, radio: { label: 'radio list', thing: null, setup: null } };
 
 // a Missing { kind, why } -> the line the tool says (the questions spec's §5.3 wording). Always opens with "Could not", so it reads as a soft failure.

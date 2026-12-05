@@ -792,3 +792,48 @@ test('follow-up: the result still has listAgeMs, total and items, and now the ef
   assert.equal(r.listAgeMs, 0); assert.equal(r.items.length, 1);
   assert.equal(r.env.feed, 'flights');
 });
+
+// ---- plan 17 task 4: the transit layer ----
+const TNOW = 1_800_000_000_000;
+const tbody = (o = {}) => ({
+  configured: true, state: 'ok', reason: null, asleep: false, name: 'Test', t: TNOW, count: 5,
+  vehicles: [
+    ['a', 1, 10.00, 20, 90, 5, 4, 120, 0], ['b', 1, 10.01, 20, null, null, 6, null, null], ['c', 2, 10.02, 20, 0, 12, 3, -60, 1],
+    ['d', 3, 10.03, 20, 0, 3, 3, 0, 1], ['e', 0, 10.04, 20, 0, 1, 3, null, null],
+  ],
+  routes: [['r7', '7', 'Seven', 1, null], ['r70', '70', 'Seventy', 1, null], ['t1', 'T1', 'Tram one', 2, null]], ...o,
+});
+const tCount = (q, o) => { const a = adapt('transit', tbody(o)); return runQuery(a.records, { layer: 'transit', area: WORLD, op: 'count', ...q }, a.ctx); };
+
+test('transit: route matches the short name exactly (7 is not 70), trimmed and without case; an unknown route counts 0', () => {
+  assert.equal(tCount({ where: [{ field: 'route', op: 'eq', value: '7' }] }).total, 2);
+  assert.equal(tCount({ where: [{ field: 'route', op: 'eq', value: ' t1 ' }] }).total, 1);
+  assert.equal(tCount({ where: [{ field: 'route', op: 'eq', value: '9' }] }).total, 0);
+});
+test('transit: mode filter, speed from m/s, delay from seconds, and a missing speed or delay is counted in missing, not matched', () => {
+  assert.equal(tCount({ where: [{ field: 'mode', op: 'eq', value: 'bus' }] }).total, 3);
+  assert.equal(tCount({ where: [{ field: 'mode', op: 'eq', value: 'tram' }] }).total, 1);
+  const late = tCount({ where: [{ field: 'delayMin', op: 'gt', value: 1 }] });
+  assert.equal(late.total, 1); assert.equal(late.missing.delayMin, 2, 'b and e gave no delay');
+  const fast = tCount({ where: [{ field: 'speedKt', op: 'gt', value: 20 }] });
+  assert.equal(fast.total, 1, '12 m/s is about 23 knots');
+  assert.equal(fast.missing.speedKt, 1, 'b gave no speed');
+});
+test('transit: no delay on any row makes delayMin unavailable with a reason', () => {
+  const b = tbody(); for (const v of b.vehicles) v[7] = null;
+  const a = adapt('transit', b);
+  assert.ok(a.ctx.unavailable.has('delayMin')); assert.match(a.ctx.unavailableReasons.delayMin, /not sending delays/);
+});
+test('transit: unconfigured, offline and asleep answers are blocked with a plain reason; a good one is not', () => {
+  assert.match(adapt('transit', tbody({ configured: false, state: 'unconfigured', vehicles: [] })).blocked, /not set up/);
+  assert.match(adapt('transit', tbody({ state: 'offline' })).blocked, /not answering/);
+  assert.match(adapt('transit', tbody({ asleep: true })).blocked, /layer is off/);
+  assert.equal(adapt('transit', tbody()).blocked, null);
+});
+test('transit: sorted by distance from a point the nearest vehicle is first, and each item carries its short and long route name and its mode', () => {
+  const a = adapt('transit', tbody());
+  const r = runQuery(a.records, { layer: 'transit', area: WORLD, op: 'list', limit: 3, sort: { field: 'distance', from: { lat: 10.04, lon: 20 } } }, a.ctx);
+  assert.equal(r.items[0].id, 'e');
+  const first7 = runQuery(a.records, { layer: 'transit', area: WORLD, op: 'list', limit: 1, where: [{ field: 'route', op: 'eq', value: '7' }], sort: { field: 'speedKt', dir: 'desc' } }, a.ctx).items[0];
+  assert.equal(first7.route, '7'); assert.equal(first7.routeName, 'Seven'); assert.equal(first7.mode, 'bus');
+});

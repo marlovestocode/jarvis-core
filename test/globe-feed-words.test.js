@@ -45,7 +45,7 @@ const noClock = fn => { const real = Date.now; Date.now = () => { throw new Erro
 const T = 4102444800000;
 
 test('thresholds: one table, the numbers of the spec', () => {
-  assert.deepEqual({ ...FRESH_MS }, { flights: 300000, military: 240000, ships: 600000 });
+  assert.deepEqual({ ...FRESH_MS }, { flights: 300000, military: 240000, ships: 600000, transit: 120000 });
   assert.equal(CEILING_MS, 1800000); assert.equal(QUIET_MS, 300000); assert.equal(WAKE_WAIT_MS, 3000);
 });
 
