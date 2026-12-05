@@ -19,6 +19,8 @@ const real = new Map(buildCatalog(loadGroups(d)).groups.flatMap(g => g.tools).ma
 const REMOTE_WRITE_ON_PURPOSE = {
   list_add: "writes the owner's own jarvis lists; chosen in D34 (the user's lists are allowed over chat)",
   list_remove: "writes the owner's own jarvis lists; chosen in D34",
+  set_reminder: "the owner's own reminders from the phone; owner-approved 2026-12-05 (a reminder also reaches the phone when it fires)",
+  cancel_timer: "cancels the owner's own timers, alarms and reminders from the phone; owner-approved 2026-12-05",
   more_skills: 'loads a skill group for this turn only; changes no state outside the turn',
 };
 // declared nothing, so toolContract fails closed to 'write' although the tool only reads (a contract gap, not an allowlist error)

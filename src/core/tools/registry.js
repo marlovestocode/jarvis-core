@@ -31,12 +31,13 @@ const GUEST_TOOLS = new Map([
 ]);
 // Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104, widened the same day at the owner's request) are DEFAULT DENY
 // with their own list: everything that does not act on or read the owner's PC. Allowed: lookups, news, weather (the owner's own home and teams are fine here, so no argument is
-// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, read-only PC health numbers, and READING the timers, alarms and
-// reminders (list_timers, owner-approved 2026-12-05 so the phone can answer "any reminders today?"; setting or cancelling one stays on the PC). Denied: apps, windows, files, clipboard,
-// screen, browser, media and music, setting or cancelling timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
+// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, read-only PC health numbers, and the timers, alarms and
+// reminders: reading them (list_timers), setting a reminder (set_reminder) and cancelling one (cancel_timer), owner-approved 2026-12-05 so the phone
+// controls the owner's reminders (a reminder also reaches the phone's inbox when it fires; timers and alarms are still set on the PC). Denied: apps, windows, files, clipboard,
+// screen, browser, media and music, setting timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
 // writes (the tainted turn refuses them as well) and every confirm tool. A new tool stays denied until added here.
 const REMOTE_TOOLS = new Set([
-  'get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers',
+  'get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer',
   'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines',
   'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',

@@ -50,7 +50,7 @@ test('phone_card: never over remote chat, never on a tainted turn', () => {
   assert.equal(eligibility(real, { tainted: true }), 'tainted');
 });
 
-test('remote chat may read the timers (owner-approved 2026-12-05) but not set or cancel them', () => {
-  assert.ok(REMOTE_TOOL_NAMES.includes('list_timers'));
-  for (const n of ['set_timer', 'set_alarm', 'set_reminder', 'cancel_timer']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
+test('remote chat controls reminders (owner-approved 2026-12-05) but sets no timer or alarm', () => {
+  for (const n of ['list_timers', 'set_reminder', 'cancel_timer']) assert.ok(REMOTE_TOOL_NAMES.includes(n), n);
+  for (const n of ['set_timer', 'set_alarm']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
 });
