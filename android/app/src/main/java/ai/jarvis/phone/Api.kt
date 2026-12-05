@@ -17,6 +17,9 @@ class Api(val host: String) {
 
     suspend fun hello(): JSONObject = withContext(Dispatchers.IO) { request("GET", "/api/hello", null).second }
 
+    /** Jarvis itself answers (not just the Tailscale proxy in front of it, which says 502 while Jarvis is down). */
+    suspend fun alive(): Boolean = withContext(Dispatchers.IO) { request("GET", "/api/hello", null, timeoutMs = 8000).first in 200..299 }
+
     suspend fun post(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 30000): JSONObject =
         withContext(Dispatchers.IO) {
             val (status, json) = request("POST", path, body, timeoutMs = timeoutMs)

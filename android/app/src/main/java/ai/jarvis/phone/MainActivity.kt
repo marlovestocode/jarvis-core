@@ -85,6 +85,17 @@ class MainActivity : FragmentActivity() {
                 owner.lifecycle.addObserver(obs)
                 onDispose { owner.lifecycle.removeObserver(obs) }
             }
+            // any network coming up (Wi-Fi, mobile data, the Tailscale tunnel itself) is a reason to try the PC again now
+            DisposableEffect(Unit) {
+                val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) = state.onNetwork()
+                }
+                val req = android.net.NetworkRequest.Builder().addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+                cm.registerNetworkCallback(req, cb)
+                onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
+            }
             JarvisTheme(state) {
                 Backdrop {
                     AnimatedContent(state.phase, transitionSpec = { (fadeIn(tween(420)) + scaleIn(initialScale = 0.96f)) togetherWith (fadeOut(tween(220)) + scaleOut(targetScale = 1.04f)) }, label = "phase") { ph ->

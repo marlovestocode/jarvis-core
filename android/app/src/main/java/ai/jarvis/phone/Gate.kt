@@ -114,7 +114,7 @@ fun LockScreen(state: AppState, authorize: Authorize) {
     val scope = rememberCoroutineScope()
     val haptic = rememberHaptics()
     val go = { scope.launch { state.unlock(authorize); if (state.phase == Phase.Ready) haptic(CONFIRM) }; Unit }
-    LaunchedEffect(Unit) { go() }   // the prompt comes up by itself on opening
+    LaunchedEffect(state.unlockNudge) { go() }   // the prompt comes up by itself on opening, and again once a down PC is back
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Spacer(Modifier.weight(1f))
         Orb(180.dp, thinking = state.working)

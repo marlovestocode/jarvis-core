@@ -8,9 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.security.Signature
 
@@ -59,6 +60,15 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private var backgroundAt = 0L
     private var idleMs = 15 * 60000L
 
+    // reconnecting: the PC may be off or restarting when the app opens, or go away while it is open
+    private val wake = Channel<Unit>(Channel.CONFLATED)   // a network change or coming to the front: retry now
+    private var watcher: Job? = null
+    private var foreground = false
+    private var promptDue = false
+    /** Bumped when the unlock prompt should come up by itself (the lock screen watches it). */
+    var unlockNudge by mutableStateOf(0)
+        private set
+
     // ---------- pairing and unlock ----------
     suspend fun pair(newHost: String, code: String, authorize: suspend (Signature, String) -> Signature?) = guard {
         val h = newHost.trim().lowercase().removePrefix("https://").trimEnd('/')
@@ -87,7 +97,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private suspend fun doUnlock(authorize: suspend (Signature, String) -> Signature?) {
         val id = deviceId ?: run { phase = Phase.Pair; return }
         val ch = api.post("/api/unlock/start", JSONObject().put("native", true)).getString("challenge")
-        val sig = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: return
+        val sig = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: run { if (!foreground) promptDue = true; return }
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
@@ -116,11 +126,29 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
 
     // the app went to the background / came back: past the PC's idle time the session is gone anyway, so lock now
-    fun onBackground() { backgroundAt = System.currentTimeMillis() }
+    fun onBackground() { backgroundAt = System.currentTimeMillis(); foreground = false }
     fun onForeground() {
+        foreground = true
         if (phase == Phase.Ready && backgroundAt > 0 && System.currentTimeMillis() - backgroundAt > idleMs) lock()
         else if (phase == Phase.Ready) { refresh(); startLive() }
         backgroundAt = 0
+        if (phase == Phase.Locked && promptDue) { promptDue = false; unlockNudge++ }
+        wake.trySend(Unit)
+    }
+
+    /** The phone's network changed (Wi-Fi, mobile data, Tailscale coming up): whatever is waiting to retry tries now. */
+    fun onNetwork() { wake.trySend(Unit) }
+
+    // Locked and the PC can't be reached: keep checking (backoff, sooner on a network change or coming to the front),
+    // and once it answers bring the unlock prompt up again, so the app never has to be closed and reopened.
+    private fun waitForPc() {
+        if (watcher?.isActive == true) return
+        watcher = scope.launch {
+            retryUntil(Backoff(), wake) { phase != Phase.Locked || (foreground && api.alive()) }
+            if (phase != Phase.Locked) return@launch
+            linked = true; error = null
+            if (foreground) unlockNudge++ else promptDue = true
+        }
     }
 
     // ---------- data ----------
@@ -153,13 +181,20 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private fun startLive() {
         if (live?.isActive == true) return
         live = scope.launch {
+            val backoff = Backoff()
             while (isActive && phase == Phase.Ready) {
                 val r = runCatching { api.post("/api/inbox/wait", timeoutMs = 40000) }
                 r.onSuccess { j ->
+                    if (linked == false) refresh()   // back after a gap: the screens catch up at once
                     linked = true
+                    backoff.reset()
                     val items = j.optJSONArray("items")
                     for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let { add(false, it.optString("text"), notice = true) }
-                }.onFailure { e -> onFail(e); if (e is ApiError && e.status == 401) return@launch; delay(4000) }
+                }.onFailure { e ->
+                    onFail(e)
+                    if (e is ApiError && e.status == 401) return@launch
+                    if (withTimeoutOrNull(backoff.next()) { wake.receive() } != null) backoff.reset()
+                }
             }
         }
     }
@@ -186,7 +221,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 if (last.optString("reply").isNotEmpty()) say(reply)   // asked by voice: answered by voice
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
             } finally { thinking = false; step = "" }
         }
     }
@@ -220,7 +255,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 if (readAloud && last.optString("reply").isNotEmpty()) say(reply)
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
             } finally { thinking = false; step = "" }
         }
     }
@@ -278,7 +313,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 if (!quiet || r.has("text")) note = r.optString("text").ifEmpty { if (r.optBoolean("ok", true)) "Done." else "That didn't work." }
                 after()
-            } catch (e: ApiError) { note = e.message; onFail(e) }
+            } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
             catch (e: Exception) { note = "Can't reach the PC."; onFail(e) }
             finally { acting = null }
         }
@@ -288,7 +323,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         when {
             e is ApiError && e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked }
             e is ApiError && e.status == 423 -> { phase = Phase.Paused; error = e.message }
-            e !is ApiError -> linked = false
+            unreachable(e) -> linked = false
         }
     }
 
@@ -296,9 +331,15 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (working) return
         working = true; error = null
         try { block() }
-        catch (e: ApiError) { if (e.status == 423) phase = Phase.Paused; error = e.message }
+        catch (e: ApiError) { if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
         catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) { error = "This phone's key was reset. Pair it again."; phase = Phase.Pair }
-        catch (e: Exception) { error = "Can't reach the PC. Check that Tailscale is on." ; linked = false }
+        catch (e: Exception) { if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
         finally { working = false }
+    }
+
+    private fun offline() {
+        linked = false
+        if (phase == Phase.Locked) { error = "Can't reach the PC. Trying again…"; waitForPc() }
+        else error = "Can't reach the PC. Check that Tailscale is on."
     }
 }
