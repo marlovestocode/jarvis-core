@@ -111,15 +111,15 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 }
 .text-input:focus, .chip-add input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-a); }
 
-.code-boxes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
-.code-boxes span {
-  aspect-ratio: 3 / 4; display: grid; place-items: center; font-family: var(--mono); font-size: 1.25rem; color: var(--acc-soft);
-  background: var(--surface-2); border: 1px solid var(--acc-line); border-radius: var(--r); transition: border-color .15s, box-shadow .15s;
+.code-input {
+  width: 100%; padding: 16px 10px; text-align: center; font-family: var(--mono); font-size: 1.9rem; letter-spacing: .22em; text-transform: uppercase;
+  color: var(--acc-soft); caret-color: var(--acc); background: var(--surface-2); border: 1.5px solid var(--acc-line); border-radius: var(--r);
+  text-shadow: 0 0 calc(10px * var(--glow)) hsl(var(--h) 100% 60% / .5); outline: none; transition: border-color .2s, box-shadow .2s;
 }
-.code-boxes span.on { border-color: var(--acc); box-shadow: 0 0 calc(12px * var(--glow)) hsl(var(--h) 100% 60% / .45); }
-.code-boxes span.cursor { border-color: var(--acc); animation: blink 1s steps(2) infinite; }
-@keyframes blink { 50% { border-color: var(--acc-line); } }
-.code-input { position: absolute; opacity: 0; pointer-events: none; height: 1px; width: 1px; }
+.code-input::placeholder { color: hsl(var(--h) 30% 60% / .3); text-shadow: none; }
+.code-input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-a), 0 0 calc(18px * var(--glow)) -4px var(--acc); }
+#code-count { margin-top: 6px; font-family: var(--mono); letter-spacing: .1em; }
+#code-count.done { color: var(--acc); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 18px; border-radius: var(--r);
@@ -424,3 +424,4 @@ html[data-amb-clock="ring"] .amb-date { align-self: center; translate: 0 3.4em; 
 html[data-amb-clock="minimal"] .amb-status, html[data-amb-clock="minimal"] .amb-orb { display: none; }
 .amb-hint { position: absolute; bottom: max(calc(env(safe-area-inset-bottom) + 22px), 30px); font-family: var(--mono); font-size: .66rem; letter-spacing: .3em; text-transform: uppercase; color: hsl(var(--h) 30% 60% / .5); animation: hint-out 1s 4s forwards; }
 @keyframes hint-out { to { opacity: 0; } }
+@keyframes blink { 50% { border-color: var(--acc-line); } }

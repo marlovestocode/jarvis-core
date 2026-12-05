@@ -61,8 +61,8 @@
     </section>
     <form id="pair-form" class="card" autocomplete="off">
       <label class="field-label" for="pair-code">Pair code</label>
-      <div class="code-boxes" id="code-boxes" aria-hidden="true"></div>
-      <input id="pair-code" class="code-input" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="9" aria-label="Pair code, 8 characters" required>
+      <input id="pair-code" class="code-input" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX XXXX" aria-label="Pair code, 8 characters" required>
+      <p class="hint center" id="code-count">0 of 8</p>
       <label class="field-label" for="pair-name">This phone's name</label>
       <input id="pair-name" class="text-input" maxlength="40" value="My phone">
       <button class="btn primary" type="submit" id="pair-go"><span class="btn-glyph">◈</span> Create passkey and pair</button>

@@ -75,25 +75,22 @@
   }
 
   // ---------- pairing ----------
+  // The keyboard owns the field while typing: rewriting its value mid-word resets Android keyboards (Gboard, Samsung), so the code is
+  // only counted here and tidied when the field is left or sent. Case, spaces and dashes do not matter (the PC normalises them too).
+  const codeOf = () => $('pair-code').value.toUpperCase().replace(/[^0-9A-Z]/g, '');
   function renderCode() {
-    const v = $('pair-code').value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 8);
-    $('pair-code').value = v;
-    const boxes = $('code-boxes');
-    boxes.textContent = '';
-    for (let i = 0; i < 8; i++) {
-      const s = document.createElement('span');
-      s.textContent = v[i] || '';
-      if (v[i]) s.className = 'on';
-      else if (i === v.length && document.activeElement === $('pair-code')) s.className = 'cursor';
-      boxes.appendChild(s);
-    }
+    const n = codeOf().length;
+    $('code-count').textContent = n > 8 ? 'Too long: the code has 8 characters' : `${n} of 8`;
+    $('code-count').classList.toggle('done', n === 8);
   }
+  function tidyCode() { const v = codeOf().slice(0, 8); $('pair-code').value = v.length > 4 ? `${v.slice(0, 4)} ${v.slice(4)}` : v; renderCode(); }
 
   async function pair(ev) {
     ev.preventDefault();
     const msg = $('pair-msg');
     msg.className = 'hint';
-    const code = $('pair-code').value;
+    tidyCode();
+    const code = codeOf();
     if (code.length !== 8) { msg.textContent = 'The code has 8 characters.'; msg.className = 'hint err'; return; }
     if (!window.PublicKeyCredential) { msg.textContent = 'This browser has no passkeys. Use Chrome on Android.'; msg.className = 'hint err'; return; }
     $('pair-go').disabled = true;
@@ -1255,9 +1252,7 @@
     applyLook();
     renderCode();
     $('pair-code').addEventListener('input', renderCode);
-    $('pair-code').addEventListener('focus', renderCode);
-    $('pair-code').addEventListener('blur', renderCode);
-    $('code-boxes').addEventListener('click', () => $('pair-code').focus());
+    $('pair-code').addEventListener('blur', tidyCode);
     $('pair-form').addEventListener('submit', pair);
     $('unlock-go').addEventListener('click', unlock);
     $('tab-home').addEventListener('click', () => { buzz(5); setTab('home'); });
