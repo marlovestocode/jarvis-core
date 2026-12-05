@@ -78,7 +78,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             val scope = rememberCoroutineScope()
-            val state = remember { AppState(applicationContext, scope) }
+            val state = remember { AppState(applicationContext, scope).also { it.authorize = ::authorize } }
             val owner = LocalLifecycleOwner.current
             DisposableEffect(owner) {
                 val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) state.onBackground() else if (e == Lifecycle.Event.ON_START) state.onForeground() }
@@ -113,7 +113,7 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-enum class Tab(val title: String) { Home("Home"), Chat("Chat"), You("You") }
+enum class Tab(val title: String) { Home("Home"), Chat("Chat"), Do("Do"), You("You") }
 
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
@@ -138,6 +138,7 @@ fun Shell(state: AppState) {
                             when (t) {
                                 Tab.Home -> HomeScreen(state, homeList, topInset + 68, bottomInset + 96, open = { haptic(TAP); overlay = it }, ask = ask)
                                 Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, topInset + 68, bottomInset + 86) }
+                                Tab.Do -> DoScreen(state, topInset + 68, bottomInset + 96)
                                 Tab.You -> SettingsScreen(state, topInset + 68, bottomInset + 96)
                             }
                         }
@@ -173,7 +174,7 @@ private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
     Row(modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xE6121019)).border(0.6.dp, Hairline, RoundedCornerShape(30.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (t in Tab.entries) {
             val on = t == tab
-            Box(Modifier.clip(RoundedCornerShape(26.dp)).background(if (on) p.accent.copy(alpha = 0.22f) else Color.Transparent).clickable { onPick(t) }.padding(horizontal = 22.dp, vertical = 11.dp)) {
+            Box(Modifier.clip(RoundedCornerShape(26.dp)).background(if (on) p.accent.copy(alpha = 0.22f) else Color.Transparent).clickable { onPick(t) }.padding(horizontal = 18.dp, vertical = 11.dp)) {
                 Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, color = if (on) Color.White else Muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium))
             }
         }

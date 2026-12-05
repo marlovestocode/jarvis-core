@@ -729,6 +729,26 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       ]);
       return { forecast, alerts };
     },
+    // owner-approved phone actions (2026-12-05): routines and lists change only through their own stores and runner; a routine that closes
+    // apps runs only after the phone's fresh fingerprint (server.js confirm)
+    routines: ctx.routines ? {
+      list: () => ctx.routineStore.list().map(r => ({ name: r.name, text: ctx.routines.describe(r), closes: r.steps.some(s => s.tool === 'routine_close'), lastRun: r.lastRun ? { at: r.lastRun.at, undone: !!r.lastRun.undone } : null })),
+      run: (name, o = {}) => ctx.routines.run(name, { confirmed: o.confirmed === true, turn: { source: 'phone', tainted: false } }),
+      undo: name => ctx.routines.undo(name),
+    } : null,
+    lists: ctx.lists || null,
+    // the planned trip and the commute as data (the same facts trip_status speaks); no calendar titles
+    trip: async () => {
+      if (!ctx.trips) return null;
+      const { planText } = require('../core/trips/planner/text');
+      const pl = ctx.trips.service.current(), c = ctx.trips.service.commute();
+      const plan = pl ? { dest: pl.dest?.name || '', km: pl.summary?.km ?? null, travelMin: pl.summary?.travelMin ?? null, delayMin: pl.summary?.delayMin ?? 0,
+        leaveAt: pl.depart?.at ?? null, arriveAt: pl.arrive?.at ?? null, advice: pl.depart?.advice?.text || null,
+        stops: (pl.stops || []).map(st => ({ name: st.name, kinds: st.kinds, at: st.at })), warnings: (pl.warnings || []).map(w => w.text),
+        text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }) } : null;
+      const commute = c?.checkedAt && c.next ? { where: c.next.where, start: c.next.start, leaveAt: c.next.leaveAt, travelMin: c.next.travelMin, delayMin: c.next.delayMin, checkedAt: c.checkedAt } : null;
+      return { plan, commute };
+    },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });

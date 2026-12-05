@@ -35,6 +35,17 @@
 //                                      items wait (a count, never their text). No session; nothing personal.     | a bad signature is a strike
 //   POST /api/weather                  { ok, forecast, alerts, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full
 //   POST /api/inbox/wait               like /api/inbox, but waits up to 25 s for something to arrive (the app's live connection)
+// Actions from the native app (owner-approved 2026-12-05: the phone may change lists and run routines while unlocked). A risky one needs a
+// fresh fingerprint: the answer is { confirm, action } and the app signs that action text with the main key (pairing.checkConfirm).
+//   POST /api/confirm/start                        { challenge } for one confirmation
+//   POST /api/routines                             { routines: [{ name, text, closes, lastRun }] }
+//   POST /api/routine/run { name, challenge?, signature? }   runs it ({ ok, text }); one that closes apps needs the confirmation first
+//   POST /api/routine/undo { name }                puts back what its last run changed
+//   POST /api/lists                                { lists: [{ name, count }] }
+//   POST /api/list { name }                        { name, items }
+//   POST /api/list/add { name, items }   /api/list/remove { name, item }   the same store the list tools use
+//   POST /api/list/clear { name, challenge?, signature? }    needs the confirmation, like list_clear asks first on the PC
+//   POST /api/trip                                 { plan, commute } the planned trip and the commute as data, or nulls
 // While phone access is paused (panic), pair, unlock, chat and tiles answer 423; the app shows why.
 // POSTs need Content-Type application/json, a body ≤ 16 KB (voice 1.4 MB, photo 2.1 MB) and an Origin equal to https://<this host>.
 const http = require('node:http');
@@ -85,6 +96,7 @@ const SECURITY_HEADERS = {
 function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null,
+  routines = null, lists = null, trip = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -173,6 +185,54 @@ function createPhoneServer({
     };
   }
 
+  const nameOf = v => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  // { confirm, action } to ask for, null when the signature for this action verifies, or a refusal already sent
+  function confirmed(body, device, id, rp, res, action, question) {
+    if (device.kind !== 'native') { json(res, 400, { error: 'Do this on the PC.' }); return false; }
+    if (!body.signature) { json(res, 200, { confirm: question, action }); return false; }
+    const r = pairing.checkConfirm(id, body, rp, device.id, action);
+    if (!r.ok) { gate.record(id, `confirmation refused: ${r.why}`); json(res, 401, { error: r.why }); return false; }
+    return true;
+  }
+  async function action(p, body, device, id, rp, res) {
+    if (p === '/api/trip') {
+      if (!trip) return json(res, 200, { plan: null, commute: null });
+      const t = await trip();
+      return json(res, 200, { plan: t?.plan || null, commute: t?.commute || null, at: Date.now() });
+    }
+    if (p.startsWith('/api/routine')) {
+      if (!routines) return json(res, 503, { error: 'Routines are not available on the PC.' });
+      if (p === '/api/routines') return json(res, 200, { routines: routines.list() });
+      const name = nameOf(body.name);
+      const r = routines.list().find(x => x.name.toLowerCase() === name.toLowerCase());
+      if (!r) return json(res, 404, { error: `There is no routine called "${name}".` });
+      if (p === '/api/routine/undo') { const u = await routines.undo(r.name); log(`phone: routine ${r.name} undone`); return json(res, 200, { ok: !!u?.ok, text: String(u?.text || '') }); }
+      if (r.closes && !confirmed(body, device, id, rp, res, `routine:${r.name}`, r.text)) return undefined;
+      log(`phone: routine ${r.name} run from ${device.name}`);
+      const out = await routines.run(r.name, { confirmed: r.closes });
+      return json(res, 200, { ok: !!out?.ok, text: String(out?.text || '') });
+    }
+    if (!lists) return json(res, 503, { error: 'Lists are not available on the PC.' });
+    if (p === '/api/lists') return json(res, 200, { lists: lists.names() });
+    const name = nameOf(body.name);
+    if (!name) return json(res, 400, { error: 'Which list?' });
+    if (p === '/api/list') return json(res, 200, lists.get(name) || { name, items: [] });
+    if (p === '/api/list/add') {
+      const items = (Array.isArray(body.items) ? body.items : [body.items]).filter(x => typeof x === 'string' && x.trim()).slice(0, 50);
+      if (!items.length) return json(res, 400, { error: 'Nothing to add.' });
+      try { return json(res, 200, { ok: true, ...lists.add(name, items) }); } catch (err) { return json(res, 400, { error: String(err.message).slice(0, 120) }); }
+    }
+    if (p === '/api/list/remove') {
+      const r = lists.remove(name, String(body.item ?? '').slice(0, 200));
+      return json(res, 200, { ok: !!r.removed?.length, ...r });
+    }
+    const l = lists.get(name);
+    if (!l) return json(res, 404, { error: `There is no ${name} list.` });
+    if (!confirmed(body, device, id, rp, res, `clear:${l.name}`, `Clear the ${l.name} list? Its ${l.items.length} item${l.items.length === 1 ? '' : 's'} will be gone.`)) return undefined;
+    log(`phone: list ${l.name} cleared from ${device.name}`);
+    return json(res, 200, { ok: true, ...lists.clear(l.name) });
+  }
+
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
   async function handle(req, res) {
@@ -239,6 +299,21 @@ function createPhoneServer({
       case '/api/weather': {
         if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
         return json(res, 200, await weatherData());
+      }
+      case '/api/confirm/start': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.kind !== 'native') return json(res, 400, { error: 'only the app can confirm' });
+        const r = pairing.startNative(id, rp, 'confirm');
+        return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+      }
+      case '/api/routines': case '/api/routine/run': case '/api/routine/undo':
+      case '/api/lists': case '/api/list': case '/api/list/add': case '/api/list/remove': case '/api/list/clear':
+      case '/api/trip': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        try { return await action(p, body, device, id, rp, res); }
+        catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
       }
       case '/api/inbox/wait': {
         const device = pairing.session(bearer(req), id);

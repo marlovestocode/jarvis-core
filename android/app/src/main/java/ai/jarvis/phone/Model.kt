@@ -87,3 +87,35 @@ fun statRows(text: String): List<Pair<String, String>> = text.trim().trimEnd('.'
         k.replaceFirstChar { it.uppercase() } to p.substringAfter(' ', "")
     }
 }
+
+fun org.json.JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it, "").ifEmpty { null } }
+private fun org.json.JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+private fun JSONObject.long(k: String): Long? = if (has(k) && !isNull(k)) optLong(k) else null
+
+data class Routine(val name: String, val text: String, val closes: Boolean, val lastRunAt: Long?, val undone: Boolean) {
+    companion object {
+        fun parse(j: JSONObject) = j.optJSONArray("routines").objects().map { r ->
+            val last = r.optJSONObject("lastRun")
+            Routine(r.optString("name"), r.optString("text"), r.optBoolean("closes"), last?.long("at"), last?.optBoolean("undone") ?: false)
+        }
+    }
+}
+data class ListInfo(val name: String, val count: Int) {
+    companion object { fun parse(j: JSONObject) = j.optJSONArray("lists").objects().map { ListInfo(it.optString("name"), it.optInt("count")) } }
+}
+data class TripStop(val name: String, val kinds: List<String>, val at: Long?)
+data class TripPlan(val dest: String, val km: Double?, val travelMin: Int?, val delayMin: Int, val leaveAt: Long?, val arriveAt: Long?, val advice: String?, val stops: List<TripStop>, val warnings: List<String>, val text: String)
+data class Commute(val where: String, val start: Long?, val leaveAt: Long?, val travelMin: Int?, val delayMin: Int)
+data class TripInfo(val plan: TripPlan?, val commute: Commute?) {
+    companion object {
+        fun parse(j: JSONObject): TripInfo {
+            val p = j.optJSONObject("plan")?.let { p ->
+                TripPlan(p.optString("dest"), if (p.isNull("km")) null else p.optDouble("km"), p.long("travelMin")?.toInt(), p.optInt("delayMin"), p.long("leaveAt"), p.long("arriveAt"),
+                    if (p.isNull("advice")) null else p.optString("advice"), p.optJSONArray("stops").objects().map { TripStop(it.optString("name"), it.optJSONArray("kinds").strings(), it.long("at")) },
+                    p.optJSONArray("warnings").strings(), p.optString("text"))
+            }
+            val c = j.optJSONObject("commute")?.let { Commute(it.optString("where"), it.long("start"), it.long("leaveAt"), it.long("travelMin")?.toInt(), it.optInt("delayMin")) }
+            return TripInfo(p, c)
+        }
+    }
+}

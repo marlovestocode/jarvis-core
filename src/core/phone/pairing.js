@@ -193,6 +193,18 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
     return { ok: true, device: publicDevice(device) };
   }
 
+  // a risky step from the phone (a routine that closes apps, clearing a list): the main key signs 'confirm' over the action's own text,
+  // so the phone asks for the fingerprint again for that one action and the signature is useless for any other action or device
+  function checkConfirm(id, body, rp, deviceId, action) {
+    if (!rp) return { ok: false, why: 'bad host' };
+    const challenge = String(body?.challenge || '');
+    if (!take(challenge, 'confirm-native', id.key)) return { ok: false, why: 'confirmation expired, try again' };
+    const device = nativeDevice(String(deviceId || ''), rp);
+    if (!device) return { ok: false, why: 'unknown device' };
+    if (!native.verify(device.spki, 'confirm', rp.id, challenge, body.signature, action)) return { ok: false, why: 'signature does not verify' };
+    return { ok: true };
+  }
+
   // the device a token belongs to, or null. A token only works from the tailnet address that unlocked it.
   function session(token, id) {
     if (typeof token !== 'string' || token.length < 20) return null;
@@ -231,7 +243,7 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
   const list = () => store.get().devices.map(publicDevice);
   const codeState = () => (code && code.until > now() ? { code: code.value, expiresAt: code.until } : null);
 
-  return { newCode, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
+  return { newCode, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, checkConfirm, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
 }
 
 module.exports = { createPairing, rpOf, CODE_TTL_MS, CHALLENGE_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, MAX_DEVICES };

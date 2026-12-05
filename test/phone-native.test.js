@@ -32,7 +32,7 @@ function softPhone() {
 
 const WEATHER = { forecast: { place: 'Testville', units: { temp: '°F' }, current: { temp: 70, conditions: 'clear' }, days: [{ date: '2026-12-05', high: 75, low: 50 }, { date: '2026-12-06', high: 72, low: 48 }], hourly: Array.from({ length: 24 }, (_, i) => ({ time: `T${i}`, temp: 60 + i })) }, alerts: [{ event: 'Wind Advisory', severity: 'Moderate', headline: 'Wind advisory until 6 PM', description: 'Gusts to 50 mph.', instruction: 'Secure loose objects.' }] };
 
-async function setup() {
+async function setup(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-native-'));
   let t = 1_000_000;
   const now = () => t;
@@ -40,7 +40,7 @@ async function setup() {
   const gate = createGate({ store, now, alert: () => {}, onAttempt: e => store.appendAttempt(e) });
   const pairing = createPairing({ store, now });
   const inbox = createInbox({ now });
-  const server = createPhoneServer({ gate, pairing, chat: async x => `echo: ${x}`, inbox, weather: async () => WEATHER, port: 0 });
+  const server = createPhoneServer({ gate, pairing, chat: async x => `echo: ${x}`, inbox, weather: async () => WEATHER, port: 0, ...extra });
   const { port } = await server.start();
   async function req(p, { body = {}, token, ip = '100.101.102.103', login = OWNER } = {}) {
     const h = { host: HOSTNAME, 'content-type': 'application/json', origin: ORIGIN, 'x-forwarded-for': ip };
@@ -213,4 +213,97 @@ test('checkKey accepts only P-256 SPKI', () => {
   assert.throws(() => native.checkKey(p384), /P-256/);
   assert.throws(() => native.checkKey('not base64!'), /base64url/);
   assert.strictEqual(native.verify(ok, 'unlock', HOSTNAME, 'c', 'AAAA'), false);
+});
+
+// ---- actions from the app (lists, routines, trip); synthetic data only
+function fakeLists() {
+  const d = new Map();
+  return {
+    names: () => [...d.values()].map(l => ({ name: l.name, count: l.items.length })),
+    get: n => { const l = d.get(n.toLowerCase()); return l ? { name: l.name, items: [...l.items] } : null; },
+    add: (n, items) => { const l = d.get(n.toLowerCase()) || { name: n, items: [] }; d.set(n.toLowerCase(), l); const added = items.filter(i => !l.items.includes(i)); l.items.push(...added); return { name: l.name, added, dupes: [], total: l.items.length }; },
+    remove: (n, item) => { const l = d.get(n.toLowerCase()); if (!l) return { found: false }; const had = l.items.includes(item); l.items = l.items.filter(i => i !== item); return { found: true, removed: had ? [item] : [], name: l.name, total: l.items.length }; },
+    clear: n => { const l = d.get(n.toLowerCase()); const k = l.items.length; l.items = []; return { found: true, removed: k, name: l.name }; },
+  };
+}
+function fakeRoutines() {
+  const runs = [];
+  return { runs,
+    list: () => [{ name: 'Quiet', text: 'Quiet: focus assist on.', closes: false, lastRun: null }, { name: 'Game Mode', text: 'Game Mode: close Chrome.', closes: true, lastRun: null }],
+    run: async (name, o) => { runs.push({ name, ...o }); return { ok: true, text: `Ran ${name}.` }; },
+    undo: async name => ({ ok: true, text: `Undid ${name}.` }),
+  };
+}
+async function signedConfirm(s, phone, token, action) {
+  const c = await s.req('/api/confirm/start', { token });
+  assert.strictEqual(c.status, 200, c.text);
+  return { challenge: c.json.challenge, signature: phone.sign(phone.main, 'confirm', c.json.challenge, action) };
+}
+
+test('app actions: locked without a session; lists add, show and remove', async () => {
+  const s = await setup({ lists: fakeLists(), routines: fakeRoutines() });
+  try {
+    assert.strictEqual((await s.req('/api/lists')).status, 401);
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'Quiet' } })).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const a = await s.req('/api/list/add', { body: { name: 'Grocery', items: ['milk', 'eggs', 7] }, token });
+    assert.deepStrictEqual(a.json.added, ['milk', 'eggs']);
+    assert.deepStrictEqual((await s.req('/api/list', { body: { name: 'grocery' }, token })).json.items, ['milk', 'eggs']);
+    assert.strictEqual((await s.req('/api/list/remove', { body: { name: 'Grocery', item: 'milk' }, token })).json.ok, true);
+    assert.deepStrictEqual((await s.req('/api/lists', { token })).json.lists, [{ name: 'Grocery', count: 1 }]);
+  } finally { s.done(); }
+});
+
+test('app actions: clearing a list and a closing routine need a fresh fingerprint for that exact action', async () => {
+  const routines = fakeRoutines(), lists = fakeLists();
+  const s = await setup({ lists, routines });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    // a quiet routine just runs
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'quiet' }, token })).json.text, 'Ran Quiet.');
+    assert.deepStrictEqual(routines.runs[0], { name: 'Quiet', confirmed: false });
+    // a closing routine asks first and does not run
+    const ask = await s.req('/api/routine/run', { body: { name: 'Game Mode' }, token });
+    assert.deepStrictEqual(ask.json, { confirm: 'Game Mode: close Chrome.', action: 'routine:Game Mode' });
+    assert.strictEqual(routines.runs.length, 1);
+    // a signature for another action, or by the widget key, is refused
+    let c = await signedConfirm(s, phone, token, 'routine:Quiet');
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'Game Mode', ...c }, token })).status, 401);
+    const w = await s.req('/api/confirm/start', { token });
+    const bad = { challenge: w.json.challenge, signature: phone.sign(phone.widget, 'confirm', w.json.challenge, 'routine:Game Mode') };
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'Game Mode', ...bad }, token })).status, 401);
+    assert.strictEqual(routines.runs.length, 1);
+    // the right one runs once; the same signature again is refused
+    c = await signedConfirm(s, phone, token, 'routine:Game Mode');
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'Game Mode', ...c }, token })).json.ok, true);
+    assert.deepStrictEqual(routines.runs[1], { name: 'Game Mode', confirmed: true });
+    assert.strictEqual((await s.req('/api/routine/run', { body: { name: 'Game Mode', ...c }, token })).status, 401);
+    // clearing a list
+    await s.req('/api/list/add', { body: { name: 'Todo', items: ['a', 'b'] }, token });
+    const q = await s.req('/api/list/clear', { body: { name: 'todo' }, token });
+    assert.strictEqual(q.json.action, 'clear:Todo');
+    assert.strictEqual(lists.get('todo').items.length, 2);
+    c = await signedConfirm(s, phone, token, 'clear:Todo');
+    assert.strictEqual((await s.req('/api/list/clear', { body: { name: 'todo', ...c }, token })).json.removed, 2);
+  } finally { s.done(); }
+});
+
+test('app actions: the trip as data, nulls when nothing is planned', async () => {
+  const s = await setup({ trip: async () => ({ plan: { dest: 'Lake', travelMin: 90 }, commute: null }) });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const t = await s.req('/api/trip', { token });
+    assert.deepStrictEqual(t.json.plan, { dest: 'Lake', travelMin: 90 });
+    assert.strictEqual(t.json.commute, null);
+  } finally { s.done(); }
+  const n = await setup();
+  try {
+    const phone = softPhone();
+    const token = (await n.unlock(phone, await n.pair(phone))).json.token;
+    assert.deepStrictEqual((await n.req('/api/trip', { token })).json.plan, null);
+    assert.strictEqual((await n.req('/api/routines', { token })).status, 503);
+  } finally { n.done(); }
 });

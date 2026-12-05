@@ -228,6 +228,62 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private fun add(mine: Boolean, text: String, notice: Boolean = false): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice)); return id }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
+    // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
+    /** The fingerprint prompt, set by the activity; a risky action signs its own text with it (server.js confirm). */
+    var authorize: Authorize? = null
+    val routines = mutableStateListOf<Routine>()
+    val lists = mutableStateListOf<ListInfo>()
+    val listItems = mutableStateMapOf<String, List<String>>()
+    var trip by mutableStateOf<TripInfo?>(null)
+    var tripLoaded by mutableStateOf(false)
+    var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
+    var acting by mutableStateOf<String?>(null)
+
+    fun loadActions() {
+        scope.launch {
+            runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
+            runCatching { api.post("/api/lists") }.onSuccess { j -> lists.clear(); lists.addAll(ListInfo.parse(j)) }.onFailure { onFail(it) }
+            runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true }.onFailure { onFail(it) }
+        }
+    }
+    fun openList(name: String) {
+        scope.launch { runCatching { api.post("/api/list", JSONObject().put("name", name)) }.onSuccess { j -> listItems[name] = j.optJSONArray("items").strings() }.onFailure { onFail(it) } }
+    }
+    fun runRoutine(name: String) = act(name, "/api/routine/run", JSONObject().put("name", name)) { loadActions() }
+    fun undoRoutine(name: String) = act(name, "/api/routine/undo", JSONObject().put("name", name)) { loadActions() }
+    fun addItems(list: String, text: String) {
+        val items = text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (items.isEmpty()) return
+        act(list, "/api/list/add", JSONObject().put("name", list).put("items", org.json.JSONArray(items)), quiet = true) { openList(list); loadActions() }
+    }
+    fun checkItem(list: String, item: String) {
+        listItems[list] = listItems[list].orEmpty() - item   // at once; the PC's answer follows
+        act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item), quiet = true) { openList(list); loadActions() }
+    }
+    fun clearList(list: String) = act(list, "/api/list/clear", JSONObject().put("name", list)) { openList(list); loadActions() }
+
+    // one action; when the PC answers { confirm, action } the fingerprint signs that exact action, then it is sent again
+    private fun act(what: String, path: String, body: JSONObject, quiet: Boolean = false, after: () -> Unit) {
+        if (acting != null) return
+        acting = what
+        scope.launch {
+            try {
+                var r = api.post(path, body, timeoutMs = 120000)
+                if (r.has("confirm")) {
+                    val auth = authorize ?: return@launch
+                    val ch = api.post("/api/confirm/start").getString("challenge")
+                    val sig = auth(Keys.mainSigner(), r.getString("confirm").take(90)) ?: run { note = "Cancelled."; return@launch }
+                    sig.update(Keys.message("confirm", host, ch, r.getString("action")))
+                    r = api.post(path, body.put("challenge", ch).put("signature", Keys.b64u(sig.sign())), timeoutMs = 120000)
+                }
+                if (!quiet || r.has("text")) note = r.optString("text").ifEmpty { if (r.optBoolean("ok", true)) "Done." else "That didn't work." }
+                after()
+            } catch (e: ApiError) { note = e.message; onFail(e) }
+            catch (e: Exception) { note = "Can't reach the PC."; onFail(e) }
+            finally { acting = null }
+        }
+    }
+
     private fun onFail(e: Throwable) {
         when {
             e is ApiError && e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked }
