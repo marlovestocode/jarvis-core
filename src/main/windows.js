@@ -14,6 +14,12 @@ function createWindows({ hideOnBlur = true } = {}) {
   let settings = null;
   let shownAt = 0;
 
+  // A crashed page leaves the window alive with a blank page, and ensureChat/showSettings would keep handing that one out
+  // until JARVIS restarts. Destroy it instead: the next open builds a fresh window.
+  function dropOnCrash(w) {
+    w.webContents.on('render-process-gone', () => { if (!w.isDestroyed()) w.destroy(); });
+  }
+
   function placeChat() {
     const { workArea } = screen.getPrimaryDisplay();
     const x = Math.round(workArea.x + (workArea.width - CHAT_W) / 2);
@@ -30,6 +36,7 @@ function createWindows({ hideOnBlur = true } = {}) {
     });
     chat.setMenu(null);
     chat.loadFile(path.join(UI, 'chat.html'));
+    dropOnCrash(chat);
     // Opened from the wallpaper or a hotkey, Windows may hand focus back for a moment: ignore
     // blur right after showing, or the chat would vanish the instant it appears.
     chat.on('blur', () => {
@@ -66,6 +73,7 @@ function createWindows({ hideOnBlur = true } = {}) {
     });
     settings.setMenu(null);
     settings.loadFile(path.join(UI, 'settings.html'));
+    dropOnCrash(settings);
     settings.once('ready-to-show', () => settings.show());
     return settings;
   }
