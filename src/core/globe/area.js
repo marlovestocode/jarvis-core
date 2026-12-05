@@ -20,7 +20,7 @@
 const { findOnGlobe } = require('../knowledge/globe');
 const { titleCase } = require('./feed-words');
 
-const DEFAULT_RADIUS_MI = Object.freeze({ flights: 60, ships: 30, transit: 15, quakes: 200, fires: 100, disasters: 300 });
+const DEFAULT_RADIUS_MI = Object.freeze({ flights: 60, ships: 30, transit: 15, quakes: 200, fires: 100, disasters: 300, datacenters: 60, dams: 100, cables: 150 });
 const MAX_RADIUS_MI = 1250;
 const MIN_RADIUS_MI = 1;
 const HOME_WORDS = new Set(['', 'here', 'home', 'my area', 'my location', 'nearby', 'local', 'near me', 'overhead']);

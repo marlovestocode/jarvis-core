@@ -27,10 +27,12 @@ const NO_EARTH_MODES = ['system', 'memory'];      // no Earth view: center and s
 const SELECTION_KINDS = Object.freeze(['flight', 'ship', 'point', 'body', 'satellite', 'memory']);
 const KEY_RE = /^[a-z0-9_-]{1,40}$/i;
 const SAT_GROUPS = Object.freeze(['starlink', 'gps', 'weather']);     // the three satellite sets the wallpaper draws
-const MAX_LAYERS = 40;
-// the 26 distinct data-layer ids of the wallpaper's buttons (military: plan 11, radio: plan 12); a layer a later plan adds is added here, with its test
+const MAX_LAYERS = 64;      // room for ids a newer wallpaper posts: an id core does not know is dropped, never a 400 (only a count past this is)
+// the 36 distinct data-layer ids of the wallpaper's buttons (military: plan 11, radio: plan 12, then imagery 26, cables, datacenters, dams 15, transit 17, cyclones 08, gnss 14, launches 10,
+// news 13, perimeters 09); `detect` is the page's own overlay and is never posted. A layer a later plan adds is added here, with its test (plan 27 voice layers)
 const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'graticule', 'labels', 'arcs', 'flights', 'ships', 'storms', 'radar', 'quakes',
-  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory', 'military', 'radio']);
+  'volcanoes', 'fires', 'smoke', 'air', 'iss', 'aurora', 'eclipse', 'satellites', 'lightning', 'wind', 'ocean', 'memory', 'military', 'radio',
+  'imagery', 'cables', 'datacenters', 'dams', 'transit', 'cyclones', 'gnss', 'launches', 'news', 'perimeters']);
 // what the wallpaper's radio is doing (radio spec "Voice"); the 20 genre words the world bridge knows (core's radio_play and the radio_near op use them)
 const RADIO_STATES = Object.freeze(['loading', 'playing', 'paused', 'blocked', 'error']);
 const RADIO_GENRES = Object.freeze(['pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hiphop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae']);

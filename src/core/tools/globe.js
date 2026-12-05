@@ -33,7 +33,7 @@
 //     /world/radio (never an address: core's route table has no `id`), picks the best station, emits `radio { rid }` (or `radio_near { genre }`: core never searches near home) and says
 //     what the wallpaper's view state shows: a snapshot of the state's `at` and `radio` is taken BEFORE the emit and only a NEWER state that shows the radio change counts, so the radio
 //     that was already playing can never confirm a new one. radio_stop is trusted (a fixed sentence) and reads no bridge. No coordinates, distance, address or home in any line.
-const { adapt, runQuery, createFollowUp, haversineMi } = require('../globe/query');
+const { adapt, runQuery, createFollowUp, haversineMi, areaTest } = require('../globe/query');
 const { resolveArea, refPoint } = require('../globe/area');
 const { normaliseDestination } = require('../globe/destination');
 const { describeAge } = require('../knowledge/age');
@@ -45,11 +45,19 @@ const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
 const { createDrawTools } = require('./globe-draw');
 const { createRouteTools } = require('./globe-route');
+const { createLayerTools } = require('./globe-layer');
+const { createInfra, cablesIn, SOURCES: INFRA_SOURCES, DAM_CUTS } = require('../globe/infra');
+const infraDefault = createInfra();                                                  // reads its files on the first question, never at load
 
-const LAYERS = ['flights', 'ships', 'transit', 'quakes', 'fires', 'disasters'];
-const LAYER_WORD = { flights: 'planes', ships: 'ships', transit: 'transit vehicles', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
-const NOUN = { flights: ['plane', 'planes'], ships: ['ship', 'ships'], transit: ['vehicle', 'vehicles'], quakes: ['quake', 'quakes'], fires: ['fire', 'fires'], disasters: ['disaster alert', 'disaster alerts'] };
-const SOURCE = { flights: 'live flights feed', ships: 'live ships feed', transit: 'live transit feed', quakes: 'live quake feed', fires: 'live fire feed', disasters: 'live disaster feed' };
+const LAYERS = ['flights', 'ships', 'transit', 'quakes', 'fires', 'disasters', 'datacenters', 'dams', 'cables'];
+const LAYER_WORD = { flights: 'planes', ships: 'ships', transit: 'transit vehicles', quakes: 'quakes', fires: 'fires', disasters: 'disasters', datacenters: 'data centers', dams: 'dams', cables: 'undersea cables' };
+const NOUN = { flights: ['plane', 'planes'], ships: ['ship', 'ships'], transit: ['vehicle', 'vehicles'], quakes: ['quake', 'quakes'], fires: ['fire', 'fires'], disasters: ['disaster alert', 'disaster alerts'], datacenters: ['named data center', 'named data centers'], dams: ['dam', 'dams'], cables: ['cable', 'cables'] };
+const SOURCE = { flights: 'live flights feed', ships: 'live ships feed', transit: 'live transit feed', quakes: 'live quake feed', fires: 'live fire feed', disasters: 'live disaster feed', datacenters: 'OpenStreetMap data center list', dams: 'Global Dam Watch list', cables: 'your undersea cable file' };
+// plan 27: the three static lists (files on this PC, no bridge, no age): the data centers and dams copied from the wallpaper's file, and the cables only when the user's own cable file is installed (globe/infra.js)
+const STATIC = ['datacenters', 'dams', 'cables'];
+const CABLES_MISSING = "Could not answer: the undersea cable data is not installed on this PC (it comes from a file you supply, see the README), so I can't say. Tell the user plainly.";
+const INFRA_BAD = { datacenters: 'Could not answer: the data center list on this PC could not be read.', dams: 'Could not answer: the dam list on this PC could not be read.', cables: 'Could not answer: the undersea cable file on this PC could not be read.' };
+const CANT_POINT_INFRA = "I can't point the globe at a data center, dam or cable yet.";
 const FEED = { flights: { bridge: 'flights', path: '/flights', label: 'flights feed' }, ships: { bridge: 'ships', path: '/ships', label: 'ships feed' }, transit: { bridge: 'transit', path: '/transit', label: 'transit feed' } };
 const WORLD = { bridge: 'world', path: '/world', label: 'world feed' };
 const NOT_LOADED = { quakes: 'quake', fires: 'fire', disasters: 'disaster' };
@@ -148,6 +156,9 @@ const FILTER = {
   contained_below_pct: F(['fires'], 'contained', 'lt', 'num', { min: 0, max: 100 }),
   alert_level: F(['disasters'], 'alertLevel', 'eq', 'enum', { values: ['red', 'orange', 'green'] }),
   event_type: F(['disasters'], 'eventType', 'eq', 'enum', { values: EVENT_TYPES, upper: true }),
+  power_above_mw: F(['datacenters'], 'itMw', 'gt', 'num', { min: 0 }),
+  height_above_m: F(['dams'], 'heightM', 'gt', 'num', { min: 0 }),
+  capacity_above_mcm: F(['dams'], 'capacityMcm', 'gt', 'num', { min: 0 }),
 };
 const FILTER_KEYS = Object.keys(FILTER);
 
@@ -239,11 +250,11 @@ const SORTS = {
   lowest: { layers: ['flights'], by: { flights: ['altitudeFt', 'asc'] } },
   fastest: { layers: ['flights', 'ships', 'transit'], by: { flights: ['speedKt', 'desc'], ships: ['speedKt', 'desc'], transit: ['speedKt', 'desc'] } },
   slowest: { layers: ['flights', 'ships', 'transit'], by: { flights: ['speedKt', 'asc'], ships: ['speedKt', 'asc'], transit: ['speedKt', 'asc'] } },
-  biggest: { layers: ['quakes', 'fires'], by: { quakes: ['mag', 'desc'], fires: ['acres', 'desc'] } },
+  biggest: { layers: ['quakes', 'fires', 'datacenters', 'dams', 'cables'], by: { quakes: ['mag', 'desc'], fires: ['acres', 'desc'], datacenters: ['itMw', 'desc'], dams: ['capacityMcm', 'desc'], cables: ['landings', 'desc'] } },   // a cable's size is how many places it lands
   newest: { layers: ['quakes', 'disasters'], by: { quakes: ['ageMin', 'asc'], disasters: ['ageMin', 'asc'] } },
 };
 const SORT_WORDS = Object.keys(SORTS);
-const DEFAULT_SORT = { flights: 'highest', ships: 'fastest', transit: 'fastest', quakes: 'biggest', fires: 'biggest', disasters: 'newest' };
+const DEFAULT_SORT = { flights: 'highest', ships: 'fastest', transit: 'fastest', quakes: 'biggest', fires: 'biggest', disasters: 'newest', datacenters: 'biggest', dams: 'biggest', cables: 'biggest' };
 const CLOSEST_WHERE = 'closest to where? say near me or name a city.';
 
 // word + layer + reference point -> { sort } | { error }
@@ -279,7 +290,10 @@ function filterPhrases(entries, layer) {
       case 'newer_than_hours': out.push(value === 1 ? 'in the last hour' : `in the last ${value} hours`); break;
       case 'acres_above': out.push(`over ${fmt(value)} acres`); break;
       case 'contained_below_pct': out.push(`less than ${value}% contained`); break;
-      default: break;                                                                // classes, levels and types change the noun
+      case 'power_above_mw': out.push(`with more than ${fmt(value)} MW of IT power`); break;
+      case 'height_above_m': out.push(`taller than ${fmt(value)} m`); break;
+      case 'capacity_above_mcm': out.push(`holding more than ${fmt(value)} million cubic metres`); break;
+      default: break;                                                              // classes, levels and types change the noun
     }
   }
   if (layer === 'quakes' && !entries.some(e => e.key === 'newer_than_hours')) out.push('in the last 48 hours');   // the window the quake feed holds, said in every quake answer
@@ -316,6 +330,9 @@ const MISSING = {
   contained: n => `${n} ${n === 1 ? 'fire does' : 'fires do'} not report containment`,
   alertLevel: n => `${n} ${n === 1 ? 'alert has' : 'alerts have'} no level`,
   eventType: n => `${n} ${n === 1 ? 'alert has' : 'alerts have'} no type`,
+  itMw: n => `${n} ${n === 1 ? 'data center gives' : 'data centers give'} no power figure`,
+  heightM: n => `${n} ${n === 1 ? 'dam has' : 'dams have'} no height on record`,
+  capacityMcm: n => `${n} ${n === 1 ? 'dam has' : 'dams have'} no capacity on record`,
 };
 function missingClauses(layer, entries, missing, area) {
   const out = [], seen = new Set();
@@ -364,6 +381,24 @@ function itemParts(layer, it) {
     if (state) parts.push(state);
     parts.push(finite(it.acres) ? `${fmt(it.acres)} acres` : 'size not reported');
     parts.push(finite(it.contained) ? `${fmt(it.contained)}% contained` : 'containment not reported');
+  } else if (layer === 'datacenters') {
+    // names and operators are OpenStreetMap volunteers' text: cut down to safe words before they are spoken
+    const name = cleanText(it.name, 60), op = cleanText(it.operator, 40);
+    parts.push(name || 'an unnamed data center');
+    if (op && !(name && name.toLowerCase().includes(op.toLowerCase()))) parts.push(`run by ${op}`);
+    if (finite(it.itMw)) parts.push(`${fmt(it.itMw)} MW`);
+    if (finite(it.year)) parts.push(`since ${Math.round(it.year)}`);
+  } else if (layer === 'dams') {
+    const name = cleanText(it.name, 60), res = cleanText(it.reservoir, 60), country = cleanText(it.country, 40);
+    parts.push(name || 'an unnamed dam');
+    if (res && res.toLowerCase() !== (name || '').toLowerCase()) parts.push(`holding back ${res}`);
+    if (country) parts.push(country);
+    if (finite(it.heightM)) parts.push(`${fmt(it.heightM)} m (${fmt(it.heightM * 3.28084)} ft) high`);
+    if (finite(it.capacityMcm)) parts.push(`holds ${fmt(it.capacityMcm)} million cubic metres`);
+    if (finite(it.year)) parts.push(`built ${Math.round(it.year)}`);
+  } else if (layer === 'cables') {
+    parts.push(cleanText(it.name, 60) || 'an unnamed cable');
+    if (finite(it.landings)) parts.push(`${fmt(it.landings)} ${it.landings === 1 ? 'landing' : 'landings'}`);
   } else {
     const title = cleanText(it.title, 80) || 'an alert';
     parts.push(title);
@@ -475,12 +510,13 @@ function createRadioControl({ bus, wallpaperClients = () => null, viewState = nu
   };
 }
 
-function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault, timeZone } = {}) {
+function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault, timeZone, infra = infraDefault } = {}) {
   const memory = followUp || createFollowUp({ now });
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
   // plan 21: outline, distance, pin, circle, clear (tools/globe-draw.js); trusted, so the group leaves them out of its untrusted map
   const drawTools = createDrawTools({ fetcher, getConfig, bus, wallpaperClients, viewState, now, sleep });
   const routeTools = createRouteTools({ fetcher, getConfig, bus, wallpaperClients, viewState, localBridges, now, sleep });
+  const layerTools = createLayerTools({ bus, wallpaperClients, viewState, sleep });      // plan 27: globe_layer (trusted)
 
   const cfg = () => { try { return (getConfig && getConfig()) || {}; } catch { return {}; } };
   const online = () => cfg().online?.enabled !== false;
@@ -536,6 +572,20 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     return { a: got.a, env };
   }
 
+  // plan 27: one read of a static list -> { line } | { a, env: null } (cables: { cables, info }: the records depend on the area, so they are built after it is resolved). No bridge, no network.
+  function staticFeed(layer) {
+    if (layer === 'cables') {
+      const c = infra.cables();
+      if (!c.ok) return { line: c.reason === 'missing' ? CABLES_MISSING : INFRA_BAD.cables };
+      return { cables: c.cables, info: { asof: c.asof }, env: null };
+    }
+    const r = layer === 'dams' ? infra.dams() : infra.datacenters();
+    if (!r.ok) return { line: INFRA_BAD[layer] };
+    const a = adapt(layer, { records: r.records });
+    a.ctx.info = { asof: r.asof, ...(layer === 'dams' ? { cut: r.cut } : {}) };
+    return { a, env: null };
+  }
+
   // an engine error -> the line the model says
   function errorLine(res, args) {
     if (res.error === 'FIELD_UNAVAILABLE') {
@@ -576,6 +626,26 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const clauses = missingClauses(layer, entries, res.missing, area);
     const stale = clause([env]);
     let lead;
+    const S = STATIC.includes(layer) ? INFRA_SOURCES[layer] : null;
+    if (S) {
+      // a static list says WHOSE list it is ("OpenStreetMap lists 378 named data centers ..."), never a bare count, and how old it is
+      if (res.total === 0) {
+        const unfiltered = entries.length && res.inArea > 0 ? ` (it lists ${fmt(res.inArea)} ${plural(res.inArea, NOUN[layer])} ${where})` : '';
+        lead = `${S.lister} lists no ${nounFor(layer, entries, 2)} ${tail}${unfiltered}${clauses.length ? `; ${clauses.join('; ')}` : ''}.`;
+      } else lead = `${S.lister} lists ${fmt(res.total)} ${nounFor(layer, entries, res.total)} ${tail}${clauses.length ? `; ${clauses.join('; ')}` : ''}.`;
+      const info = res.ctx && res.ctx.info ? res.ctx.info : {};
+      const notes = [];
+      if (layer === 'dams') { const cut = DAM_CUTS[Number.isInteger(info.cut) && DAM_CUTS[info.cut] ? info.cut : 0]; notes.push(`It lists the larger dams only (${cut[0]} or taller, or holding ${cut[1]} or more).`); }
+      if (S.note) notes.push(S.note);
+      if (info.asof) notes.push(`Data as of ${info.asof}; it is a saved list, not live.`);
+      const sentences = [lead, ...notes];
+      if (op === 'list' && res.total > 0 && res.items.length) {
+        const k = res.items.length;
+        const head = k === 1 ? `The ${sortWord}:` : k === res.total ? `Listed ${sortWord} first:` : `The ${k} ${sortWord}:`;
+        return `${sentences.join(' ')} ${head}\n${itemLines(layer, res.items, area, sortWord).join('\n')}`;
+      }
+      return sentences.join(' ');
+    }
     if (res.total === 0) {
       const unfiltered = entries.length ? ` (I can see ${atLeast}${fmt(res.inArea)} ${plural(res.inArea, NOUN[layer])} ${where})` : '';
       const nothing = layer === 'fires' && fire ? `I can't see any fires there${filters.length ? ` ${filters.join(' ')}` : ''}${fire}; the NIFC feed covers US incidents only, so that says nothing about fires outside the US.` : `I can't see any ${nounFor(layer, entries, 2)} ${tail}${res.inArea > 0 ? unfiltered : ''}${fire}`;
@@ -613,6 +683,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
   async function showLine(layer, item, signal) {
     if (!item) return '';
     if (layer === 'transit') return CANT_POINT_VEHICLE;
+    if (STATIC.includes(layer)) return CANT_POINT_INFRA;
     if (layer !== 'flights' && layer !== 'ships') return CANT_POINT;
     const key = String(item.id);
     if (!KEY_RE.test(key)) return CANT_POINT_ONE;
@@ -636,7 +707,8 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const args = isObj(rawArgs) ? rawArgs : {};
     const layer = typeof args.layer === 'string' && LAYERS.includes(args.layer) ? args.layer : null;
     if (!layer) return "Could not answer: I can't ask the globe about that yet.";
-    if (!online()) return OFF_LINE;
+    const isStatic = STATIC.includes(layer);                                         // plan 27: files on this PC, no network: they answer with online lookups off (a city still needs the geocoder)
+    if (!online() && !isStatic) return OFF_LINE;
     const topKeys = new Set(op === 'count' ? ['layer', 'place', 'near_me', 'radius_mi', 'filter'] : ['layer', 'place', 'near_me', 'radius_mi', 'filter', 'sort', 'limit', 'show']);
     const hints = op === 'count' ? { limit: 'globe_count has no limit; use globe_list.', sort: 'globe_count has no sort; use globe_list.' } : {};
     const f = collectFilter(layer, args, topKeys, true, hints);
@@ -651,11 +723,15 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     const lim = op === 'list' ? readLimit(args) : {};
     if (lim.error) return lim.error;
 
-    const feed = await readFeed(layer, { military: layer === 'flights' && f.entries.some(e => e.key === 'military' && e.value === true), signal });
+    const feed = isStatic ? staticFeed(layer) : await readFeed(layer, { military: layer === 'flights' && f.entries.some(e => e.key === 'military' && e.value === true), signal });
     if (feed.line) return feed.line;
-    const resolved = await resolveArea({ place: args.place, near_me: args.near_me, radius_mi: args.radius_mi, layer }, { fetcher, home: homePoint() });
+    const resolved = await resolveArea({ place: args.place, near_me: args.near_me, radius_mi: args.radius_mi, layer }, { fetcher: online() ? fetcher : null, home: homePoint() });
     if (resolved.error) return resolved.message;
     const area = resolved.area;
+    if (layer === 'cables') {                                                        // a cable counts where it lands: the records are the cables with a landing in the area
+      feed.a = adapt('cables', { records: cablesIn(feed.cables, areaTest(area) || (() => false), refPoint(area)) });
+      feed.a.ctx.info = feed.info;
+    }
 
     let sort, sortWord;
     if (op === 'list') {
@@ -976,7 +1052,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     {
       name: 'globe_count', effect: 'read', volatile: true, untrusted: true, timeoutMs: 15000,
       examples: ['how many planes are over Texas', 'how many planes are in the air right now', 'how many ships are in the Gulf of Mexico', 'any planes squawking 7700', 'how many tankers are near me', 'how many earthquakes in the last day'],
-      hint: 'globe_count: how many planes, ships, buses, trams, trains, quakes, fires or disasters are in a place right now; use it, never lookup_knowledge, for live counts',
+      hint: 'globe_count: how many planes, ships, buses, trams, trains, quakes, fires or disasters are in a place right now, and how many dams, data centers or (with a cable file installed) undersea cables are in an area; use it, never lookup_knowledge, for these counts',
       description: 'Count what the live globe feeds show right now: planes, ships, buses and trams (transit), quakes (M4.5 and up, 48 hours), US wildfires or disaster alerts, in a country, US state, sea or city (place), near the user (near_me), or worldwide when neither is given. Optional filter. Read-only; it does not move the globe.',
       params: schema(['layer'], 'count'),
       run: (args, ctx) => ask('count', args, ctx?.signal),
@@ -1052,6 +1128,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
     },
     ...drawTools,
     ...routeTools,
+    ...layerTools,
   ];
 }
 
@@ -1070,6 +1147,7 @@ const FILTER_SCHEMA = {
     route: s('transit, e.g. 7'), mode: { type: 'string', enum: TRANSIT_MODE_LIST, description: 'transit' }, delay_above_min: n('transit, min'),
     magnitude_above: n('quakes'), newer_than_hours: n('quakes, disasters; "today" is 24'),
     acres_above: n('fires'), contained_below_pct: n('fires'),
+    power_above_mw: n('data centers, MW'), height_above_m: n('dams, metres'), capacity_above_mcm: n('dams, million cubic metres'),
     alert_level: { type: 'string', enum: ['red', 'orange', 'green'], description: 'disasters' }, event_type: { type: 'string', enum: EVENT_TYPES, description: 'disasters' },
   },
 };

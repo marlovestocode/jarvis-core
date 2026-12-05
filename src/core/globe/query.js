@@ -232,7 +232,28 @@ const TRANSIT = {
   },
   unavailable: {},
 };
-const MANIFESTS = { flights: FLIGHTS, ships: SHIPS, transit: TRANSIT, quakes: QUAKES, fires: FIRES, disasters: DISASTERS };
+// Static infrastructure lists (plan 27): the records come from globe/infra.js (files on this PC, no feed, no age). A value the list does not have is null: it never matches a filter and is counted in `missing`.
+// The names, operators and reservoirs are outside text (OpenStreetMap volunteers, Global Dam Watch authors): the engine keeps them raw and the tool cuts them down before speaking.
+const DATACENTERS = {
+  id: r => r.id, lat: r => r.lat, lon: r => r.lon,
+  fields: { itMw: numField(r => (finite(r.itMw) ? r.itMw : null), { unit: 'MW' }), year: numField(r => (finite(r.year) ? r.year : null)), operator: shown(r => text(r.operator)), name: shown(r => text(r.name)) },
+  unavailable: {},
+};
+const DAMS = {
+  id: r => r.id, lat: r => r.lat, lon: r => r.lon,
+  fields: {
+    heightM: numField(r => (finite(r.heightM) ? r.heightM : null), { unit: 'm' }), capacityMcm: numField(r => (finite(r.capacityMcm) ? r.capacityMcm : null), { unit: 'million m3' }), year: numField(r => (finite(r.year) ? r.year : null)),
+    name: shown(r => text(r.name)), reservoir: shown(r => text(r.reservoir)), country: shown(r => text(r.country)), use: shown(r => text(r.use)),
+  },
+  unavailable: {},
+};
+const CABLES = {
+  id: r => r.id, lat: r => r.lat, lon: r => r.lon,
+  fields: { landings: numField(r => (finite(r.landings) ? r.landings : null)), name: shown(r => text(r.name)) },
+  unavailable: {},
+};
+const STATIC_LAYERS = ['datacenters', 'dams', 'cables'];
+const MANIFESTS = { flights: FLIGHTS, ships: SHIPS, transit: TRANSIT, quakes: QUAKES, fires: FIRES, disasters: DISASTERS, datacenters: DATACENTERS, dams: DAMS, cables: CABLES };
 const manifestOf = layer => (typeof layer === 'string' && Object.hasOwn(MANIFESTS, layer) ? MANIFESTS[layer] : null);     // own keys only: 'constructor' is not a layer
 
 // ---- adapt ----
@@ -281,6 +302,8 @@ function adapt(layer, body) {
     else if (b.asleep === true) ctx.blocked = 'the transit layer is off, turn it on in the globe';
     // delays come from a second feed that many agencies do not publish: with none on any row the field is unavailable, never 0
     if (!records.some(r => Array.isArray(r) && finite(r[7]))) { ctx.unavailable.add('delayMin'); ctx.unavailableReasons.delayMin = 'the transit feed is not sending delays'; }
+  } else if (STATIC_LAYERS.includes(layer)) {
+    records = arr(b.records); source = layer;                                           // a file on this PC: no bridge, no age (ctx.env stays null), nothing is old
   } else {
     const key = layer === 'disasters' ? 'gdacs' : layer;
     source = key;
@@ -549,4 +572,4 @@ function createFollowUp({ now } = {}) {
   return { keep, refine, first, peek };
 }
 
-module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, shipClassOf, TRANSIT_MODES, MANIFESTS, STALE_MS };
+module.exports = { adapt, runQuery, createFollowUp, haversineMi, bboxOfCircle, matchesBbox, pointInArea, areaTest, shipClassOf, TRANSIT_MODES, STATIC_LAYERS, MANIFESTS, STALE_MS };

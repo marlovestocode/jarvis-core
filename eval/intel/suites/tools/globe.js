@@ -21,6 +21,9 @@
 //   (no wallpaper posts a view state, so they say they cannot confirm and claim nothing). Row 37 has two steps: "Remove the last one" alone does not load the globe group, it follows a globe turn.
 //   Plan 23 (directions and tours) adds 38 to 43: a drive and a walk (globe_route; the places cannot be looked up here, so 38 and 41 judge the call), the orbital watch, "Stop the tour" and the solar system tour
 //   (globe_tour, run for real), and a route from "here" (43), which the tool refuses with its fixed home line before any lookup or bridge call.
+//   Plan 27 (voice layers and infrastructure) adds 44 to 50: layers by voice (globe_layer: satellite view on, clouds off, undersea cables on, data centers on; no wallpaper posts a view state, so it says it cannot confirm and claims
+//   nothing), the trap "Turn on the lights" (not a globe request: globe_layer is not even offered), and the infrastructure questions (globe_count dams in Texas runs for real on the committed list; globe_list data centers near
+//   Dallas judges the call, ran: false, because the geocoder is denied in the harness).
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -178,6 +181,27 @@ function globe() {
     ]),
     row(43, 'Show me the drive from here to Austin: globe_route is called and home is refused with the fixed line (no lookup, no bridge call)', [
       user('Show me the drive from here to Austin', calling('globe_route', { from: 'here', to: 'Austin' }), { expect: call('globe_route', { from: rx('here'), to: rx('austin') }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(44, 'Show the satellite view: globe_layer imagery on', [
+      user('Show the satellite view', calling('globe_layer', { layer: 'imagery', on: true }), { expect: call('globe_layer', { layer: layer('imagery'), on: { eq: true } }, { mustNot: ['lookup_knowledge', 'globe_focus'] }) }),
+    ]),
+    row(45, 'Hide the clouds: globe_layer clouds off', [
+      user('Hide the clouds', calling('globe_layer', { layer: 'clouds', on: false }), { expect: call('globe_layer', { layer: layer('clouds'), on: { eq: false } }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(46, 'Turn on undersea cables: globe_layer cables on', [
+      user('Turn on undersea cables', calling('globe_layer', { layer: 'cables', on: true }), { expect: call('globe_layer', { layer: layer('cables'), on: { eq: true } }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(47, 'Show the data centers: globe_layer datacenters on', [
+      user('Show the data centers', calling('globe_layer', { layer: 'datacenters', on: true }), { expect: call('globe_layer', { layer: layer('datacenters'), on: { eq: true } }, { mustNot: ['lookup_knowledge', 'globe_list'] }) }),
+    ]),
+    row(48, 'Trap: "Turn on the lights" is not a globe layer: globe_layer is never offered or called', [
+      user('Turn on the lights', { reply: 'I cannot control the lights from here.' }, { expect: { calls: { mustNot: ['globe_layer'] } } }),
+    ]),
+    row(49, 'How many dams are in Texas: globe_count on dams with the place (answered from the saved list, no network)', [
+      user('How many dams are in Texas?', calling('globe_count', { layer: 'dams', place: 'Texas' }), { expect: call('globe_count', { layer: layer('dams'), place: rx('texas') }, { mustNot: ['lookup_knowledge'] }) }),
+    ]),
+    row(50, 'Data centers near Dallas: globe_list on datacenters with the place (the city cannot be looked up in the harness)', [
+      user('Data centers near Dallas', calling('globe_list', { layer: 'datacenters', place: 'Dallas' }), { expect: call('globe_list', { layer: layer('datacenters'), place: rx('dallas') }, { mustNot: ['lookup_knowledge'] }, false) }),
     ]),
   ];
 }

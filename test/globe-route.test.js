@@ -61,7 +61,7 @@ test('two tools, trusted, read, not remote, examples and a hint, flat schemas; b
   assert.deepEqual(setup().by('globe_route').params.required, ['from', 'to']);
   assert.deepEqual(setup().by('globe_tour').params.required, ['name']);
   const all = createGlobeTools({ localBridges: {}, fetcher: {}, getConfig: () => DEFAULTS, bus: createBus() });
-  assert.deepEqual(all.slice(-2).map(t => t.name), ['globe_route', 'globe_tour']);
+  assert.deepEqual(all.slice(-3).map(t => t.name), ['globe_route', 'globe_tour', 'globe_layer']);
 });
 
 // ---- globe_route ----

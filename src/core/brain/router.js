@@ -29,7 +29,7 @@ const GLOBE = /\b(?:globe|zoom(?:ed|ing)?(?: (?:in|out|into|on|to))?|fly(?:ing)?
 // ("I'm over 6 feet tall", "over 8000 feet is cold" are not questions about planes). Left out on purpose: a remark that starts "I was" / "I'm" with no question mark ("I was just
 // watching planes fly over my house": no question mark and no asking word), an organisation ("how many ships are in the Navy"), a maker ("how many planes does Boeing make"), and a booking
 // ("any flights in the morning to Boston": "any flights" counts only with over, above, near, overhead or in the air).
-const LIVE_NOUN = '(?:planes?|aircraft|airplanes?|jets|helicopters?|ships?|vessels?|tankers?|quakes?|earthquakes?|wild ?fires?|disasters?)';
+const LIVE_NOUN = '(?:planes?|aircraft|airplanes?|jets|helicopters?|ships?|vessels?|tankers?|quakes?|earthquakes?|wild ?fires?|disasters?|dams?|data ?cent(?:er|re)s?|(?:undersea|submarine|subsea|internet) cables?)';   // plan 27: the saved infrastructure lists answer the same questions ("how many dams are in Texas", "data centers near Dallas")
 const LIVE_ASK = '(?:how many|which|any|anything|biggest|largest|strongest|highest|fastest|nearest|closest|over|above|below|near|nearby|overhead|in the air|airborne|flying|sailing|burning|heading|bound for|squawking)';
 // Also left out: a general or historical question ("the biggest earthquake in history", "the fastest ship ever", "who built the fastest plane", "tell me about the
 // largest ship in the world", "how many ships sank in 1912", "how many wildfires per year", "any fires in my kitchen"): it is knowledge, and a globe match would load
@@ -251,6 +251,24 @@ const GLOBE_TOUR = new RegExp(`${MAP_LEAD}(?:` + [
   String.raw`(?:stop|end|cancel|quit|exit|finish)(?: (?:the|this))?(?: (?:globe|map|camera))? tour`,                                                           // stop the tour
   String.raw`(?:stop|end|cancel|quit|exit|finish)(?: (?:the|this))? ${TOUR_NAME}`,
 ].join('|') + `)${ON_MAP}${SAY_TAIL}`, 'i');
+// ---- voice control of the globe's layers (plan 27): GLOBE_LAYER (globe_layer) ----
+// A show or hide verb and a layer's spoken name; the names are the aliases of tools/globe-layer.js (the one table of layer ids and names). Whole-utterance, like the other globe commands ("can you", "please").
+// A name that is also an everyday word elsewhere (news, radio, memory, planes, storms, wind, air, labels, links ...) needs "layer" after it or "on the globe / map": "hide the wind layer", "show the quakes on the map".
+// Only the names that mean nothing else work bare (LAYER_BARE): "show the satellite view", "hide the clouds", "turn on undersea cables".
+// Left out on purpose: "turn on the lights" (not a layer), "turn off the radio" (radio_stop), "show me the news", "show me the satellite" (one satellite, not the imagery), "turn off the memory", a question ("are the clouds on").
+const LAYER_BARE = ['satellite view', 'satellite imagery', 'satellite images', 'satellite pictures', 'satellite photos', 'real imagery', 'undersea cables', 'submarine cables', 'internet cables', 'sea cables', 'subsea cables',
+  'data centers', 'data centres', 'datacenters', 'server farms', 'dams', 'clouds', 'cloud cover', 'weather radar', 'rain radar', 'storm tracks', 'gps interference', 'gps jamming', 'fire perimeters', 'wildfire perimeters', 'burn areas'];
+const layerWords = require('../tools/globe-layer').LAYERS;
+const layerAlt = words => [...new Set(words.map(w => w.toLowerCase().replace(/^the /, '')))].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|');
+const LAYER_ANY = layerAlt(Object.entries(layerWords).flatMap(([id, w]) => [id, ...w]));
+const LAYER_SHOW = String.raw`(?:show|display|turn on|switch on|enable|bring up|put up|switch to|hide|turn off|switch off|disable|stop showing|remove|get rid of|take off)(?: me)?(?: (?:the|all|my))?`;
+const LAYER_ON_MAP = String.raw`\s+(?:on|in|from|over) (?:the |this |my )?(?:globe|map|earth)`;
+const GLOBE_LAYER = new RegExp(`${MAP_LEAD}(?:` + [
+  String.raw`${LAYER_SHOW} (?:${layerAlt(LAYER_BARE)})(?: layers?)?(?:${LAYER_ON_MAP})?(?: for me)?`,                        // show the satellite view, hide the clouds, turn on undersea cables
+  String.raw`${LAYER_SHOW} (?:${LAYER_ANY})(?: layers?|${LAYER_ON_MAP})(?: for me)?`,                                          // hide the wind layer, show the quakes on the map
+  String.raw`turn (?:the |my )?(?:${layerAlt(LAYER_BARE)})(?: layers?)? (?:on|off)(?: for me)?`,                              // turn the satellite view on
+  String.raw`turn (?:the |my )?(?:${LAYER_ANY}) layers? (?:on|off)(?: for me)?`,                                               // turn the wind layer off
+].join('|') + `)${SAY_TAIL}`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -259,10 +277,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || RADIO_Q.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || RADIO_Q.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || GLOBE_ROUTE.test(t) || GLOBE_TOUR.test(t) || GLOBE_LAYER.test(t) || RADIO_Q.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -274,4 +292,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_ROUTE, GLOBE_TOUR, GLOBE_UNDO, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_ROUTE, GLOBE_TOUR, GLOBE_LAYER, GLOBE_UNDO, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

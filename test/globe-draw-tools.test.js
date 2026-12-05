@@ -77,7 +77,7 @@ test('five tools, in the globe tools list after the nine: read, volatile, truste
   assert.deepEqual(by(tools, 'globe_distance').params.required, ['to']);
   assert.ok(!('required' in by(tools, 'globe_clear').params));
   const all = createGlobeTools({ localBridges: {}, fetcher: {}, getConfig: () => DEFAULTS, bus: createBus() });
-  assert.deepEqual(all.slice(-7, -2).map(t => t.name), DRAW_NAMES);
+  assert.deepEqual(all.slice(-8, -3).map(t => t.name), DRAW_NAMES);
 });
 const by = (tools, n) => tools.find(t => t.name === n);
 

@@ -195,7 +195,7 @@ test('radius_mi with a state, country or sea is refused', async () => {
 });
 
 test('near me: home radius defaults per layer, clamps, and never shows the home', async () => {
-  const want = { flights: 60, ships: 30, transit: 15, quakes: 200, fires: 100, disasters: 300 };
+  const want = { flights: 60, ships: 30, transit: 15, quakes: 200, fires: 100, disasters: 300, datacenters: 60, dams: 100, cables: 150 };   // the last three are the static lists of plan 27
   assert.deepEqual(DEFAULT_RADIUS_MI, want);
   for (const [layer, mi] of Object.entries(want)) {
     const r = await resolveArea({ near_me: true, layer }, { fetcher: neverCalled(), home: HOME });

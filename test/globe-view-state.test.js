@@ -102,19 +102,24 @@ test('layers: only the listed ids are kept; unknown ones are dropped, not an err
   assert.deepEqual(vs.current().layers, ['flights', 'wind', 'borders']);
 });
 
-test('layers: duplicates collapse; a non-string or a non-array is a 400; more than 40 entries is a 400', () => {
+test('layers: duplicates collapse; a non-string or a non-array is a 400; more than 64 entries is a 400', () => {
   const { vs } = fresh();
   vs.set(good({ layers: ['flights', 'flights', 'ships'] }));
   assert.deepEqual(vs.current().layers, ['flights', 'ships']);
   for (const layers of [['flights', 3], [null], [{}], 'flights', { 0: 'flights' }, null, undefined, 7]) assert.equal(vs.set(good({ layers })).field, 'layers', JSON.stringify(layers));
-  assert.deepEqual(vs.set(good({ layers: Array(40).fill('flights') })), { ok: true });
-  assert.equal(vs.set(good({ layers: Array(41).fill('flights') })).field, 'layers');
+  assert.deepEqual(vs.set(good({ layers: Array(64).fill('flights') })), { ok: true });
+  assert.equal(vs.set(good({ layers: Array(65).fill('flights') })).field, 'layers');
+  // a newer wallpaper posting ids core does not know (all 36 known ones on, plus six new) is still a good post: the unknown ones are dropped
+  const future = [...LAYER_IDS, 'f1', 'f2', 'f3', 'f4', 'f5', 'f6'];
+  assert.deepEqual(vs.set(good({ layers: future })), { ok: true });
+  assert.deepEqual(vs.current().layers, [...LAYER_IDS]);
 });
 
-test('the layer list is the 26 ids of the wallpaper buttons (military is the 25th, plan 11; radio the 26th, plan 12)', () => {
-  assert.equal(LAYER_IDS.length, 26);
-  assert.equal(new Set(LAYER_IDS).size, 26);
+test('the layer list is the 36 ids of the wallpaper buttons (military is the 25th, plan 11; radio the 26th, plan 12; the ten built since are 27 to 36)', () => {
+  assert.equal(LAYER_IDS.length, 36);
+  assert.equal(new Set(LAYER_IDS).size, 36);
   for (const id of ['borders', 'flights', 'ships', 'lightning', 'wind', 'ocean', 'memory', 'satellites', 'military', 'radio']) assert.ok(LAYER_IDS.includes(id), id);
+  for (const id of ['imagery', 'cables', 'datacenters', 'dams', 'transit', 'cyclones', 'gnss', 'launches', 'news', 'perimeters']) assert.ok(LAYER_IDS.includes(id), id);
   const { vs } = fresh();
   assert.deepEqual(vs.set(good({ layers: ['flights', 'military', 'radio', 'hologram'] })), { ok: true });
   assert.deepEqual(vs.current().layers, ['flights', 'military', 'radio'], 'the new ids are kept, an unlisted one is dropped');
@@ -418,10 +423,10 @@ test('drawn: it needs no particular mode (the solar system and the memory view p
   assert.deepEqual(vs.current().drawn, ['c-japan']);
 });
 
-test('drawn: the worst body (25 layers, a tracked satellite with its orbit block, 20 ids of 40 characters) is under the 2 KB cap', () => {
+test('drawn: the worst body (all 36 layers, a tracked satellite with its orbit block, 20 ids of 40 characters) is under the 2 KB cap', () => {
   const { vs } = fresh();
   const body = good({
-    layers: LAYER_IDS.slice(0, 25),
+    layers: [...LAYER_IDS],
     selection: { kind: 'satellite', key: 'iss', tracked: true, at: { lat: -33.123456, lon: -123.123456 }, sat: { group: 'starlink', altKm: 550.123, speedKmS: 7.59, periodMin: 95.6, inclDeg: 53.05 } },
     radio: { rid: 2 ** 40, state: 'playing' },
     drawn: Array.from({ length: 20 }, (_, i) => ('p-' + String(i).padStart(2, '0')).padEnd(40, 'x')),

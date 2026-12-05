@@ -53,8 +53,10 @@ const ROWS = {
   37: [['Outline Texas', 'globe_outline'], ['Remove the last one', 'globe_clear']],
   38: [['Show me the drive from Austin to Dallas', 'globe_route']], 39: [['Play the orbital watch', 'globe_tour']], 40: [['Stop the tour', 'globe_tour']],
   41: [['Show the walk from the station to the museum', 'globe_route']], 42: [['Give me a solar system tour', 'globe_tour']], 43: [['Show me the drive from here to Austin', 'globe_route']],
+  44: [['Show the satellite view', 'globe_layer']], 45: [['Hide the clouds', 'globe_layer']], 46: [['Turn on undersea cables', 'globe_layer']], 47: [['Show the data centers', 'globe_layer']],
+  48: [['Turn on the lights', null]], 49: [['How many dams are in Texas?', 'globe_count']], 50: [['Data centers near Dallas', 'globe_list']],
 };
-const DRAW_TOOLS = ['globe_outline', 'globe_distance', 'globe_pin', 'globe_circle', 'globe_clear', 'globe_route', 'globe_tour'];
+const DRAW_TOOLS = ['globe_outline', 'globe_distance', 'globe_pin', 'globe_circle', 'globe_clear', 'globe_route', 'globe_tour', 'globe_layer'];
 
 test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, the six of the military-filters spec, ids tools.globe-1 to 20, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
@@ -86,7 +88,7 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
       if (s.id !== 'tools.globe-29' && !turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
-      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && !DRAW_TOOLS.includes(want) && s.id !== 'tools.globe-20' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
+      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && !DRAW_TOOLS.includes(want) && s.id !== 'tools.globe-20' && !/^SOURCE DATA \((?:live (?:(?:flights|ships|quake|fire) feed|globe feeds)|Global Dam Watch list|OpenStreetMap data center list)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
       if (want === 'globe_focus') assert.ok(!turn.toolRuns.some(r => /^globe_(count|list)$/.test(r.name)), 'the trap row asks no live-data tool');
     });
   }
@@ -267,4 +269,32 @@ test('globe rows 38 to 43: globe_route and globe_tour are OFFERED (GLOBE_ROUTE, 
   assert.match(runs[41].text, /^Could not (?:find a place called|look up that place)/);
   for (const id of [39, 40, 42]) assert.ok(!runs[id].text.startsWith('SOURCE DATA'), `row ${id}: trusted`);
   assert.match(runs[39].text, /^I asked for the orbital watch|^Started the orbital watch|^The wallpaper is not connected/);
+});
+
+// ---- plan 27 (voice layers and infrastructure): rows 44 to 50 ----
+
+test('globe rows 44 to 50: the layer rows offer globe_layer and judge the call; the lights trap never offers it; the dams row answers from the saved list; the Dallas row cannot look the city up', async () => {
+  const want = { 44: { layer: 'imagery', on: true }, 45: { layer: 'clouds', on: false }, 46: { layer: 'cables', on: true }, 47: { layer: 'datacenters', on: true } };
+  for (const [id, args] of Object.entries(want)) {
+    const sc = byId(id);
+    assert.deepEqual(sc.steps[0].expect.calls.must[0].args, { layer: { eq: args.layer }, on: { eq: args.on } }, `row ${id}`);
+    const { trace, state } = await createHarness({ tier: 'det' }).run(sc);
+    assert.equal(scoreScenario(sc, trace, state).status, 'pass', `row ${id}`);
+    const turn = trace.turns.find(t => t.stepIndex === 0);
+    assert.ok(turn.providerCalls[0].tools.includes('globe_layer'), `row ${id}: globe_layer offered`);
+    const run = turn.toolRuns.find(r => r.name === 'globe_layer');
+    assert.ok(!run.text.startsWith('SOURCE DATA'), `row ${id}: trusted`);
+  }
+  const lights = await createHarness({ tier: 'det' }).run(byId(48));
+  assert.equal(scoreScenario(byId(48), lights.trace, lights.state).status, 'pass');
+  for (const t of lights.trace.turns) for (const p of t.providerCalls) assert.ok(!p.tools.includes('globe_layer'), 'the lights trap never offers globe_layer');
+  const dams = await createHarness({ tier: 'det' }).run(byId(49));
+  assert.equal(scoreScenario(byId(49), dams.trace, dams.state).status, 'pass');
+  const t49 = dams.trace.turns[0];
+  assert.ok(t49.providerCalls[0].tools.includes('globe_count'));
+  assert.match(t49.toolRuns.find(r => r.name === 'globe_count').text, /^SOURCE DATA \(Global Dam Watch list\)[^]*Global Dam Watch lists \d+ dams inside the state outline of Texas/);
+  const dc = await createHarness({ tier: 'det' }).run(byId(50));
+  assert.equal(scoreScenario(byId(50), dc.trace, dc.state).status, 'pass');
+  assert.equal(byId(50).steps[0].expect.calls.must[0].ran, false);
+  assert.ok(dc.trace.turns[0].providerCalls[0].tools.includes('globe_list'));
 });
