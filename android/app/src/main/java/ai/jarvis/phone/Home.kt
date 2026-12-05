@@ -151,17 +151,19 @@ private fun WeatherTile(w: Weather?, tag: Pair<String, Long>?, modifier: Modifie
         Spacer(Modifier.height(10.dp))
         if (w == null) { Text("Loading…", style = MaterialTheme.typography.bodyMedium); return@Glass }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 38.sp), maxLines = 1)
+            Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 34.sp), maxLines = 1)
             Spacer(Modifier.width(8.dp))
             Column {
                 Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, color = Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                w.today?.let { Text("H ${it.high ?: "–"}°  L ${it.low ?: "–"}°", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, color = Muted), maxLines = 1) }
+                // high over low in short form: "H 74° L 60°" did not fit beside the temperature at large text sizes
+                w.today?.let { Text("${it.high ?: "–"}° / ${it.low ?: "–"}°", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, color = Muted), maxLines = 1, softWrap = false) }
             }
         }
         Spacer(Modifier.height(4.dp))
         Facets(w)
-        Spacer(Modifier.weight(1f))
-        HourStrip(w.hours.take(8))
+        Spacer(Modifier.height(4.dp))
+        // the strip takes whatever height is left, so its hour names are never cut off at the bottom
+        HourStrip(w.hours.take(8), Modifier.weight(1f))
     }
 }
 
@@ -193,11 +195,12 @@ private fun Facets(w: Weather) {
 
 // The next hours at a glance: rain chance as bars, temperature as a line over them, with the first and last hour named.
 @Composable
-private fun HourStrip(hours: List<Hour>) {
+private fun HourStrip(hours: List<Hour>, modifier: Modifier) {
     if (hours.size < 2) return
     val temps = hours.map { it.temp }
     val known = temps.filterNotNull()
-    Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.Bottom) {
+    Canvas(Modifier.fillMaxWidth().weight(1f, fill = false).height(30.dp)) {
         val n = hours.size; val step = size.width / n; val bw = (step * 0.42f).coerceAtMost(7.dp.toPx())
         hours.forEachIndexed { k, h ->
             val r = (h.rain ?: 0).coerceIn(0, 100)
@@ -221,6 +224,7 @@ private fun HourStrip(hours: List<Hour>) {
         Text("Now", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Faint), maxLines = 1)
         Spacer(Modifier.weight(1f))
         Text(hourName(hours.last().time), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Faint), maxLines = 1)
+    }
     }
 }
 
