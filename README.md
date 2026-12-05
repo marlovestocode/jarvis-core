@@ -29,7 +29,7 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 |---|---|
 | 🎙️ **Voice first** | Wake word ("Jarvis"), push-to-talk, Silero VAD, GPU Whisper speech-to-text, a Kokoro British neural voice, barge-in, and an optional speaker gate so only your enrolled voice is obeyed. |
 | 🧠 **Local brain** | Any [Ollama](https://ollama.com) model on `127.0.0.1`. A router sends small talk to a fast path and tool requests to the main model; remote Ollama hosts are refused in code. |
-| 🛠️ **Real actions** | 23 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, web, math, lists, screen reading, multi-step tasks, routines, and more. |
+| 🛠️ **Real actions** | 24 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, web, math, lists, screen reading, multi-step tasks, routines, and more. |
 | 🗂️ **Memory** | The *cortex*: one local SQLite graph of facts, chat summaries, entities and events, with embeddings and spreading-activation recall. |
 | 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
 | 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
@@ -105,7 +105,7 @@ flowchart TD
 flowchart LR
     subgraph Electron main process
       MAIN[main.js<br/>composition root] --> ORCH[orchestrator +<br/>turn pipeline]
-      ORCH --> REG[tool registry<br/>23 skill groups]
+      ORCH --> REG[tool registry<br/>24 skill groups]
       ORCH --> CORTEX[(cortex.db<br/>memory graph)]
       MAIN --> VOICE[voice controller<br/>statechart]
       MAIN --> BRIDGE[bridge :47801<br/>SSE + dashboards]
@@ -173,6 +173,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
 | `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
+| `space` | `sky_find`, `space_facts` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), and personal space facts (birthday stars, weight on other worlds, relativity) |
 
 </details>
 
@@ -388,7 +389,7 @@ src/
   core/
     orchestrator.js  turn/        the turn loop, pipeline stages, arbiter, queue, gate, policy
     brain/       providers/       prompt, router, claim guard; Ollama provider (local only)
-    skills/      tools/           23 skill groups and the tool bodies they expose
+    skills/      tools/           24 skill groups and the tool bodies they expose
     cortex/      memory/  context/  livestate/   memory graph, recall, working memory, live picture
     voice/                         statechart, Whisper, Kokoro, Piper, Silero, speaker ID, Windows speech
     knowledge/   web/   lyrics/    Wikipedia, weather, news, sports, search, lyrics
@@ -409,7 +410,7 @@ test/          node:test suites with fakes for Ollama, network, PC host and ONNX
 ## ✦ Testing and evaluation
 
 ```powershell
-npm test                 # ~3,800 tests in about 40 s; no GPU, network or Electron needed
+npm test                 # ~4,100 tests in about 45 s; no GPU, network or Electron needed
 npm run typecheck        # tsc --checkJs over the typed slice
 npm run eval:det         # intelligence eval, scripted model: the CI gate (~7 s)
 npm run eval:live        # intelligence eval, real model through Ollama (hours; run only when JARVIS is idle)
