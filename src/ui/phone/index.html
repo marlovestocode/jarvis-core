@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#020910">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Jarvis</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/globe.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="bg" aria-hidden="true"><div class="bg-grid"></div><div class="bg-glow"></div></div>
+
+  <!-- the orb, reused by every screen -->
+  <template id="orb-tpl">
+    <div class="orb" aria-hidden="true">
+      <span class="orb-ring r1"></span><span class="orb-ring r2"></span><span class="orb-ring r3"></span>
+      <span class="orb-arc a1"></span><span class="orb-arc a2"></span>
+      <span class="orb-core"></span>
+    </div>
+  </template>
+
+  <!-- PAIR: first run on this phone -->
+  <main id="v-pair" class="view" hidden>
+    <section class="hero">
+      <div class="orb-slot"></div>
+      <h1 class="title">PAIR THIS PHONE</h1>
+      <p class="lede">On the PC, open Settings → <b>Phone</b> and press <b>New pair code</b>. Type it below, then confirm with your fingerprint or PIN.</p>
+    </section>
+    <form id="pair-form" class="card" autocomplete="off">
+      <label class="field-label" for="pair-code">Pair code</label>
+      <div class="code-boxes" id="code-boxes" aria-hidden="true"></div>
+      <input id="pair-code" class="code-input" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="9" aria-label="Pair code, 8 characters" required>
+      <label class="field-label" for="pair-name">This phone's name</label>
+      <input id="pair-name" class="text-input" maxlength="40" value="My phone">
+      <button class="btn primary" type="submit" id="pair-go"><span class="btn-glyph">◈</span> Create passkey and pair</button>
+      <p class="hint" id="pair-msg" role="status"></p>
+    </form>
+  </main>
+
+  <!-- LOCK: every open -->
+  <main id="v-lock" class="view" hidden>
+    <section class="hero lock-hero">
+      <div class="orb-slot big"></div>
+      <h1 class="title">JARVIS</h1>
+      <p class="lede" id="lock-sub">Locked. Your fingerprint or PIN opens it.</p>
+    </section>
+    <button class="btn primary wide" id="unlock-go"><span class="btn-glyph">⌾</span> Unlock</button>
+    <p class="hint center" id="lock-msg" role="status"></p>
+  </main>
+
+  <!-- CHAT -->
+  <main id="v-chat" class="view chat" hidden>
+    <header class="top">
+      <div class="orb-slot mini"></div>
+      <div class="top-text">
+        <div class="top-title">JARVIS</div>
+        <div class="top-sub" id="conn"><span class="dot"></span><span id="conn-text">Linked · private tunnel</span></div>
+      </div>
+      <button class="icon-btn" id="open-settings" aria-label="Customize"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+      <button class="icon-btn" id="lock-now" aria-label="Lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button role="tab" id="tab-home" data-pane="home">HOME</button>
+      <button role="tab" id="tab-chat" data-pane="chat">CHAT</button>
+      <button role="tab" id="tab-globe" data-pane="globe">GLOBE</button>
+    </nav>
+
+    <!-- HOME: the tiles -->
+    <section class="pane home" id="pane-home" hidden>
+      <div class="home-bar">
+        <div class="home-greet" id="greet"></div>
+        <button class="pill" id="presets-open" hidden>Presets</button>
+        <button class="pill" id="edit-tiles" aria-pressed="false">Edit</button>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <button class="add-tile" id="add-tile" hidden><span>+</span> Add a tile</button>
+    </section>
+
+    <section class="pane chatpane" id="pane-chat">
+    <div class="log" id="log" role="log" aria-live="polite">
+      <div class="empty" id="empty">
+        <div class="empty-title">Ready.</div>
+        <div class="empty-sub">Ask anything. From the phone I look things up and report; I don't act on the PC.</div>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <form class="composer" id="composer">
+      <button class="cbtn" id="photo-btn" type="button" aria-label="Show Jarvis a photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+      <input type="file" id="photo-in" accept="image/*" capture="environment" hidden>
+      <textarea id="input" rows="1" maxlength="2000" placeholder="Message Jarvis" enterkeyhint="send" aria-label="Message"></textarea>
+      <button class="cbtn mic" id="mic" type="button" aria-label="Hold to talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="send" id="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M12 5l7 7-7 7"/></svg></button>
+    </form>
+    <div class="rec" id="rec" hidden aria-live="assertive">
+      <div class="rec-ring" id="rec-ring"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+      <div class="rec-time" id="rec-time">0:00</div>
+      <div class="rec-hint" id="rec-hint">Release to send · slide left to cancel</div>
+    </div>
+    </section>
+
+    <!-- GLOBE -->
+    <section class="pane globepane" id="pane-globe" hidden>
+      <div class="globe-wrap"><canvas id="globe" aria-label="Globe. Drag to spin, double-tap to go home."></canvas></div>
+      <div class="globe-info" id="globe-info"></div>
+      <div class="globe-bar">
+        <div class="seg" id="globe-style"><button data-v="holo">Holo</button><button data-v="natural">Earth</button><button data-v="mono">Mono</button></div>
+        <div class="globe-actions">
+          <button class="pill" id="globe-home">Home</button>
+          <button class="pill" id="globe-me">Where am I</button>
+        </div>
+        <label class="toggle-row"><span>Day and night</span><input type="checkbox" id="globe-night"></label>
+        <label class="toggle-row"><span>Grid</span><input type="checkbox" id="globe-grid"></label>
+        <label class="toggle-row"><span>Slow spin</span><input type="checkbox" id="globe-spin"></label>
+      </div>
+      <p class="hint small">Map: Natural Earth; elevation: Mapzen Terrarium (SRTM, GMTED, ETOPO1). Drawn on the phone; your location stays on the phone and the PC.</p>
+    </section>
+  </main>
+
+  <!-- CUSTOMIZE sheet -->
+  <div class="sheet-scrim" id="scrim" hidden></div>
+  <aside class="sheet" id="sheet" aria-label="Customize" hidden>
+    <div class="sheet-handle"></div>
+    <h2 class="sheet-title">CUSTOMIZE</h2>
+
+    <div class="group">
+      <div class="group-label">Accent</div>
+      <div class="swatches" id="swatches"></div>
+      <label class="slider-row"><span>Hue</span><input type="range" id="hue" min="0" max="359"></label>
+      <label class="slider-row"><span>Glow</span><input type="range" id="glow" min="0" max="100"></label>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Look</div>
+      <div class="seg" data-key="surface"><button data-v="glass">Glass</button><button data-v="solid">Solid</button><button data-v="oled">OLED</button></div>
+      <div class="seg" data-key="density"><button data-v="cozy">Cozy</button><button data-v="compact">Compact</button></div>
+      <div class="seg" data-key="corners"><button data-v="sharp">Sharp</button><button data-v="soft">Soft</button><button data-v="round">Round</button></div>
+      <label class="slider-row"><span>Text</span><input type="range" id="textsize" min="85" max="130"></label>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Orb</div>
+      <div class="seg" data-key="orb"><button data-v="rings">Rings</button><button data-v="arc">Arc</button><button data-v="pulse">Pulse</button><button data-v="off">Off</button></div>
+      <label class="toggle-row"><span>Background grid</span><input type="checkbox" id="grid"></label>
+      <label class="toggle-row"><span>Motion</span><input type="checkbox" id="motion"></label>
+      <label class="toggle-row"><span>Haptics</span><input type="checkbox" id="haptics"></label>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Quick asks</div>
+      <div class="chip-editor" id="chip-editor"></div>
+      <form class="chip-add" id="chip-add"><input id="chip-new" maxlength="60" placeholder="Add a quick ask"><button class="btn small" type="submit">Add</button></form>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Privacy</div>
+      <div class="seg" data-key="autolock"><button data-v="0">Lock at once</button><button data-v="30">30 s</button><button data-v="120">2 min</button></div>
+      <label class="toggle-row"><span>Keep this chat on the phone</span><input type="checkbox" id="keep"></label>
+      <p class="hint">Off: the chat disappears when the app locks. The PC keeps its own copy either way.</p>
+      <label class="toggle-row"><span>Type replies out</span><input type="checkbox" id="typeout"></label>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Voice</div>
+      <div class="seg" data-key="speak"><button data-v="off">Silent</button><button data-v="voice">Answer voice with voice</button><button data-v="always">Always speak</button></div>
+      <p class="hint">Hold the mic, talk, let go. The PC hears it (Whisper) and answers in Jarvis's own voice.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-label">Alerts</div>
+      <button class="btn" id="push-btn"><span class="btn-glyph">◉</span> <span id="push-btn-text">Turn on alerts on this phone</span></button>
+      <p class="hint" id="push-info">Reminders, leave-by, storms and strangers at the door. The ping carries no words; the app fetches them from your PC when you open it.</p>
+      <label class="toggle-row"><span>Share my location for "Weather here" and the globe</span><input type="checkbox" id="share-loc"></label>
+      <p class="hint">Rounded to about 1 km, sent only when a tile or the globe asks, never kept.</p>
+    </div>
+
+    <div class="group danger">
+      <div class="group-label">Emergency</div>
+      <button class="btn danger" id="panic"><span class="btn-glyph">!</span> Lock down phone access</button>
+      <p class="hint">Ends every session and pauses the phone app until you resume it on the PC, or send <b>resume phone</b> to the Discord bot. Lost the phone? Send <b>unpair phone</b>.</p>
+    </div>
+
+    <div class="sheet-actions">
+      <button class="btn ghost" id="reset-look">Reset look</button>
+      <button class="btn primary" id="close-sheet">Done</button>
+    </div>
+  </aside>
+
+  <aside class="sheet" id="tile-sheet" aria-label="Edit tile" hidden>
+    <div class="sheet-handle"></div>
+    <h2 class="sheet-title" id="tile-sheet-title">TILE</h2>
+    <div class="group">
+      <div class="group-label">Name</div>
+      <input class="text-input" id="tile-name" maxlength="24" placeholder="Tile name">
+    </div>
+    <div class="group" id="tile-ask-group">
+      <div class="group-label">Question it asks</div>
+      <input class="text-input" id="tile-ask" maxlength="120" placeholder="e.g. Will it rain this weekend?">
+    </div>
+    <div class="group">
+      <div class="group-label">Size</div>
+      <div class="seg" id="tile-size"><button data-v="s">Small</button><button data-v="m">Wide</button><button data-v="t">Tall</button><button data-v="l">Large</button></div>
+    </div>
+    <div class="group">
+      <div class="group-label">Color</div>
+      <div class="swatches" id="tile-swatches"></div>
+      <label class="slider-row"><span>Hue</span><input type="range" id="tile-hue" min="0" max="359"></label>
+      <label class="toggle-row"><span>Follow the app's accent</span><input type="checkbox" id="tile-theme"></label>
+    </div>
+    <div class="group">
+      <div class="group-label">Style</div>
+      <div class="seg" id="tile-style"><button data-v="glass">Glass</button><button data-v="solid">Solid</button><button data-v="outline">Outline</button><button data-v="glow">Glow</button></div>
+      <div class="seg" id="tile-show"><button data-v="full">Full text</button><button data-v="compact">Compact</button><button data-v="big">Big number</button></div>
+      <label class="slider-row"><span>Refresh</span><input type="range" id="tile-refresh" min="1" max="60"></label>
+      <p class="hint" id="tile-refresh-txt"></p>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn danger" id="tile-remove">Remove</button>
+      <button class="btn primary" id="tile-done">Done</button>
+    </div>
+  </aside>
+
+  <aside class="sheet" id="pick-sheet" aria-label="Add a tile" hidden>
+    <div class="sheet-handle"></div>
+    <h2 class="sheet-title">ADD A TILE</h2>
+    <div class="pick-grid" id="pick-grid"></div>
+  </aside>
+
+  <aside class="sheet" id="preset-sheet" aria-label="Tile presets" hidden>
+    <div class="sheet-handle"></div>
+    <h2 class="sheet-title">PRESETS</h2>
+    <div class="group">
+      <div class="group-label">Ready made</div>
+      <div class="preset-grid" id="preset-built"></div>
+    </div>
+    <div class="group">
+      <div class="group-label">Yours</div>
+      <div class="preset-grid" id="preset-mine"></div>
+      <form class="chip-add" id="preset-save"><input id="preset-name" maxlength="24" placeholder="Name this layout"><button class="btn small" type="submit">Save</button></form>
+    </div>
+    <div class="group">
+      <div class="group-label">Share a layout</div>
+      <textarea class="text-input code-area" id="preset-code" rows="3" spellcheck="false" placeholder="Paste a layout code here to load it"></textarea>
+      <div class="sheet-actions">
+        <button class="btn ghost" id="preset-copy">Copy this layout</button>
+        <button class="btn primary" id="preset-load">Load pasted code</button>
+      </div>
+      <p class="hint">A layout code holds tile kinds, sizes, colors and names only. No data, no chat.</p>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="preset-undo" hidden>Undo last change</button>
+      <button class="btn primary" id="preset-done">Done</button>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
