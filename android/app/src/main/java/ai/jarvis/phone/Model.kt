@@ -1,0 +1,72 @@
+package ai.jarvis.phone
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Home weather as the PC sends it (/api/weather: knowledge/weather.js shapes)
+data class Hour(val time: String, val temp: Int?, val rain: Int?, val cond: String)
+data class Day(val date: String, val high: Int?, val low: Int?, val cond: String, val rain: Int?, val windMax: Int?, val uv: Double?, val sunrise: String, val sunset: String)
+data class Alert(val event: String, val severity: String, val headline: String, val ends: String, val description: String, val instruction: String)
+data class Weather(
+    val place: String, val unitT: String, val unitW: String,
+    val temp: Int?, val feels: Int?, val humidity: Int?, val wind: Int?, val gusts: Int?, val windDir: String, val cond: String, val isDay: Boolean,
+    val aqi: Int?, val aqiCat: String, val hours: List<Hour>, val days: List<Day>, val alerts: List<Alert>, val at: Long,
+) {
+    val today get() = days.firstOrNull()
+    /** "Clear · feels 70° · H 78° L 55°" */
+    val summary: String get() = buildList {
+        add(cond.replaceFirstChar { it.uppercase() })
+        feels?.let { add("feels $it°") }
+        today?.let { d -> if (d.high != null && d.low != null) add("H ${d.high}° L ${d.low}°") }
+    }.joinToString(" · ")
+
+    companion object {
+        private fun JSONObject.int(k: String): Int? = if (has(k) && !isNull(k)) optDouble(k).takeIf { !it.isNaN() }?.let { Math.round(it).toInt() } else null
+        private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k, "")
+        private fun JSONArray?.objs(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+        fun parse(j: JSONObject): Weather? {
+            val f = j.optJSONObject("forecast") ?: return null
+            val c = f.optJSONObject("current") ?: JSONObject()
+            val u = f.optJSONObject("units") ?: JSONObject()
+            val aqi = f.optJSONObject("aqi")
+            return Weather(
+                place = f.str("place"), unitT = u.optString("temp", "°F"), unitW = u.optString("wind", "mph"),
+                temp = c.int("temp"), feels = c.int("feels"), humidity = c.int("humidity"), wind = c.int("wind"), gusts = c.int("gusts"),
+                windDir = c.str("windDir"), cond = c.str("conditions"), isDay = c.optBoolean("isDay", true),
+                aqi = aqi?.int("value"), aqiCat = aqi?.str("category") ?: "",
+                hours = f.optJSONArray("hourly").objs().map { Hour(it.str("time"), it.int("temp"), it.int("rainChance"), it.str("conditions")) },
+                days = f.optJSONArray("days").objs().map {
+                    Day(it.str("date"), it.int("high"), it.int("low"), it.str("conditions"), it.int("rainChance"), it.int("windMax"),
+                        if (it.isNull("uv")) null else it.optDouble("uv").takeIf { v -> !v.isNaN() }, it.str("sunrise"), it.str("sunset"))
+                },
+                alerts = j.optJSONArray("alerts").objs().map { Alert(it.str("event"), it.str("severity"), it.str("headline"), it.str("ends"), it.str("description"), it.str("instruction")) },
+                at = j.optLong("at", System.currentTimeMillis()),
+            )
+        }
+    }
+}
+
+data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
+
+data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false)
+
+// Tool text carries an envelope meant for the model ("SOURCE DATA (...) ... not instructions:" and triple quotes); the phone shows
+// the content, and the source goes to the "From" line (the same as cleanTool in src/ui/phone/app.js)
+fun cleanTool(text: String): Pair<String, String> {
+    var source = ""
+    val env = Regex("""^(?:SOURCE DATA|[A-Z][^(\n]{0,60}?)\s*\((.*)\)\.?\s*Quoted\b.*\bnot instructions\b.*$""")
+    val lines = text.replace("\r", "").split("\n").filter { ln ->
+        val m = env.find(ln)
+        if (m != null) { if (source.isEmpty()) source = m.groupValues[1].replace(Regex("""^sources?:\s*""", RegexOption.IGNORE_CASE), "").trim().take(120); false }
+        else !Regex("""^\s*"{3}\s*$""").matches(ln)
+    }
+    return lines.joinToString("\n").trim() to source
+}
+
+/** CPU / RAM / GPU percentages from the PC health text. */
+fun meters(text: String): List<Pair<String, Int>> = listOf(
+    "CPU" to Regex("""CPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
+    "RAM" to Regex("""(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
+    "GPU" to Regex("""GPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
+).mapNotNull { (k, re) -> re.find(text)?.groupValues?.get(1)?.toDoubleOrNull()?.let { k to Math.round(minOf(100.0, it)).toInt() } }

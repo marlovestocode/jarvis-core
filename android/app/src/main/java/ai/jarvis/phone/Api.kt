@@ -1,0 +1,78 @@
+package ai.jarvis.phone
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+class ApiError(val status: Int, message: String) : Exception(message)
+
+// The PC's phone server over Tailscale (src/core/phone/server.js). Only https to the paired ts.net name. The session token lives
+// in memory only, like the web app's.
+class Api(val host: String) {
+    @Volatile var token: String? = null
+    private val origin get() = "https://$host"
+
+    suspend fun hello(): JSONObject = withContext(Dispatchers.IO) { request("GET", "/api/hello", null).second }
+
+    suspend fun post(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 30000): JSONObject =
+        withContext(Dispatchers.IO) {
+            val (status, json) = request("POST", path, body, timeoutMs = timeoutMs)
+            if (status !in 200..299) throw ApiError(status, json.optString("error", "Error $status"))
+            json
+        }
+
+    /** A chat turn: one JSON line per step (onLine), then the final { reply }. */
+    suspend fun stream(path: String, body: JSONObject, onLine: suspend (JSONObject) -> Unit): JSONObject =
+        withContext(Dispatchers.IO) {
+            val c = open("POST", path, 180000)
+            c.setRequestProperty("Accept", "application/x-ndjson")
+            write(c, body)
+            val status = c.responseCode
+            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
+            var last = JSONObject()
+            c.inputStream.bufferedReader(Charsets.UTF_8).use { r: BufferedReader ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val j = parse(line)
+                    last = j
+                    onLine(j)
+                }
+            }
+            last
+        }
+
+    private fun open(method: String, path: String, timeoutMs: Int): HttpURLConnection {
+        val c = URL("$origin$path").openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 10000
+        c.readTimeout = timeoutMs
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("Origin", origin)
+        token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+        return c
+    }
+
+    private fun write(c: HttpURLConnection, body: JSONObject) {
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    }
+
+    private fun read(c: HttpURLConnection, status: Int): String =
+        (if (status in 200..299) c.inputStream else c.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+
+    private fun parse(s: String): JSONObject = try { JSONObject(s) } catch (e: Exception) { JSONObject().put("error", s.take(200)) }
+
+    private fun request(method: String, path: String, body: JSONObject?, timeoutMs: Int = 30000): Pair<Int, JSONObject> {
+        val c = open(method, path, timeoutMs)
+        try {
+            if (body != null) write(c, body)
+            val status = c.responseCode
+            return status to parse(read(c, status))
+        } finally { c.disconnect() }
+    }
+}
