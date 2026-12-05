@@ -52,7 +52,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val Cold = Color(0xFF6BB8FF)
-private val Rain = Color(0xFF5B8CFF)
+internal val Rain = Color(0xFF5B8CFF)
 
 @Composable
 fun WeatherScreen(w: Weather?) {

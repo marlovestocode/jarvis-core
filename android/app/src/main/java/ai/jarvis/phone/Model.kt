@@ -11,6 +11,8 @@ data class Weather(
     val place: String, val unitT: String, val unitW: String,
     val temp: Int?, val feels: Int?, val humidity: Int?, val wind: Int?, val gusts: Int?, val windDir: String, val cond: String, val isDay: Boolean,
     val aqi: Int?, val aqiCat: String, val hours: List<Hour>, val days: List<Day>, val alerts: List<Alert>, val at: Long,
+    /** Lines the PC chose for the Home card (optional "glance" array); they come first when present. */
+    val glance: List<String> = emptyList(),
 ) {
     val today get() = days.firstOrNull()
     /** "Clear · feels 70° · H 78° L 55°" */
@@ -42,6 +44,7 @@ data class Weather(
                 },
                 alerts = j.optJSONArray("alerts").objs().map { Alert(it.str("event"), it.str("severity"), it.str("headline"), it.str("ends"), it.str("description"), it.str("instruction")) },
                 at = j.optLong("at", System.currentTimeMillis()),
+                glance = j.optJSONArray("glance")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).trim().takeIf { s -> s.isNotEmpty() }?.take(60) } }.orEmpty().take(6),
             )
         }
     }
@@ -151,6 +154,20 @@ fun insights(w: Weather): List<String> = buildList {
     w.today?.uv?.let { if (it >= 7) add("UV ${"%.0f".format(it)}, high around midday") }
     if ((w.aqi ?: 0) > 100) add("Air quality ${w.aqiCat.lowercase()}")
 }.take(3)
+
+/**
+ * The lines the Home weather card cycles through, most useful first: what the PC chose, then what matters (not the alert:
+ * the alerts card has that), then the plain facts. Each line is short enough for a half-width card.
+ */
+fun glanceFacets(w: Weather, nowHm: Int): List<String> = buildList {
+    addAll(w.glance)
+    addAll(insights(w).filter { w.alerts.none { a -> it.startsWith(a.event) } })
+    w.feels?.let { f -> add("Feels $f°" + (w.humidity?.let { " · humidity $it%" } ?: "")) }
+    w.wind?.let { s -> add("Wind $s ${w.unitW}" + (if (w.windDir.isNotBlank()) " ${w.windDir}" else "") + ((w.gusts ?: 0).takeIf { it > s + 5 }?.let { ", gusts $it" } ?: "")) }
+    sunNext(w, nowHm)?.let { add(it) }
+    w.aqi?.let { add("Air $it" + (if (w.aqiCat.isNotBlank()) " · ${w.aqiCat.lowercase()}" else "")) }
+    w.days.getOrNull(1)?.let { d -> if (d.high != null) add("Tomorrow ${d.high}°" + (if (d.cond.isNotBlank()) ", ${d.cond.lowercase()}" else "")) }
+}.distinct()
 
 /** The next sunrise or sunset from now: "Sunset 5:42 pm". */
 fun sunNext(w: Weather, nowHm: Int): String? {

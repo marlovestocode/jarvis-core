@@ -33,4 +33,16 @@ class InsightsTest {
         assertEquals("Sunset 5:42 pm", sunNext(x, 12 * 60))
         assertEquals("Sunrise 7:30 am", sunNext(x, 20 * 60))
     }
+
+    @Test fun facetsPutThePcLinesFirstAndSkipTheAlert() {
+        val base = w(listOf(hour(14, 0), hour(15, 60)), listOf(day(75), day(70)), listOf(Alert("Tornado Watch", "Severe", "", "", "", "")))
+        val f = glanceFacets(base.copy(glance = listOf("Leave by 5 to beat the rain")), 12 * 60)
+        assertEquals("Leave by 5 to beat the rain", f[0])
+        assertEquals("Rain likely around 3 pm (60%)", f[1])
+        assertTrue(f.none { it.startsWith("Tornado") })
+        assertTrue(f.contains("Feels 70° · humidity 50%"))
+        assertTrue(f.contains("Sunset 5:42 pm"))
+        assertTrue(f.contains("Tomorrow 70°, clear"))
+        assertEquals(f.size, f.distinct().size)
+    }
 }
