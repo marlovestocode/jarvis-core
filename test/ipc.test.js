@@ -58,9 +58,11 @@ test('speaker IPC: finish, enroll and remove receive the renderer payload (appen
     enrollVoice: async o => { seen.push(['enroll', o]); return { ok: true }; },
   });
   await call('speaker:finish', { append: true, name: 'Guest' });
+  await call('speaker:finish', { append: true, name: 'Mom', role: 'resident' });
+  await call('speaker:finish', { append: true, name: 'X', role: 'owner' });   // the renderer can never ask for owner: it falls back to family
   await call('speaker:enroll', { append: true });
   call('speaker:remove', 'v1abc');
-  assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['finish', { append: true, name: 'Guest' }], ['enroll', { append: true }], ['remove', 'v1abc']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['finish', { append: true, name: 'Guest', role: 'family' }], ['finish', { append: true, name: 'Mom', role: 'resident' }], ['finish', { append: true, name: 'X', role: 'family' }], ['enroll', { append: true }], ['remove', 'v1abc']]);
 });
 
 test('settings:capture: toggling many times adds one close listener to the settings window, and closing it restores hotkeys', () => {

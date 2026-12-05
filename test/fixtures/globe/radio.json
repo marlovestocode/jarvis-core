@@ -1,0 +1,40 @@
+{
+ "_comment": "MADE UP (plan 12 task 4): the shape of GET /world/radio as the world bridge answers it, with invented stations, for the stub bridge of the tests and the eval harness. Rows are [rid, lat, lon, cc, name, g, c, b] in rank order; no row has an address.",
+ "ok": true,
+ "t": 1796126460000,
+ "stale": false,
+ "at": 1796126400000,
+ "total": 3,
+ "stations": [
+  [
+   4101,
+   35.689,
+   139.692,
+   "JP",
+   "Made Up Radio Paradise Mix",
+   4,
+   0,
+   128
+  ],
+  [
+   4102,
+   48.857,
+   2.352,
+   "FR",
+   "Made Up Jazz Paris",
+   32,
+   1,
+   96
+  ],
+  [
+   4103,
+   51.5,
+   -0.12,
+   "GB",
+   "Made Up Talk London",
+   64,
+   2,
+   64
+  ]
+ ]
+}

@@ -1,0 +1,64 @@
+{
+  "summary": {
+    "query": "dallas",
+    "queryType": "NON_NEAR",
+    "queryTime": 62,
+    "numResults": 3,
+    "offset": 0,
+    "totalResults": 3,
+    "fuzzyLevel": 1
+  },
+  "results": [
+    {
+      "type": "Geography",
+      "id": "US/GEO/p0/411019",
+      "score": 9.9,
+      "entityType": "Municipality",
+      "address": {
+        "municipality": "Dallas",
+        "countrySecondarySubdivision": "Paulding",
+        "countrySubdivision": "GA",
+        "countrySubdivisionName": "Georgia",
+        "countryCode": "US",
+        "country": "United States",
+        "countryCodeISO3": "USA",
+        "freeformAddress": "Dallas, GA"
+      },
+      "position": { "lat": 33.92371, "lon": -84.84076 }
+    },
+    {
+      "type": "Geography",
+      "id": "US/GEO/p0/520311",
+      "score": 9.9,
+      "entityType": "Municipality",
+      "address": {
+        "municipality": "Dallas",
+        "countrySecondarySubdivision": "Dallas",
+        "countrySubdivision": "TX",
+        "countrySubdivisionName": "Texas",
+        "countryCode": "US",
+        "country": "United States",
+        "countryCodeISO3": "USA",
+        "freeformAddress": "Dallas, TX"
+      },
+      "position": { "lat": 32.77670, "lon": -96.79700 }
+    },
+    {
+      "type": "Geography",
+      "id": "US/GEO/p0/468012",
+      "score": 8.4,
+      "entityType": "Municipality",
+      "address": {
+        "municipality": "Dallas",
+        "countrySecondarySubdivision": "Polk",
+        "countrySubdivision": "OR",
+        "countrySubdivisionName": "Oregon",
+        "countryCode": "US",
+        "country": "United States",
+        "countryCodeISO3": "USA",
+        "freeformAddress": "Dallas, OR"
+      },
+      "position": { "lat": 44.91929, "lon": -123.31705 }
+    }
+  ]
+}

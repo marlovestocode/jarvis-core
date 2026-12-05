@@ -1,0 +1,185 @@
+package ai.jarvis.phone
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+val TILE_NAMES = mapOf("pc" to "PC health", "alerts" to "Storm alerts", "news" to "Headlines", "lists" to "Lists")
+val TILE_ICONS = mapOf("pc" to Ic.Cpu, "alerts" to Ic.Alert, "news" to Ic.News, "lists" to Ic.List)
+
+@Composable
+fun rememberNow(): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000L - System.currentTimeMillis() % 1000L); now = System.currentTimeMillis() } }
+    return now
+}
+
+@Composable
+fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open: (String) -> Unit, ask: (String) -> Unit) {
+    val now = rememberNow()
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Hero(state, now) { open("weather@hero") } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                WeatherTile(state.weather, Modifier.weight(1f)) { open("weather") }
+                PcTile(state.tiles["pc"], Modifier.weight(1f)) { open("pc") }
+            }
+        }
+        item { TextTile("alerts", state.tiles["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } }
+        item { AskTile("How does my day look?") { ask(it) } }
+        item { TextTile("news", state.tiles["news"], lines = 6) { open("news") } }
+        item { TextTile("lists", state.tiles["lists"], lines = 5) { open("lists") } }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun Hero(state: AppState, now: Long, onWeather: () -> Unit) {
+    val p = LocalPalette.current
+    val d = Date(now)
+    val h = SimpleDateFormat("H", Locale.getDefault()).format(d).toInt()
+    Column {
+        Label(when { h < 5 -> "Late night"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }, color = p.accentSoft)
+        Spacer(Modifier.height(10.dp))
+        Glass(Modifier.expand("weather@hero").fillMaxWidth(), onClick = onWeather, pad = 22.dp, radius = 30.dp) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(d), style = MaterialTheme.typography.displayLarge, maxLines = 1)
+                        Text(SimpleDateFormat(" a", Locale.getDefault()).format(d).lowercase(), style = MaterialTheme.typography.titleMedium.copy(color = Muted, fontWeight = FontWeight.Normal), modifier = Modifier.padding(bottom = 12.dp))
+                    }
+                    Text(SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(d), style = MaterialTheme.typography.bodyMedium)
+                }
+                state.weather?.let { w ->
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(color = Sun))
+                        Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            HudLine()
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val alerts = state.weather?.alerts.orEmpty()
+                if (state.weather != null) Pill(if (alerts.isEmpty()) "No alerts" else alerts.first().event, if (alerts.isEmpty()) Good else Warn)
+                Pill(when (state.linked) { true -> "Linked"; false -> "PC unreachable"; null -> "Linking…" }, if (state.linked == false) Warn else p.accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileHead(icon: Ic, name: String, at: Long?, color: Color = Muted) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, color, 16.dp)
+        Spacer(Modifier.width(8.dp))
+        Label(name, Modifier.weight(1f), color = color)
+        if (at != null) Text(ago(at), style = MaterialTheme.typography.labelSmall.copy(color = Faint))
+    }
+}
+
+@Composable
+private fun WeatherTile(w: Weather?, modifier: Modifier, onClick: () -> Unit) {
+    Glass(modifier.expand("weather").height(176.dp), onClick = onClick, tint = Sun) {
+        TileHead(Ic.Cloud, "Weather", w?.at, Sun.copy(alpha = 0.9f))
+        Spacer(Modifier.height(10.dp))
+        if (w == null) { Text("Loading…", style = MaterialTheme.typography.bodyMedium); return@Glass }
+        Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
+        Text(w.summary, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 17.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.weight(1f))
+        Spark(w.hours.mapNotNull { it.temp }.take(12), Sun, Modifier.fillMaxWidth().height(22.dp))
+    }
+}
+
+@Composable
+fun Spark(values: List<Int>, color: Color, modifier: Modifier) {
+    if (values.size < 2) return
+    Canvas(modifier) {
+        val lo = values.min().toFloat(); val hi = values.max().toFloat().coerceAtLeast(lo + 1)
+        val path = Path()
+        values.forEachIndexed { i, v ->
+            val x = size.width * i / (values.size - 1); val y = size.height * (1 - (v - lo) / (hi - lo))
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, Brush.horizontalGradient(listOf(color.copy(alpha = 0.2f), color)), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        drawCircle(color, 3.dp.toPx(), Offset(0f, size.height * (1 - (values[0] - lo) / (hi - lo))))
+    }
+}
+
+@Composable
+private fun PcTile(t: Tile?, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Glass(modifier.expand("pc").height(176.dp), onClick = onClick) {
+        TileHead(Ic.Cpu, "PC health", t?.at)
+        Spacer(Modifier.weight(1f))
+        val m = t?.let { meters(it.text) }.orEmpty()
+        if (m.isEmpty()) Text(if (t == null) "Loading…" else t.text, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
+        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { m.take(2).forEach { (k, v) -> Ring(k, v, 58.dp, if (v > 85) Warn else p.accent) } }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TextTile(kind: String, t: Tile?, lines: Int = 3, tint: Color? = null, onClick: () -> Unit) {
+    Glass(Modifier.expand(kind).fillMaxWidth(), onClick = onClick, tint = tint) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { TileHead(TILE_ICONS[kind] ?: Ic.Spark, TILE_NAMES[kind] ?: kind, t?.at, tint ?: Muted) }
+            Spacer(Modifier.width(8.dp))
+            Icon(Ic.Chevron, Faint, 14.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(t?.text?.let(::plain) ?: "Loading…", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = Ink.copy(alpha = 0.88f)), maxLines = lines, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun AskTile(q: String, ask: (String) -> Unit) {
+    val p = LocalPalette.current
+    Glass(Modifier.fillMaxWidth(), onClick = { ask(q) }, tint = p.accent) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.Spark, p.accentSoft, 18.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(q, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Icon(Ic.Chevron, p.accentSoft, 16.dp)
+        }
+    }
+}
+
+// tile previews are plain: markdown marks would show as symbols in a clamped preview
+fun plain(t: String) = t.replace(Regex("""\*\*|__|`"""), "").replace(Regex("""(?m)^\s*#{1,4}\s+"""), "").replace(Regex("""\[([^\]]+)\]\((https?:[^)]+)\)"""), "$1")

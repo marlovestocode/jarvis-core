@@ -115,9 +115,13 @@ const { parallelSafe, toolContract } = require('./skills/toolcards');
 
 // speaker (speaker recognition): absent or 'owner' = the owner; 'unsure' and 'guest' taint the turn (no confirm tools, no memory or
 // clipboard writes, no memory recall, no shortcut that acts); 'guest' also loses the owner's personal context in the prompt.
-// Any other value fails closed as 'guest'.
+// Any other value fails closed as 'guest'. Voice ID's 'resident' (mom) and 'family' (an enrolled visitor) are other values on purpose:
+// they get exactly the guest view (they must never see the owner's data) until per-person data exists.
 // 'remote' (CL-0104) is the owner typing through an authenticated remote chat (Discord): tainted like the others, so no confirm tools and no memory or clipboard writes, and the tool runner
 // allows only its own read-only list (registry.js REMOTE_TOOLS); it keeps the owner's context in the prompt.
+// what the wallpaper's globe shows (core/globe/view-state.js), copied and frozen. It holds the exact view centre, so it goes to tools as ctx.globe and to routing as a
+// boolean, and nowhere else: never logged, never in a bus event, a turn trace or the journal (entity-context spec §4).
+const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : 'guest');
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
 const GUEST_DROP = { user: undefined, memory: undefined, memoryIds: [], library: undefined, media: undefined, live: undefined };
@@ -147,7 +151,7 @@ function toolLabel(name, args) {
 // queueWaitMs: { voice, text, remote } overrides of how long a request waits for the running turn (turn/queue.js).
 // A provider from an arbiter (turn/arbiter.js wrapRegistry) is used in the turn's lane (voice, text or remote): the turn's rounds, the interpreter,
 // the repair decodes and the tool-choice question all go through it. A plain provider is used as it always was.
-function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null }) {
+function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null, viewState = null }) {
   if (intelligence === false) intelligence = OFF;   // the old loop, exactly
   else if (!intelligence) intelligence = {};
   const warner = createWarner({ bus });   // one per orchestrator: a stage that degrades every turn warns once in a while, not every turn
@@ -262,6 +266,10 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       // "never mind": the running turn is dropped and nothing replaces it
       if (speaker === 'owner' && CANCEL.test(String(text))) return { reply: '', stopped: true, sessionId };
     }
+    // the owner's globe, as it is when the question is asked (a turn that waits in the queue still means what was selected now): undefined = never captured
+    // (a guest, unsure or remote turn, or no view state wired), null = captured and there was no state
+    let globe;
+    if (speaker === 'owner' && viewState) { try { const g = viewState.current(); globe = g ? deepFreeze(g) : null; } catch { globe = null; } }
     const slot = await queue.enter({ sessionId: sessionId || null, lane });
     if (!slot.ok) {
       // nobody gave the turn up in time. The remote chat gets an answer it can show; the desktop and the voice keep the BUSY error they handle
@@ -273,10 +281,10 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     let s;
     try { s = (sessionId ? sessions.load(sessionId) : null) || sessions.create(); } catch (err) { if (current === ac) current = null; slot.release(); throw err; }
     const turnId = `${s.id}:${s.messages.length}`;
-    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, opts)); } finally { slot.release(); }
+    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe })); } finally { slot.release(); }
   }
 
-  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn } = {}) {
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe } = {}) {
     const speaker = speakerOf(speakerIn);
     const owner = speaker === 'owner';
     // turn.phase is the orchestrator's one channel for "what the turn is doing" (presence.js derives the legacy 'state' from it)
@@ -339,7 +347,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const routeText = asked0 && answer.split(/\s+/).length <= ASK_ANSWER_WORDS && !ASK_DROPPED.test(String(text)) && !answerIsCommand ? `${asked0} ${answer}` : String(text);
 
       // what the stages read: deps (the orchestrator's options) and this turn's values, filled in as the turn learns them
-      const tc = { deps, s, text: String(text), routeText, owner, speaker, source, turnStart, turnId, recentGroups: () => recentGroups(s.id), snap: null, fu: null, provider: null, hints: undefined, picked: null, scope: null, decision: null, wmHint: '', turnContext: null, infoP: null };
+      const tc = { deps, s, text: String(text), routeText, owner, speaker, source, globe, turnStart, turnId, recentGroups: () => recentGroups(s.id), snap: null, fu: null, provider: null, hints: undefined, picked: null, scope: null, decision: null, wmHint: '', turnContext: null, infoP: null };
 
       // live state: resolve short follow-ups ("do it again", "pause") once; one snapshot per turn, follow-ups and plan() read the same one
       const { snap, fu } = await pipe.run(perceiveStage, tc);
@@ -525,12 +533,13 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let usage;
       let completionTokens = 0;
       let promptTokens = 0;
+      let firstPromptTokens = 0;   // the first call's prompt: the token cap counts only what this turn adds to it
       // the quick-chat router missed (the draft claims an action or refuses a typed request): redo the turn as a tool turn (the 'escalate' rule)
       const escalate = () => {
         hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'escalated' };
         toolsOn = true;
         // re-read the request for skill groups: the quick-chat pick (core/knowledge) would offer nothing that does it
-        if (selectGroups) picked = warner.soft('escalate', 'Re-reading the request for skill groups failed', () => selectGroups(routeText, { lastGroups: tc.lastGroupsNow(), source }) || picked, picked);
+        if (selectGroups) picked = warner.soft('escalate', 'Re-reading the request for skill groups failed', () => selectGroups(routeText, { lastGroups: tc.lastGroupsNow(), source, ...(globe?.selection ? { selection: true } : {}) }) || picked, picked);
         picked = picked || ['core', 'knowledge'];
         scope = tools.turn ? tools.turn(picked) : null;
         loadedKey = scope ? scope.loaded().join() : '';
@@ -615,6 +624,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (usage) {
           completionTokens += usage.completionTokens || 0;
           promptTokens = usage.promptTokens || promptTokens;
+          if (!firstPromptTokens) firstPromptTokens = usage.promptTokens || 0;
         }
         if (!round.toolCalls.length) {
           // The checks read the draft before anyone sees or hears it (the reply gate holds it), so they apply to voice as well as text,
@@ -679,7 +689,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           jobs.push({ call, label, preset });
         }
         // every call, parallel or not, goes through this one exec path; extraCtx lets a caller add to it (e.g. { fresh: true })
-        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId, force: forceRepeat, ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
+        const run = (call, extraCtx = {}) => (scope || tools).run(call.name, call.args, { signal: ac.signal, turn, sessionId: s.id, ledger: owner ? ledger : null, turnId, force: forceRepeat, ...(globe !== undefined ? { globe } : {}), ...extraCtx });   // force: only the user's own repeat request (isDeliberateRepeat), never a call argument
         // only a tool that is offered this turn, reads, and needs no confirmation or clean turn may share a batch (an unknown name runs alone)
         const parallelSafeOf = n => { const t = tools.get?.(n); return !!t && !!useTools?.some(x => x.name === n) && parallelSafe(t); };
         inTool = true;
@@ -739,7 +749,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // adaptive: read the round heuristically (no model call). The same signal twice, or the token cap, ends the tool use; otherwise a short
         // status note rides the next call, and a dead end (nothing found, wrong tool) widens what is offered through the same discovery path.
         const a = intelligence.adaptive !== false ? progress.step({ calls: round.toolCalls, results }) : null;
-        if (a?.stop || promptTokens + completionTokens > bud.tokenCap) {
+        if (a?.stop || promptTokens - firstPromptTokens + completionTokens > bud.tokenCap) {
           policy.mark('cap');
           nudge = NUDGE_CAP;
           bus.emit('log', { level: 'warn', text: a?.stop ? `Same problem twice (${a.signal}); answering with what the tools returned` : 'Token budget reached; answering with what the tools returned' });

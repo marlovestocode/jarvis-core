@@ -29,14 +29,14 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 |---|---|
 | 🎙️ **Voice first** | Wake word ("Jarvis"), push-to-talk, Silero VAD, GPU Whisper speech-to-text, a Kokoro British neural voice, barge-in, and an optional speaker gate so only your enrolled voice is obeyed. |
 | 🧠 **Local brain** | Any [Ollama](https://ollama.com) model on `127.0.0.1`. A router sends small talk to a fast path and tool requests to the main model; remote Ollama hosts are refused in code. |
-| 🛠️ **Real actions** | 23 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, web, math, lists, screen reading, multi-step tasks, routines, and more. |
+| 🛠️ **Real actions** | 24 skill groups: music, timers, PC and window control, files with undo, hardware stats, weather, news, Wikipedia, live questions about the globe (how many planes, ships, quakes or fires; it says when the data is old), web, math, lists, screen reading, multi-step tasks, routines, and more. |
 | 🗂️ **Memory** | The *cortex*: one local SQLite graph of facts, chat summaries, entities and events, with embeddings and spreading-activation recall. |
 | 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
 | 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
 | 🖥️ **Desktop link** | A local event stream drives the 3D wallpaper, palette and sounds in the companion repo [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop). |
-| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. |
+| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. Or the Jarvis phone app: an installable web app over your private Tailscale tunnel, paired by code, opened with the phone's fingerprint or PIN, strangers refused, logged and blocked (Settings → PHONE). Hold-to-talk with replies in Jarvis's own voice, photos, weather where you are, a light globe, home tiles with presets, and push alerts that carry no words. |
 
-> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data.
+> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data. The phone app's optional push alert is an empty ping through Google; the words stay on your PC.
 
 ---
 
@@ -64,7 +64,7 @@ Things to try: *"what's my GPU temperature"*, *"play something by Daft Punk"*, *
 - **🔁 Routines.** Build named routines in Settings → Routines (close apps, open apps, focus assist, volume, output device, brightness, night light, Bluetooth, power plan, music). Say "game mode" to run one. JARVIS snapshots what it changes, so "undo game mode" puts it all back for up to 7 days. Apps are closed politely, never by force.
 - **🧩 Multi-step tasks.** `task_run` turns a job into a stored plan of tool steps with checks; it runs detached, can be paused, resumed, cancelled or re-planned, and announces itself when it ends.
 - **🔔 Proactive monitors.** Opt-in heads-ups: timers soon, CPU/RAM/disk/temperature thresholds, followed teams, low battery, finished tasks. Severe-weather alerts and the StockMan watch are on by default. Quiet hours, a chime, a cooldown and a per-hour cap keep him polite.
-- **👁️ Screen vision.** "What's on my screen?" sends one screenshot to a small local vision model (Qwen2.5-VL 3B) that loads only for that question and then leaves the GPU.
+- **👁️ Screen vision.** "What's on my screen?" reads the front window's text first (Windows UI Automation, milliseconds, no GPU). Only when that text is thin, or the question is about how something looks, does it send one shrunk screenshot to the main local model, which can see images.
 - **🌍 Globe control.** `globe_focus` flies the wallpaper globe to any city, the Moon, the Sun, any planet or the whole solar system, with real positions and distances.
 - **🎵 Music that knows you.** YouTube Music search, queue, likes and your own playlists (add and remove with undo), plus a private listening log: top artists, skips, replays, when you listen most.
 
@@ -105,7 +105,7 @@ flowchart TD
 flowchart LR
     subgraph Electron main process
       MAIN[main.js<br/>composition root] --> ORCH[orchestrator +<br/>turn pipeline]
-      ORCH --> REG[tool registry<br/>23 skill groups]
+      ORCH --> REG[tool registry<br/>24 skill groups]
       ORCH --> CORTEX[(cortex.db<br/>memory graph)]
       MAIN --> VOICE[voice controller<br/>statechart]
       MAIN --> BRIDGE[bridge :47801<br/>SSE + dashboards]
@@ -172,7 +172,8 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠ | named lists: grocery, todo, shopping |
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
-| `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
+| `math` | `calculate`, `solve_equation`, `solve_system`, `simplify_expression`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra (exact roots, inequalities, linear systems, expand and factor, each with its steps and a check by substitution, on mathjs), units, constants and date maths, computed by code, not guessed by the model |
+| `space` | `sky_find`, `space_facts`, `sky_lab` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), personal space facts (birthday stars, weight on other worlds, relativity), and Sky Lab by voice: opens any wallpaper Sky Lab view with settings from plain speech ("the sky in 10,000 BC", "Betelgeuse on day 300", "drop a 1 km rock on Dallas"), steers the open one at once ("pause", "faster", "next stop", "go closer", "what am I looking at"), narrates tours, and says something changed only when the wallpaper confirms it |
 
 </details>
 
@@ -187,7 +188,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `connectivity` | `connectivity_status`, `wifi_set` ⚠, `bluetooth_set`, `power_plan_set` ⚠, `focus_assist` | Wi-Fi, Bluetooth, battery, power plan, focus assist |
 | `system` | `get_system_stats`, `process_top` | live CPU, GPU, RAM, VRAM, temperatures, network, disk, and what is using them |
 | `clipboard-capture` | `clipboard_read`, `clipboard_write`, `clipboard_history`, `screenshot` | clipboard and its history, screenshots |
-| `screen-vision` | `screen_look` | read the screen or one window with the local vision model |
+| `screen-vision` | `screen_look` | read the screen or one window: its text first, the picture only when needed |
 | `files` | `list_recent_files`, `big_files`, `folder_size`, `file_info`, `search_file_text`, `read_document`, `rename_files` ⚠↩, `organize_by_type` ⚠↩, `copy_files` ↩, `make_folder` ↩, `zip_files` ↩, `unzip` ↩ | find, read (text, PDF, Word) and tidy files, all with undo |
 
 </details>
@@ -241,7 +242,7 @@ These rules are enforced in code, not only in the prompt.
 | **Ask before acting** | Risky tools need your own "yes". A confirmation carries an id and a fingerprint, so a stale "yes" cannot approve a different action. |
 | **No invented actions** | The claim guard corrects "I've opened…" when no tool did it this turn, in the reply and in the saved chat. |
 | **Undo** | File moves, renames, playlist edits and routines are journaled; effects survive a restart in `actions.log`. A timed-out write reports "unknown outcome" instead of a false failure. |
-| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord messages are a *remote* turn: only a short list of read-only tools. |
+| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
 | **No secrets** | Memory refuses anything that looks like a password, key or card number. Tokens live in environment variables, never in config or logs. |
 | **Budgets** | Every long-lived part reports its memory; the watcher trims caches under pressure. |
 
@@ -266,7 +267,7 @@ cd jarvis-core
 npm install
 ```
 
-`npm install` brings Electron, `onnxruntime-node` (VAD, speaker ID, Kokoro) and `phonemizer`. There are no other runtime dependencies.
+`npm install` brings Electron, `onnxruntime-node` (VAD, speaker ID, Kokoro), `phonemizer` and `mathjs` (exact algebra for the math tools). There are no other runtime dependencies.
 
 ### 2 · Models
 
@@ -280,8 +281,7 @@ Pick it in **Settings → Model** (or `ollama.model` in `config.json`; the defau
 Optional extras:
 
 ```powershell
-ollama pull qwen2.5vl:3b; ollama create jarvis-vision -f scripts/Modelfile.jarvis-vision   # screen reading
-ollama pull nomic-embed-text                                                                # memory embeddings
+ollama pull nomic-embed-text   # memory embeddings
 ```
 
 ### 3 · Speech engines (git-ignored, in `engines/`)
@@ -347,13 +347,13 @@ Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change i
 | `engines` | `whisper` / `kokoro` / `whisper` | speech-to-text, voice, wake word engines |
 | `wakeEnabled` · `wakeInterrupt` | `false` · `now` | wake word; "Jarvis" while speaking cuts in now or after the sentence |
 | `sttGpu` · `sttModel` · `vad` · `endSilenceMs` | `true` · `ggml-small.en-q5_1.bin` · `silero` · `700` | speech recognition and end-of-turn detection |
-| `speakerGate` · `speakerMode` · `speakerThreshold` | `true` · `guest` · `0.45` | after enrolment: who may command him, and how strict |
+| `speakerGate` · `speakerMode` · `speakerThreshold` · `speakerMargin` | `true` · `guest` · `0.45` · `0.10` | after enrolment: who may command him, how strict, and how far your match must beat other enrolled voices |
 | `online` | all on, except `broker` and `alerts` | master and per-source network switches |
 | `location` · `news.feeds` · `sports.follow` | a default city · 4 feeds · none | weather, headlines and teams |
 | `proactive` | on, quiet 22:00–07:00 | spoken notices, monitors, cooldown, hourly cap |
 | `memory` · `cortex.embedModel` | auto-capture on · `nomic-embed-text` | chat summaries into the review queue, recall in answers |
 | `speech` | `human-jarvis` dialect | contractions, pauses, date order, speak typed replies |
-| `vision` | `jarvis-vision`, unloads after 1 min | screen reading model |
+| `vision` | `maxEdge` `1024` | screen reading uses the main model; captures shrink to this size first |
 | `browser.enabled` · `livestate.windowTitle` | `false` · `false` | Chrome skills; whether the front window title enters the live picture |
 | `brief` | offer on first wake | morning brief |
 
@@ -369,13 +369,46 @@ Everything lives in `%APPDATA%\jarvis-core` (or `JARVIS_DATA_DIR`). Nothing is u
 | `timers.json` · `routines.json` | pending timers and reminders; saved routines |
 | `music-plays.jsonl` | listening log (turn off with `music.logPlays`) |
 | `actions.log` · `ytm-undo.json` | journaled PC actions and playlist edits, for undo |
-| `voiceprint.json` | your enrolled voice |
+| `voiceprint.json` | enrolled voices (numbers, no audio) with their role: you (owner), resident, family visitor |
 | `link.key` | the secret the Chrome extension pairs with |
+| `mcp.json` · `mcp-link.json` | the three switches for the [globe over MCP](#-the-globe-over-mcp); its port and per-start token (only while enabled) |
 | `web-activity.jsonl` | every web search and page fetch |
 | `stockman.db` · `stockman.*.json` | StockMan's database, settings and sandbox strategy |
 | `jarvis.log` · `voice-trace.jsonl` | app log (rotates at 512 KB); one line per voice turn |
 
 Local ports, all on `127.0.0.1`: Ollama `11434` · bridge `47801–47806` · extension link `47830–47832` · sysmon `47800` (read) · LibreHardwareMonitor `8085` (read).
+
+---
+
+## ✦ The globe over MCP
+
+Another AI program on this PC (Claude Code, Claude Desktop) can ask JARVIS's globe the same questions you can: "how many planes are over Texas?", "what is selected on my wallpaper?", "when is the next launch?". It is **off by default**. Design and the full security reasoning: [docs/specs/2026-12-01-globe-mcp.md](docs/specs/2026-12-01-globe-mcp.md).
+
+**Read this first: whatever a tool answers is sent by that program to its own cloud AI service.** JARVIS's own model stays local, but these answers do not.
+
+**Switches.** Three settings in `%APPDATA%\jarvis-core\mcp.json` (or `JARVIS_DATA_DIR`), all `false` until you write `true`. The file is read at every call; `enabled` also needs a JARVIS restart, because the link file below is written at start.
+
+| Key | Default | Effect |
+|---|---|---|
+| `enabled` | `false` | outside access exists; the five read tools (`globe_count`, `globe_list`, `globe_followup`, `globe_whats_this`, `globe_launches`) |
+| `globeActions` | `false` | also the three actions that change what you see on the wallpaper (`globe_focus`, `globe_track`, `globe_filter_flights`) and `show` on lists |
+| `nearMe` | `false` | allows "near me", "home" and "here"; with it off an outside program can only ask about places it names |
+
+```json
+{ "enabled": true, "globeActions": false, "nearMe": false }
+```
+
+**Register it** (Claude Code, run once; use your own folder):
+
+```
+claude mcp add jarvis-globe -- node <jarvis-core folder>\src\mcp\globe-mcp.js
+```
+
+The default `local` scope keeps it out of version control. `claude mcp list` shows whether it connects, and `/mcp` inside Claude Code reconnects. In Claude Desktop add the same command to the `mcpServers` section of its config file (Settings, Developer, Edit Config): `"jarvis-globe": { "command": "node", "args": ["<jarvis-core folder>\\src\\mcp\\globe-mcp.js"] }`.
+
+**How it stays safe.** The MCP program is not the lock; core is. Core answers only when `enabled` is on, the request has no `Origin` header (so no web page gets in), and it carries a token that changes at every JARVIS start. The token and port sit in `%APPDATA%\jarvis-core\mcp-link.json`, which exists only while `enabled` is on and is removed when JARVIS quits. A program running as you can read that file, as it can read your other JARVIS files, so what it can do is limited by the switches you turned on. Only the eight tool names above are reachable; memory, files, PC control, StockMan and every other tool are not, by name. Answers quote outside text (callsigns, ship names, headlines) marked `SOURCE DATA`. Your home coordinates are never in an answer. `globe_whats_this` may say "near home" about a selected thing, with no coordinates.
+
+If JARVIS is not running, every call says so. The tool list is read when the program connects, so reconnect it after you start JARVIS or change `enabled`.
 
 ---
 
@@ -388,7 +421,7 @@ src/
   core/
     orchestrator.js  turn/        the turn loop, pipeline stages, arbiter, queue, gate, policy
     brain/       providers/       prompt, router, claim guard; Ollama provider (local only)
-    skills/      tools/           23 skill groups and the tool bodies they expose
+    skills/      tools/           24 skill groups and the tool bodies they expose
     cortex/      memory/  context/  livestate/   memory graph, recall, working memory, live picture
     voice/                         statechart, Whisper, Kokoro, Piper, Silero, speaker ID, Windows speech
     knowledge/   web/   lyrics/    Wikipedia, weather, news, sports, search, lyrics
@@ -409,7 +442,7 @@ test/          node:test suites with fakes for Ollama, network, PC host and ONNX
 ## ✦ Testing and evaluation
 
 ```powershell
-npm test                 # ~3,800 tests in about 40 s; no GPU, network or Electron needed
+npm test                 # ~5,000 tests in about 45 s; no GPU, network or Electron needed
 npm run typecheck        # tsc --checkJs over the typed slice
 npm run eval:det         # intelligence eval, scripted model: the CI gate (~7 s)
 npm run eval:live        # intelligence eval, real model through Ollama (hours; run only when JARVIS is idle)

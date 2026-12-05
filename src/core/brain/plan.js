@@ -31,13 +31,14 @@ function mostRecentCooling(snap, models) {
   return best ? best.name : null;
 }
 
-function plan(text, snap, { source, lastGroups, fu, catalog, route, selectGroups, now = Date.now() } = {}) {
+function plan(text, snap, { source, lastGroups, fu, catalog, route, selectGroups, selection = false, now = Date.now() } = {}) {
   const live = isObj(snap) && Object.keys(snap).length > 0;
   const continuing = live && fu?.kind === 'continue';
   const seed = continuing ? fu.groups : lastGroups;
 
-  let hints = route ? route(text, { source }) : undefined;
-  let picked = selectGroups ? selectGroups(text, { lastGroups: seed, source }) : null;
+  const sel = selection ? { selection: true } : {};   // a fresh selection on the globe ("what's this?"): only the globe triggers read it
+  let hints = route ? route(text, { source, ...sel }) : undefined;
+  let picked = selectGroups ? selectGroups(text, { lastGroups: seed, source, ...sel }) : null;
   const notes = [];
   if (!live) return { hints, picked, avoid: { tools: new Set(), models: new Set() }, notes };
 

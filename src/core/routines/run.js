@@ -49,6 +49,8 @@ function createRoutineRunner({ store, runner, confirm, tokens, snapshot, undo, l
     const routine = store.get(name);
     if (!routine) return { ok: false, text: `I have no routine called "${name}".` };
     if (!closes(routine).length) return execute(routine, opts);
+    // confirmed: the owner's phone already asked and got a fresh fingerprint for this routine (phone/server.js); never set by a chat turn
+    if (opts.confirmed === true && !opts.turn?.tainted) return execute(routine, { ...opts, turn: { source: opts.turn?.source ?? 'phone', tainted: false } });
     if (opts.turn?.tainted) return { ok: false, text: `I will not run "${routine.name}" because it closes apps and this request was influenced by untrusted content. Ask me directly.` };
     const text = confirm.propose({
       tool: 'routine', summary: describe(routine), args: { name: routine.name },

@@ -100,6 +100,9 @@ function stripClaims(reply) {
 // no confirm tool may start in that turn (so a page saying "move all files" cannot queue the move).
 // The tool definition owns the flag: `untrusted: true` (see tools/registry.js). Unknown names are not untrusted.
 const isUntrustedTool = (name, catalog) => catalog?.byName?.get(name)?.tool?.untrusted === true;
+// `summaryExclude: true` keeps a turn out of the chat summary (the memory extractor) WITHOUT tainting it: for a tool whose own answer repeats something
+// private (the home address read back) but whose result is the user's own data, so it still counts as done and may be spoken directly.
+const isSummaryExcluded = (name, catalog) => catalog?.byName?.get(name)?.tool?.summaryExclude === true;
 // a confirm tool's result starts with this: the turn ends and the question is the reply, word for word
 const NEEDS_OK = 'Needs your OK: ';
 const plain = t => String(t || '').toLowerCase().replace(/^\s*(?:(?:hey |ok(?:ay)? )?jarvis[,.!]?\s*)/, '').replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -116,4 +119,4 @@ const isYes = t => {
 };
 const isNo = t => NO.has(plain(t));
 
-module.exports = { NOT_CLAIM, ungroundedFigures, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, NEEDS_OK };
+module.exports = { NOT_CLAIM, ungroundedFigures, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, isSummaryExcluded, NEEDS_OK };

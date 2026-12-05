@@ -11,6 +11,7 @@
 //   catalog.ytm/ytPlaylists the Chrome-extension link                      -> the real clients over a link that is never connected
 //   catalog.fetcher/web/kiwix/homeWatch  the real services                 -> the real services over a denied network (./world.js)
 //   catalog.vision/self/analytics/getStatus  Electron nativeImage, metrics -> the stubs of test/helpers/tool-deps.js
+//   catalog.localBridges   the loopback client to the wallpaper bridges      -> the stub of test/helpers/tool-deps.js (the globe fixtures), for scenarios tagged `globe` only (see deps below)
 //   lookup_knowledge       Wikipedia (kiwix or online)                     -> the stub knowledge host: a seeded ~2,500-character passage per query
 //   timers                 the real scheduler on <data>/timers.json        -> the same, with no timer armed (nothing fires during a run)
 //   memory idle timer      memorySystem.start() (5 s tick)                 -> not started; captureNow(sessionId) runs the extractor on demand (restart step)
@@ -66,6 +67,7 @@ const { createArbiter } = require('../../../src/core/turn/arbiter');
 const { createTasksSkill } = require('../../../src/core/tasks/skill');
 const { createTaskTools } = require('../../../src/core/tools/tasks');
 const { createOrchestrator } = require('../../../src/core/orchestrator');
+const { createViewState } = require('../../../src/core/globe/view-state');
 const { wrapTools } = require('../faults');
 const { buildWorld } = require('./world');
 const { knowledgePassage } = require('./hosts');
@@ -187,10 +189,15 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
 
+  // The globe group is built only for a scenario tagged `globe` (tools.globe-1 .. 10). With it in every run, one existing row changes: mem.sweep.code.d20.tool loses `knowledge`
+  // from the 8-group shortlist and its 20 look-up turns become clarifying questions (38 model calls -> 2). That eviction depends on the harness's fake hash embedder
+  // (the shortlist adds its cosine to the lexical score); with real embeddings and the lexical ranking alone it does not happen. So the group is kept out of the other rows
+  // only so that their baseline keeps measuring what it measured; it is not a finding about production.
+  const globeRow = (scenario.tags || []).includes('globe');
   const deps = {
     routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision.client, resize: async png => png }, self: ctx.self, analytics: ctx.analytics, browserLink: ctx.browserLink,
     capture: { dir: path.join(dataDir, 'pc', 'Pictures') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: ctx.getStatus,
-    fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => null, getConfig: ctx.getConfig, applySettings: ctx.applySettings,
+    fetcher: ctx.fetcher, ...(globeRow ? { localBridges: ctx.localBridges } : {}), homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => null, getConfig: ctx.getConfig, applySettings: ctx.applySettings,
     bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, lists: ctx.lists, pc: ctx.pc, tasks: ctx.taskTools,
   };
   const loaded = loadGroups(deps);
@@ -221,6 +228,8 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
   ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: ctx.embedTexts, eligible: eligibility });
   ctx.tools = createToolRunner([...wrapped.values()], { groups: runnerGroups, toolIndex: ctx.toolIndex });
 
+  ctx.viewState = createViewState();   // the wallpaper never posts in a run, unless a scenario seeds it (setup.globe): else every owner turn captures "no state" (main.js passes the real one)
+  if (setup.globe && !ctx.viewState.set(setup.globe).ok) throw new Error('setup.globe is not a valid view state');
   const orchestratorOptions = wireOrchestrator({ ctx, groups: ctx.catalog.groups, timeoutMs: modelTimeoutMs, log });
   const orc = createOrchestrator(orchestratorOptions);
   ctx.orc = orc;

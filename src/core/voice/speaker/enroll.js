@@ -73,11 +73,11 @@ async function recordPhrase(ctx, { seconds = 6, wait = ms => new Promise(r => se
   }
 }
 // turn the recorded sentences into voice prints (append: keep the voices already enrolled)
-async function finishEnroll(ctx, { append = false, name = '' } = {}) {
+async function finishEnroll(ctx, { append = false, name = '', role = 'family' } = {}) {
   const clips = ctx.enrollClips || [];
   ctx.enrollClips = null;
   if (clips.length < 4) return { ok: false, reason: 'I need at least four of the sentences. Start again and read them all.' };
-  return ctx.speaker.enroll(clips, { append, name });
+  return ctx.speaker.enroll(clips, { append, name, role });
 }
 const cancelEnroll = ctx => { ctx.enrollClips = null; };
 

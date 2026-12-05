@@ -10,6 +10,8 @@ const DEFAULT_MONITORS = Object.freeze({
   followedTeams: Object.freeze({ enabled: false }),
   lowBattery: Object.freeze({ enabled: false, percent: 20 }),
   taskDone: Object.freeze({ enabled: false }),
+  leaveBy: Object.freeze({ enabled: true }),   // on by default: says when to leave for the next calendar event that has a place (trips; needs TOMTOM_API_KEY)
+  tripWatch: Object.freeze({ enabled: true }),   // on by default: says when a planned trip's arrival time or best route changes by 10 minutes or more
   stockmanWatch: Object.freeze({ enabled: true }),   // on by default (user's call, afk running): says when paper orders did not go out, and one line after the close
 });
 const RANGES = { leadMin: [1, 120], cpu: [1, 100], ram: [1, 100], disk: [1, 100], temp: [30, 110], percent: [5, 50] };

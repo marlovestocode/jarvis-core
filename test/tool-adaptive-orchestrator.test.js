@@ -152,25 +152,39 @@ test('intelligence:false reproduces the old loop: no status note, no force', asy
 });
 
 // -- review round 1 ------------------------------------------------------------
-function withUsage(usage) {
+function withUsage(usage) {   // usage: an object, or (n) => object for the nth model call (1-based)
   const p = loopProvider();
   const chat = p.chat;
   p.status = async () => ({ ready: true, contextMax: 10000 });
-  p.chat = async function* (a) { for await (const c of chat(a)) yield c.type === 'done' ? { ...c, usage } : c; };
+  p.chat = async function* (a) { for await (const c of chat(a)) yield c.type === 'done' ? { ...c, usage: typeof usage === 'function' ? usage(p.calls.length) : usage } : c; };
   return p;
 }
 
-test('the token cap forces the answer round', async () => {
+test('the token cap forces the answer round once this turn has grown too much', async () => {
   const route = () => ({ tier: 'deep', think: false, tools: true, steps: 3, reason: 'test' });
-  const c = setup(null, { provider: withUsage({ promptTokens: 9000, completionTokens: 10 }), route });
+  // each round adds 3000 prompt tokens; the cap is half the 10000 window: round 3 brings the growth to 6000
+  const c = setup(null, { provider: withUsage(n => ({ promptTokens: 2000 + 3000 * (n - 1), completionTokens: 10 })), route });
   const r = await c.orc.send(c.s.id, 'tell me the time');
-  assert.equal(c.ran.length, 1);
+  assert.equal(c.ran.length, 3);
   assert.equal(r.reply, 'Done.');
   assert.equal(r.error, undefined);
   const d = setup(null, { provider: withUsage({ promptTokens: 100, completionTokens: 10 }), route });
   await d.orc.send(d.s.id, 'tell me the time');
   assert.equal(d.ran.length, 7);
   c.done(); d.done();
+});
+
+// 2026-12-04: a long chat filled the window to ~90% (fitWindow keeps 10% for the reply), so the first tool call tripped the 80% cap
+// and its nudge ("say plainly what you could not get") made the model invent a failure after a tool that worked.
+test('a window already full of history does not trip the token cap after one tool call', async () => {
+  const route = () => ({ tier: 'deep', think: false, tools: true, steps: 3, reason: 'test' });
+  const logs = [];
+  const c = setup(null, { provider: withUsage({ promptTokens: 9000, completionTokens: 10 }), route });
+  c.bus.on('log', l => logs.push(l.text));
+  await c.orc.send(c.s.id, 'tell me the time');
+  assert.ok(c.ran.length > 1, 'the cap did not end tool use after the first call');
+  assert.ok(!logs.some(t => /Token budget reached/.test(t)));
+  c.done();
 });
 
 test('confident chat that claims an action is still redone with tools', async () => {

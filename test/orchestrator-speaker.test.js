@@ -480,3 +480,15 @@ test('a guest turn does not become the owner\'s last skill groups', async () => 
   await c.orc.send(c.s.id, 'do that again', { source: 'text' });
   assert.ok(!c.picks.at(-1).lastGroups.includes('timers'), 'the owner follow-up does not pick up the guest request');
 });
+
+test('voice ID: a resident (mom) or family turn gets the guest view: no owner context, no earlier chat, no confirm tools', async () => {
+  for (const who of ['resident', 'family']) {
+    const c = setup([say('Stored.'), call('c1', 'close_app'), say('No.')]);
+    await c.orc.send(c.s.id, 'my locker code is SECRETCHAT', { source: 'text' });
+    await c.orc.send(c.s.id, 'close notepad', { source: 'voice', speaker: who });
+    assert.equal(c.toolMsg(), GUEST_TEXT, who);
+    const all = c.sent(1);
+    for (const p of [...PERSONAL, 'SECRETCHAT']) assert.ok(!all.includes(p), `${who} window leaks ${p}`);
+    assert.match(c.sys(1), /not the owner/i, who);
+  }
+});

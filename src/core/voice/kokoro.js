@@ -141,6 +141,8 @@ function createKokoroTts({
     warm() { if (installed()) engine.synth('Ready.', baseSpeed).catch(() => {}); },
     createStream,
     speak(text, opts = {}) { const s = createStream(opts); s.push(text); s.end(); return { levels: s.levels, done: s.done, finishSentence: s.finishSentence }; },
+    // the samples only, not played here: the phone app reads a reply aloud on the phone (src/core/phone)
+    synth: (text, rate = 1) => { if (!installed()) return Promise.reject(new Error('Kokoro is not installed')); return engine.synth(text, speedOf(rate)); },
     close() { engine.close(); },
   };
 }

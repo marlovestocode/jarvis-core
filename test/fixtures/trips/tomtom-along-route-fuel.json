@@ -1,0 +1,61 @@
+{
+  "summary": {
+    "query": "gas station",
+    "queryType": "NON_NEAR",
+    "queryTime": 214,
+    "numResults": 3,
+    "offset": 0,
+    "totalResults": 3,
+    "fuzzyLevel": 1
+  },
+  "results": [
+    {
+      "type": "POI",
+      "id": "US/POI/p0/10001",
+      "score": 2.1,
+      "dist": 3200.5,
+      "poi": {
+        "name": "Loves Travel Stop",
+        "brands": [{ "name": "Loves" }],
+        "categorySet": [{ "id": 7311 }],
+        "categories": ["petrol station"],
+        "classifications": [{ "code": "PETROL_STATION", "names": [{ "nameLocale": "en-US", "name": "petrol station" }] }]
+      },
+      "address": { "streetName": "Interstate 20", "municipality": "Cisco", "countrySubdivision": "TX", "countryCode": "US", "freeformAddress": "Interstate 20, Cisco, TX 76437" },
+      "position": { "lat": 32.3926, "lon": -98.9760 },
+      "detourTime": 142,
+      "detourDistance": 1960
+    },
+    {
+      "type": "POI",
+      "id": "US/POI/p0/10002",
+      "score": 2.0,
+      "dist": 8150.0,
+      "poi": {
+        "name": "Buc-ee's",
+        "brands": [{ "name": "Buc-ee's" }],
+        "categorySet": [{ "id": 7311 }],
+        "categories": ["petrol station"]
+      },
+      "address": { "streetName": "Interstate 20", "municipality": "Weatherford", "countrySubdivision": "TX", "countryCode": "US", "freeformAddress": "Interstate 20, Weatherford, TX 76087" },
+      "position": { "lat": 32.7609, "lon": -97.7589 },
+      "detourTime": 96,
+      "detourDistance": 1100
+    },
+    {
+      "type": "POI",
+      "id": "US/POI/p0/10003",
+      "score": 1.9,
+      "dist": 11800.2,
+      "poi": {
+        "name": "Corner Fuel and Food",
+        "categorySet": [{ "id": 7311 }],
+        "categories": ["petrol station"]
+      },
+      "address": { "streetName": "Main Street", "municipality": "Eastland", "countrySubdivision": "TX", "countryCode": "US", "freeformAddress": "Main Street, Eastland, TX 76448" },
+      "position": { "lat": 32.4012, "lon": -98.8201 },
+      "detourTime": 410,
+      "detourDistance": 5300
+    }
+  ]
+}

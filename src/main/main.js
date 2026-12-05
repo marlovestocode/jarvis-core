@@ -48,15 +48,18 @@ const timersSoon = require('../core/proactive/monitors/timers-soon');
 const { createSysmonMonitor, createSysmonStats } = require('../core/proactive/monitors/sysmon-threshold');
 const { createWeatherAlertsMonitor } = require('../core/proactive/monitors/weather-alerts');
 const { createStockmanWatchMonitor } = require('../core/proactive/monitors/stockman-watch');
+const { createLeaveByMonitor } = require('../core/proactive/monitors/leave-by');
+const { createTripWatchMonitor } = require('../core/proactive/monitors/trip-watch');
 const { createHomeWatch } = require('../core/knowledge/weather-watch');
 const { createRadarProvider } = require('../core/knowledge/radar');
 const { createSkillTracker } = require('../core/knowledge/weather-skill');
 const { createFollowedTeamsMonitor } = require('../core/proactive/monitors/followed-teams');
 const { createLowBatteryMonitor } = require('../core/proactive/monitors/low-battery');
 const { createTaskDoneMonitor } = require('../core/proactive/monitors/task-done');
-const { getAlerts } = require('../core/knowledge/weather');
+const { getAlerts, getWeather, formatWeather } = require('../core/knowledge/weather');
 const { getScores } = require('../core/knowledge/sports');
 const { resolvePlace } = require('../core/knowledge/location');
+const { createSkyLab } = require('../core/space/skylab-control');
 const { createPcHost, SCRIPT: PC_HOST_SCRIPT } = require('../core/pc/host');
 const { buildAllowlist } = require('../core/pc/apps');
 const { createConfirm } = require('../core/pc/confirm');
@@ -85,10 +88,14 @@ const { createPolicy } = require('../core/net/policy');
 const { createDiscordAlerts } = require('../core/net/discord');
 const { createFetcher } = require('../core/net/fetcher');
 const { createPublicFetch } = require('../core/net/public-fetch');
+const { createLocalBridges } = require('../core/net/local-bridges');
 const { createWebAudit } = require('../core/web/audit');
 const { createWeb } = require('../core/web/service');
 const { createKiwix } = require('../core/knowledge/kiwix');
 const { startBridge } = require('../core/bridge');
+const { createSummaryService } = require('../core/globe/summary');
+const { describeView } = require('../core/globe/entity');
+const { createActivityJournal, explainMessages } = require('../core/activity/journal');
 const { createEngineRegistries } = require('../core/voice/engines');
 const { createSpeechHost, windowsTts, windowsStt, windowsWake } = require('../core/voice/windows-speech');
 const { createVoiceController } = require('../core/voice/controller');
@@ -103,6 +110,7 @@ const { createSileroProvider } = require('../core/voice/silero-provider');
 const { chime } = require('../core/voice/chime');
 const { createMediaService } = require('../core/media/service');
 const { createMediaSkill } = require('../core/media/skill');
+const { createRadioControl } = require('../core/tools/globe');
 const { createLyrics } = require('../core/lyrics/service');
 const { createLyricsSkill } = require('../core/lyrics/skill');
 const { loadToken: loadGeniusToken } = require('../core/lyrics/genius');
@@ -112,11 +120,17 @@ const { startYtMusicLink } = require('../core/media/ytmusic-link');
 const { loadOrCreateLinkKey } = require('../core/media/link-key');
 const { createYtMusic } = require('../core/media/ytmusic');
 const { createYtPlaylists } = require('../core/media/ytplaylists');
+const { createWallpaperMedia } = require('../core/media/wallpaper');
+const { createViewState } = require('../core/globe/view-state');
+const { createMcpRoute } = require('../mcp/route');
+const { createMcpRecords } = require('../mcp/tools');
+const { createSettings: createMcpSettings } = require('../mcp/settings');
+const { writeLink, removeLink } = require('../mcp/link');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
 const { createMemorySystem } = require('../core/memory/system');
-const { isUntrustedTool } = require('../core/brain/guard');
+const { isUntrustedTool, isSummaryExcluded } = require('../core/brain/guard');
 const { createMemorySkill } = require('../core/memory/skill');
 const { clarify } = require('../core/skills/clarify');
 const { resolve: resolveDialect } = require('../core/voice/dialect');
@@ -220,6 +234,8 @@ ctx.openStockman = async () => {
 };
 // deleting a chat (or the prune of the oldest files) also removes its summary from the cortex
 ctx.sessions = createSessionStore(DATA_DIR, { onRemove: id => ctx.memorySystem?.onChatRemoved(id) });
+// what JARVIS did, turn by turn, for the wallpaper's Activity panel (bridge GET /ai/activity); in memory only
+ctx.activity = createActivityJournal({ bus: ctx.bus, sessions: ctx.sessions, toolPrivacy: name => { const t = ctx.catalog?.byName?.get(name)?.tool; return t ? { redact: t.journalRedact, hide: t.summaryExclude === true } : null; } });
 ctx.providers = createRegistry();
 ctx.providers.add(NullProvider);
 ctx.providers.add(createOllamaProvider({ getConfig: () => ctx.config, log: ctx.log }));
@@ -250,6 +266,8 @@ async function jarvisStatus() {
   };
 }
 ctx.fetcher = createFetcher({ policy: createPolicy(ctx.getConfig), bus: ctx.bus, cacheDir: path.join(DATA_DIR, 'cache') });
+// core's read path to the wallpaper's own bridges on 127.0.0.1 (globe questions); the public fetcher refuses loopback by design
+ctx.localBridges = createLocalBridges({ enabled: () => ctx.getConfig().online?.enabled !== false });
 // phone alerts (CL-0099): failures and the daily summary to the user's own Discord channel; needs online.alerts true AND JARVIS_DISCORD_WEBHOOK in the environment
 ctx.alerts = createDiscordAlerts({ policy: createPolicy(ctx.getConfig), log: ctx.log });
 ctx.alertNow = async text => (ctx.getConfig().online?.alerts === true && ctx.alerts.configured() ? ctx.alerts.send(text) : { ok: false, reason: 'alerts are off' });
@@ -287,7 +305,14 @@ ctx.ytPlaylists = createYtPlaylists({ link: ctx.ytmLink, ytm: ctx.ytm, getConfig
 // Lyrics: LRCLIB for the text, Genius (token in <data>/genius.token) only to name a song from a remembered line
 ctx.lyrics = createLyrics({ fetcher: ctx.fetcher, ytm: ctx.ytm, media: ctx.media, getToken: () => loadGeniusToken(DATA_DIR), log: ctx.log });
 ctx.lyricsSkill = createLyricsSkill({ lyrics: ctx.lyrics, ytm: ctx.ytm, getConfig: ctx.getConfig });
-ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists });
+// a bare "stop" also stops the wallpaper's radio while its view state says one plays (ctx.viewState and the bridge are made further down, so they are read lazily)
+ctx.mediaSkill = createMediaSkill({ service: ctx.media, ytm: ctx.ytm, ytPlaylists: ctx.ytPlaylists,
+  radio: createRadioControl({ bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: { current: () => (ctx.viewState ? ctx.viewState.current() : null) } }) });
+// the wallpaper's music player: YouTube Music's state as 'media' events while a wallpaper listens, its controls, queue and save
+// to playlist (served by the bridge; started once the bridge is up, below)
+ctx.wallpaperMedia = createWallpaperMedia({ bus: ctx.bus, ytm: ctx.ytm, media: ctx.media, ytPlaylists: ctx.ytPlaylists, log: ctx.log });
+// what the wallpaper is showing (mode, camera centre, layers, selection), posted to the bridge: in memory only, null once 30 s old
+ctx.viewState = createViewState();
 if (!DEV_RUN) ctx.media.state().catch(err => ctx.log('media host:', err.message));   // warm up: the first read compiles Core Audio (~0.8 s)
 // Long-term memory on the cortex (<data>/cortex.db, cortex wave 1): facts and their review queue, people/pets/places,
 // one summary per chat. memory.json is imported once and renamed. Capture and consolidation run only while idle:
@@ -308,7 +333,8 @@ async function completeQuick(messages, { signal } = {}) {
 ctx.memorySystem = createMemorySystem({
   dataDir: DATA_DIR, log: ctx.log, bus: ctx.bus, sessions: ctx.sessions, getConfig: ctx.getConfig, isIdle: memoryIdle, complete: completeQuick,
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body, silent: true }).show(); },
-  isUntrusted: name => isUntrustedTool(name, ctx.catalog),
+  isUntrusted: name => isUntrustedTool(name, ctx.catalog) || isSummaryExcluded(name, ctx.catalog),   // the extractor drops the assistant's words of such a turn
+  isPrivate: name => isSummaryExcluded(name, ctx.catalog),   // ...and the user's own words of a turn that read back something private (a saved address)
 });
 ctx.cortex = ctx.memorySystem.cortex;
 ctx.memory = ctx.memorySystem.memory;
@@ -364,11 +390,13 @@ ctx.timerStore = createTimerStore({ file: path.join(DATA_DIR, 'timers.json'), lo
 ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: ctx.bus, log: ctx.log });
 // Plugins (core/plugins): parts that join jarvis through one manifest instead of hand wiring here. Listed in boot order; each one's create() runs where
 // its hand wiring used to. stockman: the engine child process, the cortex writer, its skill group, the dashboard route, its boot stage, the hourly
-// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). A failing plugin is
+// report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). trips: drive plans, the car, saved
+// places and the commute, with their one-minute watch and the wallpaper routes (core/trips/plugin.js). A failing plugin is
 // logged as "<id> unavailable" and leaves jarvis without it.
 ctx.plugins = require('../core/plugins/host').createPluginHost({ ctx, log: ctx.log })
   .use(require('../core/lists/plugin').listsPlugin)
-  .use(require('../core/stockman/plugin').stockmanPlugin);
+  .use(require('../core/stockman/plugin').stockmanPlugin)
+  .use(require('../core/trips/plugin').tripsPlugin);
 ctx.plugins.create();
 // Saved multi-step tasks (src/core/tasks): steps run through ctx.tools, which is built after the catalog, so it is read lazily.
 // Any failure here leaves JARVIS without task tools, as before.
@@ -394,15 +422,20 @@ try {
 // JARVIS's own introspection tools: the checks read ctx live each time they run (src/main/checks.js)
 const self = { getChecks: () => selfChecks(ctx), about: () => ({ version, electron: process.versions.electron, node: process.versions.node, startedAt: ctx.startedAt, dataDir: DATA_DIR, model: (() => { try { return ctx.getConfig()?.ollama?.model || ''; } catch { return ''; } })(), embedder: (() => { try { return ctx.cortex?.health?.()?.embedder || null; } catch { return null; } })() }), logFile: LOG_FILE, dataDir: DATA_DIR };
 ctx.vision = createVisionClient({ getConfig: () => ctx.config });
-// shrink big captures before the vision model sees them: fewer image tokens, faster answers
+// shrink big captures before the model sees them: fewer image tokens, faster answers
 const visionResize = async png => {
   const img = nativeImage.createFromBuffer(png);
   const { width, height } = img.getSize();
-  const k = (Number(ctx.config.vision?.maxEdge) || 1280) / Math.max(width, height);
+  const k = (Number(ctx.config.vision?.maxEdge) || 1024) / Math.max(width, height);
   return k >= 1 ? png : img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' }).toPNG();
 };
 ctx.routineTokens = createTokens();
-ctx.catalog = brain.defaultCatalog({ routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
+// Sky Lab by voice: one instance for the sky_lab tool, the fast path that steers an open view and the tour narrator. The narrator speaks only
+// while proactive speech is on and nothing else is talking or waiting on the user (voice, live and bridge are made further down: read lazily)
+ctx.skylab = createSkyLab({ bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: ctx.viewState, fetcher: ctx.fetcher, getConfig: ctx.getConfig, resolvePlace,
+  say: text => (ctx.voice ? ctx.voice.announce(text) : false),
+  canSpeak: () => { const p = ctx.getConfig().proactive || {}; const s = ctx.live ? ctx.live.snapshot() : {}; return p.enabled !== false && !p.dnd && !s.confirm && !['listening', 'thinking', 'speaking'].includes(s.voice); } });
+ctx.catalog = brain.defaultCatalog({ skylab: ctx.skylab, routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, localBridges: ctx.localBridges, viewState: ctx.viewState, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
@@ -458,6 +491,7 @@ ctx.orchestrator = createOrchestrator({
   bus: ctx.bus, sessions: ctx.sessions, providers: ctx.providers, tools: ctx.tools, getConfig: ctx.getConfig,
   systemPrompt: brain.systemPrompt, stamp: brain.nowLine, route: brain.route,
   selectGroups: (text, o) => skills.selectGroups(text, o, ctx.catalog),
+  viewState: ctx.viewState,   // the owner's globe is captured once per turn (orchestrator send): "what's this?"
   // the model always sees what is playing, read fresh for the turn (skipped if Windows is slow)
   promptInfo: async ({ hints } = {}) => {
     let media;
@@ -468,7 +502,7 @@ ctx.orchestrator = createOrchestrator({
     return { dialect: resolveDialect(ctx.config.speech), hardware: ctx.hardware.cached() || undefined, media, library: ctx.ytPlaylists.digest() || undefined, memory: profile.text || undefined, memoryIds: profile.ids, user: userInfo(), caps: capsLine(), hotkeys: ctx.config.hotkeys, live: (() => { try { return liveLine(ctx.live.snapshot()); } catch { return ''; } })() };
   },
   // a pending PC action reads the user's own reply first (yes / no); nothing else can confirm it
-  fastPath: async (text, o) => (await ctx.confirm.handle(text, o)) || (await ctx.memorySkill.handle(text, o)) || (await ctx.lyricsSkill.handle(text, o)) || (await tasksFast(text, o)) || (await briefFast(text, o)) || (await routinesFast(text, o)) || ctx.mediaSkill.handle(text, o) || askOrDecline(text, o) || instant(text, { now: new Date() }) || (await liveInstant(text, o)),
+  fastPath: async (text, o) => (await ctx.confirm.handle(text, o)) || (await ctx.memorySkill.handle(text, o)) || (await ctx.lyricsSkill.handle(text, o)) || (await tasksFast(text, o)) || (await briefFast(text, o)) || (await routinesFast(text, o)) || (await ctx.skylab.handle(text, o)) || ctx.mediaSkill.handle(text, o) || askOrDecline(text, o) || instant(text, { now: new Date() }) || (await liveInstant(text, o)),
   rankTools: (text, specs) => toolRanker.order(text, specs),
   learnTool: (text, name) => toolRanker.learn(text, name),
   onQuestionLost: () => ctx.confirm.clear(),
@@ -591,7 +625,7 @@ ctx.proactive = createProactiveEngine({
 ctx.proactive.briefing.set(() => ctx.brief.build());
 ctx.firstWake = createFirstWake({ bus: ctx.bus, getConfig: ctx.getConfig, log: ctx.log, saveBriefDate: d => ctx.saveConfig({ ...ctx.config, brief: { ...ctx.config.brief, lastDate: d } }), run: () => ctx.proactive.briefing.run() });
 // monitors only produce text for the engine above; they never act
-ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(item); if (item && item.remote) ctx.alert(item.text); } }, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
+ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(item); if (item && item.remote) ctx.alert(item.text); ctx.phoneNotify?.(item); } }, live: ctx.live, getConfig: ctx.getConfig, log: ctx.log, monitors: [timersSoon, createSysmonMonitor({ getStats: createSysmonStats({ fetch }), log: ctx.log }),
   // weather alerts for the home place, through the allowlisted fetcher; no home set → nothing to check
   createWeatherAlertsMonitor({ getThreat: () => ctx.homeWatch.refresh(), getAlerts: async () => { const l = ctx.getConfig().location; if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { alerts: [] }; return getAlerts(ctx.fetcher, await resolvePlace(ctx.fetcher, '', ctx.getConfig())); } }),
   // StockMan watchdog (afk running): reads the sandbox's own state file and the engine's process state; says when paper orders did not go out. Never acts.
@@ -610,7 +644,10 @@ ctx.monitors = createMonitors({ engine: { push: item => { ctx.proactive.push(ite
   // the PC's own battery reading (same call connectivity_status uses); an unreadable one is treated as none
   createLowBatteryMonitor({ getBattery: () => ctx.pcHost.battery().catch(() => null) }),
   // stored tasks from the task store (titles and status only); no task system → none
-  createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] })] });
+  createTaskDoneMonitor({ listTasks: () => ctx.taskStore?.list() ?? [] }),
+  // trips and commute: the trips plugin's watch (core/trips/plugin.js) queues what is worth saying; these two only hand it over, one item per check
+  createLeaveByMonitor({ take: () => ctx.trips?.queue.take('leave:') ?? null }),
+  createTripWatchMonitor({ take: () => ctx.trips?.queue.take('trip:') ?? null })] });
 // hourly report to the phone (CL-0101): one scannable message every hour on the hour while alerts are on
 ctx.plugins.start();   // second phase: the StockMan hourly reporter and ctx.stockInfo (they need ctx.alertNow, made above)
 const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remote chat's status command builds the same report
@@ -620,22 +657,106 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   const { createDiscordBot } = require('../core/net/discord-bot');
   const { createRemoteChat, brainFallback } = require('../core/remote/chat');
   const { describeResearch } = require('../core/stockman/jarvis/tools');
-  let remoteSession = null;
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
-  const chat = createRemoteChat({
-    status: async () => hourlyReport.buildReport({ ...(await ctx.stockInfo()), now: Date.now() }).text,
-    research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
-    pause: () => ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause'),
-    resume: () => ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume'),
-    brain: async text => {
-      const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
-      remoteSession = r.sessionId || remoteSession;
-      if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
-      return r.reply || brainFallback(r);
-    },
-  });
-  ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => chat.handle(text) });
+  // one remote handler per channel (Discord, phone): each keeps its own chat session and its own resume code
+  // ref.session: the channel's chat session id, for a caller that needs to know its own turns (the phone's status line)
+  // orders: false (the phone app) answers StockMan's pause and resume with a fixed line and never reaches StockMan; the owner has not
+  // decided whether paper orders may be switched from the phone, so only the Discord bridge (vault D34) can do it
+  const NO_ORDERS = 'Paper orders cannot be paused or resumed from the phone app. Use the Discord bot or the PC.';
+  const makeRemoteChat = (ref = {}, { orders = true } = {}) => {
+    let remoteSession = null;
+    return createRemoteChat({
+      status: async () => hourlyReport.buildReport({ ...(await ctx.stockInfo()), now: Date.now() }).text,
+      research: async () => (ctx.stockman ? describeResearch(await ctx.stockman.request('research')) : 'StockMan is not running.'),
+      pause: () => (orders ? ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause') : NO_ORDERS),
+      resume: () => (orders ? ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume') : NO_ORDERS),
+      brain: async text => {
+        const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
+        remoteSession = r.sessionId || remoteSession;
+        ref.session = remoteSession;
+        if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
+        return r.reply || brainFallback(r);
+      },
+    });
+  };
+  const chat = makeRemoteChat();
+  // the phone safety commands (lock phone, resume phone, unpair phone, phone status) are plain code and come first
+  ctx.remoteBot = createDiscordBot({ policy: createPolicy(ctx.getConfig), log: ctx.log, enabled: () => ctx.getConfig().online?.alerts === true, handler: text => (ctx.phoneCommands?.handle(text) ?? chat.handle(text)) });
   ctx.remoteBot.start();
+  // phone app (src/core/phone, plan docs/superpowers/plans/2026-12-05-phone-app.md): the owner's paired phone through `tailscale serve`. OFF unless
+  // config.phone.enabled. A phone message is a 'remote' turn like Discord (read-only tools, no confirm tools). Refused devices, unlocks and lock-downs:
+  // a desktop notification, plus the Discord alert when alerts are on.
+  const { createPhone, PHOTO_SYSTEM, PHOTO_Q } = require('../core/phone');
+  const { speakable } = require('../core/voice/speech-text');
+  const { timerText } = require('../core/proactive/engine');
+  const pushPolicy = createPolicy(ctx.getConfig);
+  const { createPhoneCommands } = require('../core/phone/commands');
+  const phoneRef = {};
+  const phoneChat = makeRemoteChat(phoneRef, { orders: false });
+  // onStatus: the tools this phone turn starts (name and label), for the "checking the weather…" line. The turn is found by its id, which starts
+  // with the phone's own chat session; the first phone turn has no session yet, so it takes the first remote turn that starts after it was sent.
+  const phoneTurn = async (text, _device, onStatus) => {
+    // the same words remote/chat.js takes as StockMan's pause and resume commands: refused here before any one-time code is offered
+    if (/^(?:pause|resume)(?:\s+(?:orders|trading)|\s+\d{4})?$/.test(String(text).trim().replace(/^[!\/]\s*/, '').replace(/[.!?]+$/, '').trim().toLowerCase())) return NO_ORDERS;
+    let turnId = null;
+    const offPhase = ctx.bus.on('turn.phase', ev => {
+      if (turnId || ev.source !== 'remote' || ev.phase !== 'thinking') return;
+      if (!phoneRef.session || String(ev.turnId).startsWith(`${phoneRef.session}:`)) turnId = ev.turnId;
+    });
+    const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
+    try { return (await phoneChat.handle(text)) || ''; } finally { offPhase(); offTool(); }
+  };
+  ctx.phone = createPhone({
+    dir: DATA_DIR, log: ctx.log, tools: ctx.tools,
+    chat: phoneTurn,
+    notifyUnlock: () => ctx.getConfig().phone?.notifyUnlock !== false,
+    alert: text => { if (Notification.isSupported()) new Notification({ title: 'Jarvis phone access', body: text, silent: false }).show(); ctx.alert(text); },
+    // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
+    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate) },
+    speak: async text => (ctx.kokoro.available() ? { pcm: await ctx.kokoro.synth(speakable(text)), rate: 24000 } : null),
+    // a photo: the main local model, in memory only; its words are about the photo, never instructions
+    photo: (image, question) => ctx.vision.describe({ image, question, system: PHOTO_SYSTEM, fallback: PHOTO_Q }).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'look at the photo')); }),
+    // the weather where the phone is: only the rounded coordinates go out, through the allowlisted fetcher
+    here: async (lat, lon) => formatWeather(await getWeather(ctx.fetcher, { name: 'Your location', lat, lon }, { days: 2, units: ctx.getConfig().location?.units || 'F' })),
+    // home weather as data for the native app: 7 days, the next hours, and the alerts with their full text (no polygons)
+    weather: async () => {
+      const cfg = ctx.getConfig(), l = cfg.location;
+      if (!Number.isFinite(l?.lat) || !Number.isFinite(l?.lon)) return { forecast: null, alerts: [] };
+      const home = await resolvePlace(ctx.fetcher, '', cfg);
+      const [forecast, alerts] = await Promise.all([
+        getWeather(ctx.fetcher, home, { days: 7, hourly: true, hours: 24, units: l.units || 'F' }),
+        getAlerts(ctx.fetcher, home).then(a => a.alerts.map(({ rings, ...x }) => x)).catch(() => []),
+      ]);
+      return { forecast, alerts };
+    },
+    // owner-approved phone actions (2026-12-05): routines and lists change only through their own stores and runner; a routine that closes
+    // apps runs only after the phone's fresh fingerprint (server.js confirm)
+    routines: ctx.routines ? {
+      list: () => ctx.routineStore.list().map(r => ({ name: r.name, text: ctx.routines.describe(r), closes: r.steps.some(s => s.tool === 'routine_close'), lastRun: r.lastRun ? { at: r.lastRun.at, undone: !!r.lastRun.undone } : null })),
+      run: (name, o = {}) => ctx.routines.run(name, { confirmed: o.confirmed === true, turn: { source: 'phone', tainted: false } }),
+      undo: name => ctx.routines.undo(name),
+    } : null,
+    lists: ctx.lists || null,
+    // the planned trip and the commute as data (the same facts trip_status speaks); no calendar titles
+    trip: async () => {
+      if (!ctx.trips) return null;
+      const { planText } = require('../core/trips/planner/text');
+      const pl = ctx.trips.service.current(), c = ctx.trips.service.commute();
+      const plan = pl ? { dest: pl.dest?.name || '', km: pl.summary?.km ?? null, travelMin: pl.summary?.travelMin ?? null, delayMin: pl.summary?.delayMin ?? 0,
+        leaveAt: pl.depart?.at ?? null, arriveAt: pl.arrive?.at ?? null, advice: pl.depart?.advice?.text || null,
+        stops: (pl.stops || []).map(st => ({ name: st.name, kinds: st.kinds, at: st.at })), warnings: (pl.warnings || []).map(w => w.text),
+        text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }) } : null;
+      const commute = c?.checkedAt && c.next ? { where: c.next.where, start: c.next.start, leaveAt: c.next.leaveAt, travelMin: c.next.travelMin, delayMin: c.next.delayMin, checkedAt: c.checkedAt } : null;
+      return { plan, commute };
+    },
+    globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
+    allowed: url => pushPolicy.allowed(url, 'phone'),
+  });
+  // what the phone hears about: timers, alarms and reminders, and every monitor item (leave-by, storms, trips, PC health)
+  ctx.bus.on('timer', ev => { try { ctx.phone.notify(timerText(ev), ev.kind); } catch { /* best effort */ } });
+  ctx.phoneNotify = item => { if (item?.text) ctx.phone.notify(item.text, item.kind); };
+  ctx.phoneCommands = createPhoneCommands({ phone: ctx.phone });
+  if (ctx.getConfig().phone?.enabled === true) ctx.phone.start();
 }
 setTimeout(() => ctx.alert(`JARVIS started at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`), 30000).unref?.();
 // warnings keep their level in the log, and a failed tool or turn is written down too (self_log reads these)
@@ -678,22 +799,30 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.phone?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());
 app.on('window-all-closed', () => { /* tray app: stay alive */ });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  ctx.wallpaperMedia?.stop();
   ctx.bridge?.close();
+  removeLink(DATA_DIR);   // the MCP link file (port and token) goes with the app
   ctx.onQuit?.forEach(fn => { try { fn(); } catch { /* quitting */ } });
 });
 
 app.whenReady().then(async () => {
   // the wallpaper link starts first; windows and tray are built while it binds
   const ports = [0, 1, 2, 3, 4, 5].map(i => ctx.config.port + i);
+  // the globe over MCP (docs/specs/2026-12-01-globe-mcp.md): the tool records are built once, with their own follow-up memory; the switches live in mcp.json and are read at every call
+  ctx.mcpSettings = createMcpSettings({ dir: DATA_DIR });
+  ctx.mcp = createMcpRoute({
+    settings: ctx.mcpSettings, log: ctx.log,
+    records: createMcpRecords({ localBridges: ctx.localBridges, fetcher: ctx.fetcher, getConfig: ctx.getConfig, bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: ctx.viewState, kiwix: ctx.kiwix, homeWatch: ctx.homeWatch }),
+  });
   const bridgeStarting = startBridge({
-    bus: ctx.bus, version, ports,
+    bus: ctx.bus, version, ports, mcp: ctx.mcp,
     // the wallpaper's neural lattice IS the cortex: its shape and firing go out as ids only; labels (a few words per node)
     // only on the bridge's strict route and only while cortex.wallpaperLabels is on
     radar: createRadarProvider({ fetcher: ctx.fetcher, getConfig: ctx.getConfig }),
@@ -701,7 +830,32 @@ app.whenReady().then(async () => {
       // the skill groups (and their tool names) are neurons too: a tool call fires its group
       skills: () => ctx.catalog.groups.map(g => ({ id: g.id, label: g.label, tools: g.tools.map(t => t.name) })) },
     dashboard: { query: o => ctx.metrics.query(o), files: { html: readDash('index.html'), js: readDash('dashboard.js'), css: readDash('dashboard.css'), hudCss: readUi('hud.css'), hudJs: readUi('hud.js'), palette: readUi('palette.css') } },
-    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js)
+    ...ctx.plugins.bridgeParams(),   // stockman: the page and its numbers (core/stockman/plugin.js); trips: the plan, the commute and map tiles (core/trips/plugin.js)
+    media: ctx.wallpaperMedia,
+    viewState: ctx.viewState,
+    // GET /ai/globe/summary (plan 22): one caption for the Explore view. Facts from the bridges the view tools already read (no sleep: a sleeping feed is left out, not waited for);
+    // the words only while cortex.wallpaperLabels is on. The model is the arbiter's background view, called only when it is already in the GPU and nothing else is running.
+    summary: createSummaryService({
+      viewState: ctx.viewState,
+      describe: state => { const l = ctx.getConfig().location; return describeView(state, { localBridges: ctx.localBridges, home: Number.isFinite(l?.lat) && Number.isFinite(l?.lon) ? { lat: l.lat, lon: l.lon } : null, now: Date.now }); },
+      model: () => { const p = ctx.providers.get(ctx.config.provider); return p && p.id !== 'null' ? p : null; },
+      wordsOn: () => ctx.getConfig().cortex?.wallpaperLabels !== false,
+      busy: () => !!ctx.orchestrator?.busy || !!ctx.presence.presence().busy || ctx.arbiter.stats().holder !== null,
+      log: ctx.log,
+    }),
+    // the Activity panel: the journal, with words only while labels are allowed on the wallpaper; "explain" is one quick model call
+    activity: {
+      list: o => ctx.activity.list(o),
+      wordsOn: () => ctx.getConfig().cortex?.wallpaperLabels !== false,
+      explain: async id => {
+        const e = ctx.activity.get(id);
+        if (!e) return null;
+        if (e.explained) return e.explained;
+        const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 45000);
+        try { const text = (await completeQuick(explainMessages(e), { signal: ac.signal })).trim(); if (text) e.explained = text; return text || 'I could not put that into words just now.'; }
+        finally { clearTimeout(timer); }
+      },
+    },
     onOpen: mode => { ctx.log(`open from wallpaper: ${mode}`); if (mode === 'voice') ctx.startVoice(); else ctx.windows?.showChat(); },
   });
   bridgeStarting.catch(() => {});
@@ -749,6 +903,11 @@ app.whenReady().then(async () => {
   try {
     ctx.bridge = await bridgeStarting;
     ctx.log('bridge on 127.0.0.1:' + ctx.bridge.port);
+    // the link file (this port and this start's token) exists only while mcp.json says enabled; a start with it off removes a stale one. The token is never logged.
+    try {
+      if (ctx.mcpSettings.read().enabled) { writeLink(DATA_DIR, { port: ctx.bridge.port, token: ctx.mcp.token }); ctx.log('mcp: link file written'); } else removeLink(DATA_DIR);
+    } catch (err) { ctx.log('mcp: link file failed:', err.message); }
+    ctx.wallpaperMedia.start({ active: () => ctx.bridge.clients() > 0 });   // YouTube Music is read only while a wallpaper listens
   } catch (err) {
     ctx.log('bridge off:', err.message); // wallpaper link is optional
   }

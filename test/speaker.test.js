@@ -98,18 +98,19 @@ test('enroll: speechClips drops quiet frames and cuts ~3 s clips; enrollVoice re
 });
 
 // ---- controller gate ----
-function gateSetup({ enrolled, ok, gate = true, mode = 'guest' }) {
+function gateSetup({ enrolled, ok, gate = true, mode = 'guest', verdict }) {
   const bus = createBus(); const events = []; bus.on('*', e => events.push(e));
   const stt = { id: 'w', label: 'W', async status() { return { ready: true }; }, async transcribe() { return 'Jarvis, what time is it?'; } };
   const sends = [];
-  const orchestrator = { busy: false, stop() {}, async send(id, text) { sends.push(text); return { reply: 'noon', stopped: false, sessionId: 's' }; } };
+  const orchestrator = { busy: false, stop() {}, async send(id, text, o) { sends.push(text); whos.push(o && o.speaker); return { reply: 'noon', stopped: false, sessionId: 's' }; } };
+  const whos = [];
   const tts = { id: 't', label: 'T', async status() { return { ready: true }; }, speak() { return { levels: (async function* () {})(), done: Promise.resolve() }; } };
   const calls = [];
-  const speaker = { enrolled: () => enrolled, async verify(pcm, rate, o) { calls.push(o); return ok ? { ok: true, score: 0.9 } : { ok: false, score: 0.12, threshold: 0.45 }; } };
+  const speaker = { enrolled: () => enrolled, async verify(pcm, rate, o) { calls.push(o); return verdict ? { ok: false, score: 0.8, verdict } : ok ? { ok: true, score: 0.9 } : { ok: false, score: 0.12, threshold: 0.45 }; } };
   const wake = { id: 'whisper', label: 'W', kind: 'listen', async status() { return { ready: true }; } };
   const vc = createVoiceController({ bus, orchestrator, speaker, engines: { stt, tts, wake }, getConfig: () => ({ ...DEFAULTS, wakeEnabled: true, speakerGate: gate, speakerMode: mode }), getSessionId: () => 's' });
   vc.applyWake();
-  return { vc, events, sends, calls };
+  return { vc, events, sends, calls, whos };
 }
 const feedAll = (vc, frames) => { for (const f of frames) vc.feed(f, 16000); };
 const utterance = () => [...noise(300), ...tone(1200), ...noise(700)];
@@ -200,23 +201,34 @@ test('guided enrolment: one clip per sentence, needs four, passes append through
   assert.equal((await finishEnroll(ctx, {})).ok, false, 'three sentences are not enough');
   for (let i = 0; i < 5; i++) await recordPhrase(ctx, { seconds: 1, wait: async () => { ctx.enrollBuf.push(...loud()); } });
   assert.equal((await finishEnroll(ctx, { append: true })).ok, true);
-  assert.deepEqual(got, { n: 5, o: { append: true, name: '' } });
+  assert.deepEqual(got, { n: 5, o: { append: true, name: '', role: 'family' } });
 });
 
-test('speaker: each person is listed with a name, both voices pass, removing one keeps the other and survives a reload', async () => {
+test('speaker: each person is listed with a name and role, only the owner passes, removing one keeps the other and survives a reload', async () => {
   const voice = { dir: 3 }, file = tmpFile();
   const mk = () => createSpeaker({ ort: fakeOrt(voice), modelPath: 'm', profileFile: file, exists: () => true });
   const sp = mk(), clips = () => [{ pcm: secs(2), rate: 16000 }, { pcm: secs(3), rate: 16000 }];
   await sp.enroll(clips(), { name: 'Dan' });
   voice.dir = 60; await sp.enroll(clips(), { append: true, name: 'Alex' });
   const v = sp.voices();
-  assert.deepEqual(v.map(x => [x.name, x.enrolled, x.learned]), [['Dan', 2, 0], ['Alex', 2, 0]]);
+  assert.deepEqual(v.map(x => [x.name, x.role, x.enrolled, x.learned]), [['Dan', 'owner', 2, 0], ['Alex', 'family', 2, 0]]);
   voice.dir = 3; assert.equal((await sp.verify(secs(2), 16000)).ok, true);
-  voice.dir = 60; assert.equal((await sp.verify(secs(2), 16000)).ok, true);
+  voice.dir = 60; const alex = await sp.verify(secs(2), 16000);
+  assert.equal(alex.ok, false, 'an added voice is never the owner'); assert.equal(alex.verdict, 'family');
   assert.equal(mk().voices().length, 2, 'names and groups reload');
   assert.equal(sp.remove(v[1].id), true);
   assert.deepEqual(sp.voices().map(x => x.name), ['Dan']);
   voice.dir = 60; assert.equal((await sp.verify(secs(2), 16000)).ok, false, 'a removed voice is a guest again');
   assert.equal(sp.remove(sp.voices()[0].id), true);
   assert.equal(sp.enrolled(), false);
+});
+
+test('controller gate: a recognised resident or family voice is answered (even in block mode) and sent as that role, never as the owner', async () => {
+  for (const verdict of ['resident', 'family']) {
+    const g = gateSetup({ enrolled: true, ok: false, mode: 'block', verdict });
+    feedAll(g.vc, utterance());
+    await tick(30);
+    assert.deepEqual(g.sends, ['what time is it?'], verdict);
+    assert.deepEqual(g.whos, [verdict]);
+  }
 });

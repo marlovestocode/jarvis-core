@@ -58,6 +58,8 @@
     $('monSys').checked = !!ms.enabled;
     $('monWeather').checked = !!mon.weatherAlerts?.enabled;
     $('monTeams').checked = !!mon.followedTeams?.enabled;
+    $('monLeave').checked = !!mon.leaveBy?.enabled;
+    $('monTrip').checked = !!mon.tripWatch?.enabled;
     $('monBat').checked = !!mon.lowBattery?.enabled;
     $('monTask').checked = !!mon.taskDone?.enabled;
     if (document.activeElement !== $('monBatPct') && mon.lowBattery?.percent != null) $('monBatPct').value = mon.lowBattery.percent;
@@ -215,15 +217,19 @@
   $('monBatPct').addEventListener('change', async e => { if (e.target.value === '') { e.target.blur(); render(await S.get()); return; } save({ proactive: { monitors: { lowBattery: { percent: Number(e.target.value) } } } }); });
   $('monTeams').addEventListener('change', e => save({ proactive: { monitors: { followedTeams: { enabled: e.target.checked } } } }));
   $('monWeather').addEventListener('change', e => save({ proactive: { monitors: { weatherAlerts: { enabled: e.target.checked } } } }));
+  $('monLeave').addEventListener('change', e => save({ proactive: { monitors: { leaveBy: { enabled: e.target.checked } } } }));
+  $('monTrip').addEventListener('change', e => save({ proactive: { monitors: { tripWatch: { enabled: e.target.checked } } } }));
   for (const [id, f] of [['monCpu', 'cpu'], ['monRam', 'ram'], ['monDisk', 'disk'], ['monTemp', 'temp']]) $(id).addEventListener('change', async e => { if (e.target.value === '') { e.target.blur(); render(await S.get()); return; } save({ proactive: { monitors: { sysmon: { [f]: Number(e.target.value) } } } }); });
   // every registered person, with how many samples they have (enrolled from the sentences + learned from use) and a button to forget just them
+  const ROLE_LABEL = { owner: 'you', resident: 'resident', family: 'family visitor' };
   function renderVoices(list) {
     const ul = $('voiceList'); ul.textContent = '';
     for (const v of list) {
       const li = document.createElement('li'), span = document.createElement('span'), b = document.createElement('button');
-      span.textContent = `${v.name}: ${v.enrolled} from the sentences` + (v.learned ? `, ${v.learned} learned from use` : '');
+      span.textContent = `${v.name} (${ROLE_LABEL[v.role] || 'family visitor'}): ${v.enrolled} from the sentences` + (v.learned ? `, ${v.learned} learned from use` : '');
       b.type = 'button'; b.textContent = 'Remove';
-      b.addEventListener('click', async () => { if (window.confirm(`Forget ${v.name}'s voice? JARVIS will stop treating them as you.`)) showVoice(await S.speakerRemove(v.id), `${v.name} removed.`); });
+      const ask = v.role === 'owner' ? 'Forget your voice? That forgets every voice, because nobody else can be the owner.' : `Forget ${v.name}'s voice? They become a guest again.`;
+      b.addEventListener('click', async () => { if (window.confirm(ask)) showVoice(await S.speakerRemove(v.id), `${v.name} removed.`); });
       li.append(span, b); ul.appendChild(li);
     }
   }
@@ -234,15 +240,21 @@
     $('voiceClear').hidden = !v.enrolled;
     renderVoices(v.voices || []);
     $('voiceAdd').hidden = !v.enrolled; $('voiceAdd').disabled = !v.available || v.enrolling;
-    $('voiceDetail').textContent = msg || (v.enrolled ? 'Only your voice can wake JARVIS by name. The hotkey always works.' : 'Enroll once so JARVIS knows your voice.');
+    $('voiceDetail').textContent = msg || (v.enrolled ? 'Only enrolled voices wake JARVIS by name, and only yours gets your data and actions. The hotkey always works.' : 'Enroll once so JARVIS knows your voice.');
   }
   // guided enrolment: the same sentences for everyone, one at a time, each listened to for 6 seconds. append = add another person to the voices already enrolled.
   async function guidedEnroll(append) {
+    const role = $('voiceRole').value, name = $('voiceName').value.trim();
+    if (append) {
+      // only someone at this PC's keyboard can add a person, and only with that person's consent (vault R01: no voiceprint without consent)
+      if (!$('voiceConsent').checked) { $('voiceDetail').textContent = 'Tell them what JARVIS keeps (a voiceprint, numbers only, no audio; forgotten when they ask) and tick the box once they agree.'; return; }
+      if (!window.confirm(`Add ${name || 'this person'} as a ${ROLE_LABEL[role]}? They get everyday help only: none of your memory, chats or actions.`)) return;
+    }
     const btns = [$('voiceEnroll'), $('voiceAdd')]; btns.forEach(b => { b.disabled = true; });
     const say = t => { $('voiceDetail').textContent = t; };
     try {
       const phrases = await S.speakerPhrases();
-      say(append ? 'The new person reads each sentence aloud when it appears. Once added, JARVIS treats them as you.' : 'Read each sentence aloud when it appears, in your normal voice.');
+      say(append ? 'The new person reads each sentence aloud when it appears. They will not count as you.' : 'Read each sentence aloud when it appears, in your normal voice.');
       await new Promise(r => setTimeout(r, 1800));
       for (let i = 0; i < phrases.length; i++) {
         for (let tries = 0; ; tries++) {
@@ -254,7 +266,8 @@
         }
       }
       say('Working it out\u2026');
-      const r = await S.speakerFinish({ append, name: $('voiceName').value });
+      const r = await S.speakerFinish({ append, name, role });
+      if (r.ok && append) $('voiceConsent').checked = false;
       showVoice(r, r.ok ? `Done: ${r.count} voice samples saved.` : r.reason);
     } catch (err) { try { await S.speakerCancel(); } catch { /* ignore */ } say(err.message); }
     finally { btns.forEach(b => { b.disabled = false; }); }
@@ -496,4 +509,68 @@
     if (res?.ok) { say(`Saved ${name}.`); load(null); refresh(); } else say(res?.error || 'Not saved.');
   });
   refresh().catch(() => {});
+})();
+
+// Settings → PHONE: phone access on/off, a pair code, paired phones, blocked devices and refused attempts (src/core/phone).
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = window.jarvis.settings.phone;
+  if (!P) { $('s-phone').hidden = true; return; }
+  const mk = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  let codeTimer = null;
+
+  function render(s) {
+    if (!s) { $('s-phone').hidden = true; return; }
+    $('phoneOn').checked = s.running;
+    $('phoneState').textContent = s.lastError ? `Not running: ${s.lastError}` : s.running ? `On. Listening on this PC only (127.0.0.1:${s.port}).${s.ownerLogin ? ` Owner account: ${s.ownerLogin}.` : ''}` : 'Off.';
+    $('phoneServe').textContent = s.serveCommand;
+    $('phoneServeWrap').hidden = !s.running;
+    $('phoneCode').disabled = !s.running;
+    $('phoneNotify').checked = s.notifyUnlock !== false;
+    $('phonePush').checked = !!s.push?.on;
+    $('phoneTestPush').disabled = !s.push?.on || !s.push?.phones;
+    $('phoneTestPush').title = s.push?.phones ? '' : 'Turn on alerts in the phone app first (Customize → Alerts).';
+    $('phonePaused').hidden = !s.paused;
+    $('phonePaused').textContent = s.paused ? `Phone access is PAUSED (locked down from ${s.paused.from} at ${when(s.paused.at)}).` : '';
+    $('phonePanic').hidden = !!s.paused;
+    $('phoneResume').hidden = !s.paused;
+    showCode(s.code);
+    $('phoneDevices').replaceChildren(...(s.devices.length ? s.devices.map(d => {
+      const b = mk('button', { type: 'button', textContent: 'UNPAIR' });
+      b.addEventListener('click', async () => { if (confirm(`Unpair ${d.name}? It stops working at once.`)) { await P.unpair(d.id); refresh(); } });
+      return mk('li', {}, mk('span', { textContent: `${d.name} · paired ${when(d.pairedAt)} · last seen ${when(d.lastSeen)}` }), b);
+    }) : [mk('li', { textContent: 'None yet.' })]));
+    $('phoneBlocked').replaceChildren(...(s.blocked.length ? s.blocked.map(b => {
+      const u = mk('button', { type: 'button', textContent: 'UNBLOCK' });
+      u.addEventListener('click', async () => { await P.unblock(b.key); refresh(); });
+      return mk('li', {}, mk('span', { textContent: `${b.login || b.key} · ${b.until === null ? 'until you unblock' : `until ${when(b.until)}`} · ${b.reason}` }), u);
+    }) : [mk('li', { textContent: 'Nobody.' })]));
+    $('phoneAttempts').replaceChildren(...(s.attempts.length ? s.attempts.slice(0, 20).map(a => mk('li', { textContent: `${when(a.t)} · ${a.login || a.key} · ${a.why}` })) : [mk('li', { textContent: 'None.' })]));
+  }
+
+  function showCode(c) {
+    clearInterval(codeTimer);
+    const el = $('phoneCodeShow');
+    if (!c) { el.textContent = ''; return; }
+    const tick = () => {
+      const left = Math.max(0, Math.round((c.expiresAt - Date.now()) / 1000));
+      el.textContent = left ? `${c.code.slice(0, 4)} ${c.code.slice(4)}  ·  ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
+      if (!left) clearInterval(codeTimer);
+    };
+    tick();
+    codeTimer = setInterval(tick, 1000);
+  }
+
+  const refresh = async () => render(await P.status());
+  $('phoneOn').addEventListener('change', async e => render(await P.enable(e.target.checked)));
+  $('phoneCode').addEventListener('click', async () => { await P.code(); refresh(); });
+  $('phonePanic').addEventListener('click', async () => { if (confirm('Lock down phone access now? Every phone session ends and the app stays paused until you resume it.')) render(await P.panic()); });
+  $('phoneResume').addEventListener('click', async () => render(await P.resume()));
+  $('phoneNotify').addEventListener('change', async e => { e.target.checked = await P.notifyUnlock(e.target.checked); });
+  $('phonePush').addEventListener('change', async e => render(await P.push(e.target.checked)));
+  $('phoneTestPush').addEventListener('click', async () => { await P.testPush(); });
+  $('phoneCopy').addEventListener('click', () => window.jarvis.copy($('phoneServe').textContent));
+  refresh().catch(() => {});
+  setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 5000);
 })();

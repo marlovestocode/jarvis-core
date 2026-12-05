@@ -74,6 +74,22 @@ function registerIpc(ctx) {
   const describeNow = async () => describe({ config: ctx.config, providers: ctx.providers, engines: ctx.engines, hotkeyFailures: ctx.hotkeys.failed, library: await ctx.kiwix.info() });
   h('settings:get', () => describeNow());
   h('settings:health', () => ctx.serviceHealth?.() ?? {});
+  // ---- phone app (Settings → PHONE): status, on/off (saved through ctx.saveConfig), pair code, unpair, unblock ----
+  h('phone:status', () => ctx.phone?.status() ?? null);
+  h('phone:enable', async on => {
+    if (!ctx.phone) return null;
+    ctx.saveConfig({ ...ctx.config, phone: { ...ctx.config.phone, enabled: on === true } });
+    return on === true ? ctx.phone.start() : ctx.phone.stop();
+  });
+  h('phone:code', () => ctx.phone?.newCode() ?? null);
+  h('phone:unpair', id => ctx.phone?.unpair(String(id)) ?? false);
+  h('phone:unblock', key => ctx.phone?.unblock(String(key)) ?? false);
+  h('phone:panic', () => { ctx.phone?.panic('the PC'); return ctx.phone?.status() ?? null; });
+  h('phone:resume', () => { ctx.phone?.resume(); return ctx.phone?.status() ?? null; });
+  h('phone:notifyUnlock', on => { ctx.saveConfig({ ...ctx.config, phone: { ...ctx.config.phone, notifyUnlock: on === true } }); return ctx.config.phone.notifyUnlock; });
+  // push alerts: the content-free ping through Google (source 'phone', switch online.phone, off by default)
+  h('phone:push', on => { ctx.saveConfig({ ...ctx.config, online: { ...ctx.config.online, phone: on === true } }); return ctx.phone?.status() ?? null; });
+  h('phone:testPush', () => ctx.phone?.notify('Test alert from your PC. Push alerts work.', 'info') ?? false);
   h('settings:places', async query => {
     if (typeof query !== 'string' || !query.trim() || query.length > 200) return { places: [], error: 'Enter a city (max 200 characters)' };
     try { return { places: (await searchPlaces(ctx.fetcher, query)).slice(0, 10).map(toPlace) }; }
@@ -98,7 +114,7 @@ function registerIpc(ctx) {
   // guided enrolment: the sentences to read, listen to one, finish (append = add another person), cancel
   h('speaker:phrases', () => require('../core/voice/speaker/enroll').PHRASES);
   h('speaker:record', async () => ({ ...(await ctx.enrollPhrase()), ...voiceStatus() }));
-  h('speaker:finish', async o => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '' }); return { ...r, ...voiceStatus() }; });
+  h('speaker:finish', async o => { const r = await ctx.enrollFinish({ append: !!(o && o.append), name: o && typeof o.name === 'string' ? o.name : '', role: o && (o.role === 'resident' || o.role === 'family') ? o.role : 'family' }); return { ...r, ...voiceStatus() }; });
   h('speaker:cancel', () => { ctx.enrollCancel(); return voiceStatus(); });
   h('speaker:remove', id => { ctx.speaker.remove(String(id || '')); return voiceStatus(); });
   h('speaker:clear', () => { ctx.speaker.clear(); return voiceStatus(); });

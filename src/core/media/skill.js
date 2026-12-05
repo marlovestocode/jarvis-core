@@ -15,7 +15,8 @@ const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const sentence = s => cap(String(s).replace(/\.$/, '')) + '.';
 const NO_LINK = "The YouTube Music extension isn't connected, so I can't search for songs.";
 
-function createMediaSkill({ service, ytm = null, ytPlaylists = null, now = Date.now }) {
+// radio = { playing() → boolean, stop(signal?) → Promise<{ ok, text }> } | null: the wallpaper's radio (tools/globe.js createRadioControl). A bare "stop" also stops it while the view state says it plays.
+function createMediaSkill({ service, ytm = null, ytPlaylists = null, radio = null, now = Date.now }) {
   let pending = null;   // a question JARVIS asked: { intent, options, at }
   let pendingList = null;   // "which playlist?": { intent, candidates, at }
   let pendingAdd = null;    // "add to which playlist?" ({ intent, stage: 'playlist' }) or "which song?" ({ intent, stage: 'song', candidates })
@@ -27,9 +28,9 @@ function createMediaSkill({ service, ytm = null, ytPlaylists = null, now = Date.
   }
   const say = (reply, ok = true, tool = 'youtube_music', record = reply) => ({ reply, record, tool, ok });
 
-  async function handle(text, { source = 'text' } = {}) {
+  async function handle(text, { source = 'text', selection = false } = {}) {
     const voice = source === 'voice';
-    let intent = parse(text, { loose: voice });
+    let intent = parse(text, { loose: voice, selection });
     // answer to "which playlist?": a name, "the second one" or "yes"; anything else drops the question
     if (pendingList) {
       const q = pendingList; pendingList = null;
@@ -92,19 +93,29 @@ function createMediaSkill({ service, ytm = null, ytPlaylists = null, now = Date.
     }
 
     // control
+    // bare "stop" (loose): while the wallpaper's radio plays it stops that too ("stop the radio" never gets here: media/intent.js leaves it to radio_stop)
+    let stopped = null;
+    if (intent.loose && intent.action === 'stop' && radio) {
+      let on = false;
+      try { on = radio.playing(); } catch { on = false; }
+      if (on) { try { stopped = await radio.stop(); } catch { stopped = null; } }
+    }
+    const radioOnly = () => (stopped ? { reply: stopped.ok && voice ? '' : stopped.text, record: stopped.text, tool: 'radio_stop', ok: stopped.ok } : null);
     if (intent.loose) {   // bare "stop": only a media command while something plays
       let st;
-      try { st = await service.state(); } catch { return null; }
-      if (!st.sessions.some(s => s.status === 'playing')) return null;
+      try { st = await service.state(); } catch { return radioOnly(); }
+      if (!st.sessions.some(s => s.status === 'playing')) return radioOnly();
     }
     const r = await service.act(intent);
     if (r.clarify) return ask(intent, r.clarify, 'media_control');
     if (r.ok) {
       const a = ack(r);
-      return { reply: voice ? '' : a, record: a, tool: 'media_control', ok: true, trace: r.trace };
+      const both = stopped ? `${a} ${stopped.text}` : a;                       // a radio stop that could not be confirmed is said too, never dropped
+      return { reply: voice ? (stopped && !stopped.ok ? stopped.text : '') : both, record: both, tool: 'media_control', ok: true, trace: r.trace };
     }
-    if (r.none && intent.loose) return null;
-    const f = r.none && !intent.app ? "Nothing's playing." : failure(r);
+    if (r.none && intent.loose) return radioOnly();
+    const f0 = r.none && !intent.app ? "Nothing's playing." : failure(r);
+    const f = stopped ? `${f0} ${stopped.text}` : f0;
     return { reply: f, record: f, tool: 'media_control', ok: false, trace: r.trace };
   }
 

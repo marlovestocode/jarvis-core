@@ -10,8 +10,9 @@ const lastOf = ctx => (ctx.fu?.kind === 'continue' ? ctx.fu.groups : ctx.recentG
 function plainRoute(ctx) {
   const { route, selectGroups, tools } = ctx.deps;
   const { fu, routeText, source } = ctx;
-  let hints = route ? route(routeText, { source }) : undefined;
-  let picked = selectGroups && tools?.turn ? selectGroups(routeText, { lastGroups: lastOf(ctx), source }) : null;
+  const sel = ctx.globe?.selection ? { selection: true } : {};   // the selection captured at the start of the turn (orchestrator send): only the globe triggers read it
+  let hints = route ? route(routeText, { source, ...sel }) : undefined;
+  let picked = selectGroups && tools?.turn ? selectGroups(routeText, { lastGroups: lastOf(ctx), source, ...sel }) : null;
   if (tools?.turn && fu?.kind === 'continue' && fu.groups?.length && !picked?.some(id => id !== 'core')) picked = fu.groups;
   if (fu?.kind === 'continue' && hints?.tools === false) hints = { ...hints, tier: 'deep', tools: true, think: false, reason: 'follow-up' };
   return { hints, picked, avoidTools: null, notes: [] };
@@ -29,7 +30,7 @@ module.exports = {
     if (!live) return plainRoute(ctx);
     let planned;
     try {
-      planned = ctx.deps.fn.plan(ctx.routeText, ctx.snap, { source: ctx.source, lastGroups: lastOf(ctx), fu: ctx.fu, catalog, route, selectGroups: selectGroups && tools?.turn ? selectGroups : undefined });
+      planned = ctx.deps.fn.plan(ctx.routeText, ctx.snap, { source: ctx.source, lastGroups: lastOf(ctx), fu: ctx.fu, catalog, route, selection: !!ctx.globe?.selection, selectGroups: selectGroups && tools?.turn ? selectGroups : undefined });
     } catch (err) { return degraded(err?.message || err, plainRoute(ctx)); }
     if (!planned) return plainRoute(ctx);
     return { hints: planned.hints, picked: planned.picked, avoidTools: planned?.avoid?.tools || null, notes: planned?.notes || [] };

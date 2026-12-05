@@ -387,3 +387,33 @@ test('ollama: a timed-out first check says busy, not "not running", and the next
   await p.status();
   assert.ok(n > before, 'no down backoff after a timeout');
 });
+
+// ---- plan 22: resident(hints), whether the model a call would use is already in the GPU (one GET /api/ps, never a load) ----
+
+test('ollama resident: true only when /api/ps lists the model the hints resolve to; it never loads anything', async () => {
+  const calls = [];
+  const cfg = { ollama: { ...CFG.ollama, fastModel: 'dolphin3:8b' } };
+  const p = createOllamaProvider({ getConfig: () => cfg, fetch: fakeFetch({ ...standardRoutes(), '/api/ps': jsonRes({ models: [{ name: 'dolphin3:8b' }] }) }, calls) });
+  assert.equal(await p.resident({ tier: 'fast', think: false, tools: false }), true);
+  assert.equal(await p.resident({}), false, 'the main model is not the one in the GPU');
+  assert.ok(calls.length > 0 && calls.every(c => ['/api/ps', '/api/tags', '/api/show'].includes(c.path)), calls.map(c => c.path).join());
+  assert.ok(!calls.some(c => c.path === '/api/chat' || c.path === '/api/generate'));
+});
+
+test('ollama resident: false when /api/ps fails, lists nothing, or the host is not local', async () => {
+  const none = createOllamaProvider({ getConfig, fetch: fakeFetch({ ...standardRoutes(), '/api/ps': jsonRes({ models: [] }) }) });
+  assert.equal(await none.resident({ tier: 'fast' }), false);
+  const failing = createOllamaProvider({ getConfig, fetch: fakeFetch({ ...standardRoutes(), '/api/ps': new Error('ECONNREFUSED') }) });
+  assert.equal(await failing.resident({ tier: 'fast' }), false);
+  const calls = [];
+  const remote = createOllamaProvider({ getConfig: () => ({ ollama: { ...CFG.ollama, host: 'http://example.com:11434' } }), fetch: fakeFetch({ '/api/ps': jsonRes({ models: [{ name: 'jarvis-worker:latest' }] }) }, calls) });
+  assert.equal(await remote.resident({}), false);
+  assert.equal(calls.length, 0, 'no request to a non-local host');
+});
+
+test('ollama resident: reachable through the arbiter view', async () => {
+  const { createArbiter } = require('../src/core/turn/arbiter');
+  const p = createOllamaProvider({ getConfig, fetch: fakeFetch({ ...standardRoutes(), '/api/ps': jsonRes({ models: [{ name: 'jarvis-worker:latest' }] }) }) });
+  const view = createArbiter().wrap(p);
+  assert.equal(await view.resident({}), true);
+});

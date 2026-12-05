@@ -62,6 +62,8 @@
  * @property {boolean} [untrusted]          the result is outside text: taints the turn, never backs an action claim
  * @property {ToolRisk} [risk]
  * @property {boolean} [needsClean]         durable-state tool: refuses a turn known to be tainted
+ * @property {boolean} [summaryExclude]    the chat-summary extractor drops the assistant's words of a turn that ran it (it does not taint the turn)
+ * @property {string[]} [journalRedact]     argument names written as [redacted] (and no result text) in the action journal
  * @property {ToolEffect} [effect]
  * @property {ToolSideEffects} [sideEffects]
  * @property {string} [category]

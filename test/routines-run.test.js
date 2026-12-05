@@ -110,3 +110,14 @@ test('undo: by name picks that routine, run twice then undo uses the latest snap
   await rr.undo('quiet');
   assert.equal(undone.length, 1);
 });
+
+test('run: confirmed (the phone asked with a fresh fingerprint) runs a closing routine without a spoken yes, but never on a tainted turn', async () => {
+  const { rr, started, proposals } = setup();
+  const r = await rr.run('game mode', { confirmed: true, turn: { source: 'phone', tainted: false } });
+  assert.equal(r.ok, true);
+  assert.equal(started.length, 1);
+  assert.equal(proposals.length, 0);
+  const t = await rr.run('game mode', { confirmed: true, turn: { tainted: true } });
+  assert.equal(t.ok, false);
+  assert.equal(started.length, 1);
+});

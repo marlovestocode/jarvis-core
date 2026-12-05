@@ -16,8 +16,13 @@ const BASE_HOSTS = Object.freeze([
   'discord.com',
   // research (StockMan research agent, CL-0103), source 'finance': SEC EDGAR company facts (public, keyless, read-only) and per-ticker Yahoo headlines (counted, never shown).
   'data.sec.gov', 'www.sec.gov', 'feeds.finance.yahoo.com',
+  // trips (spec 2026-12-01), source 'maps', switch online.maps: TomTom routes and traffic, optional Google Places stops, EPA fuel economy, NHTSA vehicle decode, EIA fuel prices
+  'api.tomtom.com', 'places.googleapis.com', 'www.fueleconomy.gov', 'vpic.nhtsa.dot.gov', 'api.eia.gov',
+  // phone app push (plan 2026-12-05-phone-app, Phase 3), source 'phone', switch online.phone, OFF by default: an EMPTY Web Push ping to the
+  // owner's paired phone (Android Chrome only receives push through Google). No text goes out; the phone fetches it over Tailscale.
+  'fcm.googleapis.com',
 ]);
-const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts'];
+const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts', 'maps', 'phone'];
 const { isIP } = require('node:net');
 
 function feedUrl(value) {

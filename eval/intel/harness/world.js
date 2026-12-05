@@ -9,6 +9,7 @@
 //   YouTube Music link a link that is never connected (the extension is a Chrome socket)
 //   timers             the real store and scheduler on <data>/timers.json, with no clock (nothing fires; the eval does not wait for alarms)
 //   self, analytics, vision, getStatus  the stubs of test/helpers/tool-deps.js (no Electron, no screen)
+//   localBridges       the stub of test/helpers/tool-deps.js: it serves the globe fixtures (flights, ships, world), so the globe tools answer offline
 const path = require('node:path');
 const { toolDeps } = require('../../../test/helpers/tool-deps');
 const { createFakePcHost } = require('../../../test/helpers/fake-pc-host');
@@ -65,7 +66,7 @@ function buildWorld({ dataDir, bus, getConfig, setup = {}, log = () => {}, hooks
 
   return {
     fetcher, web, kiwix, homeWatch, pc, pcHost, mediaHost, media, ytmLink, ytm, ytPlaylists, lyrics, playLog, scheduler, timerStore, lists, confirm, actionLog, routineTokens, self,
-    analytics: base.analytics, vision: base.vision, getStatus: base.getStatus, applySettings: base.applySettings, browserLink: base.browserLink, fetch: deniedFetch,
+    analytics: base.analytics, vision: base.vision, getStatus: base.getStatus, applySettings: base.applySettings, browserLink: base.browserLink, localBridges: base.localBridges, fetch: deniedFetch,
     cleanup() { try { require('node:fs').rmSync(base.self.dataDir, { recursive: true, force: true }); } catch { /* temp dir already gone */ } },
   };
 }

@@ -1,0 +1,22 @@
+{
+  "Count": 1,
+  "Message": "Results returned successfully. NOTE: Any missing decoded values should be interpreted as NOT APPLICABLE.",
+  "SearchCriteria": "VIN:1HGCV1F34KA000000",
+  "Results": [
+    {
+      "ModelYear": "2019",
+      "Make": "HONDA",
+      "Model": "Accord",
+      "Trim": "Sport",
+      "Series": "",
+      "BodyClass": "Sedan/Saloon",
+      "DisplacementL": "1.5",
+      "EngineCylinders": "4",
+      "FuelTypePrimary": "Gasoline",
+      "DriveType": "FWD/Front-Wheel Drive",
+      "ErrorCode": "0",
+      "ErrorText": "0 - VIN decoded clean. Check Digit (9th position) is correct",
+      "VIN": "1HGCV1F34KA000000"
+    }
+  ]
+}

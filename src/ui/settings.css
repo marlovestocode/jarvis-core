@@ -76,3 +76,8 @@ input[type=number] { width: 4.5em; }
 .routine-step select { width: 150px; }
 .routine-value { flex: 1; display: flex; }
 .routine-value input, .routine-value select { flex: 1; min-width: 0; padding: 5px 8px; background: rgba(var(--accent-rgb), 0.06); border: var(--line) solid rgba(var(--accent-rgb), 0.3); border-radius: var(--radius); }
+/* Settings → PHONE */
+.sub { margin: 12px 0 4px; font-size: 10px; font-weight: normal; letter-spacing: 0.22em; color: var(--muted); }
+.phone-code { font-family: var(--font-mono); font-size: 20px; letter-spacing: 0.3em; color: var(--accent); text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.6); margin-left: 10px; }
+.phone-log li { font-size: 11px; color: var(--muted); }
+#phoneServe { font-family: var(--font-mono); color: var(--accent-soft); user-select: all; }

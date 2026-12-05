@@ -6,7 +6,7 @@ const { DEFAULT_MONITORS, cleanMonitors, clampNumber } = require('./proactive/mo
 const { createConfigSchema } = require('./config-schema');
 
 // The version this build writes. Raise it only with a migration below (from: the old version) that turns an old file into the new shape.
-const CONFIG_VERSION = 2;
+const CONFIG_VERSION = 3;
 
 const DEFAULTS = Object.freeze({
   configVersion: CONFIG_VERSION,       // set by save/load, never by hand; see MIGRATIONS
@@ -33,6 +33,7 @@ const DEFAULTS = Object.freeze({
   speakerMode: 'guest',                // gate on: 'guest' = an unrecognised voice still gets answers (no personal data or actions), 'block' = it is ignored
   speakerGuestBelow: 0.30,             // a score under this is a guest; between this and speakerThreshold is unsure (config.json only)
   speakerLearn: true,                  // an owner-matched utterance refines the voice profile
+  speakerMargin: 0.10,                 // with more than one voice enrolled, the best match must beat every other person by this much (config.json only)
   speakerLearnAbove: 0.60,             // only a match at least this strong is learned from (config.json only)
   speakerThreshold: 0.45,              // cosine match needed (same voice ~0.8-0.9, another voice ~0.1-0.3)
   micDeviceId: null,
@@ -41,7 +42,7 @@ const DEFAULTS = Object.freeze({
   constrainTools: true,                // repair a tool call that names no tool or has bad arguments with a schema-constrained decode (tools/constrain.js)
   port: 47801,
   // knowledge & live data (spec 2026-11-10-knowledge §3): allowlisted lookups only
-  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on
+  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true, phone: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on; phone: the phone app's content-free push ping (fcm.googleapis.com), OFF until you switch it on
   // who the user is: JARVIS addresses them by name and treats this as known (settings or "call me ...")
   user: Object.freeze({ name: '', about: '' }),
   location: Object.freeze({ city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' }),
@@ -78,14 +79,19 @@ const DEFAULTS = Object.freeze({
   library: Object.freeze({ dir: 'C:\\JarvisData\\library' }),
   // live state: windowTitle puts the title of the window in front into the live picture (it can hold private text; never sent on any stream or into the prompt)
   livestate: Object.freeze({ windowTitle: false }),
-  // screen vision: the small local vision model that reads the screen on request (scripts/Modelfile.jarvis-vision); it leaves VRAM after keepAlive so the main model keeps the GPU
-  vision: Object.freeze({ model: 'jarvis-vision', keepAlive: '1m', maxEdge: 1280, maxTokens: 400 }),
+  // screen vision: the main model reads the screen (no second model in VRAM); captures are shrunk to maxEdge px on the long side first
+  vision: Object.freeze({ maxEdge: 1024, maxTokens: 300 }),
   // morning brief (core/brief): auto = offer it on the first wake of the day; lastDate = local day it last ran ('YYYY-MM-DD' or '')
   brief: Object.freeze({ auto: true, onFirstWake: true, newsCount: 3, lastDate: '' }),
+  // trips and commute (spec 2026-12-01): fuel reserve as a fraction of the tank, a break every N minutes of driving, meal windows ['HH:MM','HH:MM'] to
+  // suggest a stop in, minutes of buffer before the leave-by time, and stops closer than mergeWithinMin minutes are merged into one
+  // phone app (src/core/phone, plan 2026-12-05-phone-app): its 127.0.0.1 server for `tailscale serve`. OFF until you switch it on in Settings → Phone
+  phone: Object.freeze({ enabled: false, notifyUnlock: true }),   // notifyUnlock: a notice each time the phone app unlocks
+  trips: Object.freeze({ reserveFraction: 0.25, breakEveryMin: 120, mealWindows: Object.freeze([Object.freeze(['11:30', '13:30']), Object.freeze(['17:30', '19:30'])]), leaveBufferMin: 5, mergeWithinMin: 30 }),
 });
 
 const VADS = ['silero', 'energy'];
-const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief'];
+const NESTED = ['user', 'engines', 'hotkeys', 'ollama', 'online', 'location', 'news', 'sports', 'music', 'proactive', 'pc', 'browser', 'memory', 'cortex', 'speech', 'library', 'livestate', 'vision', 'brief', 'trips', 'phone'];
 const MODEL_NAME = /^[\w.:-]{1,64}$/;   // an Ollama model tag, e.g. nomic-embed-text:latest
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;   // "22:00"
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -97,6 +103,7 @@ function okValue(key, def, v) {
   if (key === 'wakeInterrupt') return v === 'now' || v === 'sentence';
   if (key === 'speakerMode') return v === 'guest' || v === 'block';
   if (key === 'speakerGuestBelow') return typeof v === 'number' && v >= 0.1 && v <= 0.5;
+  if (key === 'speakerMargin') return typeof v === 'number' && v >= 0.02 && v <= 0.4;
   if (key === 'speakerLearnAbove') return typeof v === 'number' && v >= 0.5 && v <= 0.95;
   if (key === 'speakerThreshold') return typeof v === 'number' && v >= 0.2 && v <= 0.9;
   if (key === 'sttPrompt') return ['v0', 'v1', 'none'].includes(v);
@@ -113,6 +120,11 @@ function cleanList(key, k, list) {
   return list;
 }
 
+// trips.mealWindows: 1 to 4 [start, end] pairs of HH:MM with start before end, else the whole list falls back to the default
+function validMealWindows(v) {
+  return Array.isArray(v) && v.length >= 1 && v.length <= 4 && v.every(w => Array.isArray(w) && w.length === 2 && w.every(t => typeof t === 'string' && HHMM.test(t)) && w[0] < w[1]);
+}
+
 // pc.apps: only well-formed { name: target } pairs (see pc/apps.js validAppTarget)
 function cleanApps(v) {
   if (!isObj(v)) return {};
@@ -127,6 +139,9 @@ const MIGRATIONS = Object.freeze([
   // Kokoro replaced Piper as the voice (2026-11-29); Piper was the default, so a file saying piper moves once. Choosing Piper again in
   // Settings after this sticks, since the file is then version 2.
   { from: 1, to: 2, name: 'voice piper to kokoro', run: raw => (isObj(raw.engines) && raw.engines.tts === 'piper' ? { ...raw, engines: { ...raw.engines, tts: 'kokoro' } } : raw) },
+  // The main model now reads the screen (2026-12-05): vision.model and vision.keepAlive are gone (merge() drops them), and the old
+  // default capture size 1280 moves once to the new, faster 1024. Any other size was set by hand and stays.
+  { from: 2, to: 3, name: 'screen vision on the main model', run: raw => (isObj(raw.vision) && raw.vision.maxEdge === 1280 ? { ...raw, vision: { ...raw.vision, maxEdge: 1024 } } : raw) },
 ]);
 
 // -> { raw, from, to } with raw migrated step by step; a file newer than this build is read as it is (unknown keys are dropped by merge())
@@ -167,6 +182,14 @@ function merge(raw) {
       if (key === 'brief') {
         out[key].newsCount = Math.round(clampNumber(out[key].newsCount, 1, 5));
         if (!/^(?:|\d{4}-\d{2}-\d{2})$/.test(out[key].lastDate)) out[key].lastDate = def.lastDate;
+      }
+      if (key === 'trips') {
+        out[key].reserveFraction = Math.max(0.1, Math.min(0.5, out[key].reserveFraction));   // a fraction: clampNumber would round it to a whole number
+        out[key].breakEveryMin = clampNumber(out[key].breakEveryMin, 60, 240);
+        out[key].leaveBufferMin = clampNumber(out[key].leaveBufferMin, 0, 30);
+        out[key].mergeWithinMin = clampNumber(out[key].mergeWithinMin, 0, 120);
+        const mw = isObj(v) ? v.mealWindows : undefined;
+        out[key].mealWindows = validMealWindows(mw) ? mw.map(w => [w[0], w[1]]) : def.mealWindows.map(w => [...w]);
       }
       if (key === 'library' &&!path.isAbsolute(out[key].dir)) out[key].dir = def.dir;   // inspectConfig reports library.dir as ignored
       if (key === 'cortex' && !MODEL_NAME.test(out[key].embedModel)) out[key].embedModel = def.embedModel;

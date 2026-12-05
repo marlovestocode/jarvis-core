@@ -1,0 +1,25 @@
+{
+  "response": {
+    "total": "1",
+    "dateFormat": "YYYY-MM-DD",
+    "frequency": "weekly",
+    "data": [
+      {
+        "period": "2026-11-30",
+        "duoarea": "STX",
+        "area-name": "TEXAS",
+        "product": "EPMR",
+        "product-name": "Regular Gasoline",
+        "process": "PTE",
+        "process-name": "Retail Sales and Prices",
+        "series": "EMM_EPMR_PTE_STX_DPG",
+        "series-description": "Texas Regular All Formulations Retail Gasoline Prices (Dollars per Gallon)",
+        "value": "2.815",
+        "units": "$/GAL"
+      }
+    ],
+    "description": "Gasoline and diesel retail prices. Weekly."
+  },
+  "request": { "command": "/v2/petroleum/pri/gnd/data/", "params": { "frequency": "weekly", "data": ["value"], "length": 1 } },
+  "apiVersion": "2.1.10"
+}

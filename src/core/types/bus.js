@@ -55,7 +55,7 @@
 
 /** @typedef {{ source: 'mic' | 'tts', rms: number }} LevelEvent */
 /** @typedef {{ text?: string }} WakeEvent */
-/** @typedef {{ ok: boolean, score: number, verdict: 'owner' | 'unsure' | 'guest' }} SpeakerEvent */
+/** @typedef {{ ok: boolean, score: number, verdict: 'owner' | 'unsure' | 'resident' | 'family' | 'guest' }} SpeakerEvent */
 
 // ---- world ----
 
@@ -70,6 +70,8 @@
 /** @typedef {{ stage: string, ok: boolean, detail?: string, ms: number }} BootEvent */
 /** @typedef {{ kind: string, confirmed: boolean, label?: string, reason?: string }} YtPromptEvent */
 /** @typedef {{ topic: string, [k: string]: unknown }} StockmanEvent  StockMan to jarvis (stockman/jarvis/link.js) */
+/** @typedef {{ op: 'plan' | 'update' | 'clear' | 'show' | 'fly', rev: number }} TripEvent  trip service (trips/service.js); the envelope id is the plan id; never a place or an address */
+/** @typedef {{ rev: number }} CommuteEvent  trip service: the commute changed, GET /ai/commute has it */
 
 /**
  * Event type to payload (without the envelope). A type missing here is not on the bus today.
@@ -108,6 +110,8 @@
  *   'boot': BootEvent,
  *   'ytprompt': YtPromptEvent,
  *   'stockman': StockmanEvent,
+ *   'trip': TripEvent,
+ *   'commute': CommuteEvent,
  * }} BusEventMap
  */
 

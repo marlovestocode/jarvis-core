@@ -195,6 +195,16 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     resolveModel,
     health: () => ({ ...health }),
 
+    // Is the model these hints would use already in the GPU? One look at /api/ps; it never loads anything and never names a model of its own
+    // (the view summary, plan 22, calls the model only when this is true). Unknown (Ollama down, a non-local host, a missing model) is false.
+    async resident(hints = {}) {
+      try {
+        await info(resolveModel(hints || {}));                  // the installed models are known before the choice is made, as constrain() does it
+        const name = resolveModel(hints || {});
+        return ((await getJson('/api/ps')).models || []).some(m => m.name === name);
+      } catch { return false; }
+    },
+
     // Load the main (and fast) model into VRAM so the first answer is quick. Never throws.
     async warm() {
       const names = [model()];

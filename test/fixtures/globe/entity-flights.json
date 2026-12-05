@@ -1,0 +1,44 @@
+{
+  "_about": "Trimmed bridge answers for test/globe-entity.test.js. The shapes are the flights bridge's (GET /flights, /flights/aircraft, /flights/state, /flights/route); the airport and aircraft values come from the live check of 2026-12-01 (AAL750, VAPOR81, N959AN, 70-1569); the 'block' and 'hex' aircraft answers are built from flights-bridge.js aircraft(), not seen live. The test home is 32.7777, -97.3333 (no fixture position repeats those digits).",
+  "snapshot": {
+    "configured": true,
+    "t": 1796127031000,
+    "age": 12000,
+    "count": 8,
+    "planes": [
+      ["a0b1c2", "AAL750", 28.0, -79.2, 9753.6, 180, 207.8, 3],
+      ["ae1234", "VAPOR81", 36.0, -100.5, 4084.3, 180, 207.3, 1],
+      ["ae0abc", "ABC123", 40.0, -75.0, 7000, 90, 150, 2],
+      ["3c1234", "DLH401", 50.5, 8.7, 10000, 270, 220, 0],
+      ["a2b3c4", "ZERO1", 35.0, -100.0, 0, 45, 0, 5],
+      ["a5a5a5", "NEAR1", 33.19744, -97.3333, 3000, 0, 100, 1],
+      ["a6b7c8", "", 3.0, -60.0, 9000, 135, 200, 4],
+      ["ae5555", "OPEN55", 0.2, 121.5, 8000, 315, 180, 2]
+    ],
+    "emergencies": []
+  },
+  "aircraft": {
+    "civil": { "aircraft": { "icao24": "a0b1c2", "reg": "N959AN", "type": "B738", "model": "Boeing 737-800", "owner": "AMERICAN AIRLINES INC", "year": "2015", "military": false, "source": "db", "country": "US", "cls": null, "clsText": null }, "db": "ready" },
+    "militaryListed": { "aircraft": { "icao24": "ae1234", "reg": "70-1569", "type": "T38", "model": "Northrop T-38C Talon", "owner": null, "year": null, "military": true, "source": "db", "country": "US", "cls": null, "clsText": null }, "db": "ready" },
+    "blockReady": { "aircraft": { "icao24": "ae0abc", "reg": null, "type": null, "model": null, "owner": null, "year": null, "military": true, "source": "block", "country": "US", "cls": null, "clsText": null }, "db": "ready" },
+    "blockUnavailable": { "aircraft": { "icao24": "ae0abc", "reg": null, "type": null, "model": null, "owner": null, "year": null, "military": true, "source": "block", "country": "US", "cls": null, "clsText": null }, "db": "unavailable" },
+    "hex": { "aircraft": { "icao24": "3c1234", "reg": null, "type": null, "model": null, "owner": null, "year": null, "military": false, "source": "hex", "country": "DE", "cls": null, "clsText": null }, "db": "ready" },
+    "nullReady": { "aircraft": null, "db": "ready" },
+    "nullUnavailable": { "aircraft": null, "db": "unavailable" },
+    "typeOnly": { "aircraft": { "icao24": "a2b3c4", "reg": "N12-34", "type": "C172", "model": null, "owner": null, "year": null, "military": false, "source": "db", "country": "US", "cls": null, "clsText": null }, "db": "ready" }
+  },
+  "state": {
+    "level": { "state": { "squawk": "1000", "vrate": 0.3, "geoAlt": 9800, "src": "ADS-B", "contact": 1796127000 } },
+    "climbing": { "state": { "squawk": "0142", "vrate": 7.62, "geoAlt": 4100, "src": "ADS-B", "contact": 1796127000 } },
+    "descending": { "state": { "squawk": null, "vrate": -4.57, "geoAlt": 4100, "src": "ADS-B", "contact": 1796127000 } },
+    "squawk7700": { "state": { "squawk": "7700", "vrate": null, "geoAlt": 9800, "src": "ADS-B", "contact": 1796127000 } },
+    "squawk7600": { "state": { "squawk": "7600", "vrate": null, "geoAlt": 9800, "src": "ADS-B", "contact": 1796127000 } },
+    "squawk7500": { "state": { "squawk": "7500", "vrate": null, "geoAlt": 9800, "src": "ADS-B", "contact": 1796127000 } },
+    "squawk7044": { "state": { "squawk": "7044", "vrate": null, "geoAlt": 9800, "src": "ADS-B", "contact": 1796127000 } },
+    "none": { "state": null }
+  },
+  "route": {
+    "aal": { "route": { "codes": "KDCA-KMIA", "origin": { "icao": "KDCA", "iata": "DCA", "name": "Ronald Reagan Washington National Airport", "lat": 38.85, "lon": -77.04 }, "dest": { "icao": "KMIA", "iata": "MIA", "name": "Miami International Airport", "lat": 25.79, "lon": -80.29 } } },
+    "none": { "route": null }
+  }
+}

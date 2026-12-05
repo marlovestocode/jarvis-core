@@ -13,7 +13,7 @@ test('skill tools: every tool has a name, description and object schema', () => 
     assert.equal(s.params.type, 'object');
   }
   assert.deepEqual(runner.specs().map(s => s.name).sort(),
-    ['calculate', 'convert_units', 'date_calc', 'differentiate', 'integrate', 'physics_constant', 'solve_equation', 'statistics'].sort());
+    ['calculate', 'convert_units', 'date_calc', 'differentiate', 'integrate', 'physics_constant', 'simplify_expression', 'solve_equation', 'solve_system', 'statistics'].sort());
 });
 
 test('calculate: exact and decimal results', async () => {
@@ -25,7 +25,7 @@ test('calculate: exact and decimal results', async () => {
 });
 
 test('calculus tools', async () => {
-  assert.match((await run('solve_equation', { equation: 'x^3 - 2x - 5 = 0' })).text, /x = 2\.09455148154/);
+  assert.match((await run('solve_equation', { equation: 'x^3 - 2x - 5 = 0' })).text, /x ≈ 2\.09455148154/);   // no rational root: approximate, and marked so
   assert.match((await run('solve_equation', { equation: 'x^2 = -1' })).text, /No real roots/);
   assert.match((await run('integrate', { expression: 'x^2 * e^(-x)', from: '0', to: 'inf' })).text, /= 2\b/);
   assert.match((await run('differentiate', { expression: 'x^3*sin(x)', at: 2 })).text, /7\.5823944/);

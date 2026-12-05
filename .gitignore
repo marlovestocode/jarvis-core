@@ -5,3 +5,4 @@ scripts/*.txt
 eval/voice/out/
 eval/voice/recorded/*.wav
 eval/intel/out/
+src/core/globe/infra-cables.json

@@ -28,7 +28,7 @@ function aqiCategory(v) {
 const r0 = v => (Number.isFinite(v) ? Math.round(v) : null);
 const coord = v => Number(Number(v).toFixed(4));
 
-async function getWeather(fetcher, place, { days = 2, hourly = false, units = 'F' } = {}) {
+async function getWeather(fetcher, place, { days = 2, hourly = false, hours = 12, units = 'F' } = {}) {
   const C = String(units).toUpperCase() === 'C';
   const n = Math.max(1, Math.min(MAX_DAYS, Math.round(Number(days) || 2)));
   const url = `${FORECAST}?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}` +
@@ -61,7 +61,7 @@ async function getWeather(fetcher, place, { days = 2, hourly = false, units = 'F
     const from = (c.time || '').slice(0, 13);
     let i0 = (h.time || []).findIndex(t => t.slice(0, 13) >= from);
     if (i0 < 0) i0 = 0;
-    out.hourly = (h.time || []).slice(i0, i0 + 12).map((time, k) => ({
+    out.hourly = (h.time || []).slice(i0, i0 + Math.max(1, Math.min(48, Math.round(Number(hours) || 12)))).map((time, k) => ({
       time, temp: r0(h.temperature_2m?.[i0 + k]), rainChance: r0(h.precipitation_probability?.[i0 + k]), conditions: weatherWords(h.weather_code?.[i0 + k]),
     }));
   }
@@ -99,6 +99,8 @@ async function getAlerts(fetcher, place) {
   const r = await fetcher.getJson('weather', `${ALERTS}?point=${coord(place.lat)},${coord(place.lon)}`, { ttlMs: ALERT_TTL, headers: { Accept: 'application/geo+json' } });
   const alerts = (r.data?.features || []).map(x => ({ ...(x.properties || {}), rings: ringsOf(x.geometry) })).map(p => ({
     event: p.event || 'Alert', severity: p.severity in SEV ? p.severity : 'Unknown', headline: p.headline || '', ends: p.ends || p.expires || '', rings: p.rings,
+    // the full wording, for a screen that shows the whole alert (the phone app); formatAlerts keeps to the headline
+    description: String(p.description || '').slice(0, 2000), instruction: String(p.instruction || '').slice(0, 1000),
   })).sort((a, b) => SEV[a.severity] - SEV[b.severity]);
   return { place: place.name, source: 'National Weather Service', ageMs: r.ageMs, stale: !!r.stale, alerts };
 }

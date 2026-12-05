@@ -1,0 +1,38 @@
+[
+  {
+    "latitude": 32.45, "longitude": -99.75, "utc_offset_seconds": -21600, "timezone": "America/Chicago", "timezone_abbreviation": "CST",
+    "hourly_units": { "time": "unixtime", "temperature_2m": "°F", "precipitation_probability": "%", "weather_code": "wmo code", "wind_gusts_10m": "mp/h", "visibility": "m" },
+    "hourly": {
+      "time": [1796126400, 1796130000, 1796133600, 1796137200],
+      "temperature_2m": [48.2, 51.8, 55.4, 57.0],
+      "precipitation_probability": [5, 10, 20, 30],
+      "weather_code": [1, 2, 3, 3],
+      "wind_gusts_10m": [14.1, 16.8, 20.3, 22.0],
+      "visibility": [24140, 24140, 24140, 24140]
+    }
+  },
+  {
+    "latitude": 32.55, "longitude": -98.25, "utc_offset_seconds": -21600, "timezone": "America/Chicago", "timezone_abbreviation": "CST",
+    "hourly_units": { "time": "unixtime", "temperature_2m": "°F", "precipitation_probability": "%", "weather_code": "wmo code", "wind_gusts_10m": "mp/h", "visibility": "m" },
+    "hourly": {
+      "time": [1796126400, 1796130000, 1796133600, 1796137200],
+      "temperature_2m": [47.0, 50.1, 53.6, 55.2],
+      "precipitation_probability": [20, 45, 60, 70],
+      "weather_code": [61, 63, 95, 63],
+      "wind_gusts_10m": [18.0, 25.4, 47.2, 30.0],
+      "visibility": [16093, 9000, 1200, 8000]
+    }
+  },
+  {
+    "latitude": 32.78, "longitude": -96.8, "utc_offset_seconds": -21600, "timezone": "America/Chicago", "timezone_abbreviation": "CST",
+    "hourly_units": { "time": "unixtime", "temperature_2m": "°F", "precipitation_probability": "%", "weather_code": "wmo code", "wind_gusts_10m": "mp/h", "visibility": "m" },
+    "hourly": {
+      "time": [1796126400, 1796130000, 1796133600, 1796137200],
+      "temperature_2m": [30.9, 31.5, 32.0, 33.1],
+      "precipitation_probability": [40, 55, 65, 70],
+      "weather_code": [45, 66, 71, 3],
+      "wind_gusts_10m": [8.0, 10.0, 12.0, 13.0],
+      "visibility": [700, 4000, 3000, 20000]
+    }
+  }
+]
