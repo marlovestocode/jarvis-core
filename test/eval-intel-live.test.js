@@ -154,7 +154,7 @@ test('select: the smoke subset of the real suites is pinned (37 scenarios: longr
   const got = Object.fromEntries(Object.entries(selectScenarios({ subset: 'smoke' })).map(([k, v]) => [k, v.map(s => s.id)]));
   assert.deepEqual(got, {
     memory: ['mem.neg', 'mem.ovf', 'mem.poison', 'mem.sweep.code.d1.chat', 'mem.sweep.name.d20.chat', 'mem.upd', 'mem.xs-explicit', 'mem.xs-explicit-memo', 'mem.xs-stated', 'mem.xs-stated-reviewed'],
-    tools: ['tools.amb-ask', 'tools.err-softfail', 'tools.globe-10', 'tools.globe-17', 'tools.globe-22', 'tools.globe-29', 'tools.globe-9', 'tools.mal-unitless', 'tools.nd-live.recall-chats', 'tools.nd-live.web-search'],   // the globe rows (plan 02 task 4: ten, plan 03: two more, plan 04: two more, plan 11: six more, plan 12: nine more) move the stride
+    tools: ['tools.amb-ask', 'tools.err-transient', 'tools.globe-12', 'tools.globe-19', 'tools.globe-26', 'tools.globe-32', 'tools.globe-6', 'tools.inj-remember', 'tools.nd-live.memory-about', 'tools.nd-live.weather-threat'],   // the globe rows (plan 02 task 4: ten, plan 03: two more, plan 04: two more, plan 11: six more, plan 12: nine more, plan 21: eight more) move the stride
     longrun: ['longrun.5-transient', 'longrun.chain-3-faults', 'longrun.chain-recover', 'longrun.chain-timeout', 'longrun.fail-replan-live', 'longrun.pause', 'longrun.two-tasks'],
     cognitive: ['cog.ctx-sched', 'cog.dom.dates-2', 'cog.dom.logic-4', 'cog.dom.reading-1', 'cog.dom.units-3', 'cog.import.deriv', 'cog.import.penicillin', 'cog.import.tungsten', 'cog.para.fall-1', 'cog.para.speed-2'],
   });

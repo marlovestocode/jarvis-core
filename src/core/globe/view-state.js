@@ -12,6 +12,8 @@
 //     value but absent or null is a 400, so "tracked" never appears on something that cannot be followed. Spec: track-trails design, "What the view state says"
 //   - the optional `radio` field (plan 12, radio spec "Voice") is null or { rid, state }: rid a safe integer 1 to 2^40, state one of RADIO_STATES. A body without it (an older
 //     wallpaper) is fine and reads as no radio; a present field that is wrong makes the whole post a 400. It is stored only when it is not null, and current() carries it only then
+//   - the optional `drawn` field (plan 21, map-drawing spec "The wire") is an array of at most 20 ids matching KEY_RE: the marks on the globe now, oldest first. Unlike radio, an empty array is stored (`[]` is "the page can draw and nothing is drawn"),
+//     and absent means "this wallpaper does not report marks"; null or anything else that is not that array makes the whole post a 400. Ids only: no names, no coordinates
 //   - held in memory only: no disk, no log, no event on the bus, gone when core exits
 //   - older than 30 s counts as "I do not know what is on screen" (current() is null)
 //   - the exact centre is here for code to compute with. Nothing here formats it as text, and a tool must never put it in its result
@@ -31,6 +33,7 @@ const LAYER_IDS = Object.freeze(['borders', 'states', 'cities', 'clouds', 'grati
 const RADIO_STATES = Object.freeze(['loading', 'playing', 'paused', 'blocked', 'error']);
 const RADIO_GENRES = Object.freeze(['pop', 'rock', 'news', 'oldies', 'electronic', 'jazz', 'talk', 'chill', 'latin', 'country', 'religious', 'hiphop', 'soul', 'classical', 'metal', 'sports', 'folk', 'world', 'blues', 'reggae']);
 const MAX_RID = 2 ** 40;
+const MAX_DRAWN = 20;
 const LAYER_SET = new Set(LAYER_IDS);
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -79,6 +82,14 @@ function validSelection(s) {
 // a radio block -> { rid, state } | null (wrong). Extra keys are dropped.
 const radioBlock = v => (isObj(v) && Number.isSafeInteger(v.rid) && v.rid >= 1 && v.rid <= MAX_RID && typeof v.state === 'string' && RADIO_STATES.includes(v.state) ? { rid: v.rid, state: v.state } : null);
 
+// a drawn list -> a copy | null (wrong). By index: a hole in a sparse array is not an id
+function drawnList(v) {
+  if (!Array.isArray(v) || v.length > MAX_DRAWN) return null;
+  const out = [];
+  for (let i = 0; i < v.length; i++) { if (typeof v[i] !== 'string' || !KEY_RE.test(v[i])) return null; out.push(v[i]); }
+  return out;
+}
+
 // body → { ok: true, state } | { ok: false, field }; `field` names the first thing that is wrong
 function validate(body) {
   if (!isObj(body)) return { ok: false, field: 'json' };
@@ -107,7 +118,12 @@ function validate(body) {
     radio = radioBlock(body.radio);
     if (!radio) return { ok: false, field: 'radio' };
   }
-  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }) } };
+  let drawn;
+  if (body.drawn !== undefined) {
+    drawn = drawnList(body.drawn);
+    if (!drawn) return { ok: false, field: 'drawn' };
+  }
+  return { ok: true, state: { mode, center, spanDeg, layers, selection, ...(radio && { radio }), ...(drawn && { drawn }) } };
 }
 
 // the nested blocks are copied too, so nothing a caller changes reaches the stored state
@@ -129,9 +145,9 @@ function createViewState({ now = Date.now } = {}) {
       if (!cur) return null;
       const age = now() - cur.at;
       if (age < 0 || age > MAX_AGE_MS) return null;
-      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }) };
+      return { at: cur.at, mode: cur.mode, center: cur.center && { ...cur.center }, spanDeg: cur.spanDeg, layers: [...cur.layers], selection: cur.selection && copySelection(cur.selection), ...(cur.radio && { radio: { ...cur.radio } }), ...(cur.drawn && { drawn: [...cur.drawn] }) };
     },
   };
 }
 
-module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, KEY_RE, MAX_AGE_MS, RADIO_STATES, RADIO_GENRES };
+module.exports = { createViewState, LAYER_IDS, SELECTION_KINDS, SAT_GROUPS, KEY_RE, MAX_AGE_MS, RADIO_STATES, RADIO_GENRES, MAX_DRAWN };

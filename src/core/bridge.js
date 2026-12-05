@@ -64,14 +64,34 @@ const drawPts = (v, ev) => {
   }
   return out;
 };
+// plan 21 (map-drawing spec, "The wire"). An op whose fields are not simply all required is a function ev -> its fields | undefined (undefined drops the event to { type, t }).
+// The rule beside "every required field is valid" is "every optional field that is present is valid": a field that is there and wrong is never ignored, so the event never becomes a looser one.
+const REGION_RE = /^[csm]-[a-z0-9-]{1,38}$/;
+const isRegion = v => (typeof v === 'string' && REGION_RE.test(v) && require('./globe/area').isRegionId(v) ? v : undefined);   // the shape of an id, and a row of the outline table
+function drawFields(ev) {
+  const shape = isShape(ev.shape), id = isId(ev.id);
+  if (!shape || !id) return undefined;
+  const hasPts = ev.pts !== undefined, hasRegion = ev.region !== undefined;
+  if (hasPts === hasRegion) return undefined;                       // both, or neither
+  if (hasRegion) { const region = isRegion(ev.region); return shape === 'region' && region ? { shape, id, region } : undefined; }
+  const pts = drawPts(ev.pts, ev);
+  return pts ? { shape, id, pts } : undefined;
+}
+function clearFields(ev) {
+  const hasWhat = ev.what !== undefined, hasId = ev.id !== undefined;
+  if (hasWhat && hasId) return undefined;
+  if (hasWhat) return ev.what === 'marks' || ev.what === 'all' ? { what: ev.what } : undefined;
+  if (hasId) { const id = isId(ev.id); return id ? { id } : undefined; }
+  return {};
+}
 const GLOBE_OPS = new Map([
   ['select', { kind: isKind, key: isId }],
   ['track', { kind: v => (v === 'flight' || v === 'ship' || v === 'satellite' ? v : undefined), key: isId, on: isOn }],   // a point, body or memory node cannot be followed
   ['layer', { id: v => (LAYER_IDS.includes(v) ? v : undefined), on: isOn }],
   ['style', { style: isId }],
   ['filter', { kind: isKind, field: isId, value: v => (typeof v === 'number' && Number.isFinite(v) ? v : isId(v)) }],
-  ['draw', { shape: isShape, id: isId, pts: drawPts }],
-  ['clear', {}],
+  ['draw', drawFields],                // plan 21: shape, id and exactly one of pts or region
+  ['clear', clearFields],              // plan 21: nothing, or what, or id (never both)
   ['tour', { id: isId }],
   // plan 12 (radio spec, "Voice"): a stable station number, a genre word or nothing at all: numbers and enums, no text
   ['radio', { rid: v => (Number.isSafeInteger(v) && v >= 1 && v <= 2 ** 40 ? v : undefined) }],
@@ -179,8 +199,10 @@ async function startBridge({ bus, version, onOpen = () => {}, ports = DEFAULT_PO
     for (const [k, ok] of Object.entries(spec)) { const v = ok(ev[k]); if (v !== undefined) out[k] = v; }
     if (type === 'globe' && GLOBE_OPS.has(out.op)) {
       // one of the new ops: only its own required fields, all of them valid, or nothing
+      const spec = GLOBE_OPS.get(out.op);
       const fields = { type, t: ev.t, op: out.op };
-      for (const [k, ok] of Object.entries(GLOBE_OPS.get(out.op))) { const v = ok(ev[k], ev); if (v === undefined) return { type, t: ev.t }; fields[k] = v; }
+      if (typeof spec === 'function') { const f = spec(ev); return f ? { ...fields, ...f } : { type, t: ev.t }; }
+      for (const [k, ok] of Object.entries(spec)) { const v = ok(ev[k], ev); if (v === undefined) return { type, t: ev.t }; fields[k] = v; }
       return fields;
     }
     if (type === 'token') {

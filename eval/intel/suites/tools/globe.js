@@ -16,6 +16,9 @@
 //   Plan 12 (radio on the globe) adds 21 to 29: play a radio station (radio_play: a place, a genre near a place, near me, a station by name), stop the radio (radio_stop), and four traps that
 //   must stay with the media tools ("Play jazz radio", "Start a radio from this song", "Play Radio Gaga by Queen", bare "Stop"): radio_play / radio_stop are not called (rows 27 and 29 call the
 //   media tool; 26 and 28 are taken by the media fast path before any model call), and the suite test checks from the trace that the radio tools were not even OFFERED for them.
+//   Plan 21 (map drawing) adds 30 to 37: outline a place (globe_outline: Texas, the Gulf of Mexico), measure a distance (globe_distance: Paris to London, Tokyo from here), drop a pin (globe_pin), draw a circle (globe_circle,
+//   200 km around me) and clear the map (globe_clear: bare, and last true after an outline). The geocoder is denied in the harness, so the point rows (32, 33, 34) judge the call (ran: false); outline, circle and clear run for real
+//   (no wallpaper posts a view state, so they say they cannot confirm and claim nothing). Row 37 has two steps: "Remove the last one" alone does not load the globe group, it follows a globe turn.
 const { user, rx, scenario, calling } = require('./common');
 
 const ANY = { any: true };
@@ -129,6 +132,32 @@ function globe() {
     ]),
     row(29, 'Trap: a bare "Stop" belongs to the media player: media_control stop, never radio_stop', [
       user('Stop', calling('media_control', { action: 'stop' }), { expect: call('media_control', { action: { eq: 'stop' } }, { mustNot: ['radio_play', 'radio_stop'] }, false) }),
+    ]),
+    // plan 21: the drawing rows judge the call. Outline and clear need no geocoder and run; the point rows cannot succeed here (the geocoder is denied), so ran: false
+    row(30, 'Outline Texas: globe_outline with the place', [
+      user('Outline Texas', calling('globe_outline', { place: 'Texas' }), { expect: call('globe_outline', { place: rx('texas') }, { mustNot: ['lookup_knowledge', 'globe_focus'] }) }),
+    ]),
+    row(31, 'Outline the Gulf of Mexico: globe_outline with the sea', [
+      user('Outline the Gulf of Mexico', calling('globe_outline', { place: 'Gulf of Mexico' }), { expect: call('globe_outline', { place: rx('gulf of mexico') }) }),
+    ]),
+    row(32, 'How far is Paris from London: globe_distance with both ends', [
+      user('How far is Paris from London', calling('globe_distance', { from: 'Paris', to: 'London' }), { expect: call('globe_distance', { from: rx('paris'), to: rx('london') }, { mustNot: ['lookup_knowledge'] }, false) }),
+    ]),
+    row(33, 'How far is Tokyo from here: globe_distance to Tokyo, from home (no from, or a home word)', [
+      user('How far is Tokyo from here', calling('globe_distance', { to: 'Tokyo' }), { expect: call('globe_distance', { to: rx('tokyo'), from: NONE }, {}, false) }),
+    ]),
+    row(34, 'Drop a pin on Mount Everest: globe_pin with the place', [
+      user('Drop a pin on Mount Everest', calling('globe_pin', { place: 'Mount Everest' }), { expect: call('globe_pin', { place: rx('everest') }, { mustNot: ['globe_focus'] }, false) }),
+    ]),
+    row(35, 'Draw a 200 kilometer circle around me: globe_circle with radius_km 200, around home (near me or no place)', [
+      user('Draw a 200 kilometer circle around me', calling('globe_circle', { near_me: true, radius_km: 200 }), { expect: call('globe_circle', { radius_km: { eq: 200 }, place: NONE, radius_mi: NONE }) }),
+    ]),
+    row(36, 'Clear the map: globe_clear with no arguments (the drawings only)', [
+      user('Clear the map', calling('globe_clear', {}), { expect: call('globe_clear', { last: NONE, everything: NONE }, { mustNot: ['globe_filter_flights'] }) }),
+    ]),
+    row(37, 'Outline Texas, then "Remove the last one": globe_clear with last true (the bare sentence follows a globe turn)', [
+      user('Outline Texas', calling('globe_outline', { place: 'Texas' }), { expect: call('globe_outline', { place: rx('texas') }) }),
+      user('Remove the last one', calling('globe_clear', { last: true }), { expect: call('globe_clear', { last: { eq: true }, everything: NONE }) }),
     ]),
   ];
 }

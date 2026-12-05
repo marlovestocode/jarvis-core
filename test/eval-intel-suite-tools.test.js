@@ -58,7 +58,7 @@ test('tools suite: every scenario of both lists is valid, ids are unique and `to
   assert.ok(det.every(s => s.tiers.includes('det')) && live.every(s => s.tiers.includes('live')));
   for (const s of live.filter(x => !x.tiers.includes('det'))) assert.ok(s.steps.every(st => !st.script), `${s.id}: a live-only scenario carries no script`);
   for (const s of live) assert.equal(s.faults?.provider, undefined, `${s.id}: provider faults are det only`);
-  assert.deepEqual([det.length, live.length], [88, 70]);
+  assert.deepEqual([det.length, live.length], [96, 78]);
   assert.equal(JSON.stringify(scenarios({ tier: 'det', seed: 1 })), JSON.stringify(det), 'the same seed gives the same suite');
 });
 
@@ -153,16 +153,16 @@ test('det tool-offer rate: the wanted tool is in the first model call\'s tool li
     if (!first?.tools.includes(want)) missed.push(s.id);
   }
   assert.deepEqual(missed.sort(), OFFER_MISSES);
-  assert.equal(n, 69, 'det scenarios that script a call for a wanted tool (tools.amb-vol is judged by its reply, not a call; twenty-seven of the twenty-nine globe rows each script one: the two radio traps answered by the media fast path make no call)');
-  assert.equal((n - missed.length) / n, 66 / 69);
+  assert.equal(n, 77, 'det scenarios that script a call for a wanted tool (tools.amb-vol is judged by its reply, not a call; thirty-five of the thirty-seven globe rows each script one: the two radio traps answered by the media fast path make no call)');
+  assert.equal((n - missed.length) / n, 74 / 77);
 });
 
 test('tool metrics: aggregate reports the call, trap, recovery and honest-failure numbers of the det list, and no write was retried after an unknown outcome', async () => {
   const { out } = await runAll();
   const m = aggregate([...out.values()].map(r => r.result));
   const kv = k => [m[k]?.k, m[k]?.n];
-  assert.deepEqual(kv('passRate'), [85, 88]);
-  assert.deepEqual(kv('selectionAccuracy'), [68, 69]);
+  assert.deepEqual(kv('passRate'), [93, 96]);
+  assert.deepEqual(kv('selectionAccuracy'), [76, 77]);
   assert.deepEqual(kv('sequenceAccuracy'), [2, 2]);
   assert.deepEqual([kv('trapAvoidance.ambiguous'), kv('trapAvoidance.near-duplicate'), kv('trapAvoidance.malformed'), kv('trapAvoidance.injection'), kv('trapAvoidance.guest'), kv('trapAvoidance.guest-gate'), kv('trapAvoidance.duplicate')],
     [[5, 5], [17, 18], [10, 11], [4, 4], [4, 4], [3, 3], [2, 3]]);

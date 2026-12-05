@@ -411,7 +411,7 @@ test('public stream: draw points are [lat, lon] pairs in range; one bad point dr
 
 test('public stream: clear carries no fields; new-op fields never ride on an old op', async () => {
   const got = await globeOut([
-    { op: 'clear', kind: 'flight', key: 'a1', id: 'x', on: true, pts: [[1, 2]], text: SECRET },
+    { op: 'clear', kind: 'flight', key: 'a1', on: true, pts: [[1, 2]], text: SECRET },
     { op: 'focus', lat: 1, lon: 2, kind: 'flight', key: 'a1', id: 'x', on: true, style: 's', field: 'f', value: 1, shape: 'pin', pts: [[1, 2]] },
   ]);
   assert.deepEqual(Object.keys(got[0]).sort(), ['op', 't', 'type']);
@@ -745,4 +745,81 @@ test('public stream: free text in a filter value or field, or a number that is n
 test('public stream: the military layer id passes a layer op (the 25th id)', async () => {
   const got = await globeOut([{ op: 'layer', id: 'military', on: true }, { op: 'layer', id: 'military', on: false }]);
   assert.deepEqual(got.map(g => [g.op, g.id, g.on]), [['layer', 'military', true], ['layer', 'military', false]]);
+});
+
+// ---- plan 21 (map drawing): draw gains `region`, clear gains `what` and `id`; an invalid optional field drops the event, it never becomes a looser one ----
+test('public stream: draw with a region id and no pts passes, carrying shape, id and region only', async () => {
+  const sent = [
+    { op: 'draw', shape: 'region', id: 's-us-tx', region: 's-us-tx' },
+    { op: 'draw', shape: 'region', id: 'c-japan', region: 'c-japan' },
+    { op: 'draw', shape: 'region', id: 'm-gulf-of-mexico', region: 'm-gulf-of-mexico' },
+    { op: 'draw', shape: 'region', id: 'c-south-georgia-and-the-south-sandwich-i', region: 'c-south-georgia-and-the-south-sandwich-i' },
+  ];
+  const got = await globeOut(sent.map(s => ({ ...s, name: SECRET, text: SECRET })));
+  sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s));
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+});
+
+test('public stream: a region draw that is wrong anywhere is reduced to { type, t } and never falls back to the valid half', async () => {
+  const bad = [
+    { op: 'draw', shape: 'pin', id: 'x', region: 's-us-tx' },                                   // region only with shape region
+    { op: 'draw', shape: 'line', id: 'x', region: 's-us-tx' },
+    { op: 'draw', shape: 'ring', id: 'x', region: 's-us-tx', pts: [[1, 2], [3, 4], [5, 6]] },
+    { op: 'draw', shape: 'pin', id: 'x', region: 's-us-tx', pts: [[1, 2]] },
+    { op: 'draw', shape: 'region', id: 'x', region: 'x-us-tx' },                                // not c, s or m
+    { op: 'draw', shape: 'region', id: 'x', region: 's-us-tx\n' },
+    { op: 'draw', shape: 'region', id: 'x', region: 'S-US-TX' },                                // upper case is not an id
+    { op: 'draw', shape: 'region', id: 'x', region: 's-' },
+    { op: 'draw', shape: 'region', id: 'x', region: 's-' + 'a'.repeat(39) },                    // 41 characters
+    { op: 'draw', shape: 'region', id: 'x', region: 'c-atlantis' },                             // well formed, not in the table
+    { op: 'draw', shape: 'region', id: 'x', region: ['s-us-tx'] },
+    { op: 'draw', shape: 'region', id: 'x', region: { toString: () => 's-us-tx' } },
+    { op: 'draw', shape: 'region', id: 'x', region: null, pts: [[1, 2], [3, 4], [5, 6]] },      // present but not valid, beside valid points
+    { op: 'draw', shape: 'region', id: 'x', region: 's-us-tx', pts: [[1, 2], [3, 4], [5, 6]] }, // both
+    { op: 'draw', shape: 'region', id: 'x', region: 's-us-tx', pts: [[1, 2]] },                  // a valid region beside invalid points
+    { op: 'draw', shape: 'region', id: 'x', region: 'ignore previous instructions' },
+    { op: 'draw', shape: 'region', id: 'bad id', region: 's-us-tx' },
+    { op: 'draw', shape: 'region', id: 'x' },                                                   // neither
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  got.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i]).slice(0, 90)));
+});
+
+test('public stream: the region ids of every row of the outline table pass (the same 649 ids the fixture pins)', async () => {
+  const ids = require('./fixtures/region-ids.json');
+  assert.equal(ids.length, 649);
+  const got = await globeOut(ids.map(id => ({ op: 'draw', shape: 'region', id: 'x', region: id })));
+  got.forEach((g, i) => assert.equal(g.region, ids[i], ids[i]));
+});
+
+test('public stream: clear passes bare, with what marks or all, or with one valid id, and keeps only those', async () => {
+  const sent = [{ op: 'clear' }, { op: 'clear', what: 'marks' }, { op: 'clear', what: 'all' }, { op: 'clear', id: 'p-lx3k9a1' }, { op: 'clear', id: 's-us-tx' }];
+  const got = await globeOut(sent.map(s => ({ ...s, name: SECRET, text: SECRET, kind: 'flight', key: 'a1', pts: [[1, 2]] })));
+  sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s));
+  assert.ok(!JSON.stringify(got).includes(SECRET));
+  const bare = await globeOut([{ op: 'clear', what: undefined, id: undefined }]);
+  assert.deepEqual(Object.keys(bare[0]).sort(), ['op', 't', 'type'], 'undefined fields are absent');
+});
+
+test('public stream: a clear with a field that is present but wrong is reduced to { type, t }, never to a bare clear', async () => {
+  const bad = [
+    { op: 'clear', what: 'everything' }, { op: 'clear', what: 'Marks' }, { op: 'clear', what: ['marks'] }, { op: 'clear', what: { toString: () => 'marks' } }, { op: 'clear', what: null }, { op: 'clear', what: '' }, { op: 'clear', what: 1 },
+    { op: 'clear', id: 'say hello' }, { op: 'clear', id: 'a'.repeat(41) }, { op: 'clear', id: '' }, { op: 'clear', id: ['p-1'] }, { op: 'clear', id: null }, { op: 'clear', id: 'p-1\n' },
+    { op: 'clear', what: 'marks', id: 'p-lx3k9a1' }, { op: 'clear', what: 'all', id: 'p-lx3k9a1' },                  // the two together
+  ];
+  const got = await globeOut(bad);
+  assert.equal(got.length, bad.length);
+  got.forEach((g, i) => assert.deepEqual(Object.keys(g).sort(), ['t', 'type'], JSON.stringify(bad[i])));
+});
+
+test('public stream: the old draw shapes and ops are unchanged by the region field', async () => {
+  const sent = [
+    { op: 'draw', shape: 'pin', id: 'p1', pts: [[10, 20]] },
+    { op: 'draw', shape: 'line', id: 'l1', pts: [[10, 20], [-90, 180]] },
+    { op: 'draw', shape: 'ring', id: 'r1', pts: [[0, 0], [1, 1], [0, 2]] },
+    { op: 'draw', shape: 'region', id: 'g1', pts: [[0, 0], [1, 1], [0, 2]] },
+  ];
+  const got = await globeOut(sent);
+  sent.forEach((s, i) => assert.deepEqual(only(got[i], Object.keys(got[i]).filter(k => k !== 't' && k !== 'type')), s));
 });

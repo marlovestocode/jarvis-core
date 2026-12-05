@@ -173,6 +173,57 @@ const RADIO_CAPS = /^(?:[Pp]lay|[Pp]ut on|[Tt]une in to|[Ll]isten to)(?: me)? Ra
 const RADIO_LEAD = new RegExp(`^${SAY_LEAD}${TRACK_LEAD}`, 'i');
 const radioMain = RADIO_Q.test.bind(RADIO_Q);
 RADIO_Q.test = t => { const x = String(t == null ? '' : t); return radioMain(x) || RADIO_CAPS.test(x.replace(RADIO_LEAD, '')); };
+// ---- map drawing (plan 21, map-drawing spec "Voice routing"): outline a place, measure a distance, drop a pin, draw a circle, clear the map ----
+// Whole-utterance matches like GLOBE_TRACK (same leading and trailing allowances, "can you" / "please" in front). Each needs more than a verb: a place after it, a number and "around", "on the map", or a mark word.
+// Left out on purpose: "outline an essay about Texas", "outline the plan", "highlight the text" (a document or screen word anywhere in the object), "how far is the moon" or Mars or the sun (a body or light-year word),
+// "how far is the nearest gas station" and "how far is it to the airport" (no named place), "how far is Paris from London by car" (a route, not a straight line), "pin this tab", "put a pin in that" (the
+// colloquial one), "draw a circle in my notes" (needs a number and "around"), "clear the filter" (GLOBE_FILTER), "clear the timer", "clear my history". A bare "remove the last one" or "undo that" is only the weak
+// GLOBE_UNDO: it loads the globe group only right after a globe turn.
+const MAP_LEAD = `${SAY_LEAD}${TRACK_LEAD}`;
+const ON_MAP = String.raw`(?:\s+(?:on|in|onto|over|at) (?:the |this |my )?(?:globe|map|earth))?(?:\s+for me)?`;
+const PLACE_RUN = String.raw`[a-z][a-z.'’-]*(?:[ ,]+[a-z][a-z.'’-]*){0,5}`;                    // one to six words: "Texas", "the Gulf of Mexico", "Paris, France"
+const HOME_RUN = String.raw`(?:here|home|me|my (?:location|area|place|house|home))`;
+const NOT_A_PLACE = String.raw`(?:an?|my|your|our|his|her|their|some|any|all|every|each|it|this|that|these|those|them|there|nearest|closest|farthest|furthest|cheapest|best|next)\b`;
+const A_PLACE = String.raw`(?:${HOME_RUN}\b|(?!${NOT_A_PLACE})${PLACE_RUN})`;
+const DOC_WORD = String.raw`(?:essays?|plans?|papers?|documents?|docs?|reports?|talks?|presentations?|stor(?:y|ies)|articles?|books?|speech(?:es)?|projects?|lectures?|slides?|chapters?|proposals?|steps|text|words?|paragraphs?|sentences?|lines?|code|notes?|emails?|messages?|history|arguments?|summary|approach|strategy|ideas?|thesis|novel|scripts?|agenda|meetings?|pitch|posts?|memo|outlines?|cells?|rows?|columns?|buttons?|fields?|selection|sections?|files?|pages?|tabs?|windows?|links?|results?|errors?|parts?|everything|anything|something)`;
+const BODY_WORD = String.raw`(?:moon|sun|mars|venus|jupiter|saturn|mercury|neptune|uranus|pluto|earth|planets?|stars?|galax\w+|andromeda|proxima|alpha centauri|light[- ]?years?|space|orbit|iss|space station|satellites?|comets?|asteroids?|universe)`;
+const OUTLINE_VERB = String.raw`(?:outline|highlight|(?:trace|draw|show)(?: me)?(?: the| an?)? (?:borders?|outline|boundar(?:y|ies)) (?:of|around))`;
+const GLOBE_OUTLINE = new RegExp(`${MAP_LEAD}${OUTLINE_VERB}\\s+(?!.*\\b${DOC_WORD}\\b)(?!${NOT_A_PLACE})(?:the\\s+)?${PLACE_RUN}${ON_MAP}${SAY_TAIL}`, 'i');
+const DIST_UNIT = String.raw`(?:\s+in (?:miles|kilometers|kilometres|km|kms))?`;
+const DIST_GUARD = String.raw`(?!.*\b(?:by (?:car|bus|train|plane|bike|foot|road)|driving|drive|walk|walking|cycling|flight time|flying time|long|take|takes|nearest|closest|farthest|furthest|cheapest|best|the (?:airport|store|shop|school|office|gym|supermarket|grocery store|mall|hospital|bank|station|bus stop|park|library|restaurant|bar|pharmacy|hotel|church|beach))\b)(?!.*\b${BODY_WORD}\b)`;
+const GLOBE_DISTANCE = new RegExp(`${MAP_LEAD}${DIST_GUARD}(?:` + [
+  String.raw`how far (?:away )?(?:is|are) ${A_PLACE} (?:away )?from ${A_PLACE}`,                 // how far is Paris from London, how far is Tokyo from here
+  String.raw`how far (?:is it|is the distance) from ${A_PLACE} to ${A_PLACE}`,                    // how far is it from Paris to London
+  String.raw`how far apart (?:are|is) ${A_PLACE} and ${A_PLACE}`,                                  // how far apart are Rome and Berlin
+  String.raw`how far (?:are|is) ${A_PLACE} and ${A_PLACE}(?: apart| from each other)`,
+  String.raw`(?:(?:what(?:['’]?s| is)|show me|tell me|give me|measure) )?the distance (?:between ${A_PLACE} and ${A_PLACE}|from ${A_PLACE} to ${A_PLACE})`,
+  String.raw`distance (?:between ${A_PLACE} and ${A_PLACE}|from ${A_PLACE} to ${A_PLACE})`,
+].join('|') + `)${DIST_UNIT}${SAY_TAIL}`, 'i');
+const PIN_GUARD = String.raw`(?!.*\b(?:discussion|conversation|topic|idea|meeting|plan|thought|matter|issue|question|subject|tab|tabs|window|taskbar|start|dock|toolbar|app|folder|file|message|chat|email|post|comment)\b)`;
+const GLOBE_PIN = new RegExp(`${MAP_LEAD}${PIN_GUARD}(?:` + [
+  String.raw`(?:drop|put|place|add|stick|set|leave)(?: me)?(?: an?)?(?: map)? pin (?:on|in|at|over|onto|near|by) (?:the |this )?${A_PLACE}${ON_MAP}`,   // drop a pin on Mount Everest
+  String.raw`(?:drop|put|place|add|stick|set|leave)(?: me)?(?: an?)?(?: map)? pin (?:here|home)`,                                                                  // drop a pin here
+  String.raw`pin (?:the )?(?:location of )?${A_PLACE} (?:on|to|onto|in) (?:the |this |my )?(?:globe|map)`,                                                          // pin Tokyo on the map
+].join('|') + `)${SAY_TAIL}`, 'i');
+const NUM_WORD = '(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|and|a)';
+const NUM = String.raw`(?:\d[\d,.]*|${NUM_WORD}(?:[- ]${NUM_WORD}){0,3})`;
+const CIRCLE_UNIT = String.raw`(?:km|kms|kilomet(?:er|re)s?|miles?|mi)`;
+const MAKE = String.raw`(?:(?:draw|make|put|show|add|create|plot|give)(?: me)?\s+)?`;
+const AROUND = String.raw`(?:around|about|centered (?:on|at)|centred (?:on|at)|at|on|over|in)`;
+const GLOBE_CIRCLE = new RegExp(`${MAP_LEAD}(?:` + [
+  String.raw`${MAKE}(?:an?\s+)?${NUM}[- ]?${CIRCLE_UNIT}(?:\s+radius)?\s+circle\s+${AROUND}\s+(?:the )?${A_PLACE}`,                                       // a 50 mile circle around Denver
+  String.raw`${MAKE}(?:an?\s+)?circle\s+(?:of|with)\s+(?:an?\s+)?(?:radius\s+of\s+)?${NUM}[- ]?${CIRCLE_UNIT}(?:\s+radius)?\s+${AROUND}\s+(?:the )?${A_PLACE}`,   // a circle of 200 km around home
+].join('|') + `)${ON_MAP}${SAY_TAIL}`, 'i');
+const MARK_WORD = String.raw`(?:drawings?|marks?|markings?|pins?|outlines?|circles?|lines?|arcs?|distances?)`;
+const OFF_MAP = String.raw`(?:\s+(?:off|from|on) (?:the |this |my )?(?:globe|map))?`;
+const GLOBE_CLEAR_MAP = new RegExp(`${MAP_LEAD}(?:` + [
+  String.raw`(?:clear|wipe|erase|remove|delete|get rid of|take off|hide)(?: (?:all|all of))?(?: (?:the|my|these|those))? (?:(?:globe|map) )?${MARK_WORD}s?${OFF_MAP}`,   // clear the drawings, remove the pins
+  String.raw`(?:clear|reset|wipe|erase|empty|clean)(?: (?:all|everything))?(?: (?:off|on|from))?(?: (?:the|this|my))? (?:globe|map)`,                                  // clear the map, reset the globe
+  String.raw`(?:clear|wipe|erase|remove|delete)(?: all| everything| all of it)? (?:on|from|off) (?:the |this |my )?(?:globe|map)`,                                       // clear everything on the globe
+  String.raw`(?:remove|delete|undo|erase|take off|get rid of)(?: the)? (?:last|latest|newest|previous|most recent) ${MARK_WORD}${OFF_MAP}`,                              // remove the last mark
+  String.raw`undo (?:the )?(?:${MARK_WORD}|last ${MARK_WORD})`,                                                                                                        // undo the outline
+].join('|') + `)${SAY_TAIL}`, 'i');
+const GLOBE_UNDO = new RegExp(`${MAP_LEAD}(?:(?:remove|delete|undo|erase|take off|get rid of)(?: the)? (?:last|latest|newest|previous|most recent)(?: one)?|undo(?: that| it)?|remove that one)${SAY_TAIL}`, 'i');
 const STEPS = /\b(?:and then|then|after that|afterwards|and also|also|and)\b/gi;
 
 // depth: 0 = chat, 1 = a task or a lookup (tools, no thinking), 2 = reasoning (thinking on). steps = how many things the request asks for.
@@ -181,10 +232,10 @@ function route(text, { source = 'text', selection = false } = {}) {
   const globeAsk = GLOBE_VIEW.test(t) || (!!selection && (GLOBE_THIS.test(t) || GLOBE_TRACK_THIS.test(t)));
   const words = t.split(/\s+/).filter(Boolean).length;
   const asked = ASK_THINK.test(t);
-  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || RADIO_Q.test(t) || globeAsk;
+  const technical = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || DATES.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || RADIO_Q.test(t) || globeAsk;
   const knowledge = LIVE.test(t) || (!CHAT.test(t) && FACT.test(t));
   // a statement with no task in it is chat even when a stray word ("today") or its length looks technical
-  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || RADIO_Q.test(t) || globeAsk;
+  const strong = MATH.test(t) || MUSIC_STATS.test(t) || SCIENCE.test(t) || UNITS.test(t) || CODE.test(t) || SYSTEM.test(t) || SELF.test(t) || LIVE.test(t) || ACTION.test(t) || GLOBE.test(t) || GLOBE_Q.test(t) || LAUNCH_Q.test(t) || GLOBE_FOLLOW.test(t) || GLOBE_TRACK.test(t) || GLOBE_FILTER.test(t) || GLOBE_OUTLINE.test(t) || GLOBE_DISTANCE.test(t) || GLOBE_PIN.test(t) || GLOBE_CIRCLE.test(t) || GLOBE_CLEAR_MAP.test(t) || RADIO_Q.test(t) || globeAsk;
   if (!asked && STATEMENT.test(t) && !strong && !EXPLAIN.test(t) && !FACT.test(t) && !t.includes('?') && words <= 60) return { tier: 'fast', think: false, tools: false, depth: 0, steps: 0, reason: 'chat' };
   const heavy = technical || knowledge || EXPLAIN.test(t) || words > 25 || (t.match(/\?/g) || []).length > 1;
   // quick chat: no tools and a short prompt — answers start in well under a second
@@ -196,4 +247,4 @@ function route(text, { source = 'text', selection = false } = {}) {
   return { tier: 'deep', tools: true, think, depth: think ? 2 : 1, steps, reason: asked ? 'asked to think' : reasoning ? 'reasoning' : knowledge ? 'knowledge' : technical ? 'technical' : 'long' };
 }
 
-module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, MATH, SCIENCE, UNITS, DATES, FACT, SELF };
+module.exports = { route, GLOBE, GLOBE_Q, LAUNCH_Q, RADIO_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_UNDO, MATH, SCIENCE, UNITS, DATES, FACT, SELF };

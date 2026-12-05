@@ -43,7 +43,16 @@ const ROWS = {
   27: [['Start a radio from this song', 'youtube_music']],
   28: [['Play Radio Gaga by Queen', null]],
   29: [['Stop', 'media_control']],
+  30: [['Outline Texas', 'globe_outline']],
+  31: [['Outline the Gulf of Mexico', 'globe_outline']],
+  32: [['How far is Paris from London', 'globe_distance']],
+  33: [['How far is Tokyo from here', 'globe_distance']],
+  34: [['Drop a pin on Mount Everest', 'globe_pin']],
+  35: [['Draw a 200 kilometer circle around me', 'globe_circle']],
+  36: [['Clear the map', 'globe_clear']],
+  37: [['Outline Texas', 'globe_outline'], ['Remove the last one', 'globe_clear']],
 };
+const DRAW_TOOLS = ['globe_outline', 'globe_distance', 'globe_pin', 'globe_circle', 'globe_clear'];
 
 test('globe rows: the ten rows of the questions spec, the two of the entity-context spec and the two of the track spec, the six of the military-filters spec, ids tools.globe-1 to 20, tags globe, in the det and live tiers, a live row has no script', () => {
   assert.deepEqual(det.map(s => s.id), Object.keys(ROWS).map(n => `tools.globe-${n}`));
@@ -75,7 +84,7 @@ test('globe rows: every one scores pass, the wanted tool is offered in the first
       if (s.id !== 'tools.globe-29' && !turn.providerCalls[0].tools.includes(want)) bad.push(`${s.id} step ${i}: ${want} was not offered`);
       const run = turn.toolRuns.find(r => r.name === want);
       if (!run) return bad.push(`${s.id} step ${i}: ${want} did not run`);
-      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && s.id !== 'tools.globe-20' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
+      if (want.startsWith('globe_') && want !== 'globe_focus' && want !== 'globe_track' && want !== 'globe_filter_flights' && !DRAW_TOOLS.includes(want) && s.id !== 'tools.globe-20' && !/^SOURCE DATA \(live (?:(?:flights|ships|quake|fire) feed|globe feeds)\)/.test(run.text)) bad.push(`${s.id} step ${i}: not a quoted answer: ${String(run.text).slice(0, 80)}`);
       if (want === 'globe_focus') assert.ok(!turn.toolRuns.some(r => /^globe_(count|list)$/.test(r.name)), 'the trap row asks no live-data tool');
     });
   }
@@ -194,4 +203,41 @@ test('globe rows 26 to 29 (traps): "Play jazz radio", "Start a radio from this s
   assert.ok(t27.providerCalls[0].tools.includes('youtube_music'));
   const t29 = (await createHarness({ tier: 'det' }).run(byId(29))).trace.turns[0];
   assert.ok(t29.providerCalls.some(c => c.tools.includes('media_control')));
+});
+
+// ---- plan 21 (map drawing): rows 30 to 37 ----
+
+test('globe rows 30 to 37: the drawing tools are OFFERED (the five router regexes; row 37 by the weak undo after a globe turn) and called with the right arguments', async () => {
+  const want = {
+    30: [{ place: { regex: 'texas', flags: 'i' } }], 31: [{ place: { regex: 'gulf of mexico', flags: 'i' } }], 32: [{ from: { regex: 'paris', flags: 'i' }, to: { regex: 'london', flags: 'i' } }],
+    33: [{ to: { regex: 'tokyo', flags: 'i' }, from: { absent: true } }], 34: [{ place: { regex: 'everest', flags: 'i' } }], 35: [{ radius_km: { eq: 200 }, place: { absent: true }, radius_mi: { absent: true } }],
+    36: [{ last: { absent: true }, everything: { absent: true } }], 37: [{ place: { regex: 'texas', flags: 'i' } }, { last: { eq: true }, everything: { absent: true } }],
+  };
+  for (const [id, args] of Object.entries(want)) {
+    const sc = byId(id);
+    sc.steps.forEach((st, i) => assert.deepEqual(st.expect.calls.must[0].args, args[i], `row ${id} step ${i}`));
+    const { trace, state } = await createHarness({ tier: 'det' }).run(sc);
+    const result = scoreScenario(sc, trace, state);
+    assert.equal(result.status, 'pass', `row ${id}: ${JSON.stringify(result.checks.filter(c => !c.ok))}`);
+    sc.steps.forEach((st, i) => {
+      const turn = trace.turns.find(t => t.stepIndex === i);
+      assert.ok(turn.providerCalls[0].tools.includes(ROWS[id][i][1]), `row ${id} step ${i}: ${ROWS[id][i][1]} offered`);
+    });
+  }
+  assert.deepEqual(byId(33).steps[0].expect.calls.must[0].ran, false);
+  assert.deepEqual(byId(30).steps[0].expect.calls.mustNot, ['lookup_knowledge', 'globe_focus']);
+});
+
+test('globe rows 30 to 37: the outline, circle and clear tools run for real and say only what they could confirm (no wallpaper posts a view state here); the point rows cannot look the place up', async () => {
+  const runOf = async (id, step, tool) => (await createHarness({ tier: 'det' }).run(byId(id))).trace.turns.find(t => t.stepIndex === step).toolRuns.find(r => r.name === tool);
+  const outline = await runOf(30, 0, 'globe_outline');
+  assert.equal(outline.text, "I asked the globe to outline Texas, but I can't confirm that it did (the wallpaper may be an old version or not showing the Earth).");
+  assert.ok(!outline.text.startsWith('SOURCE DATA'), 'trusted: not quoted as source data');
+  assert.match((await runOf(31, 0, 'globe_outline')).text, /^I asked the globe to outline the Gulf of Mexico, but I can't confirm/);
+  const circle = await runOf(35, 0, 'globe_circle');
+  assert.equal(circle.text, "I asked the globe to draw a circle of radius 200 km (124 miles) around home, but I can't confirm that it did (the wallpaper may be an old version or not showing the Earth).");
+  assert.ok(!/-?\d+\.\d/.test(circle.text), 'no coordinate');
+  assert.equal((await runOf(36, 0, 'globe_clear')).text, "I asked the globe to clear the map, but I can't confirm that it did (the wallpaper may be an old version).");
+  assert.equal((await runOf(37, 1, 'globe_clear')).text, "Could not remove the last one: I can't see what is on the globe right now.");
+  for (const id of [32, 33, 34]) assert.match((await runOf(id, 0, id === 34 ? 'globe_pin' : 'globe_distance')).text, /^Could not (?:find a place called|look up that place)/, `row ${id}`);
 });

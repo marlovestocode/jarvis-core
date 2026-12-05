@@ -1,5 +1,5 @@
 // "How many planes are over Texas?" and "what's this?": the tools that ask the globe's live feeds (globe_count, globe_list, globe_followup,
-// globe_whats_this, globe_launches, globe_track, globe_filter_flights).
+// globe_whats_this, globe_launches, globe_track, globe_filter_flights; the drawing tools globe_outline, globe_distance, globe_pin, globe_circle and globe_clear are in tools/globe-draw.js and follow these).
 // They read the wallpaper's local bridges through the plan-01 client (one request per question; a follow-up makes none), run the query
 // engine (src/core/globe/query.js) and speak the result in feet, knots and miles. Spec: jarvis-desktop
 // docs/superpowers/specs/2026-12-01-globe-questions-design.md §5 to §10; globe_whats_this: 2026-12-01-entity-context-design.md §4 to §6.
@@ -43,6 +43,7 @@ const { cleanText, safeWords, whyOf, missingLine, envelope, clause, tooOldLine, 
 const launchWords = require('../globe/launches');
 const radioWords = require('../globe/radio');
 const { wrapSource } = require('./knowledge');
+const { createDrawTools } = require('./globe-draw');
 
 const LAYERS = ['flights', 'ships', 'quakes', 'fires', 'disasters'];
 const LAYER_WORD = { flights: 'planes', ships: 'ships', quakes: 'quakes', fires: 'fires', disasters: 'disasters' };
@@ -456,6 +457,8 @@ function createRadioControl({ bus, wallpaperClients = () => null, viewState = nu
 function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients = () => null, followUp, now = Date.now, viewState = null, sleep = ms => new Promise(r => setTimeout(r, ms)), entity = entityDefault, timeZone } = {}) {
   const memory = followUp || createFollowUp({ now });
   let memo = null;                                                                  // how the kept list was worded, for a follow-up's lead only
+  // plan 21: outline, distance, pin, circle, clear (tools/globe-draw.js); trusted, so the group leaves them out of its untrusted map
+  const drawTools = createDrawTools({ fetcher, getConfig, bus, wallpaperClients, viewState, now, sleep });
 
   const cfg = () => { try { return (getConfig && getConfig()) || {}; } catch { return {}; } };
   const online = () => cfg().online?.enabled !== false;
@@ -1021,6 +1024,7 @@ function createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClie
       params: { type: 'object', properties: {}, additionalProperties: false },
       run: (args, ctx) => radioStop(args, ctx?.signal),
     },
+    ...drawTools,
   ];
 }
 

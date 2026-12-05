@@ -363,3 +363,70 @@ test('radio: it is a layer id too, and a radio block needs no particular mode', 
   assert.deepEqual(vs.set({ mode: 'memory', center: null, spanDeg: null, layers: [], selection: null, radio: { rid: 9, state: 'paused' } }), { ok: true });
   assert.equal(vs.current().radio.state, 'paused');
 });
+
+// ---- the drawn field (plan 21, map-drawing spec "The wire" 3): the ids of the marks on the globe, oldest first; [] is "can draw, nothing drawn", absent is "does not report marks" ----
+test('drawn: absent is stored absent, and current() has no drawn (an older wallpaper)', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good()), { ok: true });
+  assert.ok(!('drawn' in vs.current()));
+  assert.deepEqual(vs.set(good({ drawn: undefined })), { ok: true });
+  assert.ok(!('drawn' in vs.current()));
+});
+
+test('drawn: [] is stored and carried (the page can draw and nothing is drawn); null is not an array and is a 400', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set(good({ drawn: [] })), { ok: true });
+  assert.deepEqual(vs.current().drawn, []);
+  assert.deepEqual(vs.set(good({ drawn: null })), { ok: false, field: 'drawn' });
+  assert.deepEqual(vs.current().drawn, [], 'the old state stays');
+});
+
+test('drawn: up to 20 ids matching the key pattern are kept in order, and a body without the field afterwards forgets them', () => {
+  const { vs } = fresh();
+  const ids = Array.from({ length: 20 }, (_, i) => `p-lx3k9a${i}`);
+  assert.deepEqual(vs.set(good({ drawn: ids })), { ok: true });
+  assert.deepEqual(vs.current().drawn, ids);
+  assert.deepEqual(vs.set(good({ drawn: ['s-us-tx', 'c-japan', 'm-gulf-of-mexico', 'x'.repeat(40)] })), { ok: true });
+  assert.equal(vs.current().drawn.length, 4);
+  assert.deepEqual(vs.set(good()), { ok: true });
+  assert.ok(!('drawn' in vs.current()));
+});
+
+test('drawn: 21 ids, a non-string, an id failing the pattern, a non-array are a 400 naming "drawn", and the old state stays', () => {
+  const { vs } = fresh();
+  vs.set(good({ drawn: ['s-us-tx'] }));
+  const bad = [
+    Array.from({ length: 21 }, (_, i) => `p-${i}`), [1], [null], [['s-us-tx']], [{ id: 's-us-tx' }], ['a b'], ['say hello'], [''], ['x'.repeat(41)], ['café'], ['p-1\n'], ['s-us-tx', 7],
+    'p-1', 'draw', 7, true, {}, { length: 1, 0: 'p-1' }, new Array(1),
+  ];
+  for (const drawn of bad) {
+    assert.deepEqual(vs.set(good({ drawn })), { ok: false, field: 'drawn' }, JSON.stringify(drawn));
+    assert.deepEqual(vs.current().drawn, ['s-us-tx'], 'the old state stays');
+  }
+});
+
+test('drawn: current() hands out a copy, and nothing but ids is kept', () => {
+  const { vs } = fresh();
+  vs.set(good({ drawn: ['s-us-tx', 'p-1'] }));
+  const a = vs.current(); a.drawn.push('zzz'); a.drawn[0] = 'changed';
+  assert.deepEqual(vs.current().drawn, ['s-us-tx', 'p-1']);
+});
+
+test('drawn: it needs no particular mode (the solar system and the memory view post it too)', () => {
+  const { vs } = fresh();
+  assert.deepEqual(vs.set({ mode: 'system', center: null, spanDeg: null, layers: [], selection: null, drawn: ['c-japan'] }), { ok: true });
+  assert.deepEqual(vs.current().drawn, ['c-japan']);
+});
+
+test('drawn: the worst body (25 layers, a tracked satellite with its orbit block, 20 ids of 40 characters) is under the 2 KB cap', () => {
+  const { vs } = fresh();
+  const body = good({
+    layers: LAYER_IDS.slice(0, 25),
+    selection: { kind: 'satellite', key: 'iss', tracked: true, at: { lat: -33.123456, lon: -123.123456 }, sat: { group: 'starlink', altKm: 550.123, speedKmS: 7.59, periodMin: 95.6, inclDeg: 53.05 } },
+    radio: { rid: 2 ** 40, state: 'playing' },
+    drawn: Array.from({ length: 20 }, (_, i) => ('p-' + String(i).padStart(2, '0')).padEnd(40, 'x')),
+  });
+  assert.ok(Buffer.byteLength(JSON.stringify(body)) < 2048, `${Buffer.byteLength(JSON.stringify(body))} bytes`);
+  assert.deepEqual(vs.set(body), { ok: true });
+  assert.equal(vs.current().drawn.length, 20);
+});

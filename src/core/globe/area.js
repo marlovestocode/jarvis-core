@@ -114,6 +114,13 @@ const REGION_LETTER = { country: 'c', state: 's', sea: 'm' };
 const slug = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const regionId = (kind, key) => (Object.hasOwn(REGION_LETTER, kind) ? `${REGION_LETTER[kind]}-${slug(key)}`.slice(0, 40) : null);
 const IDS = new WeakMap();                                                       // area -> its region id (areas are shared and never mutated: nothing is added to them)
+let ID_SET = null;
+// is this one of the 649 ids of the table? (the bridge checks a draw's region with it: a well-formed id the table does not have is no outline)
+function isRegionId(id) {
+  if (typeof id !== 'string') return false;
+  if (!ID_SET) { const R = regions(); ID_SET = new Set([...R.countries.map(c => regionId('country', c[0])), ...R.states.map(s => regionId('state', s[3])), ...R.marine.map(m => regionId('sea', m[0]))]); }
+  return ID_SET.has(id);
+}
 const regionIdOf = area => (area && typeof area === 'object' && IDS.has(area) ? IDS.get(area) : null);
 // how a table outline is said aloud: "Texas", "the United States", "the Gulf of Mexico" (the table's own words, never the geocoder's)
 const outlineName = area => (area.kind === 'country' ? countryDisplay(area.name) : area.kind === 'sea' ? `the ${area.name}` : area.name);
@@ -228,4 +235,4 @@ function refPoint(area) {
 // the words that mean home as a place (also the empty string); the MCP route (src/mcp/route.js) refuses them from an outside client
 const isHomeWord = text => HOME_WORDS.has(norm(text));
 
-module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, regionId, regionIdOf, outlineName, clean, DEFAULT_RADIUS_MI, MAX_RADIUS_MI, HOME_WORDS, isHomeWord };
+module.exports = { lookupOutline, resolveArea, refPoint, decodeRings, regionBbox, regionId, regionIdOf, isRegionId, outlineName, clean, DEFAULT_RADIUS_MI, MAX_RADIUS_MI, HOME_WORDS, isHomeWord };

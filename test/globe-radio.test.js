@@ -237,8 +237,8 @@ test('radio_play: read, volatile, untrusted, 100 s, examples and a hint; radio_s
   assert.deepEqual(s.params, { type: 'object', properties: {}, additionalProperties: false });
   for (const n of ['radio_play', 'radio_stop']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), `${n} is not a remote tool`);
   const g = loadGroups(toolDeps()).find(x => x.id === 'globe');
-  assert.deepEqual(g.tools.slice(-2).map(t => [t.name, t.untrusted]), [['radio_play', true], ['radio_stop', false]]);
-  assert.ok(tools.length === 9);
+  assert.deepEqual(g.tools.filter(t => t.name.startsWith('radio_')).map(t => [t.name, t.untrusted]), [['radio_play', true], ['radio_stop', false]]);
+  assert.ok(tools.length === 14);   // nine, and plan 21's five drawing tools
 });
 
 test('a turn that comes in over the remote lane cannot start or stop the PC radio (and no op is sent)', async () => {
