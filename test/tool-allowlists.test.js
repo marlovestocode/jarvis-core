@@ -21,6 +21,8 @@ const REMOTE_WRITE_ON_PURPOSE = {
   list_remove: "writes the owner's own jarvis lists; chosen in D34",
   set_reminder: "the owner's own reminders from the phone; owner-approved 2026-12-05 (a reminder also reaches the phone when it fires)",
   cancel_timer: "cancels the owner's own timers, alarms and reminders from the phone; owner-approved 2026-12-05",
+  list_add_usual: "puts the owner's own usual items on the owner's own list; owner-approved 2026-12-05",
+  price_record: "records a price the owner says into the owner's own price book; owner-approved 2026-12-05",
   more_skills: 'loads a skill group for this turn only; changes no state outside the turn',
 };
 // declared nothing, so toolContract fails closed to 'write' although the tool only reads (a contract gap, not an allowlist error)
