@@ -582,3 +582,10 @@ input[type="checkbox"]:checked::after { transform: translateX(22px); }
 .editing .tile { animation: wiggle .5s ease-in-out infinite alternate; }
 .editing .tile:nth-child(2n) { animation-delay: -.25s; }
 @keyframes wiggle { from { transform: rotate(-.4deg); } to { transform: rotate(.4deg); } }
+
+/* smoothness: tiles already on screen do not replay their entry animation; no live blur under every tile and chat bubble
+   (blur behind many moving cards is the main cost when scrolling on a phone); spinning rings get their own layer */
+.tiles:not(.editing) .tile.settled { animation: none; }
+.tile, .msg.ai { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.tile { background: hsl(var(--th) 70% 9% / .82); contain: layout paint; }
+.orb-ring, .orb-arc, .orb-core { will-change: transform; }

@@ -746,15 +746,39 @@
     const big = (t.kind === 'weather' || t.kind === 'here' || t.show === 'big') ? bigOf(t.kind, d.text) : null;
     if (big) { const b = el('div', 'tile-big', String(big[0])); if (big[1]) b.appendChild(el('small', '', big[1])); n.appendChild(b); }
     // the preview is plain: markdown marks would show as symbols in a 3-line clamp; the detail sheet shows it formatted
-    n.appendChild(el('div', 'tile-text', plainOf(d.text)));
+    n.appendChild(el('div', 'tile-text', (t.kind === 'weather' || t.kind === 'here') ? weatherLine(d.text) || plainOf(d.text) : plainOf(d.text)));
     return n;
+  }
+  // "Now: 72°F, clear, feels like 70°F, humidity 40%, wind S 9 mph." + "Today (...): high 78°F, low 55°F, sunny, 10% chance of rain..."
+  // → "Clear, feels 70° · H 78° L 55° · 10% rain · wind S 9 mph"
+  function weatherLine(text) {
+    const now = /Now:\s*-?\d+[^,]*,\s*([^,]+),\s*feels like\s*(-?\d+)[^,]*(?:,\s*humidity\s*(\d+)%)?(?:,\s*wind\s*([^.,]+))?/i.exec(text);
+    const day = /^Today[^:]*:\s*high\s*(-?\d+)[^,]*,\s*low\s*(-?\d+)[^,]*,\s*[^,]+,\s*(\d+|\?)% chance of rain/im.exec(text);
+    if (!now && !day) return '';
+    const parts = [];
+    if (now) parts.push(`${now[1][0].toUpperCase()}${now[1].slice(1)}, feels ${now[2]}°`);
+    if (day) parts.push(`H ${day[1]}° L ${day[2]}°`, `${day[3]}% rain`);
+    if (now?.[4]) parts.push(`wind ${now[4].trim()}`);
+    if (now?.[3]) parts.push(`humidity ${now[3]}%`);
+    return parts.join(' · ');
   }
   const plainOf = t => String(t).replace(/\*\*|__|`/g, '').replace(/^\s*#{1,4}\s+/gm, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1');
 
   function renderTiles() {
     const box = $('tiles');
     box.classList.toggle('editing', editing);
-    box.replaceChildren(...tiles.map(renderTile));
+    // Refreshes used to rebuild every tile, so all of them replayed their entry animation (the stutter). Now a tile already on
+    // screen is kept when nothing changed, or swapped in place without the animation.
+    const old = new Map([...box.children].map(n => [n.dataset.id, n]));
+    const next = tiles.map(t => {
+      const n = renderTile(t), o = old.get(t.id);
+      if (!o) return n;
+      n.classList.add('settled');
+      return o.isEqualNode(n) ? o : n;
+    });
+    const kids = [...box.children];
+    if (kids.length === next.length && kids.every((k, i) => k.dataset.id === next[i].dataset.id)) kids.forEach((k, i) => { if (k !== next[i]) k.replaceWith(next[i]); });
+    else box.replaceChildren(...next);
     $('add-tile').hidden = !editing;
     $('presets-open').hidden = !editing;
     $('edit-tiles').textContent = editing ? 'Done' : 'Edit';
@@ -906,7 +930,7 @@ From ${d.source}` : ''}`,
     const hw = $('hc-weather');
     hw.replaceChildren();
     // "Abilene, TX now: 72°F, clear, feels like 70." → "clear, feels like 70" under the big number
-    if (wb) { const b = el('div', 'hc-temp', String(wb[0])); b.appendChild(el('small', '', wb[1])); hw.appendChild(b); hw.appendChild(el('div', 'hc-cond', firstLine(w.text.replace(/^[^:\n]{0,48}:\s*/, '').replace(/^-?\d+(?:\.\d+)?\s*°\s*[FC]?[,.]?\s*/, ''), 48))); }
+    if (wb) { const b = el('div', 'hc-temp', String(wb[0])); b.appendChild(el('small', '', wb[1])); hw.appendChild(b); hw.appendChild(el('div', 'hc-cond', weatherLine(w.text).split(' · ').slice(0, 2).join(' · ') || firstLine(w.text.replace(/^[^:\n]{0,48}:\s*/, '').replace(/^-?\d+(?:\.\d+)?\s*°\s*[FC]?[,.]?\s*/, ''), 48))); }
     const row = $('hc-row');
     row.replaceChildren();
     const chip = (cls, text, kind) => { const c = el('span', `hc-chip ${cls}`, text); c.dataset.kind = kind; row.appendChild(c); };
