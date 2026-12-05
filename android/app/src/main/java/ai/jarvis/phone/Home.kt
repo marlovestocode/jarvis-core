@@ -182,4 +182,4 @@ private fun AskTile(q: String, ask: (String) -> Unit) {
 }
 
 // tile previews are plain: markdown marks would show as symbols in a clamped preview
-fun plain(t: String) = t.replace(Regex("""\\*\\*|__|`"""), "").replace(Regex("""(?m)^\\s*#{1,4}\\s+"""), "").replace(Regex("""\\[([^\\]]+)\\]\\((https?:[^)]+)\\)"""), "$1")
+fun plain(t: String) = t.replace(Regex("""\*\*|__|`"""), "").replace(Regex("""(?m)^\s*#{1,4}\s+"""), "").replace(Regex("""\[([^\]]+)\]\((https?:[^)]+)\)"""), "$1")

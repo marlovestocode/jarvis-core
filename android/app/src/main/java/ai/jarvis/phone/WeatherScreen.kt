@@ -107,8 +107,8 @@ private fun AlertCard(a: Alert) {
             Label(a.severity, color = Warn)
         }
         if (a.headline.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(a.headline, style = MaterialTheme.typography.bodyMedium) }
-        if (a.description.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Text(a.description.replace(Regex("""\\s*\\n\\s*(?!\\n)"""), " ").replace(Regex("""\\* """), "\n• ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
-        if (a.instruction.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Label("What to do", color = Warn); Spacer(Modifier.height(4.dp)); Text(a.instruction.replace(Regex("""\\s*\\n\\s*"""), " ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
+        if (a.description.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Text(a.description.replace(Regex("""\s*\n\s*(?!\n)"""), " ").replace(Regex("""\* """), "\n• ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
+        if (a.instruction.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Label("What to do", color = Warn); Spacer(Modifier.height(4.dp)); Text(a.instruction.replace(Regex("""\s*\n\s*"""), " ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
     }
 }
 
