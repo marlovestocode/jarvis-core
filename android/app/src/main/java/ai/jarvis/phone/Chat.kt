@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -93,8 +94,9 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                 // grows every frame, and a lagging item below it used to slide over it.
                 val seen = remember { m.id <= openedAt }
                 val vis = remember { androidx.compose.animation.core.MutableTransitionState(seen).apply { targetState = true } }
-                AnimatedVisibility(vis, Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), enter = fadeIn(androidx.compose.animation.core.tween(260)) + slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it / 4 } +
-                    androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 0f))) {
+                AnimatedVisibility(vis, Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), enter = if (m.mine) fadeIn(androidx.compose.animation.core.tween(260)) + slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it / 4 } +
+                    androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f))
+                    else fadeIn(androidx.compose.animation.core.tween(320))) {
                     val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
                     if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
                     else ReplyCard(state, m, onCopy = copy)
@@ -112,16 +114,18 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
             if (state.thinking) item(key = "thinking") {
-                Card(Modifier.animateItem(placementSpec = null), tint = p.accent, header = {
+                // leaves at once (no fade-out): a fading thinking card used to sit over the reply that replaced it
+                Card(Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(220), placementSpec = null, fadeOutSpec = null), tint = p.accent, header = {
                     Orb(22.dp, mood = Mood.Think)
                     Spacer(Modifier.width(8.dp))
                     Label("Jarvis", color = p.accentSoft)
                 }) {
                     // each tool step slides up over the last one instead of the text swapping in place
-                    androidx.compose.animation.AnimatedContent(state.step.ifEmpty { "Thinking" }.let { if (it.endsWith("…")) it else "$it…" }, transitionSpec = {
+                    // clipped to its own line, so a step sliding in or out never draws outside it
+                    androidx.compose.animation.AnimatedContent(modifier = Modifier.fillMaxWidth().clipToBounds(), targetState = state.step.ifEmpty { "Thinking" }.let { if (it.endsWith("…")) it else "$it…" }, contentAlignment = Alignment.CenterStart, transitionSpec = {
                         (fadeIn(androidx.compose.animation.core.tween(220)) + slideInVertically { it / 2 }) togetherWith (fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutVertically { -it / 2 })
                     }, label = "step") { s ->
-                        Text(s, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft, fontSize = 13.sp))
+                        Text(s, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft, fontSize = 13.sp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(12.dp))
                     ScanLine()

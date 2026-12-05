@@ -171,6 +171,9 @@ fun Shell(state: AppState) {
                             }
                         }
                         TopBar(state, Modifier.align(Alignment.TopCenter))
+                        // cards dissolve before they reach the tab bar and the phone's own nav buttons, instead of running under both
+                        if (tab != Tab.Chat) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((bottomInset + 92).dp)
+                            .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to LocalPalette.current.bg.copy(alpha = 0.82f), 1f to LocalPalette.current.bg.copy(alpha = 0.97f))))
                         TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); tab = it }
                     }
                 }
@@ -183,7 +186,7 @@ fun Shell(state: AppState) {
 private fun TopBar(state: AppState, modifier: Modifier) {
     // a solid bar with a short fade below it: messages scroll under the fade, never under the title or the clock
     Column(modifier.fillMaxWidth()) {
-    Row(Modifier.fillMaxWidth().background(LocalPalette.current.bg.copy(alpha = 0.96f)).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(LocalPalette.current.bg.copy(alpha = 0.88f)).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Orb(36.dp, mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -196,7 +199,7 @@ private fun TopBar(state: AppState, modifier: Modifier) {
         }
         Box(Modifier.tap(kind = CONFIRM) { state.lock() }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { Icon(Ic.Lock, Muted, 18.dp) }
     }
-    Box(Modifier.fillMaxWidth().height(22.dp).background(Brush.verticalGradient(listOf(LocalPalette.current.bg.copy(alpha = 0.96f), LocalPalette.current.bg.copy(alpha = 0f)))))
+    Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(LocalPalette.current.bg.copy(alpha = 0.88f), LocalPalette.current.bg.copy(alpha = 0f)))))
     }
 }
 
@@ -222,7 +225,7 @@ private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
         }
     }
     // drawBehind comes after the padding so it draws in the same space the tabs report their bounds in (it used to sit 5 dp off)
-    Row(modifier.clip(RoundedCornerShape(30.dp)).background(LocalPalette.current.bar.copy(alpha = 0.94f)).border(0.6.dp, if (LocalPalette.current.disc) DiscGold.copy(alpha = 0.28f) else Hairline, RoundedCornerShape(30.dp)).padding(5.dp)
+    Row(modifier.clip(RoundedCornerShape(30.dp)).background(LocalPalette.current.bar).border(0.6.dp, if (LocalPalette.current.disc) DiscGold.copy(alpha = 0.28f) else Hairline, RoundedCornerShape(30.dp)).padding(5.dp)
         .drawBehind {
             val l = edgeL.value; val r = edgeR.value
             if (target != null && r > l) drawRoundRect(p.accent.copy(alpha = 0.24f), androidx.compose.ui.geometry.Offset(l, target.top), androidx.compose.ui.geometry.Size(r - l, target.height),

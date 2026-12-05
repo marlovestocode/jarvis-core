@@ -35,6 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import kotlin.math.sin
+import kotlin.math.cos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -66,24 +71,54 @@ const val TAP = HapticFeedbackConstants.VIRTUAL_KEY
 const val CONFIRM = HapticFeedbackConstants.CONFIRM
 const val REJECT = HapticFeedbackConstants.REJECT
 
-// ---------- backdrop: near-black with two slow, blurred accent glows ----------
+// ---------- backdrop: near-black with three soft light pools that drift on slow, unrelated orbits, a breath of
+// brightness, and fine dust rising. Radial gradients instead of a blur, and the clock is read only while drawing, so
+// it costs one cheap redraw a frame and no recomposition. In the Disc theme, the Disc's bezel rings sit behind the top
+// bar with a glint travelling round them. ----------
 @Composable
 fun Backdrop(content: @Composable BoxScope.() -> Unit) {
     val p = LocalPalette.current
-    val t = rememberInfiniteTransition(label = "bg")
-    val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) { val t0 = withFrameNanos { it }; while (true) withFrameNanos { clock.floatValue = (it - t0) / 1e9f } }
     Box(Modifier.fillMaxSize().background(p.bg)) {
-        Canvas(Modifier.fillMaxSize().blur(90.dp)) {
-            drawCircle(p.accent.copy(alpha = 0.22f * p.glow), radius = size.width * 0.55f, center = Offset(size.width * (0.15f + 0.2f * drift), size.height * 0.12f))
-            drawCircle(p.glow2.copy(alpha = (if (p.disc) 0.16f else 0.10f) * p.glow), radius = size.width * 0.5f, center = Offset(size.width * (0.95f - 0.2f * drift), size.height * 0.75f))
-        }
-        // the Disc's bezel: fine gold rings around the top bar's mark, as if the app sits inside the Disc's face
-        if (p.disc) Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width * 0.5f, size.height * 0.04f)
-            for (i in 1..7) drawCircle(p.accentSoft.copy(alpha = 0.055f - i * 0.006f), radius = size.width * (0.22f + i * 0.17f), center = c, style = Stroke(0.7.dp.toPx()))
+        Canvas(Modifier.fillMaxSize()) {
+            val t = clock.floatValue
+            val w = size.width; val h = size.height
+            val breath = 0.85f + 0.15f * sin(t / 7f)
+            fun pool(color: Color, a: Float, x: Float, y: Float, r: Float) {
+                val c = Offset(w * x, h * y)
+                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a * p.glow * breath), color.copy(alpha = 0f)), c, w * r), w * r, c)
+            }
+            pool(p.accent, 0.16f, 0.22f + 0.16f * sin(t / 23f), 0.34f + 0.08f * cos(t / 29f), 0.75f)
+            pool(p.glow2, if (p.disc) 0.14f else 0.11f, 0.82f + 0.12f * cos(t / 31f), 0.74f + 0.09f * sin(t / 19f), 0.7f)
+            pool(p.accentSoft, 0.06f, 0.5f + 0.32f * sin(t / 41f), 0.98f, 0.6f)
+            // dust: 28 motes rising very slowly, each twinkling on its own beat
+            for (i in 0 until 28) {
+                val sx = ((i * 0.618034f) % 1f); val speed = 0.006f + 0.004f * ((i * 7) % 5) / 5f
+                val y = 1f - ((i * 0.37f + t * speed) % 1f)
+                val x = sx + 0.015f * sin(t / 5f + i)
+                val tw = 0.5f + 0.5f * sin(t * (0.6f + (i % 4) * 0.2f) + i * 1.7f)
+                drawCircle(p.accentSoft.copy(alpha = 0.10f * tw * p.glow), (0.8f + (i % 3) * 0.5f).dp.toPx(), Offset(w * x, h * y))
+            }
+            if (p.disc) {
+                val c = Offset(w * 0.5f, h * 0.04f)
+                val glint = Brush.sweepGradient(listOf(p.accentSoft.copy(alpha = 0.02f), p.accentSoft.copy(alpha = 0.10f), p.accentSoft.copy(alpha = 0.02f), p.accentSoft.copy(alpha = 0.02f)), c)
+                rotate(t * 5f, c) {
+                    for (i in 1..7) drawCircle(glint, radius = w * (0.22f + i * 0.17f), center = c, style = Stroke(0.7.dp.toPx()), alpha = 1f - i * 0.1f)
+                }
+            }
         }
         content()
     }
+}
+
+// ---------- rise: a screen's cards arrive one after another (fade and a short lift) when the screen opens. Cards
+// scrolled back into view later just appear: only cards composed within the first moment after "born" animate. ----------
+fun Modifier.rise(index: Int, born: Long): Modifier = composed {
+    val fresh = remember { System.currentTimeMillis() - born < 500 }
+    val a = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(Unit) { if (fresh) { kotlinx.coroutines.delay(45L * index.coerceAtMost(8)); a.animateTo(1f, spring(0.9f, Spring.StiffnessLow)) } }
+    graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 18.dp.toPx() }
 }
 
 // ---------- glass card: frosted fill, hairline edge, a top highlight, spring press ----------

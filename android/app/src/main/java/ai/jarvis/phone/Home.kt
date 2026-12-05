@@ -52,18 +52,19 @@ fun rememberNow(): Long {
 @Composable
 fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open: (String) -> Unit, ask: (String) -> Unit) {
     val now = rememberNow()
+    val born = remember { System.currentTimeMillis() }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Hero(state, now) { open("weather@hero") } }
+        item { Box(Modifier.rise(0, born)) { Hero(state, now) { open("weather@hero") } } }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.rise(1, born), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 WeatherTile(state.weather, Modifier.weight(1f)) { open("weather") }
                 PcTile(state.tiles["pc"], Modifier.weight(1f)) { open("pc") }
             }
         }
-        item { TextTile("alerts", state.tiles["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } }
-        item { AskTile("How does my day look?") { ask(it) } }
-        item { TextTile("news", state.tiles["news"], lines = 6) { open("news") } }
-        item { TextTile("lists", state.tiles["lists"], lines = 5) { open("lists") } }
+        item { Box(Modifier.rise(2, born)) { TextTile("alerts", state.tiles["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } } }
+        item { Box(Modifier.rise(3, born)) { AskTile("How does my day look?") { ask(it) } } }
+        item { Box(Modifier.rise(4, born)) { TextTile("news", state.tiles["news"], lines = 6) { open("news") } } }
+        item { Box(Modifier.rise(5, born)) { TextTile("lists", state.tiles["lists"], lines = 5) { open("lists") } } }
         item { Spacer(Modifier.height(8.dp)) }
     }
 }
