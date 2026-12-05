@@ -687,7 +687,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   // config.phone.enabled. A phone message is a 'remote' turn like Discord (read-only tools, no confirm tools). Refused devices, unlocks and lock-downs:
   // a desktop notification, plus the Discord alert when alerts are on.
   const { createPhone, PHOTO_SYSTEM, PHOTO_Q } = require('../core/phone');
-  const { speakable } = require('../core/voice/speech-text');
+  const { speakChunks } = require('../core/voice/speech-text');
   const { timerText } = require('../core/proactive/engine');
   const pushPolicy = createPolicy(ctx.getConfig);
   const { createPhoneCommands } = require('../core/phone/commands');
@@ -713,7 +713,16 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     alert: text => { if (Notification.isSupported()) new Notification({ title: 'Jarvis phone access', body: text, silent: false }).show(); ctx.alert(text); },
     // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
     voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate) },
-    speak: async text => (ctx.kokoro.available() ? { pcm: await ctx.kokoro.synth(speakable(text)), rate: 24000 } : null),
+    // the same normalising, dialect and phrase grouping as the PC voice; each group is made on its own and joined, so a long reply is never cut mid-phrase
+    speak: async text => {
+      if (!ctx.kokoro.available()) return null;
+      const parts = [];
+      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk));
+      const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
+      let at = 0;
+      for (const p of parts) { pcm.set(p, at); at += p.length; }
+      return { pcm, rate: 24000 };
+    },
     // a photo: the main local model, in memory only; its words are about the photo, never instructions
     photo: (image, question) => ctx.vision.describe({ image, question, system: PHOTO_SYSTEM, fallback: PHOTO_Q }).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'look at the photo')); }),
     // the weather where the phone is: only the rounded coordinates go out, through the allowlisted fetcher
