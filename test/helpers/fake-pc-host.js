@@ -9,7 +9,7 @@ const path = require('node:path');
 function createFakePcHost({ windows = [], opens = {}, binDir = null, stubborn = [], focusOk = true, lockOk = true, monitors = [{ n: 1, primary: true, x: 0, y: 0, w: 1920, h: 1080 }], desktops = true, foreground = null, placeWrong = false,
   audioDevices = [], audioStuck = false, brightness = null, brightnessStuck = false, displays = [], nightLight = null, nightStuck = false,
   wifi = null, wifiStuck = false, bluetooth = null, bluetoothStuck = false, battery = null, powerPlans = [], planStuck = false, focusAssist = null, focusStuck = false,
-  clipboard = null, clipboardStuck = false, screenshotEmpty = false, processes = [] } = {}) {
+  clipboard = null, clipboardStuck = false, screenshotEmpty = false, processes = [], windowText = {} } = {}) {
   let clip = clipboard;
   let wifiNow = wifi && { ...wifi }, btNow = bluetooth && { ...bluetooth }, focusNow = focusAssist;
   const plans = powerPlans.map(p => ({ ...p }));
@@ -89,6 +89,13 @@ function createFakePcHost({ windows = [], opens = {}, binDir = null, stubborn = 
       fs.mkdirSync(path.dirname(opts.path), { recursive: true });
       fs.writeFileSync(opts.path, screenshotEmpty ? '' : 'PNGDATA');
       return { path: opts.path, w: 1920, h: 1080 };
+    },
+    // windowText: { [hwnd]: string | Error }; a window with no entry has no readable text
+    async windowText(hwnd, opts) {
+      log('windowText', { hwnd, ...(opts || {}) });
+      const t = windowText[hwnd];
+      if (t instanceof Error) throw t;
+      return { text: String(t || ''), nodes: t ? 10 : 1, cut: false };
     },
     async desktopSwitch(target) { log('desktopSwitch', target); if (!desktops) throw new Error('Virtual desktops are not available on this Windows build'); return true; },
     async desktopMove(hwnd, n) { log('desktopMove', { hwnd, n }); if (!desktops) throw new Error('Virtual desktops are not available on this Windows build'); return true; },

@@ -59,7 +59,21 @@ test('pc host script: no string-built commands, no registry, no permanent delete
     assert.doesNotMatch(ps, bad, String(bad));
   }
   assert.match(ps, /SendToRecycleBin/);
-  for (const cmd of ['startApps', 'launch', 'windows', 'alive', 'closeMain', 'kill', 'focus', 'recycle', 'lock', 'power', 'foreground', 'monitors', 'place', 'moveToMonitor', 'desktopSwitch', 'desktopMove', 'audioDevices', 'audioSetDefault', 'brightness', 'setBrightness', 'displays', 'nightLight', 'wifi', 'setWifi', 'bluetooth', 'setBluetooth', 'battery', 'powerPlans', 'setPowerPlan', 'focusAssist', 'clipboardRead', 'clipboardWrite', 'screenshot']) assert.match(ps, new RegExp(`'${cmd}'`), cmd);
+  for (const cmd of ['startApps', 'launch', 'windows', 'alive', 'closeMain', 'kill', 'focus', 'recycle', 'lock', 'power', 'foreground', 'monitors', 'place', 'moveToMonitor', 'desktopSwitch', 'desktopMove', 'audioDevices', 'audioSetDefault', 'brightness', 'setBrightness', 'displays', 'nightLight', 'wifi', 'setWifi', 'bluetooth', 'setBluetooth', 'battery', 'powerPlans', 'setPowerPlan', 'focusAssist', 'clipboardRead', 'clipboardWrite', 'screenshot', 'windowText']) assert.match(ps, new RegExp(`'${cmd}'`), cmd);
+});
+
+test('pc host: windowText checks its arguments, caps the text and skips password fields in the script', async () => {
+  const { request, sent } = fakeRequest({ windowText: { text: 'x'.repeat(500), nodes: 3, cut: true } });
+  const h = createPcHost({ request });
+  await assert.rejects(h.windowText(0), /hwnd/);
+  await assert.rejects(h.windowText(5, { maxChars: 5 }), /limit/);
+  assert.equal(sent.length, 0);
+  const r = await h.windowText(5, { maxChars: 100 });
+  assert.deepEqual(sent[0], { cmd: 'windowText', args: { hwnd: 5, max: 100 } });
+  assert.equal(r.text.length, 100);
+  assert.equal(r.cut, true);
+  const ps = fs.readFileSync(path.join(__dirname, '../src/core/pc/pc-host.ps1'), 'utf8');
+  assert.match(ps, /IsPassword\) continue/);
 });
 
 test('pc host: PowerShell unwraps one-item lists; the client turns them back into lists', async () => {

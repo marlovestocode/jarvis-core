@@ -29,6 +29,8 @@
 #   clipboardRead             text on the clipboard or null
 #   clipboardWrite {text}     true when reading it back gives the same text
 #   screenshot {mode,hwnd?,rect?,to,path?}  screen|window|region to a .png (folder created) or the clipboard
+#   windowText {hwnd,max}     the window's visible text through UI Automation (password fields skipped):
+#                             { text, nodes, cut } read in reading order within a node and time budget
 #   focusAssist               always null: not available without the registry
 #   nightLight                always throws: the setting lives in the registry, which this host never touches
 #   alive     {pids}          which of these process ids still run
@@ -566,6 +568,71 @@ function Do-Screenshot($m) {
   } finally { $bmp.Dispose() }
 }
 
+# ---- window text through UI Automation (compiled on first use) ----
+# Reading text is far faster and lighter than a screenshot for the vision model; the caller falls back to vision when it is thin.
+function Ensure-Uia {
+  if ('JvUia.Reader' -as [type]) { return }
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+  $refs = @([System.Windows.Automation.AutomationElement].Assembly.Location, [System.Windows.Automation.ControlType].Assembly.Location, [System.Windows.Threading.Dispatcher].Assembly.Location)
+  Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
+using System.Windows.Automation;
+namespace JvUia {
+  public static class Reader {
+    // Reads the visible text of one window through UI Automation, in reading order (depth first), within a node and time budget.
+    // Password fields are skipped; a document's text replaces its children (they would repeat it).
+    public static string[] Read(long hwnd, int maxChars, int maxNodes, int budgetMs) {
+      var sw = Stopwatch.StartNew();
+      var root = AutomationElement.FromHandle(new IntPtr(hwnd));
+      var walker = TreeWalker.ControlViewWalker;
+      var sb = new StringBuilder();
+      var seen = new HashSet<string>();
+      var stack = new Stack<AutomationElement>();
+      stack.Push(root);
+      int nodes = 0; bool cut = false;
+      while (stack.Count > 0) {
+        if (nodes >= maxNodes || sw.ElapsedMilliseconds > budgetMs || sb.Length >= maxChars) { cut = true; break; }
+        var e = stack.Pop(); nodes++;
+        try {
+          var c = e.Current;
+          if (c.IsPassword) continue;
+          if (nodes > 1 && c.IsOffscreen) continue;
+          string t = null; bool leaf = false; object p;
+          if ((c.ControlType == ControlType.Document || c.ControlType == ControlType.Edit) && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) {
+            t = ((TextPattern)p).DocumentRange.GetText(Math.Max(0, maxChars - sb.Length)); leaf = true;
+          } else if (c.ControlType == ControlType.Edit && e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) {
+            t = ((ValuePattern)p).Current.Value; leaf = true;
+          }
+          if (string.IsNullOrWhiteSpace(t)) t = c.Name;
+          if (!string.IsNullOrWhiteSpace(t)) {
+            t = t.Trim();
+            if (seen.Add(t)) { if (sb.Length > 0) sb.Append('\n'); sb.Append(t); }
+          }
+          if (leaf) continue;
+          var kids = new List<AutomationElement>();
+          for (var k = walker.GetFirstChild(e); k != null; k = walker.GetNextSibling(k)) kids.Add(k);
+          for (int i = kids.Count - 1; i >= 0; i--) stack.Push(kids[i]);
+        } catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+      }
+      var s = sb.Length > maxChars ? sb.ToString(0, maxChars) : sb.ToString();
+      return new[] { s, nodes.ToString(), cut ? "1" : "0", sw.ElapsedMilliseconds.ToString() };
+    }
+  }
+}
+'@
+}
+
+function Do-WindowText($m) {
+  Ensure-Uia
+  $max = [Math]::Max(100, [Math]::Min(20000, [int]$m.max))
+  $r = [JvUia.Reader]::Read([long]$m.hwnd, $max, 1500, 2500)
+  @{ text = $r[0]; nodes = [int]$r[1]; cut = ($r[2] -eq '1') }
+}
+
 function Handle($line) {
   $m = $null
   try { $m = $line | ConvertFrom-Json } catch { return }
@@ -600,6 +667,7 @@ function Handle($line) {
       'clipboardRead' { Do-ClipboardRead }
       'clipboardWrite' { Do-ClipboardWrite $m }
       'screenshot' { Do-Screenshot $m }
+      'windowText' { Do-WindowText $m }
       'alive' { @($m.pids | ForEach-Object { $q = Get-Process -Id ([int]$_) -ErrorAction SilentlyContinue; if ($q) { $q.Id } }) }
       'closeMain' { $q = Get-Process -Id ([int]$m.pid) -ErrorAction SilentlyContinue; if ($q) { $q.CloseMainWindow() } else { $false } }
       'kill' { Stop-Process -Id ([int]$m.pid) -Force; $true }
