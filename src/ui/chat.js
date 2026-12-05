@@ -217,6 +217,9 @@
         }
         break;
       case 'token':
+        // A spoken reply: the voice's own 'token' listener runs before this window's, so 'speaking' arrived first and the
+        // reload it started will show the saved reply. A live bubble now would show the same reply twice.
+        if (!live && state === 'speaking') { reload(); break; }
         if (!live) live = { el: null, text: '' };
         live.text += ev.text;
         if (!renderQueued) { renderQueued = true; requestAnimationFrame(drawLive); }
