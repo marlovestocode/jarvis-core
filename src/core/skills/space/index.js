@@ -7,10 +7,13 @@ const SKY = /\b(?:where (?:do|should|can) i (?:look|point)|(?:can|could) i see (
 // personal space facts (space_facts)
 const FACTS = /\b(?:birthday stars?|how fast (?:am i|are we|is the earth) (?:moving|going|travel\w*)|(?:what )?would i weigh on|weigh on (?:the )?(?:moon|mars|jupiter|saturn|venus|mercury|pluto)|gravity on (?:the )?(?:moon|mars|jupiter)|time (?:runs?|passes|goes) (?:faster|slower)|time dilation|relativity|where (?:did|do) (?:my|our) atoms come from|made of star ?dust|stardust|radio (?:bubble|signals?) (?:reach|gone|travel\w*)|how far have our (?:radio|tv) signals)\b/i;
 
-function createGroup({ getConfig, fetcher } = {}) {
-  const tools = createSpaceTools({ getConfig, fetcher });
-  return { id: 'space', label: 'Night sky from home and personal space facts', summary: 'Works out the night sky from home (where to point, best nights) and personal space facts such as birthday stars and weight on Mars.', examples: ['where do I point to see Saturn', 'what planets are up tonight', 'what would I weigh on Mars'], sideEffects: 'none', triggers: [{ re: SKY, w: 3 }, { re: FACTS, w: 3 }],
+// Sky Lab tours (sky_tour): "take me somewhere amazing", a space tour, or a named Sky Lab view
+const TOUR = /\b(?:take me (?:somewhere|anywhere) (?:amazing|cool|incredible|in space)|(?:show me|take me to) (?:something|somewhere) (?:amazing|cool|incredible|awesome) in space|(?:give me|take me on) a (?:space|sky|cosmic) tour|space tour|tour (?:of )?(?:space|the universe)|sky ?lab|(?:fly|take) me (?:through|into) the orion nebula|show me a black hole|betelgeuse (?:explodw*|goes? supernova)|ride (?:a|halley'?s?) comet)\b/i;
+
+function createGroup({ getConfig, fetcher, bus, wallpaperClients } = {}) {
+  const tools = createSpaceTools({ getConfig, fetcher, bus, wallpaperClients });
+  return { id: 'space', label: 'Night sky from home, space facts and Sky Lab tours', summary: 'Works out the night sky from home (where to point, best nights), personal space facts such as birthday stars and weight on Mars, and opens Sky Lab space views on the wallpaper as a tour guide.', examples: ['where do I point to see Saturn', 'what planets are up tonight', 'what would I weigh on Mars'], sideEffects: 'none', triggers: [{ re: SKY, w: 3 }, { re: FACTS, w: 3 }, { re: TOUR, w: 4 }],
     tools: tools.map(t => own(t, t.name === 'sky_find' ? ['night_sky', 'planet_position', 'find_planet'] : [])) };
 }
 
-module.exports = { createGroup, SKY, FACTS };
+module.exports = { createGroup, SKY, FACTS, TOUR };
