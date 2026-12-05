@@ -1,4 +1,8 @@
 package ai.jarvis.phone
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -57,14 +61,14 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
         item { Box(Modifier.rise(0, born)) { Hero(state, now) { open("weather@hero") } } }
         item {
             Row(Modifier.rise(1, born), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                WeatherTile(state.weather, Modifier.weight(1f)) { open("weather") }
-                PcTile(state.tiles["pc"], Modifier.weight(1f)) { open("pc") }
+                WeatherTile(state.weather, state.tags["weather"], Modifier.weight(1f)) { open("weather") }
+                PcTile(state.tiles["pc"], state.tags["pc"], Modifier.weight(1f)) { open("pc") }
             }
         }
-        item { Box(Modifier.rise(2, born)) { TextTile("alerts", state.tiles["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } } }
+        item { Box(Modifier.rise(2, born)) { TextTile("alerts", state.tiles["alerts"], state.tags["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } } }
         item { Box(Modifier.rise(3, born)) { AskTile("How does my day look?") { ask(it) } } }
-        item { Box(Modifier.rise(4, born)) { TextTile("news", state.tiles["news"], lines = 6) { open("news") } } }
-        item { Box(Modifier.rise(5, born)) { TextTile("lists", state.tiles["lists"], lines = 5) { open("lists") } } }
+        item { Box(Modifier.rise(4, born)) { TextTile("news", state.tiles["news"], state.tags["news"], lines = 6) { open("news") } } }
+        item { Box(Modifier.rise(5, born)) { TextTile("lists", state.tiles["lists"], state.tags["lists"], lines = 5) { open("lists") } } }
         item { Spacer(Modifier.height(8.dp)) }
     }
 }
@@ -106,19 +110,28 @@ private fun Hero(state: AppState, now: Long, onWeather: () -> Unit) {
 }
 
 @Composable
-private fun TileHead(icon: Ic, name: String, at: Long?, color: Color = Muted) {
+private fun TileHead(icon: Ic, name: String, at: Long?, color: Color = Muted, tag: Pair<String, Long>? = null) {
+    val p = LocalPalette.current
+    val now = rememberNow()
+    // what just changed shows as a lit tag for a few seconds, then the card goes back to how old its data is
+    val fresh = tag != null && now - tag.second < 5000
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, color, 16.dp)
         Spacer(Modifier.width(8.dp))
         Label(name, Modifier.weight(1f), color = color)
-        if (at != null) Text(ago(at), style = MaterialTheme.typography.labelSmall.copy(color = Faint))
+        androidx.compose.animation.AnimatedContent(fresh, transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) }, label = "tag") { lit ->
+            if (lit && tag != null) Text(tag.first, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(p.accent.copy(alpha = 0.16f))
+                .border(0.6.dp, p.accent.copy(alpha = 0.5f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall.copy(color = p.accentSoft, letterSpacing = 0.6.sp))
+            else if (at != null) Text(if (now - at < 60000) "just now" else ago(at), style = MaterialTheme.typography.labelSmall.copy(color = Faint))
+        }
     }
 }
 
 @Composable
-private fun WeatherTile(w: Weather?, modifier: Modifier, onClick: () -> Unit) {
-    Glass(modifier.expand("weather").height(176.dp), onClick = onClick, tint = Sun) {
-        TileHead(Ic.Cloud, "Weather", w?.at, Sun.copy(alpha = 0.9f))
+private fun WeatherTile(w: Weather?, tag: Pair<String, Long>?, modifier: Modifier, onClick: () -> Unit) {
+    Glass(modifier.anchor("weather").expand("weather").height(176.dp), onClick = onClick, tint = Sun, lit = tag) {
+        TileHead(Ic.Cloud, "Weather", w?.at, Sun.copy(alpha = 0.9f), tag)
         Spacer(Modifier.height(10.dp))
         if (w == null) { Text("Loading…", style = MaterialTheme.typography.bodyMedium); return@Glass }
         Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
@@ -144,10 +157,10 @@ fun Spark(values: List<Int>, color: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun PcTile(t: Tile?, modifier: Modifier, onClick: () -> Unit) {
+private fun PcTile(t: Tile?, tag: Pair<String, Long>?, modifier: Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Glass(modifier.expand("pc").height(176.dp), onClick = onClick) {
-        TileHead(Ic.Cpu, "PC health", t?.at)
+    Glass(modifier.anchor("pc").expand("pc").height(176.dp), onClick = onClick, lit = tag) {
+        TileHead(Ic.Cpu, "PC health", t?.at, tag = tag)
         Spacer(Modifier.weight(1f))
         val m = t?.let { meters(it.text) }.orEmpty()
         if (m.isEmpty()) Text(if (t == null) "Loading…" else t.text, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
@@ -157,10 +170,10 @@ private fun PcTile(t: Tile?, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TextTile(kind: String, t: Tile?, lines: Int = 3, tint: Color? = null, onClick: () -> Unit) {
-    Glass(Modifier.expand(kind).fillMaxWidth(), onClick = onClick, tint = tint) {
+private fun TextTile(kind: String, t: Tile?, tag: Pair<String, Long>?, lines: Int = 3, tint: Color? = null, onClick: () -> Unit) {
+    Glass(Modifier.anchor(kind).expand(kind).fillMaxWidth(), onClick = onClick, tint = tint, lit = tag) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { TileHead(TILE_ICONS[kind] ?: Ic.Spark, TILE_NAMES[kind] ?: kind, t?.at, tint ?: Muted) }
+            Box(Modifier.weight(1f)) { TileHead(TILE_ICONS[kind] ?: Ic.Spark, TILE_NAMES[kind] ?: kind, t?.at, tint ?: Muted, tag) }
             Spacer(Modifier.width(8.dp))
             Icon(Ic.Chevron, Faint, 14.dp)
         }

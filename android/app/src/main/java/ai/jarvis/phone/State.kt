@@ -51,6 +51,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var linked by mutableStateOf<Boolean?>(null)
     /** PC load samples while the app is open (time, CPU, RAM, GPU), for the PC health graph; memory only, about the last hour. */
     val pcHistory = mutableStateListOf<PcSample>()
+    /** The last thing that changed, in words, for the status strip ("Weather updated · 75°, up 2° since 4:31"). */
+    var notice by mutableStateOf<Notice?>(null)
+    /** A short tag on the card that just changed ("Warmer", "New"), with when. */
+    val tags = mutableStateMapOf<String, Pair<String, Long>>()
+    private fun tell(key: String, tag: String, title: String, detail: String) {
+        val now = System.currentTimeMillis(); tags[key] = tag to now; notice = Notice(title, detail, key, now)
+    }
+    private fun clock(at: Long) = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
 
     // chat
     val chat = mutableStateListOf<Msg>()
@@ -158,7 +166,20 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         scope.launch {
             runCatching { api.post("/api/weather") }.onSuccess { j ->
                 linked = true
-                if (j.optBoolean("ok")) Weather.parse(j)?.let { weather = it; prefs.edit().putString("weather", j.toString()).apply() }
+                if (j.optBoolean("ok")) Weather.parse(j)?.let { w ->
+                    val old = weather
+                    weather = w; prefs.edit().putString("weather", j.toString()).apply()
+                    if (old != null) {
+                        val fresh = w.alerts.filter { a -> old.alerts.none { it.event == a.event } }
+                        if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until $it" } ?: ""))
+                        else if (w.temp != null && old.temp != null) {
+                            val d = w.temp - old.temp
+                            val tag = when { d > 0 -> "Warmer"; d < 0 -> "Cooler"; else -> "Steady" }
+                            val how = when { d > 0 -> "up $d°"; d < 0 -> "down ${-d}°"; else -> "no change" }
+                            tell("weather", tag, "Weather updated", "${w.temp}°, $how since ${clock(old.at)}")
+                        }
+                    }
+                }
             }.onFailure { onFail(it) }
         }
         for (kind in listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
@@ -169,7 +190,21 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             runCatching { api.post("/api/tile", JSONObject().put("kind", kind)) }.onSuccess { j ->
                 val (text, source) = cleanTool(j.optString("text"))
                 val t = Tile(kind, j.optBoolean("ok"), text.ifEmpty { j.optString("text") }, source, j.optLong("at", System.currentTimeMillis()))
+                val old = tiles[kind]
                 tiles[kind] = t
+                if (t.ok && old != null && old.text != t.text) when (kind) {
+                    "pc" -> {
+                        val a = meters(old.text).toMap(); val b = meters(t.text).toMap()
+                        val cpu = b["CPU"]; val ram = b["RAM"]; val dc = (cpu ?: 0) - (a["CPU"] ?: 0)
+                        val tag = when { dc > 10 -> "Busier"; dc < -10 -> "Calmer"; else -> "Steady" }
+                        val high = b.filterValues { it > 85 }.keys
+                        tell("pc", tag, "PC checked", listOfNotNull(cpu?.let { "CPU $it%" }, ram?.let { "RAM $it%" }).joinToString(", ") +
+                            if (high.isEmpty()) ", nothing unusual" else " · ${high.joinToString(" and ")} high")
+                    }
+                    "news" -> tell("news", "New", "Headlines updated", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
+                    "lists" -> tell("lists", "Changed", "Lists changed", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
+                    "alerts" -> if (weather == null) tell("alerts", "New", "Alerts updated", plain(t.text).take(70))
+                }
                 if (kind == "pc" && t.ok) {
                     prefs.edit().putString("pc", JSONObject().put("text", t.text).put("at", t.at).toString()).apply()
                     val m = meters(t.text).toMap()

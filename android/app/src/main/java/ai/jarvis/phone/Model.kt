@@ -49,6 +49,7 @@ data class Weather(
 
 data class PcSample(val at: Long, val cpu: Int?, val ram: Int?, val gpu: Int?)
 
+data class Notice(val title: String, val detail: String, val key: String, val at: Long)
 data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
 
 data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false)

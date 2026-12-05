@@ -1,4 +1,9 @@
 package ai.jarvis.phone
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.SideEffect
 
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
@@ -103,7 +108,9 @@ class MainActivity : FragmentActivity() {
                 onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
             }
             JarvisTheme(state) {
-                Backdrop {
+                val field = remember { Field() }
+                LaunchedEffect(state.phase) { if (state.phase == Phase.Ready) field.open() }
+                Backdrop(field) {
                     // unlocking zooms through: the lock screen grows and fades as the app settles in from slightly small;
                     // locking runs the other way. Springs, so an interrupted change never snaps.
                     AnimatedContent(state.phase, transitionSpec = {
@@ -150,13 +157,26 @@ fun Shell(state: AppState) {
     val homeList = rememberLazyListState()
     BackHandler(overlay != null || tab != Tab.Home) { if (overlay != null) overlay = null else tab = Tab.Home }
     val ask = { q: String -> overlay = null; tab = Tab.Chat; state.send(q) }
+    // the field follows Jarvis: his mood and voice drive it, each tool step and each reply pulse from the mark, and a
+    // card whose data changed pulses from where it sits
+    val field = LocalField.current
+    SideEffect { field.mood = state.mood; field.level = { if (state.listening) state.voice.level else state.voice.outLevel() } }
+    LaunchedEffect(state.step) { if (state.thinking && state.step.isNotEmpty()) field.pulseCore() }
+    LaunchedEffect(state.chat.size) { if (state.chat.lastOrNull()?.mine == false) field.pulseCore(2.4f) }
+    LaunchedEffect(Unit) {
+        var seen = System.currentTimeMillis()
+        snapshotFlow { state.tags.toMap() }.collect { m -> m.forEach { (k, v) -> if (v.second > seen) field.pulse(k) }; seen = System.currentTimeMillis() }
+    }
+    val scrollLink = remember(field) { object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset { field.scrolled(-consumed.y); return androidx.compose.ui.geometry.Offset.Zero }
+    } }
 
     androidx.compose.animation.SharedTransitionLayout {
         androidx.compose.runtime.CompositionLocalProvider(LocalShared provides this) {
             AnimatedContent(overlay, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "expand") { open ->
                 androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
                     if (open != null) Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask)
-                    else Box(Modifier.fillMaxSize()) {
+                    else Box(Modifier.fillMaxSize().nestedScroll(scrollLink)) {
                         // tabs slide the way the pill moves, a short distance, so the change reads as direction, not travel
                         AnimatedContent(tab, transitionSpec = {
                             val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -174,7 +194,8 @@ fun Shell(state: AppState) {
                         // cards dissolve before they reach the tab bar and the phone's own nav buttons, instead of running under both
                         if (tab != Tab.Chat) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((bottomInset + 92).dp)
                             .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to LocalPalette.current.bg.copy(alpha = 0.82f), 1f to LocalPalette.current.bg.copy(alpha = 0.97f))))
-                        TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); tab = it }
+                        StatusStrip(state, tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 78.dp))
+                        TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); field.sweep(if (it.ordinal > tab.ordinal) 1 else -1); tab = it }
                     }
                 }
             }
@@ -187,7 +208,7 @@ private fun TopBar(state: AppState, modifier: Modifier) {
     // a solid bar with a short fade below it: messages scroll under the fade, never under the title or the clock
     Column(modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().background(LocalPalette.current.bg.copy(alpha = 0.88f)).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Orb(36.dp, mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
+        Orb(36.dp, Modifier.anchor("core"), mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("JARVIS", style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, letterSpacing = 3.sp, fontWeight = FontWeight.Medium))
@@ -200,6 +221,41 @@ private fun TopBar(state: AppState, modifier: Modifier) {
         Box(Modifier.tap(kind = CONFIRM) { state.lock() }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { Icon(Ic.Lock, Muted, 18.dp) }
     }
     Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(LocalPalette.current.bg.copy(alpha = 0.88f), LocalPalette.current.bg.copy(alpha = 0f)))))
+    }
+}
+
+// What Jarvis is doing, or what just changed, in plain words. It shows while he works, listens or speaks, and for a
+// few seconds after something updates; otherwise it stays out of the way.
+@Composable
+private fun StatusStrip(state: AppState, tab: Tab, modifier: Modifier) {
+    val p = LocalPalette.current
+    val now = rememberNow()
+    val n = state.notice
+    val line: Pair<String, String>? = when {
+        state.listening -> "Listening" to "let go to send"
+        state.voice.talking -> "Speaking" to "tap Stop on the reply to end"
+        state.thinking -> "Working" to state.step.ifEmpty { "thinking it over" }
+        n != null && now - n.at < 4500 -> n.title to n.detail
+        else -> null
+    }
+    // the chat shows its own thinking card; the strip would say it twice
+    val show = line != null && !(tab == Tab.Chat && (state.thinking || state.listening))
+    androidx.compose.animation.AnimatedVisibility(show, modifier, enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(spring(0.85f, Spring.StiffnessMediumLow)) { it / 2 },
+        exit = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically(tween(200)) { it / 2 }) {
+        var last by remember { mutableStateOf(line ?: ("" to "")) }
+        if (line != null) last = line
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bar).border(0.8.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "dot").animateFloat(0.4f, 1f, androidx.compose.animation.core.infiniteRepeatable(tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
+            Box(Modifier.size(7.dp).clip(CircleShape).background(p.accentSoft.copy(alpha = if (state.thinking || state.listening || state.voice.talking) pulse else 1f)))
+            Spacer(Modifier.width(10.dp))
+            AnimatedContent(last, transitionSpec = { (fadeIn(tween(200)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith (fadeOut(tween(150)) + androidx.compose.animation.slideOutVertically { -it / 2 }) }, label = "status") { (title, detail) ->
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Ink, fontWeight = FontWeight.SemiBold)); append(title); pop()
+                    if (detail.isNotEmpty()) { append("  ·  "); append(detail) }
+                }, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft, fontSize = 12.5.sp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
