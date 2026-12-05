@@ -62,6 +62,32 @@ class Voice(private val ctx: Context) {
         talking = true
     }
 
+    /**
+     * Plays parts of one reply back to back as they arrive, so the first sentence starts while the rest is still being
+     * voiced on the PC. Cancelling the caller stops playback at once.
+     */
+    suspend fun playAll(parts: kotlinx.coroutines.channels.ReceiveChannel<ByteArray>) {
+        try { for (wav in parts) { talking = true; playOne(wav) } } finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { stopPlaying() } }
+    }
+
+    private suspend fun playOne(wav: ByteArray) {
+        val f = File.createTempFile("jarvis-say", ".wav", ctx.cacheDir)
+        withContext(Dispatchers.IO) { f.writeBytes(wav); env = envelope(wav) }
+        withContext(Dispatchers.Main) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    setDataSource(f.absolutePath)
+                    setOnCompletionListener { it.release(); if (player === it) player = null; f.delete(); if (cont.isActive) cont.resume(Unit) {} }
+                    setOnErrorListener { it, _, _ -> it.release(); if (player === it) player = null; f.delete(); if (cont.isActive) cont.resume(Unit) {}; true }
+                    prepare(); start()
+                }
+                player = mp
+                cont.invokeOnCancellation { f.delete() }
+            }
+        }
+    }
+
     fun stopPlaying() { player?.let { runCatching { it.stop(); it.release() } }; player = null; talking = false }
     val speaking get() = player?.isPlaying == true
 

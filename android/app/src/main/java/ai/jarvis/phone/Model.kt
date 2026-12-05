@@ -162,3 +162,24 @@ fun sunNext(w: Weather, nowHm: Int): String? {
         else -> w.days.getOrNull(1)?.sunrise?.takeIf { it.isNotEmpty() }?.let { "Sunrise ${clock12(it)}" }
     }
 }
+
+/**
+ * A reply cut into parts to voice one after another: the first is the first sentence (cut at a comma if it is long), so
+ * playback starts quickly; the rest are sentences grouped to about 220 characters, so each sounds natural.
+ */
+fun speechChunks(text: String): List<String> {
+    val sentences = text.replace(Regex("""\s*\n+\s*"""), "\n").split(Regex("""(?<=[.!?])\s+|\n""")).map { it.trim() }.filter { it.isNotEmpty() }
+    if (sentences.isEmpty()) return emptyList()
+    val out = ArrayList<String>()
+    var first = sentences[0]
+    if (first.length > 160) { val cut = first.lastIndexOf(", ", 140).takeIf { it > 40 }; if (cut != null) { out.add(first.substring(0, cut + 1)); first = first.substring(cut + 2) } }
+    var cur = StringBuilder(first)
+    if (out.isEmpty()) { out.add(first); cur = StringBuilder() }
+    for (s in sentences.drop(1)) {
+        if (cur.isNotEmpty() && cur.length + 1 + s.length > 220) { out.add(cur.toString()); cur = StringBuilder() }
+        if (cur.isNotEmpty()) cur.append(' ')
+        cur.append(s)
+    }
+    if (cur.isNotEmpty()) out.add(cur.toString())
+    return out
+}

@@ -241,7 +241,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     /** Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message. */
     fun startTalking() {
         if (listening || thinking) return
-        voice.stopPlaying()
+        hush()
         listening = true
         scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
@@ -268,16 +268,27 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val mood: Mood get() = when { listening -> Mood.Listen; voice.talking -> Mood.Talk; thinking -> Mood.Think; else -> Mood.Idle }
 
     var speakingId by mutableStateOf<Long?>(null)
-    /** A reply read aloud in Jarvis's voice (Kokoro on the PC). */
+    private var sayJob: Job? = null
+    /**
+     * A reply read aloud in Jarvis's voice (Kokoro on the PC). It used to send the whole reply and wait for all of it to be
+     * voiced before a sound played; now the first sentence goes alone and starts at once, and each next part is voiced
+     * while the one before it plays.
+     */
     fun say(text: String, id: Long? = null) {
-        scope.launch {
-            runCatching {
-                speakingId = id
-                voice.play(api.postBytes("/api/speak", JSONObject().put("text", plain(text).take(1200))))
-            }.onFailure { onFail(it) }
+        sayJob?.cancel()
+        sayJob = scope.launch {
+            speakingId = id
+            val parts = speechChunks(plain(text).take(1200))
+            val ready = Channel<ByteArray>(1)
+            val fetch = launch {
+                try { for (p in parts) ready.send(api.postBytes("/api/speak", JSONObject().put("text", p))) }
+                catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
+                finally { ready.close() }
+            }
+            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null }
         }
     }
-    fun hush() { voice.stopPlaying(); speakingId = null }
+    fun hush() { sayJob?.cancel(); voice.stopPlaying(); speakingId = null }
 
     // ---------- chat ----------
     fun send(text: String) {
