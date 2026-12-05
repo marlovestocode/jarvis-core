@@ -173,7 +173,7 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
 | `math` | `calculate`, `solve_equation`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra, calculus, units, constants and date maths, computed by code, not guessed by the model |
-| `space` | `sky_find`, `space_facts` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), and personal space facts (birthday stars, weight on other worlds, relativity) |
+| `space` | `sky_find`, `space_facts`, `sky_tour` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), personal space facts (birthday stars, weight on other worlds, relativity), and a tour guide that opens a Sky Lab view on the wallpaper ("take me somewhere amazing", the Orion Nebula, a black hole, a comet) with facts to narrate |
 
 </details>
 
