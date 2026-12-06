@@ -67,21 +67,24 @@ fun usd(v: Double) = String.format(Locale.US, "$%.2f", v)
 private fun JSONArray?.objs(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONObject.num(k: String): Double? = if (has(k) && !isNull(k)) optDouble(k).takeIf { !it.isNaN() } else null
 
-data class ItemPrice(val price: Double?, val store: String?, val old: Boolean, val regional: Double?, val unit: String?)
+data class ItemPrice(val price: Double?, val store: String?, val old: Boolean, val regional: Double?, val unit: String?, val delta: Double?, val pct: Int?, val avg: Double?)
+data class Insight(val kind: String, val tone: String, val text: String)
 data class StoreTotal(val store: String, val total: Double, val priced: Int, val missing: Int)
 data class Usual(val name: String, val count: Int, val due: Boolean, val price: Double?, val store: String?)
-data class PricedList(val items: Map<String, ItemPrice>, val stores: List<StoreTotal>, val cheapest: String?, val total: Double, val priced: Int, val estimated: Int, val unknown: Int, val usuals: List<Usual>) {
+data class PricedList(val items: Map<String, ItemPrice>, val stores: List<StoreTotal>, val cheapest: String?, val total: Double, val priced: Int, val estimated: Int, val unknown: Int, val usuals: List<Usual>, val insights: List<Insight>) {
     companion object {
         /** The PC's /api/list answer, or null when that PC has no price book (an older Jarvis). */
         fun parse(j: JSONObject): PricedList? {
             val p = j.optJSONObject("priced") ?: return null
             val items = p.optJSONArray("items").objs().associate { r ->
-                val best = r.optJSONObject("best"); val reg = r.optJSONObject("regional")
-                r.optString("text") to ItemPrice(best?.num("price"), best?.optString("store"), best?.optBoolean("old") ?: false, reg?.num("price"), reg?.optString("unit"))
+                val best = r.optJSONObject("best"); val reg = r.optJSONObject("regional"); val ch = r.optJSONObject("change")
+                r.optString("text") to ItemPrice(best?.num("price"), best?.optString("store"), best?.optBoolean("old") ?: false, reg?.num("price"), reg?.optString("unit"),
+                    ch?.num("delta"), ch?.optInt("pct"), r.optJSONObject("avg")?.num("price"))
             }
             val stores = p.optJSONArray("stores").objs().map { StoreTotal(it.optString("store"), it.optDouble("total", 0.0), it.optInt("priced"), it.optInt("missing")) }
             val usuals = j.optJSONArray("usuals").objs().map { Usual(it.optString("name"), it.optInt("count"), it.optBoolean("due"), it.num("price"), it.optString("store").ifEmpty { null }) }
-            return PricedList(items, stores, p.optString("cheapest").ifEmpty { null }.takeIf { !p.isNull("cheapest") }, p.optDouble("total", 0.0), p.optInt("priced"), p.optInt("estimated"), p.optInt("unknown"), usuals)
+            val insights = p.optJSONArray("insights").objs().map { Insight(it.optString("kind"), it.optString("tone"), it.optString("text")) }
+            return PricedList(items, stores, p.optString("cheapest").ifEmpty { null }.takeIf { !p.isNull("cheapest") }, p.optDouble("total", 0.0), p.optInt("priced"), p.optInt("estimated"), p.optInt("unknown"), usuals, insights)
         }
     }
 }
@@ -131,6 +134,18 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
                 state.receipt?.let { ReceiptReview(state, it, l.name); Spacer(Modifier.height(12.dp)) }
                 if (state.reading) { Text("Jarvis is reading the receipt… about half a minute.", style = MaterialTheme.typography.bodyMedium.copy(color = p.accentSoft)); Spacer(Modifier.height(10.dp)) }
                 UndoBars(state, l.name)
+                // what is worth knowing about this list, worked out on the PC from your own prices
+                val notes = pr?.insights.orEmpty()
+                if (notes.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.04f)).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (n in notes) Row(verticalAlignment = Alignment.Top) {
+                            Box(Modifier.padding(top = 7.dp)) { Dot(when (n.tone) { "good" -> Good; "warn" -> Warn; "muted" -> Faint; else -> p.accentSoft }, 6.dp) }
+                            Spacer(Modifier.width(10.dp))
+                            Text(n.text, style = MaterialTheme.typography.bodyMedium.copy(color = if (n.tone == "muted") Muted else Ink))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
 
                 // quick add, with known items offered while typing
                 Field(text, { text = it; state.suggest(it) }, "Add items (commas for several)", MaterialTheme.typography.bodyLarge, keyboard = KeyboardOptions(imeAction = ImeAction.Done),
@@ -178,7 +193,6 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
                         for (s in stores) Pill("${s.store} ${usd(s.total)}" + (if (s.missing > 0) " · ${s.missing} unpriced" else ""), if (s.store == pr?.cheapest) Good else Muted)
                     }
                 }
-                if (pr != null && pr.estimated > 0) { Spacer(Modifier.height(6.dp)); Text("~ prices are the South regional average, not your store.", style = MaterialTheme.typography.labelMedium.copy(color = Faint)) }
 
                 Spacer(Modifier.height(12.dp))
                 ListButtons(state, l.name, hasItems = !items.isNullOrEmpty())
@@ -203,10 +217,19 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
                 Text(item, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 when {
                     price?.price != null -> Column(horizontalAlignment = Alignment.End) {
-                        Text(usd(price.price), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Mono, color = if (price.old) Muted else Ink))
-                        Text((price.store ?: "") + (if (price.old) " · old" else ""), style = MaterialTheme.typography.labelMedium.copy(color = Faint))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // moved since the last price at that store: ▲ dearer, ▼ cheaper
+                            price.delta?.let { d -> Text((if (d > 0) "▲ " else "▼ ") + usd(kotlin.math.abs(d)) + "  ", style = MaterialTheme.typography.labelMedium.copy(fontFamily = Mono, color = if (d > 0) Warn else Good)) }
+                            Text(usd(price.price), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Mono, color = if (price.old) Muted else Ink))
+                        }
+                        val vsAvg = price.avg?.takeIf { it > 0 }?.let { a -> ((price.price - a) / a * 100).toInt() }
+                        Text((price.store ?: "") + (if (price.old) " · old" else "") + (vsAvg?.takeIf { kotlin.math.abs(it) >= 3 }?.let { " · ${if (it < 0) "" else "+"}$it% vs area" } ?: ""),
+                            style = MaterialTheme.typography.labelMedium.copy(color = Faint))
                     }
-                    price?.regional != null -> Text("~${usd(price.regional)}" + (price.unit?.let { "/$it" } ?: ""), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono, color = Faint))
+                    price?.regional != null -> Column(horizontalAlignment = Alignment.End) {
+                        Text("~${usd(price.regional)}", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Mono, color = Muted))
+                        Text("area avg" + (price.unit?.let { " per $it" } ?: ""), style = MaterialTheme.typography.labelMedium.copy(color = Faint))
+                    }
                     else -> Text("—", style = MaterialTheme.typography.bodyMedium.copy(color = Faint))
                 }
             }
