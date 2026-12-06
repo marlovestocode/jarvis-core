@@ -34,6 +34,7 @@ const tripsPlugin = Object.freeze({
   id: 'trips',
   tools: TOOLS,
   groups: ['trips'],
+  remotePolicy: ['trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list'],   // mirrors REMOTE_TOOLS (owner OK 2026-12-05); place_save, place_forget, vehicle_set stay PC-only
   events: ['trip', 'commute'],
 
   create(ctx) {

@@ -327,3 +327,19 @@ test('fcm.googleapis.com is allowed only as source phone, and online.phone is of
     assert.strictEqual(on.allowed('https://android.googleapis.com/gcm/send/x', 'phone').ok, false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('hold-to-talk: an unsure guess is sent back to check, and no turn runs', async () => {
+  let turns = 0;
+  const s = await setup({ voice: { transcribe: async () => 'x', hear: async () => ({ text: 'playing a script to Dallas', unsure: true }) }, chat: async () => { turns++; return 'x'; } });
+  try {
+    const token = await s.login();
+    const r = await s.req('/api/voice', { token, body: { audio: tone(1) }, accept: 'application/x-ndjson' });
+    const out = lines(r.text);
+    assert.deepStrictEqual(out[0], { heard: 'playing a script to Dallas', unsure: true });
+    assert.deepStrictEqual(out.at(-1), { reply: '', unsure: true });
+    const j = await s.req('/api/voice', { token, body: { audio: tone(1) } });
+    assert.strictEqual(j.json.heard, 'playing a script to Dallas');
+    assert.strictEqual(j.json.unsure, true);
+    assert.strictEqual(turns, 0);
+  } finally { s.done(); }
+});

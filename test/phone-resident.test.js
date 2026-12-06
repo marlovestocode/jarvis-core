@@ -50,6 +50,8 @@ async function setup() {
     trip: async () => ({ plan: { dest: 'OWNERPLACE' }, commute: { where: 'OWNERWORK' } }),
     weather: async () => ({ forecast: { place: 'Home' }, alerts: [] }),
     glance: { get: () => ['OWNERGLANCE'] },
+    pc: async () => ({ cpu: { load: 42, temp: 60 }, gpu: null, mem: { pct: 50 } }),
+    news: async () => ({ sections: ['Top'], section: 'Top', items: [{ title: 'OWNERHEADLINE', source: 'x' }] }),
     personal: { lists: p => people.for(p).lists, trip: async () => ({ plan: null, commute: null }) },
   });
   await phone.start();
@@ -94,7 +96,7 @@ async function setup() {
     const o = await unlock(op, od, ownerWho), m = await unlock(mp, md, momWho);
     return { owner: { token: o.token, device: o.device, ...ownerWho }, mom: { token: m.token, device: m.device, ...momWho } };
   }
-  return { dir, phone, people, ownerLists, ran, req, pair, unlock, both, ownerWho, momWho, done: () => { phone.stop(); people.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, phone, people, ownerLists, ran, req, pair, unlock, both, softPhone, ownerWho, momWho, done: () => { phone.stop(); people.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('a resident pair code needs the owner paired first, and her own Tailscale login', async () => {
@@ -328,4 +330,28 @@ test('household turn without her own session store does not run', async () => {
     assert.equal(o.fp.calls.length, 0);
     assert.equal(o.sessions.list().length, 0);
   } finally { o.done(); }
+});
+
+test('her widget shows her own inbox count and no PC numbers or the owner\'s headlines', async () => {
+  const s = await setup();
+  try {
+    const op = s.softPhone(), mp = s.softPhone();
+    const od = (await s.pair(op, s.phone.newCode().code, s.ownerWho)).json.device;
+    const md = (await s.pair(mp, s.phone.newCode({ role: 'resident', name: 'Mom' }).code, s.momWho)).json.device;
+    async function widget(ph, d, who) {
+      const st = await s.req('/api/widget/start', who);
+      assert.equal(st.status, 200, st.text);
+      const r = await s.req('/api/widget', { body: { deviceId: d.id, challenge: st.json.challenge, signature: ph.sign(ph.widget, 'widget', st.json.challenge) }, ...who });
+      assert.equal(r.status, 200, r.text);
+      return r.json;
+    }
+    s.phone.notify('OWNERALERT', 'info');
+    const his = await widget(op, od, s.ownerWho), hers = await widget(mp, md, s.momWho);
+    assert.equal(his.pc?.cpu?.load, 42);
+    assert.ok(JSON.stringify(his.news).includes('OWNERHEADLINE'));
+    assert.equal(hers.pc, null);
+    assert.equal(hers.news, null);
+    assert.equal(hers.waiting, 0);
+    assert.ok(!JSON.stringify(hers).includes('OWNER'));
+  } finally { s.done(); }
 });

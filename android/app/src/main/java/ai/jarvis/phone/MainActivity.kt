@@ -201,6 +201,10 @@ fun Shell(state: AppState) {
             }
         }
     }
+    // the trip globe sits over everything: opened from the trip card, or when Jarvis has just planned a drive
+    androidx.compose.animation.AnimatedVisibility(GlobeNav.open, enter = fadeIn(tween(350)), exit = fadeOut(tween(250))) {
+        TripGlobeScreen(state, onClose = { GlobeNav.open = false })
+    }
 }
 
 @Composable

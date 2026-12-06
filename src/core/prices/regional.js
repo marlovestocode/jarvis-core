@@ -80,7 +80,7 @@ function createRegional({ fetcher, file, itemKey, log = () => {}, now = () => Da
       try {
         const series = {};
         for (let i = 0; i < IDS.length; i += PER_CALL) {
-          const r = await fetcher.postJson(SOURCE, URL, { seriesid: IDS.slice(i, i + PER_CALL) });
+          const r = (await fetcher.postJson(SOURCE, URL, { seriesid: IDS.slice(i, i + PER_CALL) }))?.data;   // the fetcher answers { data, cached, ageMs }
           if (r?.status !== 'REQUEST_SUCCEEDED') throw new Error(String(r?.message?.[0] || r?.status || 'no answer').slice(0, 120));
           for (const s of r.Results?.series || []) { const l = latest(s); if (l && IDS.includes(s.seriesID)) series[s.seriesID] = l; }
         }

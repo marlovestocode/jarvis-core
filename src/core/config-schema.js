@@ -14,7 +14,7 @@ function constraints({ HHMM, MODEL_NAME }) {
     vad: { enum: ['silero', 'energy'] },
     wakeInterrupt: { enum: ['now', 'sentence'] },
     speakerMode: { enum: ['guest', 'block'] },
-    sttPrompt: { enum: ['v0', 'v1', 'none'] },
+    sttPrompt: { enum: ['v0', 'v1', 'v2', 'none'] },
     sttModel: { pattern: /^[\w-][\w.-]*\.bin$/ },
     speakerGuestBelow: { minimum: 0.1, maximum: 0.5 },
     speakerLearnAbove: { minimum: 0.5, maximum: 0.95 },

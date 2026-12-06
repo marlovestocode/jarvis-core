@@ -44,6 +44,7 @@ const REMOTE_TOOLS = new Set([
   'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove',
   'list_add_usual', 'list_price', 'price_check', 'price_record',   // grocery prices on the owner's own lists; owner-approved 2026-12-05
+  'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list',   // plan drives from the phone; owner-approved 2026-12-05 (saving places and the car stay PC-only)
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
 ]);

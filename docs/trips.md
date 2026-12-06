@@ -87,8 +87,17 @@ Where things are kept, precisely:
 - Planning a trip can take up to 45 seconds, and the other trip tools up to 30, before JARVIS gives up on them.
 - When TomTom's daily limit is used up, the existing plan stays as it was and is marked as not live; it is not changed to a guess.
 
+## On the phone
+
+Ask the phone app to plan a drive ("plan a trip to Dallas Saturday at 9"), typed or held-to-talk. When Jarvis plans one, the trip globe opens: the Earth, lit by the real sun with city lights on the night side, turns to the route and dives in; at road level the map is the same TomTom night map the wallpaper uses, with live traffic. The road draws itself, then the stops drop in, and the card shows leave-by, arrival, drive time and stops. The Do tab's trip card opens it too ("Open on the globe").
+
+- **Where you are** is read on the phone (location permission, asked the first time you tap the locate button), only while the globe is open, and never sent to the PC or anywhere else. With it the card shows miles left, arrival from where you are, progress, your speed and the next stop. There is no turn-by-turn: the plan has the route line, not the turns.
+- **Map tiles** come from the PC's own tile cache (`/api/map`), so they count toward the same TomTom tile budget; one phone may pull at most 4,000 a day.
+- **The world outline** (coasts, lakes, borders, states, cities) is Natural Earth, public domain, built into the app (`scripts/make-phone-world.js` makes `android/app/src/main/assets/world.bin`).
+- `/api/trip` carries `plan.map` (`src/core/phone/tripmap.js`): the two ends by name (your start is called "Home", no address), the route, traffic spans, stops and weather points, for your own paired phone only.
+
 ## For developers
 
-- Tools (`src/core/tools/trips.js`): `vehicle_set`, `vehicle_show`, `place_save`, `place_list`, `place_forget`, `trip_plan`, `trip_history`, `trip_status`, `trip_show`, `trip_cancel`, `commute_time`. Group `trips` (`src/core/skills/trips`). None are allowed over remote chat.
+- Tools (`src/core/tools/trips.js`): `vehicle_set`, `vehicle_show`, `place_save`, `place_list`, `place_forget`, `trip_plan`, `trip_history`, `trip_status`, `trip_show`, `trip_cancel`, `commute_time`. Group `trips` (`src/core/skills/trips`). Over remote chat (the phone app and the Discord DM bridge; owner-approved 2026-12-05) `trip_plan`, `trip_cancel`, `trip_status`, `trip_show`, `trip_history`, `commute_time` and `place_list` run; `place_save`, `place_forget` and `vehicle_set` stay on the PC. A destination asked for over Discord passes through Discord like any message there.
 - Plugin (`src/core/trips/plugin.js`): builds the store, providers and service; runs `service.tick` every 60 s; feeds `leave:` items to the `leaveBy` monitor and `trip:` items to the `tripWatch` monitor through a short queue.
 - Bridge (`src/core/bridge.js`, same origin rule as `/ai/activity`): `GET /ai/trip` (the plan or `{}`), `GET /ai/commute`, `GET /ai/trip/tiles/(road|flow)/{z}/{x}/{y}.png` (z 3 to 18). Events `trip` (`op`, `id`, `rev`) and `commute` (`rev`) go out on `/ai/stream`.

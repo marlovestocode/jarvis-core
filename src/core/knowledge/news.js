@@ -5,14 +5,14 @@ const { describeAge } = require('./age');
 
 const TTL = 15 * 60000;
 const MAX_CHARS = 2500;
-const NAMES = { 'feeds.bbci.co.uk': 'BBC News', 'feeds.npr.org': 'NPR', 'feeds.arstechnica.com': 'Ars Technica', 'www.sciencedaily.com': 'ScienceDaily' };
+const NAMES = { 'feeds.bbci.co.uk': 'BBC News', 'feeds.npr.org': 'NPR', 'feeds.arstechnica.com': 'Ars Technica', 'www.sciencedaily.com': 'ScienceDaily', 'www.cbsnews.com': 'CBS News' };
 const STOP = new Set(['the', 'a', 'an', 'news', 'about', 'on', 'in', 'of', 'latest', 'today', 'any', 'and', 'for', 'headlines']);
 
 const key = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-async function getHeadlines(fetcher, { topic = '', count = 8, feeds = [] } = {}) {
-  const n = Math.max(1, Math.min(20, Math.round(Number(count) || 8)));
+async function getHeadlines(fetcher, { topic = '', count = 8, feeds = [], cap = 20 } = {}) {
+  const n = Math.max(1, Math.min(cap, Math.round(Number(count) || 8)));
   const failed = [];
   let ageMs = 0, stale = false;
   const results = await Promise.all(feeds.map(async url => {
@@ -56,6 +56,28 @@ async function getHeadlines(fetcher, { topic = '', count = 8, feeds = [] } = {})
   return { topic: words.join(' '), items: out, failed, ageMs, stale };
 }
 
+// The phone's News screen: sections of section feeds from the same sites as the user's own feeds. A section feed is used only
+// when its host is already one of the configured feeds' hosts, so this never reaches a site the allowlist does not already have.
+const SECTIONS = Object.freeze([
+  ['Top', []],
+  ['U.S.', ['https://www.cbsnews.com/latest/rss/us', 'https://feeds.npr.org/1003/rss.xml', 'https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml']],
+  ['World', ['https://www.cbsnews.com/latest/rss/world', 'https://feeds.npr.org/1004/rss.xml', 'https://feeds.bbci.co.uk/news/world/rss.xml']],
+  ['Politics', ['https://www.cbsnews.com/latest/rss/politics', 'https://feeds.npr.org/1014/rss.xml']],
+  ['Business', ['https://www.cbsnews.com/latest/rss/moneywatch', 'https://feeds.npr.org/1006/rss.xml', 'https://feeds.bbci.co.uk/news/business/rss.xml']],
+  ['Tech', ['https://feeds.arstechnica.com/arstechnica/technology-lab', 'https://www.cbsnews.com/latest/rss/technology', 'https://feeds.npr.org/1019/rss.xml', 'https://feeds.bbci.co.uk/news/technology/rss.xml']],
+  ['Science', ['https://www.sciencedaily.com/rss/top/science.xml', 'https://feeds.arstechnica.com/arstechnica/science', 'https://www.cbsnews.com/latest/rss/science', 'https://feeds.npr.org/1007/rss.xml', 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml']],
+  ['Health', ['https://www.cbsnews.com/latest/rss/health', 'https://feeds.npr.org/1128/rss.xml', 'https://feeds.bbci.co.uk/news/health/rss.xml']],
+  ['Sports', ['https://feeds.npr.org/1055/rss.xml', 'https://feeds.bbci.co.uk/sport/rss.xml']],
+  ['Culture', ['https://www.cbsnews.com/latest/rss/entertainment', 'https://feeds.npr.org/1008/rss.xml', 'https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml']],
+]);
+// [{ name, feeds }] for these configured feeds: Top is the feeds themselves; a section with no usable feed is left out
+function newsSections(feeds = []) {
+  const hosts = new Set(feeds.map(u => { try { return new URL(u).hostname; } catch { return ''; } }));
+  // a configured site's home page (https://www.cbsnews.com/) is not a feed; its RSS stands in for it in Top
+  const top = feeds.map(u => (/^https:\/\/www\.cbsnews\.com\/?$/.test(u) ? 'https://www.cbsnews.com/latest/rss/main' : u));
+  return SECTIONS.map(([name, list]) => ({ name, feeds: name === 'Top' ? top : list.filter(u => hosts.has(new URL(u).hostname)) })).filter(s => s.feeds.length);
+}
+
 function when(iso) {
   if (!iso) return 'undated';
   return iso.slice(0, 16).replace('T', ' ') + ' UTC';
@@ -74,4 +96,4 @@ function formatHeadlines(h) {
   return lines.join('\n').slice(0, MAX_CHARS);
 }
 
-module.exports = { getHeadlines, formatHeadlines };
+module.exports = { newsSections, SECTIONS, getHeadlines, formatHeadlines };

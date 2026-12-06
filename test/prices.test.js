@@ -175,7 +175,7 @@ test('store pins: a pinned store is always usual, a hidden one never', () => {
   } finally { s.done(); }
 });
 
-// ---- the regional fallback
+// ---- the regional fallback (the fake fetcher answers in the real fetcher's shape: { data, cached, ageMs })
 const BLS_ANSWER = { status: 'REQUEST_SUCCEEDED', Results: { series: [
   { seriesID: 'APU0300708111', data: [{ year: '2026', period: 'M10', value: '2.372' }, { year: '2026', period: 'M09', value: '2.5' }] },
   { seriesID: 'APU0300709112', data: [{ year: '2026', period: 'M13', value: '9' }, { year: '2026', period: 'M10', value: '3.927' }] },
@@ -189,7 +189,7 @@ test('regional: the series map, the newest monthly value, and only fixed series 
   assert.equal(seriesFor('chicken breast').id, 'APU0300FF1101');
   assert.deepEqual(latest(BLS_ANSWER.Results.series[1]), { price: 3.93, month: '2026-10' });
   const sent = [];
-  const fetcher = { postJson: async (source, url, body) => { sent.push({ source, url, body }); return BLS_ANSWER; } };
+  const fetcher = { postJson: async (source, url, body) => { sent.push({ source, url, body }); return { data: BLS_ANSWER, cached: false, ageMs: 0 }; } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbls-'));
   try {
     const r = createRegional({ fetcher, file: path.join(dir, 'bls.json'), itemKey });
@@ -210,7 +210,7 @@ test('regional: the series map, the newest monthly value, and only fixed series 
 test('regional: used only with online.prices on; off by default; the policy allows api.bls.gov only under that switch', async () => {
   assert.equal(DEFAULTS.online.prices, false);
   let calls = 0;
-  const fetcher = { postJson: async () => { calls++; return BLS_ANSWER; } };
+  const fetcher = { postJson: async () => { calls++; return { data: BLS_ANSWER, cached: false, ageMs: 0 }; } };
   const s = setup({ online: false, fetcher });
   try {
     s.lists.add('grocery', ['eggs']);
@@ -255,4 +255,56 @@ test('receipt draft: plain lines when the model wrote no JSON; nothing readable 
   assert.ok(asked[0].maxTokens >= 1000, 'a receipt needs a longer answer than a screen');
   const none = createReceiptReader({ describe: async () => 'I cannot read this.' });
   await assert.rejects(none(Buffer.from([1])), /could not read any prices/);
+});
+
+test('regional: through the real fetcher and policy (switch on), a refresh fills the cache', async () => {
+  const { createFetcher } = require('../src/core/net/fetcher');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbls-real-'));
+  try {
+    const cfg = { online: { ...DEFAULTS.online, prices: true } };
+    const seen = [];
+    const fetch = async (url, init) => { seen.push({ url: String(url), method: init?.method }); return new Response(JSON.stringify(BLS_ANSWER), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    const fetcher = createFetcher({ policy: createPolicy(() => cfg), fetch, cacheDir: path.join(dir, 'cache') });
+    const r = createRegional({ fetcher, file: path.join(dir, 'bls.json'), itemKey });
+    assert.equal(await r.refresh(), true);
+    assert.ok(seen.length >= 1 && seen.every(x => x.url === URL && x.method === 'POST'));
+    assert.equal(r.price('milk').price, 3.93);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- insights on a priced list
+test('insights: trip total, the cheaper store on shared items, price moves, area average, biggest costs, usual items due', async () => {
+  const s = setup({ online: false });
+  try {
+    const day = () => new Date(s.at()).toISOString().slice(0, 10);
+    s.book.addReceipt(receipt('Walmart', day(), [['milk', 3.2], ['eggs', 2.5], ['steak', 12], ['coffee', 9], ['bread', 2]]));
+    s.book.addReceipt(receipt('United', day(), [['milk', 3.9], ['eggs', 3.1], ['steak', 13.5]]));
+    s.advance(7);
+    s.book.addReceipt(receipt('Walmart', day(), [['eggs', 2.99], ['cereal', 4]]));
+    s.advance(7);
+    s.book.addReceipt(receipt('Walmart', day(), [['cereal', 4]]));
+    s.advance(8);
+    s.lists.add('grocery', ['milk', 'eggs', 'steak', 'coffee', 'bread', 'saffron']);
+    const p = s.prices.priceList('grocery');
+    const by = Object.fromEntries(p.insights.map(i => [i.kind, i.text]));
+    assert.match(by.total, /^About \$29\.19 for 5 of 6 items \(1 with no price yet\)\.$/);
+    assert.match(by.save, /^Walmart is \$2\.31 cheaper than United on the 3 items both have\.$/);
+    assert.match(by.up, /^eggs up \$0\.49 \(\+20%\) at Walmart since /);
+    assert.match(by.top, /^steak and coffee are 72% of the cost\.$/);
+    assert.match(by.due, /^1 usual item is due: cereal\.$/);
+    assert.equal(by.avg, undefined, 'no area average while the switch is off');
+    assert.deepEqual(p.items.find(i => i.text === 'eggs').change.delta, 0.49);
+    // Jarvis says the useful ones too
+    const said = await s.tools.list_price.run({});
+    assert.match(said, /Walmart is \$2\.31 cheaper/);
+    assert.match(said, /eggs up \$0\.49/);
+  } finally { s.done(); }
+});
+
+test('insights: an empty price book says how to start; nothing invented', () => {
+  const s = setup();
+  try {
+    s.lists.add('grocery', ['milk']);
+    assert.deepEqual(s.prices.priceList('grocery').insights.map(i => i.kind), ['start']);
+  } finally { s.done(); }
 });

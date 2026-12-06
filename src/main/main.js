@@ -552,11 +552,22 @@ ctx.engines.wake.add(windowsWake(ctx.speechHost));
 // real desktop never sees them. Windows speech is the fallback.
 const ENGINES = process.env.JARVIS_ENGINES || [path.join(__dirname, '..', '..', 'engines'), path.join(app.getPath('home'), 'AppData', 'Local', 'jarvis-core', 'engines')]
   .find(d => fs.existsSync(path.join(d, 'whisper'))) || path.join(__dirname, '..', '..', 'engines');
+// place words for the Whisper prompt: names only (never an address), the most recent trips first, the home city
+function tripTerms() {
+  const city = String(ctx.config.location?.city || '').split(',')[0];
+  try {
+    const st = ctx.trips?.store;
+    const places = (st?.places.list() || []).map(p => p.name).filter(n => n && n.toLowerCase() !== 'home');
+    const dests = (st?.history.list() || []).map(h => h.dest).filter(Boolean).slice(0, 12);
+    return [city, ...places, ...dests];
+  } catch { return [city]; }
+}
 ctx.whisper = createWhisperStt({
   exe: path.join(ENGINES, 'whisper', 'bin', 'Release', 'whisper-server.exe'), model: whisperModelPath({ dir: path.join(ENGINES, 'whisper'), name: pickSttModel(ctx.config), log: ctx.log }),
   cpuModel: path.join(ENGINES, 'whisper', 'ggml-base.en.bin'), gpu: ctx.config.sttGpu,
   // the user's own words (playlists, teams, name) are added each time, so new playlists are heard right
-  prompt: () => withTerms(sttPrompt(ctx.config.sttPrompt), [ctx.config.user.name, ...ctx.ytPlaylists.titles(), ...ctx.config.sports.follow.map(f => f.team)]), log: ctx.log,
+  // saved place names, past trip destinations and the home city too, so "plan a trip to Dallas" is heard as said (local only)
+  prompt: () => withTerms(sttPrompt(ctx.config.sttPrompt), [ctx.config.user.name, ...tripTerms(), ...ctx.ytPlaylists.titles(), ...ctx.config.sports.follow.map(f => f.team)]), log: ctx.log,
 });
 // the JARVIS voice when its files are there, else the stock British voice
 const PIPER_VOICES = [
@@ -738,7 +749,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     notifyUnlock: () => ctx.getConfig().phone?.notifyUnlock !== false,
     alert: text => { if (Notification.isSupported()) new Notification({ title: 'Jarvis phone access', body: text, silent: false }).show(); ctx.alert(text); },
     // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
-    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate) },
+    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate), hear: (pcm, rate) => ctx.whisper.hear(pcm, rate) },
     // the same normalising, dialect and phrase grouping as the PC voice; each group is made on its own and joined, so a long reply is never cut mid-phrase
     speak: async text => {
       if (!ctx.kokoro.available()) return null;
@@ -776,9 +787,26 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     // and its words are only a draft the owner checks before anything is saved
     prices: ctx.prices || null,
     receipt: ctx.prices ? require('../core/prices/receipt').createReceiptReader({ describe: o => ctx.vision.describe(o).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'read the receipt')); }), book: ctx.prices.book }) : null,
+    // the planned trip and the commute as data (the same facts trip_status speaks); no calendar titles
     trip: async () => tripData(ctx.trips?.service, true),
     // a resident's own lists and trip (no commute: it reads the owner's calendar); her inbox is kept by the phone
     personal: { lists: person => ctx.people.for(person).lists, trip: async person => tripData(ctx.people.for(person).trips?.service, false) },
+    mapTile: (layer, z, x, y) => (ctx.trips ? ctx.trips.tiles.get(layer, z, x, y) : null),
+    // the News screen: sections from the user's own feed sites (no new host), up to 40 headlines each, cached like news_headlines
+    news: async section => {
+      const { newsSections, getHeadlines } = require('../core/knowledge/news');
+      const secs = newsSections(ctx.getConfig().news?.feeds || []);
+      const s = secs.find(x => x.name === section) || secs[0];
+      if (!s) return { sections: [], section: '', items: [] };
+      const h = await getHeadlines(ctx.fetcher, { feeds: s.feeds, count: 40, cap: 40 });
+      return { sections: secs.map(x => x.name), section: s.name, items: h.items.map(i => ({ title: i.title, source: i.source, link: /^https:\/\//.test(i.link || '') ? i.link : null, published: i.published || null, summary: i.summary || '' })), at: Date.now() };
+    },
+    // PC health numbers for the phone's widget (owner OK 2026-12-06): the local sysmon snapshot, as get_system_stats reads it
+    pc: async () => {
+      const r = await fetch(`${require('../core/net/services').SYSMON}/snapshot`, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) throw new Error('Sysmon is not running');
+      return r.json();
+    },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
@@ -790,7 +818,9 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     const plan = pl ? { dest: pl.dest?.name || '', km: pl.summary?.km ?? null, travelMin: pl.summary?.travelMin ?? null, delayMin: pl.summary?.delayMin ?? 0,
       leaveAt: pl.depart?.at ?? null, arriveAt: pl.arrive?.at ?? null, advice: pl.depart?.advice?.text || null,
       stops: (pl.stops || []).map(st => ({ name: st.name, kinds: st.kinds, at: st.at })), warnings: (pl.warnings || []).map(w => w.text),
-      text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }) } : null;
+      text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }),
+      // the trip globe draws these, from this person's own plan (the owner's or the resident's, never the other's)
+      map: require('../core/phone/tripmap').tripMap(pl) } : null;
     const commute = c?.checkedAt && c.next ? { where: c.next.where, start: c.next.start, leaveAt: c.next.leaveAt, travelMin: c.next.travelMin, delayMin: c.next.delayMin, checkedAt: c.checkedAt } : null;
     return { plan, commute };
   }

@@ -141,6 +141,7 @@ private fun Composer(state: AppState, bottom: Int) {
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     var text by remember { mutableStateOf("") }
+    LaunchedEffect(state.draft) { state.draft?.let { text = it; state.draft = null } }
     val send = { if (text.isNotBlank() && !state.thinking) { haptic(TAP); state.send(text); text = "" } }
     // the composer sits on a fade, so messages scrolling under it dissolve instead of colliding with the field
     Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to p.bg.copy(alpha = 0.85f), 1f to p.bg.copy(alpha = 0.95f))).padding(start = 14.dp, end = 14.dp, bottom = bottom.dp, top = 14.dp), verticalAlignment = Alignment.Bottom) {
@@ -225,7 +226,7 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit) {
         Rich(m.text)
         m.ask?.let { q ->
             Spacer(Modifier.height(12.dp))
-            Chip("Try again", Ic.Spark, lit = true) { haptic(TAP); state.send(q) }
+            Chip(m.askLabel ?: "Try again", Ic.Spark, lit = true) { haptic(TAP); state.draft = null; state.send(q) }
         }
         if (!m.notice) {
             Spacer(Modifier.height(12.dp))

@@ -6,12 +6,13 @@
 //                        Discord alert if that is on)
 //   notifyUnlock()     → true to be told each time the phone app unlocks (config.phone.notifyUnlock)
 //   tools              → the tool registry, for the home tiles (tiles.js)
-//   voice              → { transcribe(pcm16, rate) → text }   Whisper on the PC, for hold-to-talk (Phase 2)
+//   voice              → { transcribe(pcm16, rate) → text, hear?(pcm16, rate) → { text, unsure } }   Whisper on the PC, for hold-to-talk
 //   speak(text)        → { pcm: Int16Array, rate }           Jarvis's voice (Kokoro), for a reply read aloud on the phone
 //   photo(jpeg, q)     → text                                the main local model looks at a photo (Phase 4)
 //   here(lat, lon)     → text                                the weather at the phone's place (Phase 4)
 //   globe()            → { home: { name, lat, lon } }        the home pin for the light globe (Phase 5)
 //   weather()          → { forecast, alerts }                home weather as data for the native app (knowledge/weather.js shapes)
+//   pc()               → the sysmon snapshot ({ cpu, gpu, mem }), for the PC health widget
 //   glance             → phone/glance.js: the lines Jarvis put on the app's weather card (phone_card), sent with the weather
 //   prices             → the grocery price service on the lists (src/core/prices); receipt(jpeg) → a receipt draft, read in memory
 //   allowed(url)       → the network policy for push pings (source 'phone', switch online.phone); fetch for tests
@@ -41,7 +42,7 @@ const PHOTO_Q = 'What is in this photo? Name the main things and read any import
 
 function createPhone({
   dir, chat, tools = null, alert = () => {}, notifyUnlock = () => true, log = () => {}, port = PHONE_PORT, now = Date.now,
-  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, prices = null, receipt = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
+  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, mapTile = null, news = null, pc = null, prices = null, receipt = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
   personal = null,
 }) {
   const store = createPhoneStore({ dir, now, log });
@@ -97,7 +98,7 @@ function createPhone({
   }
 
   const server = createPhoneServer({
-    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, prices, receipt, push, inbox,
+    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, push, inbox,
     personal: personal ? { lists: p => personal.lists(p), trip: personal.trip ? p => personal.trip(p) : null, inbox: inboxOf } : { lists: () => null, trip: null, inbox: inboxOf },
     isPaused: () => !!store.get().paused,
     // a resident's panic button ends her own sessions only; it does not pause the owner's phone access
