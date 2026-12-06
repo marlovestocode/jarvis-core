@@ -214,7 +214,7 @@ function createPhoneServer({
     return {
       ok: w.ok,
       weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 8) } : null,
-      alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity })),
+      alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
       waiting: inbox ? inbox.size() : 0,
       pc: pcNow,
       news: headlines,

@@ -164,7 +164,7 @@ test('the widget key reads only non-personal data and opens no session; the main
     assert.strictEqual(w.status, 200, w.text);
     assert.strictEqual(w.json.weather.current.temp, 70);
     assert.strictEqual(w.json.weather.hourly.length, 8);
-    assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate' }]);
+    assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate', ends: null }]);
     assert.strictEqual(w.json.waiting, 1);
     assert.ok(!w.text.includes('synthetic private text'));
     assert.ok(!w.text.includes('Secure loose objects'));

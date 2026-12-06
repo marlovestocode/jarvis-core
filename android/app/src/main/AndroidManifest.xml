@@ -37,5 +37,30 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_paths" />
         </provider>
+        <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->
+        <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_weather" />
+        </receiver>
+        <receiver android:name=".AlertWidgetReceiver" android:exported="true" android:label="Storm alert">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_alert" />
+        </receiver>
+        <receiver android:name=".PcWidgetReceiver" android:exported="true" android:label="PC health">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pc" />
+        </receiver>
+        <receiver android:name=".NewsWidgetReceiver" android:exported="true" android:label="News">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_news" />
+        </receiver>
+        <receiver android:name=".AskWidgetReceiver" android:exported="true" android:label="Ask Jarvis">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask" />
+        </receiver>
+        <receiver android:name=".GlanceWidgetReceiver" android:exported="true" android:label="Jarvis glance">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_glance" />
+        </receiver>
     </application>
 </manifest>

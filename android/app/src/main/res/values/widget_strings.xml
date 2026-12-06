@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_weather_desc">Home weather, what changed, and the next hours</string>
+    <string name="widget_alert_desc">Weather alerts at home</string>
+    <string name="widget_pc_desc">PC health: CPU and GPU load and heat</string>
+    <string name="widget_news_desc">The newest stories from your feeds</string>
+    <string name="widget_ask_desc">Ask Jarvis by typing or talking</string>
+    <string name="widget_glance_desc">Weather, alerts, top story and PC in one card</string>
+</resources>
