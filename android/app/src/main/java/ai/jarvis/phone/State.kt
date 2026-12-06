@@ -31,6 +31,15 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private var api = Api(host)
 
     var phase by mutableStateOf(if (deviceId != null && Keys.exists()) Phase.Locked else Phase.Pair)
+    /** This phone was paired on the PC as a resident's (Mom's): her own lists, reminders and trip; no PC health, routines or price book.
+     *  The PC decides and enforces this (it refuses the rest); the app only leaves out what she cannot use. */
+    var resident by mutableStateOf(prefs.getBoolean("resident", false))
+        private set
+    private fun setRole(dev: JSONObject?) {
+        resident = dev?.optString("role") == "resident"
+        prefs.edit().putBoolean("resident", resident).apply()
+        if (resident) { tiles.remove("pc"); prefs.edit().remove("pc").apply() }
+    }
     var error by mutableStateOf<String?>(null)
     var working by mutableStateOf(false)
 
@@ -98,6 +107,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val dev = api.post("/api/pair/native", body).getJSONObject("device")
         deviceId = dev.getString("id")
         prefs.edit().putString("host", h).putString("device", deviceId).apply()
+        setRole(dev)
         phase = Phase.Locked
         doUnlock(authorize)
     }
@@ -112,6 +122,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
         idleMs = r.optLong("idleMs", idleMs)
+        setRole(r.optJSONObject("device"))
         phase = Phase.Ready
         linked = true
         refresh()
@@ -130,7 +141,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         lock()
         Keys.reset()
         deviceId = null
-        prefs.edit().remove("device").remove("weather").remove("pc").apply()
+        prefs.edit().remove("device").remove("weather").remove("pc").remove("resident").apply()
+        resident = false
         weather = null; tiles.clear(); chat.clear()
         phase = Phase.Pair
     }
@@ -182,7 +194,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
             }.onFailure { onFail(it) }
         }
-        for (kind in listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
+        for (kind in if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
     }
 
     fun refreshTile(kind: String) {
@@ -356,7 +368,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     fun loadActions() {
         scope.launch {
-            runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
+            if (resident) routines.clear()
+            else runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/lists") }.onSuccess { j -> lists.clear(); lists.addAll(ListInfo.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true }.onFailure { onFail(it) }
         }
@@ -420,7 +433,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun suggest(text: String) {
         suggestJob?.cancel()
         val t = text.substringAfterLast(',').trim()
-        if (t.length < 2) { suggestions.clear(); return }
+        if (t.length < 2 || resident) { suggestions.clear(); return }
         suggestJob = scope.launch {
             kotlinx.coroutines.delay(180)   // wait for a pause in typing
             runCatching { api.post("/api/list/suggest", JSONObject().put("text", t)) }

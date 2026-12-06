@@ -527,6 +527,7 @@
     $('phoneServe').textContent = s.serveCommand;
     $('phoneServeWrap').hidden = !s.running;
     $('phoneCode').disabled = !s.running;
+    $('phoneCodeMom').disabled = !s.running || !s.ownerLogin;
     $('phoneNotify').checked = s.notifyUnlock !== false;
     $('phonePush').checked = !!s.push?.on;
     $('phoneTestPush').disabled = !s.push?.on || !s.push?.phones;
@@ -539,7 +540,7 @@
     $('phoneDevices').replaceChildren(...(s.devices.length ? s.devices.map(d => {
       const b = mk('button', { type: 'button', textContent: 'UNPAIR' });
       b.addEventListener('click', async () => { if (confirm(`Unpair ${d.name}? It stops working at once.`)) { await P.unpair(d.id); refresh(); } });
-      return mk('li', {}, mk('span', { textContent: `${d.name} · paired ${when(d.pairedAt)} · last seen ${when(d.lastSeen)}` }), b);
+      return mk('li', {}, mk('span', { textContent: `${d.name}${d.role === 'resident' ? ` (${d.label || d.person}'s)` : ''} · paired ${when(d.pairedAt)} · last seen ${when(d.lastSeen)}` }), b);
     }) : [mk('li', { textContent: 'None yet.' })]));
     $('phoneBlocked').replaceChildren(...(s.blocked.length ? s.blocked.map(b => {
       const u = mk('button', { type: 'button', textContent: 'UNBLOCK' });
@@ -555,7 +556,7 @@
     if (!c) { el.textContent = ''; return; }
     const tick = () => {
       const left = Math.max(0, Math.round((c.expiresAt - Date.now()) / 1000));
-      el.textContent = left ? `${c.code.slice(0, 4)} ${c.code.slice(4)}  ·  ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
+      el.textContent = left ? `${c.code.slice(0, 4)} ${c.code.slice(4)}  ·  ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${c.role === 'resident' ? "  ·  for Mom's phone" : ''}` : '';
       if (!left) clearInterval(codeTimer);
     };
     tick();
@@ -565,6 +566,7 @@
   const refresh = async () => render(await P.status());
   $('phoneOn').addEventListener('change', async e => render(await P.enable(e.target.checked)));
   $('phoneCode').addEventListener('click', async () => { await P.code(); refresh(); });
+  $('phoneCodeMom').addEventListener('click', async () => { const r = await P.code({ role: 'resident', name: 'Mom' }); if (r?.error) $('phoneCodeShow').textContent = r.error; else refresh(); });
   $('phonePanic').addEventListener('click', async () => { if (confirm('Lock down phone access now? Every phone session ends and the app stays paused until you resume it.')) render(await P.panic()); });
   $('phoneResume').addEventListener('click', async () => render(await P.resume()));
   $('phoneNotify').addEventListener('change', async e => { e.target.checked = await P.notifyUnlock(e.target.checked); });

@@ -3,7 +3,8 @@
 // Who is asking comes from `tailscale serve`: it is the only thing that can reach the server (127.0.0.1), it adds Tailscale-User-Login
 // for a device of a tailnet user, strips any copy the client sent, and sends nothing for Funnel (public) or tagged devices.
 // So: no login header = not a person's device in the tailnet (Funnel, a tagged node, or a local program) = refused.
-// Once a phone is paired, its login is the owner's; any other login is a stranger and is refused.
+// Once a phone is paired, its login is the owner's; any other login is a stranger and is refused, unless admits(id, req) says it is a
+// paired resident's own login, or a resident's pair code is live and the request is for pairing (index.js; plan 2026-12-05-phone-resident.md).
 // Failures are strikes. 5 strikes in 10 minutes blocks the key for 24 hours; the 3rd block lasts until the owner unblocks it.
 // Every refusal is logged and the owner is alerted (at most once per key per 30 minutes, and at every block).
 // The stranger only ever gets REFUSAL, fixed text, the same for every reason. Nothing is ever sent towards their device.
@@ -20,7 +21,7 @@ const LOGIN_RE = /^[^\s<>"']{1,200}$/;
 
 const one = v => (Array.isArray(v) ? v[0] : v);
 
-function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, onAttempt = () => {} } = {}) {
+function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, onAttempt = () => {}, admits = () => false } = {}) {
   if (!store || typeof store.get !== 'function' || typeof store.update !== 'function') throw new TypeError('gate needs a store');
   const strikes = new Map();   // key → [t, ...] in the window
   const buckets = new Map();   // key → { n, start }
@@ -101,7 +102,7 @@ function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, o
     if (!rateOk(id.key)) { strike(id, 'too many requests'); return { ok: false, id }; }
     if (!id.login) { strike(id, 'no tailnet identity (Funnel, a tagged device, or not via tailscale serve)'); return { ok: false, id }; }
     const owner = store.get().ownerLogin;
-    if (owner && id.login !== owner) { strike(id, 'not the owner\'s Tailscale account'); return { ok: false, id }; }
+    if (owner && id.login !== owner && admits(id, req) !== true) { strike(id, 'not the owner\'s Tailscale account'); return { ok: false, id }; }
     return { ok: true, id };
   }
 

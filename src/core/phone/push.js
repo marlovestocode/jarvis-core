@@ -86,11 +86,12 @@ function createPush({
     return n;
   }
 
-  async function sendAll() {
+  async function sendAll(only = null) {
     const s = load();
     const privateKey = crypto.createPrivateKey({ key: s.vapid.privateJwk, format: 'jwk' });
     let sent = 0, failed = 0, dropped = false;
     for (const [id, sub] of Object.entries(s.subs)) {
+      if (only && !only.has(id)) continue;
       const ok = allowed(sub.endpoint);
       if (!ok.ok) { log(`phone push: not sent (${ok.reason})`); failed++; continue; }
       try {
@@ -107,13 +108,17 @@ function createPush({
     return { sent, failed };
   }
 
-  // coalesced: several alerts inside a minute wake the phone once
-  function ping() {
+  // coalesced: several alerts inside a minute wake the phone once. ping(ids) wakes only those devices (one person's phones);
+  // ping() wakes every subscribed phone. The targets of pings that wait together are joined.
+  let want = null;   // null = nobody yet, 'all', or a Set of device ids
+  function ping(ids = null) {
     if (!Object.keys(load().subs).length) return Promise.resolve({ sent: 0, failed: 0 });
+    if (ids === null) want = 'all';
+    else if (want !== 'all') { want = want || new Set(); for (const i of ids) want.add(String(i)); }
     if (pending) return pending;
     const wait = Math.max(0, lastPing + MIN_GAP_MS - now());
     pending = sleep(wait)
-      .then(() => { lastPing = now(); return sendAll(); })
+      .then(() => { lastPing = now(); const only = want === 'all' ? null : want; want = null; return only && !only.size ? { sent: 0, failed: 0 } : sendAll(only); })
       .finally(() => { pending = null; });
     return pending;
   }

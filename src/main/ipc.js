@@ -81,7 +81,8 @@ function registerIpc(ctx) {
     ctx.saveConfig({ ...ctx.config, phone: { ...ctx.config.phone, enabled: on === true } });
     return on === true ? ctx.phone.start() : ctx.phone.stop();
   });
-  h('phone:code', () => ctx.phone?.newCode() ?? null);
+  // a pair code for the owner's phone, or for a resident (Mom) when { role: 'resident' } (plan 2026-12-05-phone-resident.md)
+  h('phone:code', o => ctx.phone?.newCode(o && o.role === 'resident' ? { role: 'resident', name: String(o.name || 'Mom').slice(0, 24) } : {}) ?? null);
   h('phone:unpair', id => ctx.phone?.unpair(String(id)) ?? false);
   h('phone:unblock', key => ctx.phone?.unblock(String(key)) ?? false);
   h('phone:panic', () => { ctx.phone?.panic('the PC'); return ctx.phone?.status() ?? null; });

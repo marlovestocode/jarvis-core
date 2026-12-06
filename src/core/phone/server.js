@@ -62,6 +62,9 @@
 //   POST /api/receipt/read { image }               a receipt photo (JPEG, like /api/photo) → a draft { store, date, lines, total, sum }; nothing saved
 //   POST /api/receipt/save { store, date, lines }  the draft as the owner fixed it → { id, store, date, lines, total }
 //   POST /api/receipt/undo { id }                  takes a saved receipt back out
+// A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
+// her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
+// are refused (403) or left out. Her panic button ends her own sessions only.
 // While phone access is paused (panic), pair, unlock, chat and tiles answer 423; the app shows why.
 // POSTs need Content-Type application/json, a body ≤ 16 KB (voice 1.4 MB, photo 2.1 MB) and an Origin equal to https://<this host>.
 const http = require('node:http');
@@ -81,6 +84,10 @@ const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/p
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const SPEAK_MAX = 1200;
 const TEXT_MAX = 2000;
+// what a resident's phone gets for the owner's things (routines, the price book, the PC and Jarvis tiles)
+const NOT_HERE = 'That is not on this phone.';
+const OWNER_ONLY = new Set(['/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
+const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
 const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
 
@@ -113,7 +120,7 @@ const SECURITY_HEADERS = {
 function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null, glance = null,
-  routines = null, lists = null, trip = null, prices = null, receipt = null, mapTile = null, news = null, pc = null,
+  routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -186,16 +193,18 @@ function createPhoneServer({
   }
 
   // home weather as data for the native app; the text the alerts carry is the NWS's, shown as text only
-  async function weatherData() {
+  // (the lines Jarvis put on the card are the owner's: a resident's phone gets none)
+  async function weatherData(device = null) {
     if (!weather) return { ok: false, error: 'Not available.' };
-    try { const w = await weather(); return { ok: true, forecast: w.forecast || null, alerts: Array.isArray(w.alerts) ? w.alerts : [], glance: glance ? glance.get() : [], at: Date.now() }; }
+    try { const w = await weather(); return { ok: true, forecast: w.forecast || null, alerts: Array.isArray(w.alerts) ? w.alerts : [], glance: glance && device?.role !== 'resident' ? glance.get() : [], at: Date.now() }; }
     catch (err) { log(`phone: weather failed: ${String(err?.message || err).slice(0, 120)}`); return { ok: false, error: 'Not available right now.', at: Date.now() }; }
   }
   // what a widget may show without the fingerprint: now and today's weather at home, alert names, how many inbox items wait, and (owner
   // OK 2026-12-06) PC health numbers and the newest headlines' titles. Nothing personal: lists, reminders and trips stay behind the unlock.
+  // A resident's widget gets her own inbox count and no PC numbers or headlines (the PC and the feeds are the owner's).
   const round = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
-  async function widgetPc() {
-    if (!pc) return null;
+  async function widgetPc(device) {
+    if (!pc || device?.role === 'resident') return null;
     const s = await pc().catch(() => null);   // sysmon down: Jarvis itself still answered, so up stays true
     const part = p => (p && (round(p.load) != null || round(p.temp) != null) ? { load: round(p.load), temp: round(p.temp) } : null);
     return { up: true, cpu: part(s?.cpu), gpu: part(s?.gpu), ram: round(s?.mem?.pct) };
@@ -209,19 +218,21 @@ function createPhoneServer({
     return { sections: (n.sections || []).map(x => text(x, 40)), section: text(n.section, 40), items: n.items.slice(0, 8).map(i => ({ title: text(i.title, 200), source: text(i.source, 60), published: i.published ? text(i.published, 40) : null })), at: n.at || Date.now() };
   }
   async function widgetData(device) {
-    const [w, pcNow, headlines] = await Promise.all([weatherData(), widgetPc(), widgetNews(device)]);
+    const [w, pcNow, headlines] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device)]);
     const f = w.forecast;
     return {
       ok: w.ok,
       weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 8) } : null,
       alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
-      waiting: inbox ? inbox.size() : 0,
+      waiting: inboxOf(device)?.size() || 0,
       pc: pcNow,
       news: headlines,
       at: Date.now(),
     };
   }
 
+  // each person's own inbox: the owner's is `inbox`, a resident's comes from personal (plan 2026-12-05-phone-resident.md)
+  const inboxOf = device => (device?.role === 'resident' ? personal?.inbox(device.person) || null : inbox);
   const nameOf = v => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
   // map tiles a phone may pull a day: TomTom's free tier is shared with the wallpaper (JARVIS stops at 40,000 tiles a day)
   const mapUse = new Map();
@@ -240,11 +251,15 @@ function createPhoneServer({
     return true;
   }
   async function action(p, body, device, id, rp, res) {
+    // a resident (plan 2026-12-05-phone-resident.md) has her own lists and trip, and no routines or price book (the PC's and the owner's)
+    const own = device.role === 'resident';
+    const lists = own ? personal?.lists(device.person) || null : ownerLists;
+    const prices = own ? null : ownerPrices;
     if (p === '/api/trip') {
-      if (!trip) return json(res, 200, { plan: null, commute: null });
-      const t = await trip();
+      const t = own ? (personal?.trip ? await personal.trip(device.person) : null) : (trip ? await trip() : null);
       return json(res, 200, { plan: t?.plan || null, commute: t?.commute || null, at: Date.now() });
     }
+    if (own && (p.startsWith('/api/routine') || OWNER_ONLY.has(p))) return json(res, 403, { error: NOT_HERE });
     if (p.startsWith('/api/routine')) {
       if (!routines) return json(res, 503, { error: 'Routines are not available on the PC.' });
       if (p === '/api/routines') return json(res, 200, { routines: routines.list() });
@@ -296,6 +311,7 @@ function createPhoneServer({
   // Grocery prices: the price book is written only through its own verbs (book.js); a receipt is read in memory and saved only as the owner
   // confirmed it. Names and prices from the phone are cleaned and bounded by the book.
   async function priceAction(p, body, device, res) {
+    const prices = ownerPrices;
     if (!prices) return json(res, 503, { error: 'Prices are not available on the PC.' });
     const book = prices.book;
     if (p === '/api/list/suggest') return json(res, 200, { names: book.suggest(String(body.text ?? '').slice(0, 60)) });
@@ -399,8 +415,9 @@ function createPhoneServer({
         return json(res, 200, await widgetData(r.device));
       }
       case '/api/weather': {
-        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
-        return json(res, 200, await weatherData());
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        return json(res, 200, await weatherData(device));
       }
       case '/api/confirm/start': {
         const device = pairing.session(bearer(req), id);
@@ -442,6 +459,7 @@ function createPhoneServer({
       case '/api/inbox/wait': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
+        const inbox = inboxOf(device);
         if (!inbox) return json(res, 200, { items: [] });
         if (waiting.has(device.id)) return json(res, 429, { error: 'already waiting' });
         waiting.add(device.id);
@@ -539,7 +557,9 @@ function createPhoneServer({
         return json(res, 200, { ok: true });
       }
       case '/api/inbox': {
-        if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        const inbox = inboxOf(device);
         return json(res, 200, { items: inbox ? inbox.take() : [] });
       }
       case '/api/here': {
@@ -559,14 +579,17 @@ function createPhoneServer({
       case '/api/tile': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
-        const t = tiles ? await tiles.get(String(body.kind || '')) : null;
+        const kind = String(body.kind || '');
+        if (device.role === 'resident' && !RESIDENT_TILES.has(kind)) return json(res, 403, { error: NOT_HERE });
+        const t = tiles ? await tiles.get(kind, device) : null;
         return t ? json(res, 200, t) : json(res, 404, { error: 'unknown tile' });
       }
       case '/api/panic': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
         onPanic(device);
-        return json(res, 200, { ok: true, paused: true });
+        // a resident's button locks her own phone only; the owner's pauses all phone access
+        return json(res, 200, { ok: true, paused: device.role !== 'resident' });
       }
       default: return json(res, 404, { error: 'not found' });
     }

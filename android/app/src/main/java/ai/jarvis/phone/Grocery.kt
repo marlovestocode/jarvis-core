@@ -306,7 +306,7 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean) {
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) send(uri, null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Chip("Scan receipt", p.accent) {
+        if (!state.resident) Chip("Scan receipt", p.accent) {
             if (state.reading) return@Chip
             haptic(TAP)
             val dir = File(ctx.cacheDir, "receipts").apply { mkdirs() }
@@ -314,7 +314,7 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean) {
             shot = f
             camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
         }
-        Chip("From photos", Muted) { if (!state.reading) { haptic(TAP); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+        if (!state.resident) Chip("From photos", Muted) { if (!state.reading) { haptic(TAP); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
         Spacer(Modifier.weight(1f))
         if (hasItems) Text("Clear list", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.clearList(list) }.padding(horizontal = 6.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium.copy(color = Warn))

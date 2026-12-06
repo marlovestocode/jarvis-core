@@ -94,6 +94,7 @@ function wireOrchestrator({ ctx, groups, timeoutMs, log }) {
   return {
     live: ctx.live, catalog: ctx.catalog, context: ctx.context, embed: ctx.embedTexts, toolIndex: ctx.toolIndex, ledger: ctx.ledger, workmem: ctx.workmem,
     bus: ctx.bus, sessions: ctx.sessions, providers: ctx.providers, tools: ctx.tools, getConfig: ctx.getConfig,
+    sessionsFor: null,   // residents' own chat stores (main.js); the eval has no resident
     systemPrompt: brain.systemPrompt, stamp: brain.nowLine, route: brain.route,
     selectGroups: (text, o) => skills.selectGroups(text, o, ctx.catalog),
     viewState: ctx.viewState,

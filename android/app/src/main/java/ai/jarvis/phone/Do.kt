@@ -57,8 +57,8 @@ fun DoScreen(state: AppState, top: Int, bottom: Int) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { TripCard(state) }
-            item { Label("Routines", Modifier.padding(start = 4.dp, top = 6.dp)) }
-            if (state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
+            if (!state.resident) item { Label("Routines", Modifier.padding(start = 4.dp, top = 6.dp)) }
+            if (!state.resident && state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
             items(state.routines, key = { "r:" + it.name }) { RoutineCard(state, it) }
             item { Label("Lists", Modifier.padding(start = 4.dp, top = 6.dp)) }
             items(state.lists, key = { "l:" + it.name }) { GroceryListCard(state, it) }

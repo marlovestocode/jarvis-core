@@ -122,7 +122,11 @@ const { parallelSafe, toolContract } = require('./skills/toolcards');
 // what the wallpaper's globe shows (core/globe/view-state.js), copied and frozen. It holds the exact view centre, so it goes to tools as ctx.globe and to routing as a
 // boolean, and nowhere else: never logged, never in a bus event, a turn trace or the journal (entity-context spec §4).
 const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
-const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : 'guest');
+// 'household' (plan docs/superpowers/plans/2026-12-05-phone-resident.md) is a resident (Mom) on her own paired phone: tainted, the guest view of the prompt
+// (none of the owner's personal context), its own tool list and her own lists, timers and trips (registry.js HOUSEHOLD_TOOLS, turn.person),
+// and her chats kept in her own session store (sessionsFor(person)), so the owner's chat list, recall and memory never read them. No store: refused.
+const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : v === 'household' ? 'household' : 'guest');
+const remoteLike = speaker => speaker === 'remote' || speaker === 'household';   // typed from away: the remote lane and budget
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
 const GUEST_DROP = { user: undefined, memory: undefined, memoryIds: [], library: undefined, media: undefined, live: undefined };
 
@@ -151,7 +155,7 @@ function toolLabel(name, args) {
 // queueWaitMs: { voice, text, remote } overrides of how long a request waits for the running turn (turn/queue.js).
 // A provider from an arbiter (turn/arbiter.js wrapRegistry) is used in the turn's lane (voice, text or remote): the turn's rounds, the interpreter,
 // the repair decodes and the tool-choice question all go through it. A plain provider is used as it always was.
-function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null, viewState = null }) {
+function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null, viewState = null, sessionsFor = null }) {
   if (intelligence === false) intelligence = OFF;   // the old loop, exactly
   else if (!intelligence) intelligence = {};
   const warner = createWarner({ bus });   // one per orchestrator: a stage that degrades every turn warns once in a while, not every turn
@@ -260,7 +264,14 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
   // the whole turn then runs inside bus.withCorr, so every event it causes (tool, net, log, ...) carries that id as corr
   async function send(sessionId, text, opts = {}) {
     const speaker = speakerOf(opts.speaker);
-    const lane = laneOfOrigin(speaker === 'remote' ? 'remote' : opts.source);
+    const lane = laneOfOrigin(remoteLike(speaker) ? 'remote' : opts.source);
+    // a household turn lives in that person's own session store; without one it does not run (fail closed: never the owner's history)
+    const person = speaker === 'household' ? String(opts.person || '') : null;
+    let store = sessions;
+    if (speaker === 'household') {
+      try { store = person && sessionsFor ? sessionsFor(person) : null; } catch { store = null; }
+      if (!store) return { reply: '', stopped: false, sessionId: null, error: 'no session store for this person' };
+    }
     if (supersedable(sessionId, speaker)) {
       flight.supersede();
       // "never mind": the running turn is dropped and nothing replaces it
@@ -279,16 +290,17 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     const ac = new AbortController();
     current = ac;
     let s;
-    try { s = (sessionId ? sessions.load(sessionId) : null) || sessions.create(); } catch (err) { if (current === ac) current = null; slot.release(); throw err; }
+    try { s = (sessionId ? store.load(sessionId) : null) || store.create(); } catch (err) { if (current === ac) current = null; slot.release(); throw err; }
     const turnId = `${s.id}:${s.messages.length}`;
-    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe })); } finally { slot.release(); }
+    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe, person, store })); } finally { slot.release(); }
   }
 
-  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe } = {}) {
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions } = {}) {
+    const sessions = store;   // a household turn saves into its person's own store (send())
     const speaker = speakerOf(speakerIn);
     const owner = speaker === 'owner';
     // turn.phase is the orchestrator's one channel for "what the turn is doing" (presence.js derives the legacy 'state' from it)
-    const origin = speaker === 'remote' ? 'remote' : source;
+    const origin = remoteLike(speaker) ? 'remote' : source;
     let phased = null;
     const phase = (p, detail) => { phased = p; bus.emit('turn.phase', detail ? { turnId, source: origin, phase: p, detail } : { turnId, source: origin, phase: p }); };
     let machine = null;   // the turn's state machine; the gate releases the reply only when it is COMPOSED
@@ -491,7 +503,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const turnNow = new Date();
       let info = {};
       let sys = null;
-      const buildSys = () => systemPrompt({ source, now: turnNow, tools: useTools || [], model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' ? { ...GUEST_DROP, guest: true } : {}) });
+      const buildSys = () => systemPrompt({ source, now: turnNow, tools: useTools || [], model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' || speaker === 'household' ? { ...GUEST_DROP, guest: true } : {}) });
       // the prep group: prompt facts, memory recall and the provider status run together, so the wait is the slowest of them, not the sum.
       // Recall waits for the prompt facts only for the profile ids it must not repeat (turn/stages/recall.js); the assembler runs beside them.
       // The machine enters RECALLING for this group when recall will run (an owner turn with a memory block); FILTERING and LINKING have no stage in this
@@ -526,7 +538,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const seenCalls = new Set();   // name+args of every call this turn
       let okTools = 0;   // tools that ran, did not fail and can back an action claim (lookups cannot)
       // tainted: text from outside (pages, files) came in this turn, or the speaker is not known to be the owner (turn.speaker says which)
-      const turn = owner ? { source, tainted: false } : { source, tainted: true, speaker };
+      const turn = owner ? { source, tainted: false } : speaker === 'household' ? { source, tainted: true, speaker, person } : { source, tainted: true, speaker };
       let question = null;   // a confirm tool is waiting for the user's yes: this is the question
       let asked = false;     // ...and the user got it (not lost to a stop or an error)
       let sentChars = 0;

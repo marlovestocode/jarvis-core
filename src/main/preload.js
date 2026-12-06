@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('jarvis', {
     phone: {
       status: () => ipcRenderer.invoke('phone:status'),
       enable: on => ipcRenderer.invoke('phone:enable', on === true),
-      code: () => ipcRenderer.invoke('phone:code'),
+      code: (o = {}) => ipcRenderer.invoke('phone:code', o && o.role === 'resident' ? { role: 'resident', name: String(o.name || 'Mom').slice(0, 24) } : {}),
       unpair: id => ipcRenderer.invoke('phone:unpair', String(id)),
       unblock: key => ipcRenderer.invoke('phone:unblock', String(key)),
       panic: () => ipcRenderer.invoke('phone:panic'),
