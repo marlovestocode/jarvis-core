@@ -24,6 +24,7 @@ enum class Phase { Pair, Locked, Ready, Paused }
 class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val appCtx = ctx.applicationContext
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -126,6 +127,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         phase = Phase.Ready
         linked = true
         refresh()
+        loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
     }
 
@@ -142,6 +144,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         Keys.reset()
         deviceId = null
         prefs.edit().remove("device").remove("weather").remove("pc").remove("resident").apply()
+        WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
         weather = null; tiles.clear(); chat.clear()
         phase = Phase.Pair
@@ -372,12 +375,26 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             else runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/lists") }.onSuccess { j -> lists.clear(); lists.addAll(ListInfo.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true }.onFailure { onFail(it) }
+            val g = WidgetSnapshot.groceryList(lists.map { it.name })
+            if (g != null && listItems[g] == null) openList(g) else saveWidgetSnapshot()
         }
+    }
+    /** The personal widgets' snapshot (owner's choice A, 2026-12-06): saved only from what this unlocked session read. */
+    private fun saveWidgetSnapshot() {
+        val name = WidgetSnapshot.groceryList(lists.map { it.name })
+        val grocery = name?.let { n -> WidgetSnapshot.Grocery(n, listItems[n].orEmpty(), lists.firstOrNull { it.name == n }?.count ?: listItems[n].orEmpty().size, priced[n]?.total?.takeIf { it > 0 }) }
+        val now = System.currentTimeMillis(); val p = trip?.plan; val c = trip?.commute
+        val leave = when {
+            p?.leaveAt != null && p.leaveAt > now -> WidgetSnapshot.Leave(p.dest, p.leaveAt, p.travelMin, p.delayMin, true)
+            c?.leaveAt != null && c.leaveAt > now -> WidgetSnapshot.Leave(c.where, c.leaveAt, c.travelMin, c.delayMin, false)
+            else -> null
+        }
+        scope.launch { runCatching { WidgetSnapshot.save(appCtx, grocery, leave); updateAllWidgets(appCtx) } }
     }
     fun openList(name: String) {
         scope.launch {
             runCatching { api.post("/api/list", JSONObject().put("name", name)) }
-                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it } }
+                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it }; saveWidgetSnapshot() }
                 .onFailure { onFail(it) }
         }
     }

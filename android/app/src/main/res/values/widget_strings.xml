@@ -6,4 +6,6 @@
     <string name="widget_news_desc">The newest stories from your feeds</string>
     <string name="widget_ask_desc">Ask Jarvis by typing or talking</string>
     <string name="widget_glance_desc">Weather, alerts, top story and PC in one card</string>
+    <string name="widget_grocery_desc">Your shopping list and total, as of your last unlock</string>
+    <string name="widget_leave_desc">When to leave for your next drive or trip</string>
 </resources>

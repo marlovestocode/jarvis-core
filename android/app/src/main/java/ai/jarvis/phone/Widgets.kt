@@ -75,6 +75,7 @@ class RefreshWidgets : ActionCallback {
 suspend fun updateAllWidgets(ctx: Context) {
     WeatherWidget().updateAll(ctx); AlertWidget().updateAll(ctx); PcWidget().updateAll(ctx)
     NewsWidget().updateAll(ctx); AskWidget().updateAll(ctx); GlanceWidget().updateAll(ctx)
+    GroceryWidget().updateAll(ctx); LeaveWidget().updateAll(ctx)
 }
 
 private val openApp = actionStartActivity<MainActivity>()
@@ -358,6 +359,85 @@ private fun AllBody(look: WidgetLook, f: WidgetFeed.Feed) {
     }
 }
 
+// ---------- personal: grocery list and leave-by, from the snapshot saved while the app was unlocked (WidgetSnapshot) ----------
+
+@Composable
+private fun Sealed(look: WidgetLook, what: String, tab: String) {
+    Card(look, tab = tab) {
+        Column {
+            Label(look, what, refresh = false)
+            Spacer(GlanceModifier.height(8.dp))
+            Text("Open Jarvis to show this. It hides itself 12 hours after you last unlocked.", style = ts(12.5.sp, Muted), maxLines = 3)
+        }
+    }
+}
+
+private fun snapStamp(at: Long) = "as of " + WidgetFeed.clock(at).lowercase().replace(" ", "")
+private fun money(v: Double) = "$" + (if (v >= 100) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.2f", v))
+
+class GroceryWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE, TALL))
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
+        provideContent { val g = s?.grocery; if (s == null || g == null) Sealed(look, "Grocery", "do") else GroceryBody(look, g, s.at) }
+    }
+}
+
+@Composable
+private fun GroceryBody(look: WidgetLook, g: WidgetSnapshot.Grocery, at: Long) {
+    val s = LocalSize.current
+    Card(look, tab = "do") {
+        Column(GlanceModifier.fillMaxSize()) {
+            Label(look, g.list, g.total?.let { money(it) } ?: "", refresh = false)
+            if (g.count == 0) { Spacer(GlanceModifier.height(8.dp)); Text("Nothing on the list.", style = ts(13.sp, Muted)) }
+            else {
+                val rows = ((s.height.value - 52) / 19).toInt().coerceIn(2, 12)
+                val shown = g.items.take(if (g.items.size > rows) rows - 1 else rows)
+                Spacer(GlanceModifier.height(4.dp))
+                if (s.width >= 200.dp && shown.size > 3) {
+                    val half = (shown.size + 1) / 2
+                    Row(GlanceModifier.fillMaxWidth()) {
+                        Column(GlanceModifier.defaultWeight()) { shown.take(half).forEach { Text("· $it", style = ts(13.sp), maxLines = 1) } }
+                        Column(GlanceModifier.defaultWeight()) { shown.drop(half).forEach { Text("· $it", style = ts(13.sp), maxLines = 1) } }
+                    }
+                } else shown.forEach { Text("· $it", style = ts(13.sp), maxLines = 1) }
+                if (g.count > shown.size) Text("+${g.count - shown.size} more", style = ts(12.sp, Muted))
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Text(snapStamp(at), style = ts(10.sp, Muted, mono = true))
+        }
+    }
+}
+
+class LeaveWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Responsive(setOf(STRIP, WIDE))
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
+        provideContent {
+            val l = s?.leave
+            when {
+                s == null -> Sealed(look, "Leave by", "do")
+                l == null || l.leaveAt < System.currentTimeMillis() -> Card(look, tab = "do") { Column { Label(look, "Leave by", snapStamp(s.at), refresh = false); Text("Nothing planned.", style = ts(13.sp, Muted)) } }
+                else -> LeaveBody(look, l, s.at)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaveBody(look: WidgetLook, l: WidgetSnapshot.Leave, at: Long) {
+    val s = LocalSize.current
+    Card(look, tab = "do") {
+        Column(GlanceModifier.fillMaxSize()) {
+            if (s.height >= 100.dp) Label(look, if (l.trip) "Trip" else "Next", snapStamp(at), refresh = false)
+            Text("Leave by ${WidgetFeed.clock(l.leaveAt)}", style = ts(16.sp, Ink, FontWeight.Medium), maxLines = 1)
+            Text(listOfNotNull(l.where.takeIf { it.isNotBlank() }?.let { "for $it" }, l.travelMin?.let { "$it min drive" }, if (l.delayMin > 0) "+${l.delayMin} min traffic" else null).joinToString(" · "), style = ts(11.5.sp, Muted), maxLines = 1)
+        }
+    }
+}
+
+class GroceryWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = GroceryWidget() }
+class LeaveWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = LeaveWidget() }
 class WeatherWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = WeatherWidget() }
 class AlertWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = AlertWidget() }
 class PcWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = PcWidget() }

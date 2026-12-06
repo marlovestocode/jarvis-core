@@ -62,5 +62,14 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_glance" />
         </receiver>
+        <!-- personal widgets: the snapshot saved while the app was unlocked (WidgetSnapshot); home screen only -->
+        <receiver android:name=".GroceryWidgetReceiver" android:exported="true" android:label="Grocery list">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_grocery" />
+        </receiver>
+        <receiver android:name=".LeaveWidgetReceiver" android:exported="true" android:label="Leave by">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_leave" />
+        </receiver>
     </application>
 </manifest>
