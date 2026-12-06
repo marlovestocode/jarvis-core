@@ -170,6 +170,20 @@ function createPriceBook({ file, log = () => {}, now = () => Date.now() }) {
     return [...last.values()].map(b => ({ store: storeName(b.store), price: b.price, at: b.at, old: now() - b.at > OLD_DAYS * DAY })).sort((a, b) => a.price - b.price);
   }
 
+  // How the newest price at a store moved from the one before it there: { delta, pct, since } or null.
+  function changeAt(text, store) {
+    const k = match(text);
+    if (!k) return null;
+    const sk = Object.keys(load().stores).find(x => storeName(x) === store) || storeKey(store);
+    const at = load().items[k].buys.filter(b => b.price != null && b.store === sk).sort((a, b) => a.at - b.at);
+    // the last two prices on different days (two lines of one receipt are one price)
+    const last = at[at.length - 1];
+    const prev = [...at].reverse().find(b => dayOf(b.at) !== dayOf(last?.at));
+    if (!last || !prev || prev.price === last.price) return null;
+    const delta = Math.round((last.price - prev.price) * 100) / 100;
+    return { delta, pct: Math.round((delta / prev.price) * 100), since: dayOf(prev.at) };
+  }
+
   function history(text) {
     const k = match(text);
     if (!k) return null;
@@ -220,12 +234,15 @@ function createPriceBook({ file, log = () => {}, now = () => Date.now() }) {
 
   // A whole list priced: each item's cheapest known price (or the regional average from `regional(text)`, or nothing), and the total
   // at each usual store. A store's total counts only items with a price there; `missing` says how many it lacks.
+  // Each row: best (cheapest known), at (price per store), regional (the fallback, only when nothing is known), avg (the regional
+  // average even when a price is known, to compare against) and change (how the best store's price moved since the price before).
   function estimate(items, { regional = () => null } = {}) {
     const stores = usualStores(4);
     const rows = items.map(text => {
       const known = pricesOf(text);
-      const r = known.length ? null : regional(text);
-      return { text, best: known[0] || null, at: Object.fromEntries(known.map(p => [p.store, p.price])), regional: r };
+      const avg = regional(text);
+      const best = known[0] || null;
+      return { text, best, at: Object.fromEntries(known.map(p => [p.store, p.price])), regional: known.length ? null : avg, avg, change: best ? changeAt(text, best.store) : null };
     });
     const totals = stores.map(s => {
       let total = 0, priced = 0;

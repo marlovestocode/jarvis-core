@@ -41,6 +41,7 @@ function createPriceTools({ prices }) {
       if (st.length) out.push(st.map(s => `${s.store} ${usd(s.total)} for ${s.priced} item${s.priced === 1 ? '' : 's'}`).join('; ') + '.');
       if (p.cheapest && st.length > 1) out.push(`${p.cheapest} is cheapest for what I know.`);
       if (p.unknown) out.push(`No price yet for ${say(p.items.filter(i => !i.best && !i.regional).map(i => i.text).slice(0, 6))}.`);
+      for (const i of (p.insights || []).filter(x => ['save', 'split', 'up', 'down', 'avg'].includes(x.kind))) out.push(i.text);
       return out.join(' ');
     },
   };

@@ -271,3 +271,40 @@ test('regional: through the real fetcher and policy (switch on), a refresh fills
     assert.equal(r.price('milk').price, 3.93);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---- insights on a priced list
+test('insights: trip total, the cheaper store on shared items, price moves, area average, biggest costs, usual items due', async () => {
+  const s = setup({ online: false });
+  try {
+    const day = () => new Date(s.at()).toISOString().slice(0, 10);
+    s.book.addReceipt(receipt('Walmart', day(), [['milk', 3.2], ['eggs', 2.5], ['steak', 12], ['coffee', 9], ['bread', 2]]));
+    s.book.addReceipt(receipt('United', day(), [['milk', 3.9], ['eggs', 3.1], ['steak', 13.5]]));
+    s.advance(7);
+    s.book.addReceipt(receipt('Walmart', day(), [['eggs', 2.99], ['cereal', 4]]));
+    s.advance(7);
+    s.book.addReceipt(receipt('Walmart', day(), [['cereal', 4]]));
+    s.advance(8);
+    s.lists.add('grocery', ['milk', 'eggs', 'steak', 'coffee', 'bread', 'saffron']);
+    const p = s.prices.priceList('grocery');
+    const by = Object.fromEntries(p.insights.map(i => [i.kind, i.text]));
+    assert.match(by.total, /^About \$29\.19 for 5 of 6 items \(1 with no price yet\)\.$/);
+    assert.match(by.save, /^Walmart is \$2\.31 cheaper than United on the 3 items both have\.$/);
+    assert.match(by.up, /^eggs up \$0\.49 \(\+20%\) at Walmart since /);
+    assert.match(by.top, /^steak and coffee are 72% of the cost\.$/);
+    assert.match(by.due, /^1 usual item is due: cereal\.$/);
+    assert.equal(by.avg, undefined, 'no area average while the switch is off');
+    assert.deepEqual(p.items.find(i => i.text === 'eggs').change.delta, 0.49);
+    // Jarvis says the useful ones too
+    const said = await s.tools.list_price.run({});
+    assert.match(said, /Walmart is \$2\.31 cheaper/);
+    assert.match(said, /eggs up \$0\.49/);
+  } finally { s.done(); }
+});
+
+test('insights: an empty price book says how to start; nothing invented', () => {
+  const s = setup();
+  try {
+    s.lists.add('grocery', ['milk']);
+    assert.deepEqual(s.prices.priceList('grocery').insights.map(i => i.kind), ['start']);
+  } finally { s.done(); }
+});

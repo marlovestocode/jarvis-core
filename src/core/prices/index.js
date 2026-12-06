@@ -4,6 +4,7 @@
 const path = require('node:path');
 const { createPriceBook, itemKey } = require('./book');
 const { createRegional } = require('./regional');
+const { insights } = require('./insights');
 
 function createPrices({ dataDir, lists, fetcher = null, getConfig = () => ({}), log = () => {}, now }) {
   const book = createPriceBook({ file: path.join(dataDir, 'prices.json'), log, now });
@@ -12,11 +13,13 @@ function createPrices({ dataDir, lists, fetcher = null, getConfig = () => ({}), 
   const online = () => { const o = getConfig()?.online || {}; return o.enabled !== false && o.prices === true; };
   const regionalPrice = text => (online() ? regional.price(text, { allowed: online }) : null);
 
-  // A list with a price on every item it can: { name, items, stores, cheapest, total, priced, estimated, unknown }.
+  // A list with a price on every item it can: { name, items, stores, cheapest, total, priced, estimated, unknown, insights }.
+  // insights: the few facts worth showing about it (insights.js).
   function priceList(name) {
     const l = lists.get(name);
     if (!l) return null;
-    return { name: l.name, ...book.estimate(l.items, { regional: regionalPrice }) };
+    const est = book.estimate(l.items, { regional: regionalPrice });
+    return { name: l.name, ...est, insights: insights(est, { usuals: book.usuals(l.name, { exclude: l.items }) }) };
   }
 
   // Put the usual items on a list: the ones due again, or (all / nothing due) the most bought. Returns what lists.add says.
