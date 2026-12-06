@@ -74,7 +74,7 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
         item {
             Row(Modifier.rise(1, born), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 WeatherTile(state.weather, state.tags["weather"], Modifier.weight(1f)) { open("weather") }
-                PcTile(state.tiles["pc"], state.tags["pc"], Modifier.weight(1f)) { open("pc") }
+                if (!state.resident) PcTile(state.tiles["pc"], state.tags["pc"], Modifier.weight(1f)) { open("pc") }
             }
         }
         item { Box(Modifier.rise(2, born)) { TextTile("alerts", state.tiles["alerts"], state.tags["alerts"], tint = if (state.weather?.alerts?.isNotEmpty() == true) Warn else null) { open("alerts") } } }

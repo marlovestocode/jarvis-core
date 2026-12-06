@@ -54,7 +54,14 @@ const tripsPlugin = Object.freeze({
     const vehicleLookup = createVehicleLookup({ fetcher: ctx.fetcher, web: ctx.web });
     const service = createTripService({ store, tomtom, places, eia, vehicleLookup, fetcher: ctx.fetcher, getConfig: ctx.getConfig, readCalendar: createCalendarReader(), bus: ctx.bus, log: ctx.log });
     const tiles = createTileCache({ dir: path.join(ctx.dataDir, 'tiles'), fetchTile: (...a) => service.tile(...a), log: ctx.log });
-    ctx.trips = { service, store, vehicleLookup, tiles, queue: createQueue(), hasKey: () => !!tomtom, keys: { tomtom: !!tomtom, google: !!places, eia: !!eia }, getConfig: ctx.getConfig };
+    // a resident's own trips (src/core/people): her own trips.json on the same providers (one key, one quota), with no calendar (the PC's
+    // calendar is the owner's, so no commute) and no bus (her plan never shows on the owner's wallpaper)
+    const forPerson = file => {
+      const own = createTripStore({ file, log: ctx.log });
+      const svc = createTripService({ store: own, tomtom, places, eia, vehicleLookup, fetcher: ctx.fetcher, getConfig: ctx.getConfig, readCalendar: async () => [], log: ctx.log });
+      return { service: svc, store: own, vehicleLookup, hasKey: () => !!tomtom, getConfig: ctx.getConfig };
+    };
+    ctx.trips = { service, store, vehicleLookup, tiles, queue: createQueue(), hasKey: () => !!tomtom, keys: { tomtom: !!tomtom, google: !!places, eia: !!eia }, getConfig: ctx.getConfig, forPerson };
   },
 
   // the dependency the `trips` skill group takes
