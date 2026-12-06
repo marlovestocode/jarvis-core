@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const MAX_HISTORY = 200, MAX_GEOCACHE = 500;
 const HIT_MS = 30 * 86400e3, MISS_MS = 86400e3;
 // Provider quotas. 'day' and 'month' are the local calendar day and month.
-const LIMITS = { tomtom: { max: 2000, per: 'day' }, 'tomtom-tiles': { max: 40000, per: 'day' }, google: { max: 300, per: 'month' } };
+const LIMITS = { tomtom: { max: 2000, per: 'day' }, 'tomtom-tiles': { max: 40000, per: 'day' }, google: { max: 300, per: 'month' }, foursquare: { max: 1500, per: 'month' } };
 const BATCHED = { 'tomtom-tiles': 16 };   // a burst of tile fetches writes the counter every 16th take; any other save flushes it too
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);

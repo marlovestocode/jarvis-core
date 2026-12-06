@@ -371,7 +371,8 @@ function createPhoneServer({
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
   async function handle(req, res) {
-    const door = gate.check(req);
+    const door = gate.check(req, { tiles: req.method === 'POST' && String(req.url).split('?')[0] === '/api/map' });
+    if (door.slow) return json(res, 429, { error: 'slow down' });
     if (!door.ok) return refuse(res);
     const id = door.id;
     const rp = rpOf(req.headers.host);

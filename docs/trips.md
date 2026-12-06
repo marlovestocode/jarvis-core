@@ -8,6 +8,7 @@ Trips need one key (TomTom). Two more keys are optional and only make the plan b
 |---|---|---|---|
 | `TOMTOM_API_KEY` | Yes | Finding addresses, routes with live traffic, stops along the route, the map and traffic tiles | Free tier: 2,500 requests a day (JARVIS stops at 2,000 for routes and 40,000 for map tiles) |
 | `GOOGLE_PLACES_API_KEY` | No | Ratings for stops, and posted pump prices at gas stations | Needs a Google Cloud billing account; JARVIS stops at 300 requests a month |
+| `FOURSQUARE_API_KEY` | No | Ratings for food stops when Google is not set or refuses (Google is tried first) | $200 free credit, then pay as you go; JARVIS stops at 1,500 requests a month (3 per plan) |
 | `EIA_API_KEY` | No | The weekly average fuel price for your state, when no pump price is known | Free |
 
 Without `TOMTOM_API_KEY` the trip tools answer with these steps and make no request, and the watch does not run.
@@ -26,6 +27,11 @@ Without `TOMTOM_API_KEY` the trip tools answer with these steps and make no requ
 2. Open "APIs and services", then "Library", and enable **Places API (New)**. The old "Places API" is not the same thing.
 3. Under "Credentials", create an API key. Restrict it to Places API (New).
 
+### Foursquare (optional)
+
+1. Sign up at <https://foursquare.com/developers> and create a project.
+2. Create a **Service API Key** (not a legacy key).
+
 ### EIA open data (optional)
 
 1. Go to <https://www.eia.gov/opendata/> and register for a free key. It arrives by email.
@@ -38,9 +44,10 @@ JARVIS reads keys from Windows user environment variables only. They are never w
 [Environment]::SetEnvironmentVariable('TOMTOM_API_KEY', 'paste-your-key-here', 'User')
 [Environment]::SetEnvironmentVariable('GOOGLE_PLACES_API_KEY', 'paste-your-key-here', 'User')   # optional
 [Environment]::SetEnvironmentVariable('EIA_API_KEY', 'paste-your-key-here', 'User')             # optional
+[Environment]::SetEnvironmentVariable('FOURSQUARE_API_KEY', 'paste-your-key-here', 'User')      # optional
 ```
 
-Then quit JARVIS completely (tray icon, Quit) and start it again; a running program does not see a changed variable. To check, ask JARVIS to plan a drive. The plugin's health snapshot lists only whether each key is set (`tomtom`, `google`, `eia`), never the value.
+Then quit JARVIS completely (tray icon, Quit) and start it again; a running program does not see a changed variable. To check, ask JARVIS to plan a drive. The plugin's health snapshot lists only whether each key is set (`tomtom`, `google`, `foursquare`, `eia`), never the value.
 
 To remove a key: `[Environment]::SetEnvironmentVariable('TOMTOM_API_KEY', $null, 'User')`, then restart.
 
@@ -60,6 +67,7 @@ Once a trip is planned JARVIS keeps it fresh (every 15 minutes, every 5 in the l
 | TomTom | Your home address and the destinations, stops and waypoints you name (to find them and route to them), and the route's points when it searches for stops along it; map tile positions | Your name, your conversations |
 | Google Places (optional) | The route line **minus its first 5 km** (so your home is not in it), to search for stops along it | Your home address, your start point |
 | Open-Meteo and the National Weather Service | Route points **minus the first 5 km** from home, to read the weather and alerts along the way. The weather at the start of the trip is read for the city in Settings, as before | Your home address |
+| Foursquare (optional) | Three points along the route **beyond its first 5 km**, to search for restaurants near them | Your home address, your start point |
 | EIA | The state from your city in Settings, for a fuel price | Anything else |
 | fueleconomy.gov (EPA) and NHTSA vPIC | The year, make and model of your car (a VIN only if you give one, and only to NHTSA; it is not stored in `trips.json` or written to the action journal) | Anything else |
 
@@ -88,6 +96,8 @@ Where things are kept, precisely:
 - When TomTom's daily limit is used up, the existing plan stays as it was and is marked as not live; it is not changed to a guess.
 
 ## On the phone
+
+Trips can go to any country TomTom can drive to; across an ocean JARVIS says there is no road route (flights are not planned).
 
 Ask the phone app to plan a drive ("plan a trip to Dallas Saturday at 9"), typed or held-to-talk. When Jarvis plans one, the trip globe opens: the Earth, lit by the real sun with city lights on the night side, turns to the route and dives in; at road level the map is the same TomTom night map the wallpaper uses, with live traffic. The road draws itself, then the stops drop in, and the card shows leave-by, arrival, drive time and stops. The Do tab's trip card opens it too ("Open on the globe").
 

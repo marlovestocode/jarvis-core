@@ -254,9 +254,9 @@ test('maps source can be switched off', () => {
   assert.match(off.allowed('https://api.tomtom.com/x', 'maps').reason, /maps lookups are off/);
 });
 
-test('the five trips hosts are allowed', () => {
+test('the six trips hosts are allowed', () => {
   const p = createPolicy(() => cfg());
-  for (const h of ['api.tomtom.com', 'places.googleapis.com', 'www.fueleconomy.gov', 'vpic.nhtsa.dot.gov', 'api.eia.gov']) {
+  for (const h of ['api.tomtom.com', 'places.googleapis.com', 'www.fueleconomy.gov', 'vpic.nhtsa.dot.gov', 'api.eia.gov', 'places-api.foursquare.com']) {
     assert.ok(BASE_HOSTS.includes(h), h);
     assert.equal(p.allowed(`https://${h}/x`, 'maps').ok, true, h);
   }

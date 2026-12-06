@@ -8,7 +8,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createPhoneStore } = require('../src/core/phone/store');
-const { createGate } = require('../src/core/phone/gate');
+const { createGate, MAP_RATE_PER_MIN } = require('../src/core/phone/gate');
 const { createPairing } = require('../src/core/phone/pairing');
 const { createPhoneServer } = require('../src/core/phone/server');
 const { createInbox } = require('../src/core/phone/push');
@@ -420,6 +420,20 @@ test('trip globe map tiles: from the PC tile cache, checked, and capped per phon
     assert.deepStrictEqual(asked, [['road', 10, 230, 410]]);
     for (const bad of [{ layer: 'sat', z: 10, x: 1, y: 1 }, { layer: 'road', z: 18, x: 1, y: 1 }, { layer: 'road', z: 3, x: 8, y: 1 }, { layer: 'road', z: 3.5, x: 1, y: 1 }]) assert.strictEqual((await s.req('/api/map', { token, body: bad })).status, 400, JSON.stringify(bad));
     assert.strictEqual((await s.req('/api/map', { body: { layer: 'road', z: 10, x: 1, y: 1 } })).status, 401);
+  } finally { s.done(); }
+});
+
+test('trip globe map tiles have their own per-minute budget: a burst never strikes or blocks the phone', async () => {
+  const s = await setup({ mapTile: async () => Buffer.from('PNG') });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const codes = [];
+    for (let i = 0; i < MAP_RATE_PER_MIN + 5; i++) codes.push((await s.req('/api/map', { token, body: { layer: 'road', z: 10, x: i % 1024, y: 410 } })).status);
+    assert.ok(codes.slice(0, MAP_RATE_PER_MIN).every(c => c === 200), 'tiles up to the map budget are served');
+    assert.deepStrictEqual(codes.slice(MAP_RATE_PER_MIN), [429, 429, 429, 429, 429], 'past it: slow down, not a strike');
+    // the phone's normal requests still pass: the tiles did not spend its 120 a minute, and nothing was blocked
+    for (let i = 0; i < 3; i++) assert.notStrictEqual((await s.req('/api/trip', { token })).status, 403);
   } finally { s.done(); }
 });
 

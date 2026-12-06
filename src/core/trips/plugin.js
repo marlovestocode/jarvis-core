@@ -1,7 +1,7 @@
 'use strict';
 // Trips and commute as a plugin: the store (trips.json), the providers (TomTom, optional Google Places and EIA), the service, its tools' group,
 // the wallpaper's routes, a one-minute watch and the queue the two monitors (leaveBy, tripWatch) read from. Keys come from the environment only
-// (TOMTOM_API_KEY, GOOGLE_PLACES_API_KEY, EIA_API_KEY) and never go into a log, a route or the health snapshot (booleans only). Setup: docs/trips.md.
+// (TOMTOM_API_KEY, GOOGLE_PLACES_API_KEY, FOURSQUARE_API_KEY, EIA_API_KEY) and never go into a log, a route or the health snapshot (booleans only). Setup: docs/trips.md.
 const path = require('node:path');
 
 const TOOLS = ['vehicle_set', 'vehicle_show', 'place_save', 'place_list', 'place_forget', 'trip_plan', 'trip_history', 'trip_status', 'trip_show', 'trip_cancel', 'commute_time'];
@@ -50,7 +50,10 @@ const tripsPlugin = Object.freeze({
 
     const store = createTripStore({ file: path.join(ctx.dataDir, 'trips.json'), log: ctx.log });
     const tomtom = env.TOMTOM_API_KEY ? createTomTom({ fetcher: ctx.fetcher, key: env.TOMTOM_API_KEY, quota: store.quota }) : null;
-    const places = createPlaces({ fetcher: ctx.fetcher, key: env.GOOGLE_PLACES_API_KEY, quota: store.quota });   // null without a key
+    const { createFoursquare, eitherPlaces } = require('./providers/foursquare');
+    const google = createPlaces({ fetcher: ctx.fetcher, key: env.GOOGLE_PLACES_API_KEY, quota: store.quota });   // null without a key
+    const foursquare = createFoursquare({ fetcher: ctx.fetcher, key: env.FOURSQUARE_API_KEY, quota: store.quota });   // null without a key
+    const places = eitherPlaces(google, foursquare);   // Google first; Foursquare when Google is missing, refused or out of quota
     const eia = createEia({ fetcher: ctx.fetcher, key: env.EIA_API_KEY });                                        // null without a key
     const vehicleLookup = createVehicleLookup({ fetcher: ctx.fetcher, web: ctx.web });
     const service = createTripService({ store, tomtom, places, eia, vehicleLookup, fetcher: ctx.fetcher, getConfig: ctx.getConfig, readCalendar: createCalendarReader(), bus: ctx.bus, log: ctx.log });
@@ -62,7 +65,7 @@ const tripsPlugin = Object.freeze({
       const svc = createTripService({ store: own, tomtom, places, eia, vehicleLookup, fetcher: ctx.fetcher, getConfig: ctx.getConfig, readCalendar: async () => [], log: ctx.log });
       return { service: svc, store: own, vehicleLookup, hasKey: () => !!tomtom, getConfig: ctx.getConfig };
     };
-    ctx.trips = { service, store, vehicleLookup, tiles, queue: createQueue(), hasKey: () => !!tomtom, keys: { tomtom: !!tomtom, google: !!places, eia: !!eia }, getConfig: ctx.getConfig, forPerson };
+    ctx.trips = { service, store, vehicleLookup, tiles, queue: createQueue(), hasKey: () => !!tomtom, keys: { tomtom: !!tomtom, google: !!google, foursquare: !!foursquare, eia: !!eia }, getConfig: ctx.getConfig, forPerson };
   },
 
   // the dependency the `trips` skill group takes

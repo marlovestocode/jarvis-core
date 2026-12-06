@@ -475,14 +475,18 @@ private class TileStore(val scope: CoroutineScope, val state: AppState) {
     val inflight = HashSet<String>()
     val missing = HashSet<String>()
     val gate = Semaphore(6)
+    @Volatile var pauseUntil = 0L
     var version by mutableIntStateOf(0)
     fun get(layer: String, z: Int, x: Int, y: Int): ImageBitmap? {
         val key = "$layer/$z/$x/$y"
         cache.get(key)?.let { return it }
-        if (key in inflight || key in missing) return null
+        if (key in inflight || key in missing || System.currentTimeMillis() < pauseUntil) return null
         inflight.add(key)
         scope.launch {
-            val bmp = gate.withPermit { runCatching { state.mapTile(layer, z, x, y) }.getOrNull() }?.let { b -> withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
+            val got = gate.withPermit { runCatching { state.mapTile(layer, z, x, y) } }
+            // the PC said slow down (429): wait a little and ask again later, never mark the tile as missing
+            if ((got.exceptionOrNull() as? ApiError)?.status == 429) { pauseUntil = System.currentTimeMillis() + 10_000; inflight.remove(key); return@launch }
+            val bmp = got.getOrNull()?.let { b -> withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
             inflight.remove(key)
             if (bmp != null) { cache.put(key, bmp); version++ } else missing.add(key)
         }
@@ -533,7 +537,7 @@ private fun stars(ds: DrawScope, frame: Long) = with(ds) {
 
 // AGSL: the ocean as a lit sphere with a soft specular glint and a fresnel rim, and the night side with its terminator
 private const val OCEAN = """
-uniform float2 c; uniform float r; uniform float3 sun; uniform half4 deep; uniform half4 day; uniform half4 rim;
+uniform float2 c; uniform float r; uniform float3 sun; layout(color) uniform half4 deep; layout(color) uniform half4 day; layout(color) uniform half4 rim;
 half4 main(float2 p) {
   float2 q = (p - c) / r; float d = dot(q, q);
   if (d > 1.0) return half4(0);
