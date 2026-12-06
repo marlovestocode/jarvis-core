@@ -175,7 +175,7 @@ test('store pins: a pinned store is always usual, a hidden one never', () => {
   } finally { s.done(); }
 });
 
-// ---- the regional fallback
+// ---- the regional fallback (the fake fetcher answers in the real fetcher's shape: { data, cached, ageMs })
 const BLS_ANSWER = { status: 'REQUEST_SUCCEEDED', Results: { series: [
   { seriesID: 'APU0300708111', data: [{ year: '2026', period: 'M10', value: '2.372' }, { year: '2026', period: 'M09', value: '2.5' }] },
   { seriesID: 'APU0300709112', data: [{ year: '2026', period: 'M13', value: '9' }, { year: '2026', period: 'M10', value: '3.927' }] },
@@ -189,7 +189,7 @@ test('regional: the series map, the newest monthly value, and only fixed series 
   assert.equal(seriesFor('chicken breast').id, 'APU0300FF1101');
   assert.deepEqual(latest(BLS_ANSWER.Results.series[1]), { price: 3.93, month: '2026-10' });
   const sent = [];
-  const fetcher = { postJson: async (source, url, body) => { sent.push({ source, url, body }); return BLS_ANSWER; } };
+  const fetcher = { postJson: async (source, url, body) => { sent.push({ source, url, body }); return { data: BLS_ANSWER, cached: false, ageMs: 0 }; } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbls-'));
   try {
     const r = createRegional({ fetcher, file: path.join(dir, 'bls.json'), itemKey });
@@ -210,7 +210,7 @@ test('regional: the series map, the newest monthly value, and only fixed series 
 test('regional: used only with online.prices on; off by default; the policy allows api.bls.gov only under that switch', async () => {
   assert.equal(DEFAULTS.online.prices, false);
   let calls = 0;
-  const fetcher = { postJson: async () => { calls++; return BLS_ANSWER; } };
+  const fetcher = { postJson: async () => { calls++; return { data: BLS_ANSWER, cached: false, ageMs: 0 }; } };
   const s = setup({ online: false, fetcher });
   try {
     s.lists.add('grocery', ['eggs']);
@@ -255,4 +255,19 @@ test('receipt draft: plain lines when the model wrote no JSON; nothing readable 
   assert.ok(asked[0].maxTokens >= 1000, 'a receipt needs a longer answer than a screen');
   const none = createReceiptReader({ describe: async () => 'I cannot read this.' });
   await assert.rejects(none(Buffer.from([1])), /could not read any prices/);
+});
+
+test('regional: through the real fetcher and policy (switch on), a refresh fills the cache', async () => {
+  const { createFetcher } = require('../src/core/net/fetcher');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbls-real-'));
+  try {
+    const cfg = { online: { ...DEFAULTS.online, prices: true } };
+    const seen = [];
+    const fetch = async (url, init) => { seen.push({ url: String(url), method: init?.method }); return new Response(JSON.stringify(BLS_ANSWER), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    const fetcher = createFetcher({ policy: createPolicy(() => cfg), fetch, cacheDir: path.join(dir, 'cache') });
+    const r = createRegional({ fetcher, file: path.join(dir, 'bls.json'), itemKey });
+    assert.equal(await r.refresh(), true);
+    assert.ok(seen.length >= 1 && seen.every(x => x.url === URL && x.method === 'POST'));
+    assert.equal(r.price('milk').price, 3.93);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
