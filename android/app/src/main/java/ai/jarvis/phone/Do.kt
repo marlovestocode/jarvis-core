@@ -90,6 +90,8 @@ private fun TripCard(state: AppState) {
                     Readout("Drive", mins(plan.travelMin), Modifier.weight(1f))
                 }
                 CountdownLine(plan.leaveAt)
+                Spacer(Modifier.height(10.dp))
+                Pill("Open on the globe  ›", LocalPalette.current.accent, Modifier.tap { GlobeNav.open = true })
                 if (plan.delayMin >= 5) { Spacer(Modifier.height(8.dp)); Pill("+${plan.delayMin} min traffic", Warn) }
                 plan.advice?.let { Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyMedium) }
                 AnimatedVisibility(open) {

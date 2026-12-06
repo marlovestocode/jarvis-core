@@ -220,3 +220,48 @@ test('whisper: GPU retries stop after the configured number; close() cancels a p
   r2.stt.close();
   assert.ok(r2.timers.every(x => x.cleared || x.ms === 3000));
 });
+
+test('whisper: asks for beam search, and hear() marks a grey-zone guess unsure (2026-12-05: "playing a script to Dallas")', async () => {
+  const lp = [-0.2, -0.8];
+  const posts = [];
+  const fetch = async (url, opts = {}) => {
+    if (!url.endsWith('/inference')) return { ok: true };
+    posts.push(opts.body);
+    const v = lp.shift();
+    return { ok: true, json: async () => ({ text: 'plan a trip to Dallas', segments: [{ text: 'plan a trip to Dallas', avg_logprob: v }] }) };
+  };
+  const stt = createWhisperStt({ exe: 'x', model: 'y', spawn: fakeSpawn(), fetch, exists });
+  assert.deepEqual(await stt.hear(new Int16Array(16000), 16000), { text: 'plan a trip to Dallas', unsure: false });
+  assert.deepEqual(await stt.hear(new Int16Array(16000), 16000), { text: 'plan a trip to Dallas', unsure: true });
+  assert.equal(posts[0].get('beam_size'), '5');
+  const greedy = createWhisperStt({ exe: 'x', model: 'y', spawn: fakeSpawn(), fetch: async (u, o = {}) => { if (u.endsWith('/inference')) posts.push(o.body); return { ok: true, json: async () => ({ text: 'hi there' }) }; }, exists, beamSize: 1 });
+  assert.equal(await greedy.transcribe(new Int16Array(16000), 16000), 'hi there');
+  assert.equal(posts.at(-1).get('beam_size'), null);
+  stt.close(); greedy.close();
+});
+
+test('whisper: a guess below minLogprob is still dropped, and the log never carries the words', async () => {
+  const lines = [];
+  const fetch = async url => (url.endsWith('/inference') ? { ok: true, json: async () => ({ text: 'secret words', segments: [{ text: 'secret words', avg_logprob: -1.6 }] }) } : { ok: true });
+  const stt = createWhisperStt({ exe: 'x', model: 'y', spawn: fakeSpawn(), fetch, exists, log: l => lines.push(l) });
+  assert.deepEqual(await stt.hear(new Int16Array(16000), 16000), { text: '', unsure: false });
+  assert.ok(lines.some(l => /stt dropped/.test(l)) && !lines.some(l => /secret/.test(l)));
+  stt.close();
+});
+
+test('levelUp: quiet speech is raised toward -3 dBFS with capped gain, DC removed, loud audio untouched, input unchanged', () => {
+  const { levelUp } = require('../src/core/voice/whisper');
+  const quiet = Int16Array.from({ length: 1600 }, (_, i) => Math.round(2000 * Math.sin(i / 5)));
+  const up = levelUp(quiet);
+  const peak = a => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  assert.ok(peak(up) > 22000 && peak(up) <= 23000, String(peak(up)));
+  assert.equal(peak(quiet) <= 2000, true, 'input not changed');
+  const hiss = Int16Array.from({ length: 1600 }, (_, i) => (i % 2 ? 10 : -10));
+  assert.ok(peak(levelUp(hiss)) <= 10 * 16 + 1, 'gain capped at +24 dB');
+  const loud = Int16Array.from({ length: 1600 }, (_, i) => Math.round(30000 * Math.sin(i / 5)));
+  assert.ok(peak(levelUp(loud)) >= peak(loud) - 100, 'never lowered (only the DC offset moves)');
+  const dc = Int16Array.from({ length: 1600 }, (_, i) => 5000 + Math.round(1000 * Math.sin(i / 5)));
+  const m = levelUp(dc).reduce((s, v) => s + v, 0) / 1600;
+  assert.ok(Math.abs(m) < 200, `DC removed (mean ${m})`);
+  assert.equal(levelUp(new Int16Array(0)).length, 0);
+});

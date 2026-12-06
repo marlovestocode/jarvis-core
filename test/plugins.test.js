@@ -84,6 +84,8 @@ test('remotePolicy equals what the hand-kept REMOTE_TOOLS already holds for thes
   const heldBy = plugin => plugin.tools.filter(t => REMOTE_TOOL_NAMES.includes(t)).sort();
   assert.deepEqual([...stockmanPlugin.remotePolicy].sort(), heldBy(stockmanPlugin));
   assert.deepEqual([...listsPlugin.remotePolicy].sort(), heldBy(listsPlugin));
+  assert.deepEqual([...tripsPlugin.remotePolicy].sort(), heldBy(tripsPlugin));
+  for (const n of ['place_save', 'place_forget', 'vehicle_set']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
   assert.deepEqual(REMOTE_TOOL_NAMES.filter(n => n.startsWith('stockman_')).sort(), [...stockmanPlugin.remotePolicy].sort());
   assert.ok(!REMOTE_TOOL_NAMES.includes('list_clear'));
   assert.ok(!listsPlugin.remotePolicy.includes('list_clear'));

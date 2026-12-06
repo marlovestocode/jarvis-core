@@ -163,7 +163,7 @@ test('the widget key reads only non-personal data and opens no session; the main
     const w = await s.widget(phone, device);
     assert.strictEqual(w.status, 200, w.text);
     assert.strictEqual(w.json.weather.current.temp, 70);
-    assert.strictEqual(w.json.weather.hourly.length, 6);
+    assert.strictEqual(w.json.weather.hourly.length, 8);
     assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate' }]);
     assert.strictEqual(w.json.waiting, 1);
     assert.ok(!w.text.includes('synthetic private text'));
@@ -172,6 +172,38 @@ test('the widget key reads only non-personal data and opens no session; the main
     assert.strictEqual(s.inbox.size(), 1, 'a widget read leaves the inbox alone');
     assert.strictEqual((await s.widget(phone, device, { key: phone.main })).status, 401);
     assert.strictEqual((await s.widget(phone, device, { purpose: 'unlock' })).status, 401);
+  } finally { s.done(); }
+});
+
+test('the widget read also carries PC health and the top headlines (owner OK 2026-12-06), as plain fields only', async () => {
+  const pc = async () => ({ cpu: { load: 34.4, temp: 52.2 }, gpu: { load: 58, temp: 61 }, mem: { pct: 47 }, net: { rx: 1, tx: 2 }, disk: { volumes: [{ mount: 'C:\\', pct: 50 }] } });
+  const items = Array.from({ length: 12 }, (_, i) => ({ title: `Story ${i}`, source: 'Synthetic News', link: 'https://example.com/a', published: '2026-12-06T00:00:00Z', summary: 'long summary text' }));
+  const news = async section => ({ sections: ['Top', 'Tech'], section: section || 'Top', items });
+  const s = await setup({ pc, news });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    const w = await s.widget(phone, device);
+    assert.strictEqual(w.status, 200, w.text);
+    assert.deepStrictEqual(w.json.pc, { up: true, cpu: { load: 34, temp: 52 }, gpu: { load: 58, temp: 61 }, ram: 47 });
+    assert.deepStrictEqual(w.json.news.sections, ['Top', 'Tech']);
+    assert.strictEqual(w.json.news.items.length, 8);
+    assert.deepStrictEqual(w.json.news.items[0], { title: 'Story 0', source: 'Synthetic News', published: '2026-12-06T00:00:00Z' });
+    assert.ok(!w.text.includes('long summary text') && !w.text.includes('example.com'));
+    assert.strictEqual(w.json.weather.hourly.length, 8);
+  } finally { s.done(); }
+});
+
+test('the widget read still answers when sysmon or the news are down', async () => {
+  const s = await setup({ pc: async () => { throw new Error('Sysmon is not running'); }, news: async () => { throw new Error('offline'); } });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    const w = await s.widget(phone, device);
+    assert.strictEqual(w.status, 200, w.text);
+    assert.deepStrictEqual(w.json.pc, { up: true, cpu: null, gpu: null, ram: null });
+    assert.strictEqual(w.json.news, null);
+    assert.strictEqual(w.json.weather.current.temp, 70);
   } finally { s.done(); }
 });
 
@@ -366,5 +398,34 @@ test('app prices: without the price book the old list answers stay as they were'
     assert.deepStrictEqual((await s.req('/api/list', { body: { name: 'grocery' }, token })).json, { name: 'Grocery', items: ['milk'] });
     assert.strictEqual((await s.req('/api/list/usual', { body: { name: 'grocery' }, token })).status, 503);
     assert.strictEqual((await s.req('/api/receipt/read', { body: { image: 'x' }, token })).status, 503);
+  } finally { s.done(); }
+});
+
+test('trip globe map tiles: from the PC tile cache, checked, and capped per phone per day', async () => {
+  const asked = [];
+  const s = await setup({ mapTile: async (layer, z, x, y) => { asked.push([layer, z, x, y]); return Buffer.from('PNG'); } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const r = await s.req('/api/map', { token, body: { layer: 'road', z: 10, x: 230, y: 410 } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(asked, [['road', 10, 230, 410]]);
+    for (const bad of [{ layer: 'sat', z: 10, x: 1, y: 1 }, { layer: 'road', z: 18, x: 1, y: 1 }, { layer: 'road', z: 3, x: 8, y: 1 }, { layer: 'road', z: 3.5, x: 1, y: 1 }]) assert.strictEqual((await s.req('/api/map', { token, body: bad })).status, 400, JSON.stringify(bad));
+    assert.strictEqual((await s.req('/api/map', { body: { layer: 'road', z: 10, x: 1, y: 1 } })).status, 401);
+  } finally { s.done(); }
+});
+
+test('news screen: sections and headlines from the PC; locked without a session; a failure is a gentle answer', async () => {
+  const asked = [];
+  const s = await setup({ news: async section => { asked.push(section); if (section === 'boom') throw new Error('x'); return { sections: ['Top', 'World'], section: section || 'Top', items: [{ title: 'Hello', source: 'NPR', link: null, published: null, summary: '' }] }; } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const r = await s.req('/api/news', { token, body: { section: 'World' } });
+    assert.deepStrictEqual(r.json.sections, ['Top', 'World']);
+    assert.strictEqual(r.json.items[0].title, 'Hello');
+    assert.strictEqual((await s.req('/api/news', { token, body: { section: 'boom' } })).json.error, 'News is not available right now.');
+    assert.strictEqual((await s.req('/api/news', { body: {} })).status, 401);
+    assert.deepStrictEqual(asked, ['World', 'boom']);
   } finally { s.done(); }
 });

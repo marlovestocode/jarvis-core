@@ -238,6 +238,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     // ---------- voice ----------
     var listening by mutableStateOf(false)
+    /** Words for the chat box to take (an unsure voice guess to fix); the box clears it once taken. */
+    var draft by mutableStateOf<String?>(null)
     /** Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message. */
     fun startTalking() {
         if (listening || thinking) return
@@ -248,14 +250,25 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
             thinking = true; step = "Listening"
             val mine = add(true, "…")
+            var planned = false
             try {
                 val last = api.stream("/api/voice", JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
+                    else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
+                }
+                if (last.optBoolean("unsure")) {
+                    // Whisper was not sure: nothing ran on the PC. Check it here instead of acting on a guess; the words go in the box to fix.
+                    val heard = chat.firstOrNull { it.id == mine }?.text.orEmpty()
+                    draft = heard
+                    val rid = add(false, "Not sure I heard that right. Send it as is, or fix it in the box below.", ask = heard, askLabel = "Yes, send it")
+                    say("Did I get that right?", rid)
+                    return@launch
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
                 if (last.optString("reply").isNotEmpty()) say(reply, rid)   // asked by voice: answered by voice
+                if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
                 add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
@@ -288,6 +301,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null }
         }
     }
+    /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
+    private fun openGlobe() { scope.launch { runCatching { api.post("/api/trip") }.onSuccess { trip = TripInfo.parse(it); tripLoaded = true } }; GlobeNav.open = true }
     fun hush() { sayJob?.cancel(); voice.stopPlaying(); speakingId = null }
 
     // ---------- chat ----------
@@ -298,12 +313,15 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         thinking = true; step = ""
         scope.launch {
             try {
+                var planned = false
                 val last = api.stream("/api/chat", JSONObject().put("text", q)) { line ->
+                    if (line.optString("status") == "trip_plan") planned = true
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
                 if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
+                if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
                 add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true, ask = q)
@@ -311,7 +329,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask)); return id }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); return id }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
@@ -321,6 +339,17 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val lists = mutableStateListOf<ListInfo>()
     val listItems = mutableStateMapOf<String, List<String>>()
     var trip by mutableStateOf<TripInfo?>(null)
+    /** Home on the globe (lat, lon), for the fly-in when nothing is planned. */
+    var home: Pair<Double, Double>? = null
+    /** The trip globe's data: the plan with its map section (route, ends, stops, weather). */
+    suspend fun tripData(): JSONObject {
+        runCatching { api.post("/api/globe") }.getOrNull()?.optJSONObject("home")?.let { home = it.optDouble("lat") to it.optDouble("lon") }
+        return api.post("/api/trip")
+    }
+    /** One News section (empty: the first), from the PC: { sections, section, items }. */
+    suspend fun news(section: String): JSONObject = api.post("/api/news", JSONObject().put("section", section))
+    /** A road or traffic map tile (PNG) from the PC's tile cache. */
+    suspend fun mapTile(layer: String, z: Int, x: Int, y: Int): ByteArray = api.postBytes("/api/map", JSONObject().put("layer", layer).put("z", z).put("x", x).put("y", y))
     var tripLoaded by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
     var acting by mutableStateOf<String?>(null)

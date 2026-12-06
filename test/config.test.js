@@ -71,13 +71,22 @@ test('config: sttModel defaults to small.en and sttGpu to true; a bare .bin file
   assert.equal(loadConfig(d).sttGpu, true);
 });
 
-test('config: sttPrompt is v0 by default; only v0, v1 or none are kept', () => {
-  assert.equal(DEFAULTS.sttPrompt, 'v0');
-  for (const [v, want] of [['v1', 'v1'], ['none', 'none'], ['v9', 'v0'], [1, 'v0']]) {
+test('config: sttPrompt is v2 by default; only v0, v1, v2 or none are kept', () => {
+  assert.equal(DEFAULTS.sttPrompt, 'v2');
+  for (const [v, want] of [['v1', 'v1'], ['v2', 'v2'], ['none', 'none'], ['v9', 'v2'], [1, 'v2']]) {
     const d = tmp();
     fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ sttPrompt: v }));
     assert.equal(loadConfig(d).sttPrompt, want, String(v));
   }
+});
+
+test('config: an older file saying v0 (the old default) moves to v2 once; v0 chosen in a current file stays', () => {
+  const old = tmp();
+  fs.writeFileSync(path.join(old, 'config.json'), JSON.stringify({ configVersion: 3, sttPrompt: 'v0' }));
+  assert.equal(loadConfig(old).sttPrompt, 'v2');
+  const now = tmp();
+  fs.writeFileSync(path.join(now, 'config.json'), JSON.stringify({ configVersion: 4, sttPrompt: 'v0' }));
+  assert.equal(loadConfig(now).sttPrompt, 'v0');
 });
 
 test('config: wakeInterrupt is now by default; now or sentence are kept', () => {

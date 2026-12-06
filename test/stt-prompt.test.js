@@ -9,8 +9,14 @@ test('stt prompt: v1 keeps every v0 term, adds command vocabulary, stays under ~
   assert.ok(STT_PROMPTS.v1.length / 4 <= 200, `~${Math.round(STT_PROMPTS.v1.length / 4)} tokens`);
 });
 
-test('stt prompt: picked by name, unknown → v1, none → empty', () => {
+test('stt prompt: picked by name, unknown → v2, none → empty', () => {
   assert.equal(sttPrompt('v0'), STT_PROMPTS.v0);
   assert.equal(sttPrompt('none'), '');
-  assert.equal(sttPrompt('zzz'), STT_PROMPTS.v1);
+  assert.equal(sttPrompt('zzz'), STT_PROMPTS.v2);
+});
+
+test('stt prompt: v2 is v1 plus the trip words, still short', () => {
+  assert.ok(STT_PROMPTS.v2.startsWith(STT_PROMPTS.v1.slice(0, -1)));
+  for (const t of ['Plan a trip to', 'drive to', 'leave by', 'traffic', 'commute']) assert.ok(STT_PROMPTS.v2.includes(t), t);
+  assert.ok(STT_PROMPTS.v2.length / 4 <= 200, `~${Math.round(STT_PROMPTS.v2.length / 4)} tokens`);
 });
