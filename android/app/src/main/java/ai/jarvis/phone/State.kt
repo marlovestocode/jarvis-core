@@ -282,7 +282,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
     fun openList(name: String) {
-        scope.launch { runCatching { api.post("/api/list", JSONObject().put("name", name)) }.onSuccess { j -> listItems[name] = j.optJSONArray("items").strings() }.onFailure { onFail(it) } }
+        scope.launch {
+            runCatching { api.post("/api/list", JSONObject().put("name", name)) }
+                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it } }
+                .onFailure { onFail(it) }
+        }
     }
     fun runRoutine(name: String) = act(name, "/api/routine/run", JSONObject().put("name", name)) { loadActions() }
     fun undoRoutine(name: String) = act(name, "/api/routine/undo", JSONObject().put("name", name)) { loadActions() }
@@ -293,9 +297,87 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun checkItem(list: String, item: String) {
         listItems[list] = listItems[list].orEmpty() - item   // at once; the PC's answer follows
-        act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item), quiet = true) { openList(list); loadActions() }
+        // checked off a shopping list = bought, so it counts toward "my usual" (not for to-do or packing lists)
+        val bought = !Regex("to ?do|task|chore|pack", RegexOption.IGNORE_CASE).containsMatchIn(list)
+        checked = list to item
+        act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item).put("bought", bought), quiet = true) { openList(list); loadActions() }
     }
     fun clearList(list: String) = act(list, "/api/list/clear", JSONObject().put("name", list)) { openList(list); loadActions() }
+
+    // ---------- grocery prices on the lists (src/core/prices on the PC) ----------
+    /** Each open list's prices, store totals and the usual items not on it. */
+    val priced = mutableStateMapOf<String, PricedList>()
+    /** Known items for what is being typed in a list's add field. */
+    val suggestions = mutableStateListOf<String>()
+    /** The last item checked off (list, item), for Undo. */
+    var checked by mutableStateOf<Pair<String, String>?>(null)
+    /** A receipt read by the PC, waiting for the owner to check it; reading = the PC is reading one now. */
+    var receipt by mutableStateOf<ReceiptDraft?>(null)
+    var reading by mutableStateOf(false)
+    /** The last saved receipt (id, words), for Undo. */
+    var savedReceipt by mutableStateOf<Pair<String, String>?>(null)
+    /** One item's price history, when its row is opened. */
+    val history = mutableStateMapOf<String, PriceHistory>()
+
+    fun uncheck() {
+        val (list, item) = checked ?: return
+        checked = null
+        addOne(list, item)
+    }
+    /** One item onto a list at once (a usual item, a suggestion, Undo): shown before the PC answers, so quick taps never wait on each other. */
+    fun addOne(list: String, item: String) {
+        suggestions.clear()
+        if (listItems[list].orEmpty().none { it.equals(item, ignoreCase = true) }) listItems[list] = listItems[list].orEmpty() + item
+        priced[list]?.let { p -> priced[list] = p.copy(usuals = p.usuals.filterNot { it.name.equals(item, ignoreCase = true) }) }
+        scope.launch {
+            runCatching { api.post("/api/list/add", JSONObject().put("name", list).put("items", org.json.JSONArray(listOf(item)))) }
+                .onSuccess { openList(list); loadActions() }
+                .onFailure { note = if (unreachable(it)) "Can't reach the PC." else (it.message ?: "That didn't work."); onFail(it); openList(list) }
+        }
+    }
+    fun addUsual(list: String, all: Boolean = false) = act(list, "/api/list/usual", JSONObject().put("name", list).put("all", all)) { openList(list); loadActions() }
+    private var suggestJob: Job? = null
+    fun suggest(text: String) {
+        suggestJob?.cancel()
+        val t = text.substringAfterLast(',').trim()
+        if (t.length < 2) { suggestions.clear(); return }
+        suggestJob = scope.launch {
+            kotlinx.coroutines.delay(180)   // wait for a pause in typing
+            runCatching { api.post("/api/list/suggest", JSONObject().put("text", t)) }
+                .onSuccess { j -> suggestions.clear(); suggestions.addAll(j.optJSONArray("names").strings()) }
+        }
+    }
+    fun loadHistory(item: String) {
+        scope.launch { runCatching { api.post("/api/price", JSONObject().put("item", item)) }.onSuccess { history[item] = PriceHistory.parse(it) }.onFailure { onFail(it) } }
+    }
+    /** A receipt photo (JPEG, base64) to the PC, which reads it in memory; the draft comes back for checking. Nothing is saved yet. */
+    fun readReceipt(jpegB64: String) {
+        if (reading) return
+        reading = true
+        scope.launch {
+            try {
+                val r = api.post("/api/receipt/read", JSONObject().put("image", jpegB64), timeoutMs = 150000)
+                if (r.optBoolean("ok")) receipt = ReceiptDraft.parse(r) else note = r.optString("error", "I could not read that receipt.")
+            } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
+            catch (e: Exception) { note = "Can't reach the PC."; onFail(e) }
+            finally { reading = false }
+        }
+    }
+    fun saveReceipt(d: ReceiptDraft, list: String) {
+        val lines = org.json.JSONArray()
+        for (l in d.lines) if (l.name.isNotBlank() && l.price.toDoubleOrNull() != null) lines.put(JSONObject().put("text", l.text).put("name", l.name.trim()).put("price", l.price.toDouble()).put("qty", l.qty))
+        act("receipt", "/api/receipt/save", JSONObject().put("store", d.store.trim()).put("date", d.date).put("lines", lines).put("list", list), quiet = true) {
+            receipt = null
+            savedReceipt = (lastId ?: "") to "Saved ${lines.length()} prices from ${d.store.trim()}."
+            openList(list)
+        }
+    }
+    fun undoReceipt(list: String) {
+        val id = savedReceipt?.first ?: return
+        savedReceipt = null
+        act("receipt", "/api/receipt/undo", JSONObject().put("id", id)) { openList(list) }
+    }
+    private var lastId: String? = null
 
     // one action; when the PC answers { confirm, action } the fingerprint signs that exact action, then it is sent again
     private fun act(what: String, path: String, body: JSONObject, quiet: Boolean = false, after: () -> Unit) {
@@ -311,6 +393,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     sig.update(Keys.message("confirm", host, ch, r.getString("action")))
                     r = api.post(path, body.put("challenge", ch).put("signature", Keys.b64u(sig.sign())), timeoutMs = 120000)
                 }
+                lastId = r.optString("id").ifEmpty { null }
                 if (!quiet || r.has("text")) note = r.optString("text").ifEmpty { if (r.optBoolean("ok", true)) "Done." else "That didn't work." }
                 after()
             } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }

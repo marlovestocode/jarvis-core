@@ -21,8 +21,11 @@ const BASE_HOSTS = Object.freeze([
   // phone app push (plan 2026-12-05-phone-app, Phase 3), source 'phone', switch online.phone, OFF by default: an EMPTY Web Push ping to the
   // owner's paired phone (Android Chrome only receives push through Google). No text goes out; the phone fetches it over Tailscale.
   'fcm.googleapis.com',
+  // grocery prices (plan "Jarvis auto pricing plan", option A, owner-approved 2026-12-05), source 'prices', switch online.prices, OFF by default:
+  // BLS monthly average retail prices for the South region, the fallback for items with no receipt price. Only fixed series ids go out.
+  'api.bls.gov',
 ]);
-const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts', 'maps', 'phone'];
+const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts', 'maps', 'phone', 'prices'];
 const { isIP } = require('node:net');
 
 function feedUrl(value) {

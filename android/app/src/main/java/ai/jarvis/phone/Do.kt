@@ -61,7 +61,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int) {
             if (state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
             items(state.routines, key = { "r:" + it.name }) { RoutineCard(state, it) }
             item { Label("Lists", Modifier.padding(start = 4.dp, top = 6.dp)) }
-            items(state.lists, key = { "l:" + it.name }) { ListCard(state, it) }
+            items(state.lists, key = { "l:" + it.name }) { GroceryListCard(state, it) }
             item { NewList(state) }
         }
         AnimatedVisibility(state.note != null, Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom + 6).dp), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -166,44 +166,6 @@ private fun RoutineCard(state: AppState, r: Routine) {
                 Text("Last run ${ago(r.lastRunAt)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                 Text("Undo", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.undoRoutine(r.name) }.padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ListCard(state: AppState, l: ListInfo) {
-    val p = LocalPalette.current
-    val haptic = rememberHaptics()
-    var open by rememberSaveable(l.name) { mutableStateOf(false) }
-    var text by rememberSaveable(l.name) { mutableStateOf("") }
-    Glass(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clickable { haptic(TICK); open = !open; if (open) state.openList(l.name) }, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.List, p.accentSoft, 20.dp)
-            Spacer(Modifier.width(12.dp))
-            Text(l.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text("${l.count}", style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, color = Muted))
-        }
-        AnimatedVisibility(open) {
-            Column(Modifier.padding(top = 12.dp)) {
-                val items = state.listItems[l.name]
-                if (items == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium)
-                else if (items.isEmpty()) Text("Empty.", style = MaterialTheme.typography.bodyMedium)
-                for (it in items.orEmpty()) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { haptic(CONFIRM); state.checkItem(l.name, it) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).border(1.4.dp, p.accent.copy(alpha = 0.7f), CircleShape))
-                        Spacer(Modifier.width(12.dp))
-                        Text(it, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Field(text, { text = it }, "Add items (commas for several)", MaterialTheme.typography.bodyLarge, keyboard = KeyboardOptions(imeAction = ImeAction.Done),
-                    onDone = { if (text.isNotBlank()) { haptic(TAP); state.addItems(l.name, text); text = "" } })
-                if (!items.isNullOrEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text("Clear list", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.clearList(l.name) }.padding(horizontal = 6.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium.copy(color = Warn))
-                }
             }
         }
     }
