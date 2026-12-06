@@ -70,6 +70,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { REFUSAL } = require('./gate');
 const { rpOf } = require('./pairing');
 
@@ -89,6 +90,7 @@ const NOT_HERE = 'That is not on this phone.';
 const OWNER_ONLY = new Set(['/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
 const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
+const NEWS_WIDGET_MS = 10 * 60000;   // the widgets' headlines: the feeds are read at most this often
 const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
 
 const STATIC = new Map([
@@ -207,22 +209,37 @@ function createPhoneServer({
     if (!pc || device?.role === 'resident') return null;
     const s = await pc().catch(() => null);   // sysmon down: Jarvis itself still answered, so up stays true
     const part = p => (p && (round(p.load) != null || round(p.temp) != null) ? { load: round(p.load), temp: round(p.temp) } : null);
-    return { up: true, cpu: part(s?.cpu), gpu: part(s?.gpu), ram: round(s?.mem?.pct) };
+    const vols = Array.isArray(s?.disk?.volumes) ? s.disk.volumes.filter(v => v && Number.isFinite(v.pct)) : [];
+    const fullest = vols.length ? vols.reduce((a, b) => (b.pct > a.pct ? b : a)) : null;
+    return {
+      up: true, cpu: part(s?.cpu), gpu: part(s?.gpu), ram: round(s?.mem?.pct),
+      disk: fullest ? { mount: String(fullest.mount || '').replace(/[\\:]+$/, '').slice(0, 8), pct: round(fullest.pct) } : null,
+      net: s?.net ? { rx: round(s.net.rx), tx: round(s.net.tx) } : null,
+      uptime: Math.round(os.uptime()), jarvisUp: Math.round(process.uptime()),
+    };
   }
+  // the first section's newest 8 and every other section's newest 4, each with its first line; the feeds are read at most every 10 minutes
+  let newsCache = null;
   async function widgetNews(device) {
     // a resident's phone gets none: the sections come from the owner's own feeds
     if (!news || device?.role === 'resident') return null;
+    if (newsCache && Date.now() - newsCache.at < NEWS_WIDGET_MS) return newsCache;
     const n = await news('').catch(() => null);
-    if (!n || !Array.isArray(n.items)) return null;
+    if (!n || !Array.isArray(n.items)) return newsCache;
     const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
-    return { sections: (n.sections || []).map(x => text(x, 40)), section: text(n.section, 40), items: n.items.slice(0, 8).map(i => ({ title: text(i.title, 200), source: text(i.source, 60), published: i.published ? text(i.published, 40) : null })), at: n.at || Date.now() };
+    const story = i => ({ title: text(i.title, 200), source: text(i.source, 60), published: i.published ? text(i.published, 40) : null, summary: text(i.summary, 180) });
+    const names = (n.sections || []).map(x => text(x, 40)).slice(0, 8);
+    const rest = await Promise.all(names.filter(s => s && s !== n.section).map(s => news(s)
+      .then(r => ({ name: s, items: (r?.items || []).slice(0, 4).map(story) })).catch(() => ({ name: s, items: [] }))));
+    newsCache = { sections: names, section: text(n.section, 40), items: n.items.slice(0, 8).map(story), more: rest.filter(r => r.items.length), at: Date.now() };
+    return newsCache;
   }
   async function widgetData(device) {
     const [w, pcNow, headlines] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device)]);
     const f = w.forecast;
     return {
       ok: w.ok,
-      weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 8) } : null,
+      weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 12), days: (f.days || []).slice(0, 3), aqi: f.aqi || null } : null,
       alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
       waiting: inboxOf(device)?.size() || 0,
       pc: pcNow,

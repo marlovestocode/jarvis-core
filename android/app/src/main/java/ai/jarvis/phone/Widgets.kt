@@ -3,7 +3,7 @@ package ai.jarvis.phone
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -12,6 +12,7 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
@@ -19,7 +20,6 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -30,6 +30,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -44,13 +45,15 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 
-// The home-screen widgets (owner OK 2026-12-06; design preview artifact UqHKsGbKsWXWuiAH5idhCY). They read the app's look from its
-// settings (Jarvis Disc gold, or the chosen accent) and their data from WidgetFeed: weather, alerts, PC health and headlines only.
-// Tapping opens the app (still behind its fingerprint lock); the refresh mark reads the PC again.
+// The home-screen widgets (owner OK 2026-12-06; v2 design artifact F221nc9n33rXsfVqAx4kQj). Each one leads with a sentence that says
+// what matters (WidgetWords), then the numbers behind it, laid out for its real size (SizeMode.Exact). Weather, alerts, PC and news
+// come from the widget key's read (WidgetFeed); grocery and leave-by from the snapshot saved while the app was unlocked
+// (WidgetSnapshot). They take the app's look (Jarvis Disc gold, or the chosen accent). Tapping opens the app, still behind its lock.
 
 /** The app's look, from the same settings the app saves (State.saveLook). */
 data class WidgetLook(val accent: Color, val soft: Color, val disc: Boolean) {
     val bg get() = if (disc) R.drawable.widget_bg_disc else R.drawable.widget_bg
+    val chip get() = if (disc) Color(0xFF221A10) else Color(0xFF1C1926)
     companion object {
         fun of(ctx: Context): WidgetLook {
             val p = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
@@ -69,6 +72,15 @@ class RefreshWidgets : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         WidgetFeed.get(context, force = true)
         updateAllWidgets(context)
+    }
+}
+
+private val SectionKey = ActionParameters.Key<String>("section")
+/** A news section chip: that section shows in place. */
+class NewsSection : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        context.getSharedPreferences("jarvis.widget", Context.MODE_PRIVATE).edit().putString("newsSection", parameters[SectionKey] ?: "").apply()
+        NewsWidget().updateAll(context)
     }
 }
 
@@ -92,38 +104,56 @@ private fun Card(look: WidgetLook, alert: Boolean = false, tab: String? = null, 
 
 /** "J  WEATHER · HOME ............ 7:40 ↻" */
 @Composable
-private fun Label(look: WidgetLook, text: String, right: String = "", refresh: Boolean = true) {
+private fun Label(look: WidgetLook, text: String, right: String = "", refresh: Boolean = true, rightColor: Color = Muted) {
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Image(ImageProvider(R.drawable.ic_mono), "Jarvis", GlanceModifier.size(16.dp), colorFilter = ColorFilter.tint(cp(look.accent)))
         Spacer(GlanceModifier.width(5.dp))
         Text(text.uppercase(), style = ts(9.5.sp, Muted, FontWeight.Medium, mono = true), maxLines = 1, modifier = GlanceModifier.defaultWeight())
-        if (right.isNotEmpty()) Text(right, style = ts(10.sp, Muted, mono = true), maxLines = 1)
+        if (right.isNotEmpty()) Text(right, style = ts(10.sp, rightColor, mono = true), maxLines = 1)
         if (refresh) Text("  ↻", style = ts(12.sp, look.accent), modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgets>()))
     }
 }
 
 @Composable
-private fun Empty(look: WidgetLook, what: String) {
+private fun Empty(look: WidgetLook, what: String, text: String = "Open Jarvis once to link this widget, and keep the PC on Tailscale.") {
     Card(look) {
         Column {
             Label(look, what)
             Spacer(GlanceModifier.height(8.dp))
-            Text("Open Jarvis once to link this widget, and keep the PC on Tailscale.", style = ts(13.sp, Muted), maxLines = 3)
+            Text(text, style = ts(13.sp, Muted), maxLines = 3)
         }
     }
 }
 
+@Composable
+private fun Chart(bitmap: android.graphics.Bitmap, w: Dp, h: Dp, what: String) {
+    Image(ImageProvider(bitmap), what, GlanceModifier.width(w).height(h), contentScale = ContentScale.FillBounds)
+}
+
+@Composable
+private fun Chip(look: WidgetLook, label: String, value: String, sub: String, modifier: GlanceModifier) {
+    Column(modifier.cornerRadius(12.dp).background(cp(look.chip)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+        Text(label, style = ts(8.5.sp, Muted, FontWeight.Medium, mono = true), maxLines = 1)
+        Text(value, style = ts(13.sp, Ink, FontWeight.Medium), maxLines = 1)
+        if (sub.isNotEmpty()) Text(sub, style = ts(9.5.sp, Muted, mono = true), maxLines = 1)
+    }
+}
+
 private fun stamp(f: WidgetFeed.Feed) = (if (f.fresh) "" else "as of ") + WidgetFeed.clock(f.at).lowercase().replace(" ", "")
+private fun density(ctx: Context) = ctx.resources.displayMetrics.density
+private fun px(dp: Dp, d: Float) = (dp.value * d).toInt()
+private const val PAD = 28   // the card's horizontal padding, both sides, in dp
 
-// ---------- weather: small = readout, medium = + what changed, large = + hourly strip ----------
+private fun icon(kind: String) = when (kind) {
+    "rain" -> R.drawable.widget_ic_rain; "wind" -> R.drawable.widget_ic_wind; "temp" -> R.drawable.widget_ic_temp
+    "air" -> R.drawable.widget_ic_air; "alert" -> R.drawable.widget_ic_alert; else -> R.drawable.widget_ic_sun
+}
+private fun iconColor(kind: String, look: WidgetLook) = when (kind) { "rain" -> WidgetArt.Rain; "alert" -> Warn; "sun" -> Sun; else -> look.accent }
 
-private val SMALL = DpSize(110.dp, 110.dp)
-private val WIDE = DpSize(250.dp, 110.dp)
-private val TALL = DpSize(250.dp, 200.dp)
-private val STRIP = DpSize(250.dp, 50.dp)
+// ---------- weather ----------
 
 class WeatherWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE, TALL))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
         provideContent { if (f?.temp == null) Empty(look, "Weather") else WeatherBody(look, f) }
@@ -132,46 +162,91 @@ class WeatherWidget : GlanceAppWidget() {
 
 @Composable
 private fun WeatherBody(look: WidgetLook, f: WidgetFeed.Feed) {
-    val s = LocalSize.current
-    Card(look, tab = "weather") {
+    val s = LocalSize.current; val d = density(LocalContext.current)
+    val cw = s.width - PAD.dp
+    Card(look, alert = false, tab = "weather") {
         Column(GlanceModifier.fillMaxSize()) {
-            Label(look, if (s.width < 200.dp) "Weather" else "Weather · ${f.place.ifBlank { "home" }}", if (s.width < 200.dp) "" else stamp(f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${f.temp}°", style = ts(if (s.width < 200.dp) 38.sp else 44.sp, Ink, FontWeight.Normal))
-                if (s.width >= 200.dp) Column(GlanceModifier.padding(start = 10.dp)) {
-                    Text(f.cond, style = ts(14.sp), maxLines = 1)
-                    Text(listOfNotNull(f.high?.let { "H $it°" }, f.low?.let { "L $it°" }, f.wind?.let { "wind $it mph" }).joinToString("  "), style = ts(11.sp, Muted, mono = true), maxLines = 1)
+            when {
+                s.width < 220.dp -> {
+                    Label(look, "Weather", stamp(f), refresh = false)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("${f.temp}°", style = ts(40.sp))
+                        Column(GlanceModifier.padding(start = 6.dp, bottom = 4.dp)) {
+                            f.feels?.let { Text("feels $it°", style = ts(10.5.sp, Muted, mono = true)) }
+                            Text("H${f.high ?: "–"} L${f.low ?: "–"}", style = ts(10.5.sp, Muted, mono = true))
+                        }
+                    }
+                    Text(WidgetWords.weatherShort(f), style = ts(12.sp, look.soft), maxLines = 3)
+                    Spacer(GlanceModifier.defaultWeight())
+                    if (s.height >= 150.dp) Chart(WidgetArt.hours(f.hours.take(8), px(cw, d), px(26.dp, d), d, look.accent, labels = false), cw, 26.dp, "Next hours")
                 }
-            }
-            if (s.width < 200.dp) Text(f.cond, style = ts(12.sp, Muted), maxLines = 2)
-            else Text(f.insight(), style = ts(12.5.sp, look.soft), maxLines = 2)
-            if (s.height >= 190.dp && f.hours.isNotEmpty()) {
-                Spacer(GlanceModifier.defaultWeight())
-                HourStrip(look, f.hours)
+                s.height < 230.dp -> {
+                    Label(look, "Weather · ${f.place.ifBlank { "home" }}", "updated ${stamp(f)}")
+                    Row(GlanceModifier.fillMaxWidth().padding(top = 4.dp)) {
+                        Column(GlanceModifier.width(118.dp)) {
+                            Text("${f.temp}°", style = ts(46.sp))
+                            Text(f.cond, style = ts(12.5.sp), maxLines = 1)
+                            Text(listOfNotNull(f.feels?.let { "feels $it°" }, "H${f.high ?: "–"} L${f.low ?: "–"}").joinToString(" · "), style = ts(10.sp, Muted, mono = true), maxLines = 2)
+                        }
+                        Column(GlanceModifier.defaultWeight()) {
+                            WidgetWords.weatherFacts(f, if (s.height >= 190.dp) 4 else 3).forEach { fact ->
+                                Row(GlanceModifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                                    Image(ImageProvider(icon(fact.kind)), null, GlanceModifier.size(13.dp).padding(top = 1.dp), colorFilter = ColorFilter.tint(cp(iconColor(fact.kind, look))))
+                                    Text(" " + fact.text, style = ts(11.5.sp, Ink), maxLines = 2)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(GlanceModifier.defaultWeight())
+                    Chart(WidgetArt.hours(f.hours, px(cw, d), px(28.dp, d), d, look.accent, labels = false), cw, 28.dp, "Next 12 hours")
+                }
+                else -> WeatherTall(look, f, cw, d, s.height)
             }
         }
     }
 }
 
 @Composable
-private fun HourStrip(look: WidgetLook, hours: List<WidgetFeed.Hour>) {
-    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        hours.take(8).forEach { h ->
-            Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(h.label, style = ts(10.sp, Muted, mono = true))
-                Text(h.temp?.let { "$it°" } ?: "–", style = ts(12.sp, Ink, FontWeight.Medium))
-                Box(GlanceModifier.height(22.dp), contentAlignment = Alignment.BottomCenter) {
-                    Box(GlanceModifier.width(6.dp).height(((h.rain ?: 0) * 0.22f).coerceAtLeast(2f).dp).cornerRadius(3.dp).background(cp(look.accent.copy(alpha = if ((h.rain ?: 0) > 0) 0.9f else 0.25f)))) {}
-                }
+private fun androidx.glance.layout.ColumnScope.WeatherTall(look: WidgetLook, f: WidgetFeed.Feed, cw: Dp, d: Float, h: Dp) {
+    val today = f.days.firstOrNull()
+    Label(look, "Weather · ${f.place.ifBlank { "home" }}", "updated ${stamp(f)}")
+    Row(GlanceModifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${f.temp}°", style = ts(52.sp))
+        Column(GlanceModifier.padding(start = 10.dp)) {
+            Text(f.cond + (WidgetWords.rain(f.hours)?.let { if (it.start > 0) ", rain coming" else ", raining" } ?: ""), style = ts(14.sp), maxLines = 1)
+            Text(listOfNotNull(f.feels?.let { "feels $it°" }, "H${f.high ?: "–"} L${f.low ?: "–"}",
+                today?.sunrise?.takeIf { it.isNotBlank() }?.let { "${WidgetFeed.clock24(it).lowercase().replace(" ", "")}–${WidgetFeed.clock24(today.sunset).lowercase().replace(" ", "")}" }).joinToString(" · "),
+                style = ts(10.sp, Muted, mono = true), maxLines = 1)
+        }
+    }
+    Text(WidgetWords.weatherStory(f), style = ts(12.5.sp, look.soft), maxLines = if (h >= 400.dp) 5 else 4, modifier = GlanceModifier.padding(top = 4.dp))
+    Row(GlanceModifier.fillMaxWidth().padding(top = 7.dp)) {
+        Chip(look, "WIND", "${f.wind ?: "–"} ${f.windDir}".trim(), f.gusts?.let { "gusts $it" } ?: "", GlanceModifier.defaultWeight())
+        Spacer(GlanceModifier.width(6.dp))
+        Chip(look, "HUMIDITY", f.humidity?.let { "$it%" } ?: "–", f.feels?.let { "feels $it°" } ?: "", GlanceModifier.defaultWeight())
+        Spacer(GlanceModifier.width(6.dp))
+        Chip(look, "AIR · UV", f.aqi?.let { "${f.aqiCat.substringBefore(' ').ifBlank { "AQI" }} $it" } ?: "–", today?.uv?.let { "UV ${Math.round(it)}" } ?: "", GlanceModifier.defaultWeight())
+    }
+    val chartH = if (h >= 400.dp) 84.dp else 62.dp
+    Spacer(GlanceModifier.height(6.dp))
+    Chart(WidgetArt.hours(f.hours, px(cw, d), px(chartH, d), d, look.accent, labels = true), cw, chartH, "Next 12 hours, temperature and rain")
+    Spacer(GlanceModifier.defaultWeight())
+    Row(GlanceModifier.fillMaxWidth()) {
+        f.days.take(3).forEachIndexed { i, day ->
+            if (i > 0) Spacer(GlanceModifier.width(6.dp))
+            Column(GlanceModifier.defaultWeight().cornerRadius(12.dp).background(cp(look.chip)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+                Text(day.label, style = ts(10.sp, Muted), maxLines = 1)
+                Text("${day.high ?: "–"}° / ${day.low ?: "–"}°", style = ts(12.5.sp, Ink, FontWeight.Medium), maxLines = 1)
+                Text(if ((day.rain ?: 0) >= 20) "${day.rain}% rain" else day.cond.lowercase().ifBlank { "dry" }, style = ts(10.sp, if ((day.rain ?: 0) >= 20) WidgetArt.Rain else Muted), maxLines = 1)
             }
         }
     }
 }
 
-// ---------- storm alert: a strip, red while the NWS has one for home ----------
+// ---------- storm alert ----------
 
 class AlertWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(STRIP, WIDE))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
         provideContent { if (f == null) Empty(look, "Alerts") else AlertBody(look, f) }
@@ -181,101 +256,63 @@ class AlertWidget : GlanceAppWidget() {
 @Composable
 private fun AlertBody(look: WidgetLook, f: WidgetFeed.Feed) {
     val a = f.alerts.firstOrNull()
+    val s = LocalSize.current
     Card(look, alert = a != null, tab = "weather") {
         Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Box(GlanceModifier.size(10.dp).cornerRadius(5.dp).background(cp(if (a != null) Warn else Good))) {}
+            Image(ImageProvider(if (a != null) R.drawable.widget_ic_alert else R.drawable.widget_ic_sun), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(if (a != null) Warn else Good)))
             Spacer(GlanceModifier.width(10.dp))
             Column(GlanceModifier.defaultWeight()) {
                 Text(a?.first ?: "No alerts at home", style = ts(14.sp, Ink, FontWeight.Medium), maxLines = 1)
                 val more = if (f.alerts.size > 1) " · +${f.alerts.size - 1} more" else ""
-                Text(if (a != null) (a.second.takeIf { it.isNotBlank() }?.let { "Until ${WidgetFeed.clockOf(it) ?: it}" } ?: "In effect") + more else "Checked ${stamp(f)}", style = ts(11.5.sp, Muted), maxLines = 1)
+                val line = if (a != null) (a.second.takeIf { it.isNotBlank() }?.let { "Until ${WidgetFeed.clockOf(it) ?: it}" } ?: "In effect") + more
+                    else (WidgetWords.rainLine(f, short = true) ?: WidgetWords.windLine(f) ?: "Quiet weather") + " · checked ${stamp(f)}"
+                Text(line, style = ts(11.5.sp, Muted), maxLines = if (s.height >= 100.dp) 2 else 1)
             }
             Text("↻", style = ts(13.sp, look.accent), modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgets>()))
         }
     }
 }
 
-// ---------- PC health: up dot, CPU and GPU bars, RAM ----------
+// ---------- PC health ----------
 
 class PcWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
         provideContent { if (f == null) Empty(look, "PC") else PcBody(look, f) }
     }
 }
 
-private fun heat(t: Int?) = when { t == null -> Muted; t >= 85 -> Warn; t >= 75 -> Sun; else -> Good }
-
 @Composable
 private fun PcBody(look: WidgetLook, f: WidgetFeed.Feed) {
+    val s = LocalSize.current; val d = density(LocalContext.current)
     val up = f.fresh && f.pcUp
+    val p = f.pc
+    val words = WidgetWords.pcLine(f)
     Card(look, tab = "pc") {
         Column(GlanceModifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(cp(if (up) Good else Warn))) {}
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(cp(if (!up) Warn else if (words.startsWith("All")) Good else Sun))) {}
                 Spacer(GlanceModifier.width(6.dp))
-                Text(if (up) "PC" else "PC AWAY", style = ts(9.5.sp, Muted, FontWeight.Medium, mono = true), modifier = GlanceModifier.defaultWeight())
-                Text("↻", style = ts(12.sp, look.accent), modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgets>()))
+                Text(if (s.width < 220.dp) "PC" else "PC HEALTH", style = ts(9.5.sp, Muted, FontWeight.Medium, mono = true), modifier = GlanceModifier.defaultWeight())
+                if (up && p != null && p.uptime > 0) Text("up ${WidgetWords.duration(p.uptime)}", style = ts(10.sp, Muted, mono = true))
+                Text("  ↻", style = ts(12.sp, look.accent), modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgets>()))
             }
-            val pc = f.pc
-            if (pc == null || (pc.cpuLoad == null && pc.gpuLoad == null)) {
-                Spacer(GlanceModifier.height(8.dp))
-                Text(if (up) "Jarvis is up. Sysmon has no numbers yet." else "Jarvis isn't answering. Last seen ${WidgetFeed.clock(f.at)}.", style = ts(12.5.sp, Muted), maxLines = 3)
-            } else {
-                Meter(look, "CPU", pc.cpuLoad, pc.cpuTemp)
-                Meter(look, "GPU", pc.gpuLoad, pc.gpuTemp)
+            val hasNums = p != null && (p.cpuLoad != null || p.gpuLoad != null)
+            if (s.width < 220.dp) {
+                Text(words, style = ts(12.sp, look.soft), maxLines = 3, modifier = GlanceModifier.padding(top = 4.dp))
                 Spacer(GlanceModifier.defaultWeight())
-                Text(listOfNotNull(pc.ram?.let { "RAM $it%" }, if (up) null else "as of ${WidgetFeed.clock(f.at)}").joinToString(" · "), style = ts(11.sp, Muted), maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Meter(look: WidgetLook, name: String, load: Int?, temp: Int?) {
-    Column(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
-        Row(GlanceModifier.fillMaxWidth()) {
-            Text(name, style = ts(12.sp, Ink, mono = true), modifier = GlanceModifier.defaultWeight())
-            Text(listOfNotNull(load?.let { "$it%" }, temp?.let { "$it°C" }).joinToString("  "), style = ts(12.sp, heat(temp), mono = true))
-        }
-        LinearProgressIndicator(((load ?: 0) / 100f).coerceIn(0f, 1f), GlanceModifier.fillMaxWidth().height(5.dp).padding(top = 3.dp), color = cp(look.accent), backgroundColor = cp(Color(0x14FFFFFF)))
-    }
-}
-
-// ---------- news: list with section and "new" marks; small = the top story ----------
-
-class NewsWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE, TALL, DpSize(250.dp, 300.dp)))
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
-        provideContent {
-            when {
-                f == null -> Empty(look, "News")
-                f.stories.isEmpty() -> Card(look, tab = "news") { Column { Label(look, "News", stamp(f)); Spacer(GlanceModifier.height(8.dp)); Text("No headlines from the PC yet.", style = ts(13.sp, Muted), maxLines = 2) } }
-                else -> NewsBody(look, f)
-            }
-        }
-    }
-}
-
-@Composable
-private fun NewsBody(look: WidgetLook, f: WidgetFeed.Feed) {
-    val s = LocalSize.current
-    Card(look, tab = "news") {
-        Column(GlanceModifier.fillMaxSize()) {
-            Label(look, if (s.width < 200.dp) "News" else "News · ${f.section}", if (f.newCount > 0) "${f.newCount} new" else stamp(f))
-            if (s.width < 200.dp || s.height < 150.dp) {
-                val top = f.stories.first()
-                Spacer(GlanceModifier.height(6.dp))
-                Text(top.title, style = ts(14.sp, Ink, FontWeight.Medium), maxLines = if (s.width < 200.dp) 4 else 2)
-                Text(listOf(top.source, top.age).filter { it.isNotBlank() }.joinToString(" · "), style = ts(11.sp, Muted), maxLines = 1)
+                if (hasNums) { val cw = s.width - PAD.dp; Chart(WidgetArt.rings(p!!, px(cw, d), px(64.dp, d), d, look.accent), cw, 64.dp, "CPU, GPU and memory") }
             } else {
-                val n = ((s.height.value - 40) / 46).toInt().coerceIn(2, 8)
-                f.stories.take(n).forEach { st ->
-                    Column(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
-                        Text((if (st.new) "● " else "") + st.title, style = ts(13.sp, if (st.new) look.soft else Ink), maxLines = 2)
-                        Text(listOf(st.source, st.age).filter { it.isNotBlank() }.joinToString(" · "), style = ts(10.5.sp, Muted), maxLines = 1)
+                Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
+                    if (hasNums) { Chart(WidgetArt.rings(p!!, px(168.dp, d), px(72.dp, d), d, look.accent), 168.dp, 72.dp, "CPU, GPU and memory"); Spacer(GlanceModifier.width(10.dp)) }
+                    Column(GlanceModifier.defaultWeight()) {
+                        Text(words, style = ts(12.5.sp, look.soft), maxLines = 3)
+                        if (p != null) {
+                            p.diskPct?.let { Text("Drive ${p.diskMount.ifBlank { "C" }}: $it% full", style = ts(11.sp, if (it >= 90) Warn else Muted), maxLines = 1) }
+                            if (p.rx != null) Text("Net ↓ ${WidgetWords.rate(p.rx)} ↑ ${WidgetWords.rate(p.tx)}", style = ts(11.sp, Muted), maxLines = 1)
+                            if (p.jarvisUp > 0) Text("Jarvis up ${WidgetWords.duration(p.jarvisUp)}", style = ts(11.sp, Muted), maxLines = 1)
+                        }
                     }
                 }
             }
@@ -283,10 +320,82 @@ private fun NewsBody(look: WidgetLook, f: WidgetFeed.Feed) {
     }
 }
 
-// ---------- Ask Jarvis: the mark, a prompt, and the mic ----------
+// ---------- news ----------
+
+class NewsWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
+        val pick = context.getSharedPreferences("jarvis.widget", Context.MODE_PRIVATE).getString("newsSection", "").orEmpty()
+        provideContent {
+            when {
+                f == null -> Empty(look, "News")
+                f.stories.isEmpty() -> Empty(look, "News", "No headlines from the PC yet.")
+                else -> NewsBody(look, f, pick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryRow(look: WidgetLook, st: WidgetFeed.Story, outlets: Int, lines: Int, size: TextUnit = 12.5.sp) {
+    Column(GlanceModifier.fillMaxWidth().padding(top = 5.dp)) {
+        Text((if (st.new) "● " else "") + st.title, style = ts(size, if (st.new) look.soft else Ink), maxLines = lines)
+        Text(listOf(st.source, st.age, if (outlets >= 2) "$outlets outlets" else "").filter { it.isNotBlank() }.joinToString(" · "), style = ts(10.sp, Muted), maxLines = 1)
+    }
+}
+
+@Composable
+private fun NewsBody(look: WidgetLook, f: WidgetFeed.Feed, pick: String) {
+    val s = LocalSize.current
+    val all = f.sections.flatMap { it.stories }.distinctBy { it.title }
+    val outlets = WidgetWords.outlets(all)
+    val sec = f.sections.firstOrNull { it.name == pick } ?: f.sections.first()
+    val newLabel = if (f.newCount > 0) "${f.newCount} new" else stamp(f)
+    Card(look, tab = "news") {
+        Column(GlanceModifier.fillMaxSize()) {
+            when {
+                s.width < 220.dp -> {
+                    Label(look, "News", newLabel, refresh = false, rightColor = if (f.newCount > 0) look.accent else Muted)
+                    val n = ((s.height.value - 28) / 44).toInt().coerceIn(1, 8)
+                    sec.stories.take(n).forEach { StoryRow(look, it, outlets[it.title] ?: 1, 2, 12.sp) }
+                }
+                s.height < 230.dp -> {
+                    Label(look, "News · ${sec.name}", newLabel, rightColor = if (f.newCount > 0) look.accent else Muted)
+                    val top = sec.stories.first()
+                    Text(top.title, style = ts(14.sp, Ink, FontWeight.Medium), maxLines = 2, modifier = GlanceModifier.padding(top = 5.dp))
+                    Text(listOf(top.summary.take(110), top.source + " · " + top.age).filter { it.isNotBlank() }.joinToString("  "), style = ts(11.sp, Muted), maxLines = 1)
+                    val n = ((s.height.value - 100) / 36).toInt().coerceIn(1, 6)
+                    sec.stories.drop(1).take(n).forEach { StoryRow(look, it, outlets[it.title] ?: 1, 1) }
+                }
+                else -> {
+                    Label(look, "News brief", stamp(f))
+                    Text(WidgetWords.newsBrief(f), style = ts(12.5.sp, look.soft), maxLines = 3, modifier = GlanceModifier.padding(top = 4.dp))
+                    Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
+                        f.sections.take(if (s.width >= 300.dp) 5 else 4).forEach { x ->
+                            val on = x.name == sec.name
+                            Text("${x.name} ${x.stories.count { it.new }.takeIf { it > 0 } ?: x.stories.size}", style = ts(10.sp, if (on) Color(0xFF120D06) else Muted, FontWeight.Medium, mono = true), maxLines = 1,
+                                modifier = GlanceModifier.cornerRadius(10.dp).background(cp(if (on) look.accent else look.chip)).padding(horizontal = 7.dp, vertical = 3.dp)
+                                    .clickable(actionRunCallback<NewsSection>(actionParametersOf(SectionKey to x.name))))
+                            Spacer(GlanceModifier.width(4.dp))
+                        }
+                    }
+                    val top = sec.stories.first()
+                    Text(top.title, style = ts(15.sp, Ink, FontWeight.Medium), maxLines = 2, modifier = GlanceModifier.padding(top = 7.dp))
+                    if (top.summary.isNotBlank()) Text(top.summary, style = ts(11.5.sp, Muted), maxLines = 2)
+                    Text(listOf(top.source, top.age, (outlets[top.title] ?: 1).takeIf { it >= 2 }?.let { "$it outlets" } ?: "").filter { it.isNotBlank() }.joinToString(" · "), style = ts(10.sp, look.accent), maxLines = 1)
+                    val n = ((s.height.value - 200) / 38).toInt().coerceIn(1, 10)
+                    sec.stories.drop(1).take(n).forEach { StoryRow(look, it, outlets[it.title] ?: 1, if (s.height >= 420.dp) 2 else 1) }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Ask Jarvis ----------
 
 class AskWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(DpSize(60.dp, 60.dp), STRIP))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val look = WidgetLook.of(context)
         provideContent { AskBody(look) }
@@ -298,63 +407,66 @@ private fun AskBody(look: WidgetLook) {
     val s = LocalSize.current
     Box(GlanceModifier.fillMaxSize().cornerRadius(999.dp).background(ImageProvider(look.bg)).clickable(openTab("chat")).padding(6.dp), contentAlignment = Alignment.Center) {
         if (s.width < 120.dp) Image(ImageProvider(R.drawable.ic_mono), "Ask Jarvis", GlanceModifier.size(44.dp), colorFilter = ColorFilter.tint(cp(look.accent)))
-        else Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Image(ImageProvider(R.drawable.ic_mono), "Jarvis", GlanceModifier.size(40.dp), colorFilter = ColorFilter.tint(cp(look.accent)))
-            Column(GlanceModifier.defaultWeight().padding(start = 8.dp)) {
-                Text("Ask Jarvis", style = ts(14.sp, Ink, FontWeight.Medium))
-                Text("Tap to type · mic to talk", style = ts(11.sp, Muted), maxLines = 1)
-            }
-            Box(GlanceModifier.size(40.dp).cornerRadius(20.dp).background(cp(look.accent)).clickable(openTab("voice")), contentAlignment = Alignment.Center) {
-                Image(ImageProvider(R.drawable.widget_mic), "Talk to Jarvis", GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(Color(0xFF120D06))))
-            }
-        }
-    }
-}
-
-// ---------- Jarvis glance: one big card with weather, alert, PC and the top story ----------
-
-class GlanceWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(TALL, DpSize(250.dp, 300.dp)))
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
-        provideContent { if (f == null) Empty(look, "Jarvis") else AllBody(look, f) }
+        else AskBar(look)
     }
 }
 
 @Composable
-private fun AllBody(look: WidgetLook, f: WidgetFeed.Feed) {
+private fun AskBar(look: WidgetLook) {
+    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Image(ImageProvider(R.drawable.ic_mono), "Jarvis", GlanceModifier.size(36.dp), colorFilter = ColorFilter.tint(cp(look.accent)))
+        Column(GlanceModifier.defaultWeight().padding(start = 8.dp).clickable(openTab("chat"))) {
+            Text("Ask Jarvis", style = ts(14.sp, Ink, FontWeight.Medium))
+            Text("Tap to type · mic to talk", style = ts(11.sp, Muted), maxLines = 1)
+        }
+        Box(GlanceModifier.size(38.dp).cornerRadius(19.dp).background(cp(look.accent)).clickable(openTab("voice")), contentAlignment = Alignment.Center) {
+            Image(ImageProvider(R.drawable.widget_mic), "Talk to Jarvis", GlanceModifier.size(18.dp), colorFilter = ColorFilter.tint(cp(Color(0xFF120D06))))
+        }
+    }
+}
+
+// ---------- Jarvis briefing: the day in one card ----------
+
+class GlanceWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val f = WidgetFeed.get(context); val snap = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
+        provideContent { if (f == null && snap == null) Empty(look, "Jarvis") else BriefBody(look, f, snap) }
+    }
+}
+
+@Composable
+private fun BriefRow(look: WidgetLook, tag: String, text: String, color: Color = Ink, tagColor: Color = Muted, tab: String? = null) {
+    Row(GlanceModifier.fillMaxWidth().padding(top = 5.dp).let { if (tab != null) it.clickable(openTab(tab)) else it }, verticalAlignment = Alignment.CenterVertically) {
+        Text(tag, style = ts(8.5.sp, tagColor, FontWeight.Medium, mono = true), maxLines = 1,
+            modifier = GlanceModifier.width(62.dp).cornerRadius(9.dp).background(cp(look.chip)).padding(horizontal = 6.dp, vertical = 2.dp))
+        Text("  $text", style = ts(12.sp, color), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+    }
+}
+
+@Composable
+private fun BriefBody(look: WidgetLook, f: WidgetFeed.Feed?, snap: WidgetSnapshot.Snap?) {
     val s = LocalSize.current
+    val hour = java.time.LocalTime.now().hour
+    val now = System.currentTimeMillis()
     Card(look) {
         Column(GlanceModifier.fillMaxSize()) {
-            Label(look, "Jarvis", stamp(f))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.clickable(openTab("weather"))) {
-                Text(f.temp?.let { "$it°" } ?: "–", style = ts(40.sp))
-                Column(GlanceModifier.padding(start = 10.dp)) {
-                    Text(f.cond, style = ts(14.sp), maxLines = 1)
-                    Text(f.insight(), style = ts(12.sp, look.soft), maxLines = 2)
-                }
+            Label(look, "Jarvis", f?.let { stamp(it) } ?: "")
+            Text(WidgetWords.day(f, snap, hour, now), style = ts(if (s.height >= 300.dp) 17.sp else 15.sp, Ink, FontWeight.Normal), maxLines = if (s.height >= 300.dp) 5 else 3,
+                modifier = GlanceModifier.padding(top = 6.dp))
+            if (f != null) {
+                BriefRow(look, "WEATHER", listOfNotNull("${f.temp ?: "–"}° ${f.cond.lowercase()}", WidgetWords.rainLine(f, short = true)?.trimEnd('.'), f.gusts?.takeIf { it >= 25 }?.let { "gusts $it" }).joinToString(", "), tab = "weather")
+                f.alerts.firstOrNull()?.let { BriefRow(look, "ALERT", it.first + (it.second.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${WidgetFeed.clockOf(e) ?: e}" } ?: ""), Warn, Warn, "weather") }
             }
-            f.alerts.firstOrNull()?.let { a ->
-                Row(GlanceModifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(cp(Warn))) {}
-                    Text("  ${a.first}", style = ts(12.5.sp, Warn, FontWeight.Medium), maxLines = 1)
-                }
+            if (s.height >= 260.dp) {
+                snap?.leave?.takeIf { it.leaveAt > now }?.let { l -> BriefRow(look, "NEXT", "Leave ${WidgetFeed.clock(l.leaveAt)}${if (l.where.isNotBlank()) " for ${l.where}" else ""}${l.travelMin?.let { " · $it min" } ?: ""}", tab = "do") }
+                snap?.grocery?.takeIf { it.count > 0 }?.let { g -> BriefRow(look, "LIST", "${g.list} · ${g.count} items${g.total?.let { " · about $" + Math.round(it) } ?: ""}", tab = "do") }
+                f?.stories?.firstOrNull()?.let { BriefRow(look, "NEWS", it.title + if (f.newCount > 0) " · ${f.newCount} new" else "", tab = "news") }
+                f?.takeIf { it.pc != null || !it.pcUp }?.let { BriefRow(look, "PC", WidgetWords.pcLine(it).trimEnd('.'), if (it.fresh && it.pcUp && WidgetWords.pcLine(it).startsWith("All")) Good else Sun, tab = "pc") }
+                if (snap != null) Text("Personal rows as of ${WidgetFeed.clock(snap.at)}", style = ts(9.5.sp, Muted, mono = true), modifier = GlanceModifier.padding(top = 4.dp))
             }
-            f.stories.firstOrNull()?.let { st ->
-                Column(GlanceModifier.padding(top = 8.dp).clickable(openTab("news"))) {
-                    Text("TOP STORY", style = ts(9.5.sp, Muted, FontWeight.Medium, mono = true))
-                    Text(st.title, style = ts(13.sp), maxLines = 2)
-                }
-            }
-            if (s.height >= 280.dp && f.hours.isNotEmpty()) { Spacer(GlanceModifier.height(8.dp)); HourStrip(look, f.hours) }
             Spacer(GlanceModifier.defaultWeight())
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(cp(if (f.fresh && f.pcUp) Good else Warn))) {}
-                val pc = f.pc
-                Text("  " + if (f.fresh && f.pcUp) listOfNotNull("PC", pc?.cpuTemp?.let { "CPU $it°" }, pc?.gpuTemp?.let { "GPU $it°" }).joinToString(" · ") else "PC away",
-                    style = ts(11.sp, Muted, mono = true), modifier = GlanceModifier.defaultWeight().clickable(openTab("pc")))
-                Text("Ask ›", style = ts(12.sp, look.accent, FontWeight.Medium), modifier = GlanceModifier.clickable(openTab("chat")))
-            }
+            if (s.height >= 220.dp) Box(GlanceModifier.fillMaxWidth().cornerRadius(999.dp).background(cp(look.chip)).padding(horizontal = 6.dp, vertical = 4.dp)) { AskBar(look) }
         }
     }
 }
@@ -376,7 +488,7 @@ private fun snapStamp(at: Long) = "as of " + WidgetFeed.clock(at).lowercase().re
 private fun money(v: Double) = "$" + (if (v >= 100) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.2f", v))
 
 class GroceryWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE, TALL))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
         provideContent { val g = s?.grocery; if (s == null || g == null) Sealed(look, "Grocery", "do") else GroceryBody(look, g, s.at) }
@@ -388,13 +500,16 @@ private fun GroceryBody(look: WidgetLook, g: WidgetSnapshot.Grocery, at: Long) {
     val s = LocalSize.current
     Card(look, tab = "do") {
         Column(GlanceModifier.fillMaxSize()) {
-            Label(look, g.list, g.total?.let { money(it) } ?: "", refresh = false)
+            Label(look, g.list, g.total?.let { "about " + money(it) } ?: "", refresh = false, rightColor = look.accent)
+            Text("${g.count} ${if (g.count == 1) "item" else "items"} to get" + (g.total?.let { ", about ${money(it)} all told." } ?: "."), style = ts(12.sp, look.soft), maxLines = 1, modifier = GlanceModifier.padding(top = 3.dp))
             if (g.count == 0) { Spacer(GlanceModifier.height(8.dp)); Text("Nothing on the list.", style = ts(13.sp, Muted)) }
             else {
-                val rows = ((s.height.value - 52) / 19).toInt().coerceIn(2, 12)
-                val shown = g.items.take(if (g.items.size > rows) rows - 1 else rows)
+                val rows = ((s.height.value - 70) / 19).toInt().coerceIn(2, 12)
+                val cols = if (s.width >= 220.dp) 2 else 1
+                val fit = rows * cols
+                val shown = g.items.take(if (g.items.size > fit) fit - 1 else fit)
                 Spacer(GlanceModifier.height(4.dp))
-                if (s.width >= 200.dp && shown.size > 3) {
+                if (cols == 2 && shown.size > 3) {
                     val half = (shown.size + 1) / 2
                     Row(GlanceModifier.fillMaxWidth()) {
                         Column(GlanceModifier.defaultWeight()) { shown.take(half).forEach { Text("· $it", style = ts(13.sp), maxLines = 1) } }
@@ -410,7 +525,7 @@ private fun GroceryBody(look: WidgetLook, g: WidgetSnapshot.Grocery, at: Long) {
 }
 
 class LeaveWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(STRIP, WIDE))
+    override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
         provideContent {

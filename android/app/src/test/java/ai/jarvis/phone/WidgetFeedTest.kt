@@ -5,31 +5,63 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// synthetic weather only
+// synthetic weather, PC numbers and headlines only
 class WidgetFeedTest {
-    private fun feed(hours: List<WidgetFeed.Hour>, temp: Int = 41, feels: Int = 41, high: Int = 48, alerts: List<Pair<String, String>> = emptyList()) =
-        WidgetFeed.Feed("Home", "°F", temp, feels, "Cloudy", high, 33, 12, hours, alerts, 0, null, false, "", emptyList(), 0, emptyList(), 0L, true)
+    private fun h(hour: Int, temp: Int, rain: Int) = WidgetFeed.Hour(WidgetFeed.hourLabel("2026-12-06T%02d:00".format(hour)), hour, temp, rain, "")
+    private fun st(t: String, src: String, new: Boolean = false) = WidgetFeed.Story(t, src, "1h", "", new, 60)
+    private fun feed(
+        hours: List<WidgetFeed.Hour> = emptyList(), alerts: List<Pair<String, String>> = emptyList(), gusts: Int? = null,
+        pc: WidgetFeed.Pc? = null, pcUp: Boolean = true, stories: List<WidgetFeed.Story> = emptyList(), more: List<WidgetFeed.Section> = emptyList(), newCount: Int = 0,
+    ) = WidgetFeed.Feed(
+        "Home", "°F", 41, 41, "Cloudy", 60, 8, gusts, "NW", null, "", hours,
+        listOf(WidgetFeed.Day("Today", 48, 33, 10, null, "Cloudy", null, "07:12", "16:41", null)), alerts, 0,
+        pc, pcUp, "Top", stories, more, newCount, null, 0L, 1L, true,
+    )
 
     @Test fun hourLabels() {
         assertEquals("12a", WidgetFeed.hourLabel("2026-12-06T00:00"))
         assertEquals("9a", WidgetFeed.hourLabel("2026-12-06T09:00"))
         assertEquals("12p", WidgetFeed.hourLabel("2026-12-06T12:00"))
         assertEquals("3p", WidgetFeed.hourLabel("2026-12-06T15:00"))
+        assertEquals("7:12 AM", WidgetFeed.clock24("07:12"))
+        assertEquals("4:41 PM", WidgetFeed.clock24("16:41"))
     }
 
-    @Test fun alertThenRainThenChange() {
-        val hours = listOf(WidgetFeed.Hour("1p", 45, 10), WidgetFeed.Hour("2p", 44, 20), WidgetFeed.Hour("3p", 43, 70))
-        val r = WidgetFeed.insights(feed(hours, alerts = listOf("Wind Advisory" to "")), prevTemp = 36, prevAt = 1L, tomorrowHigh = 56)
-        assertEquals("Wind Advisory in effect", r[0])
-        assertEquals("Rain likely around 3P, 70% chance", r[1])
-        assertTrue(r[2].startsWith("Up 5° since"))
-        assertEquals("Tomorrow warmer by 8°, high 56°", r[3])
+    @Test fun rainStoryNamesStartEndAndPeak() {
+        val f = feed(listOf(h(13, 45, 10), h(14, 44, 50), h(15, 43, 90), h(16, 42, 60), h(17, 41, 10)))
+        assertEquals(WidgetWords.Rain(1, 3, 2), WidgetWords.rain(f.hours))
+        assertEquals("Rain from 2 PM, heaviest at 3 PM.", WidgetWords.rainLine(f, short = true))
+        assertTrue(WidgetWords.weatherStory(f).startsWith("Dry until 2 PM, then rain until 5 PM, heaviest around 3 PM (90%)."))
     }
 
     @Test fun dryAndCalmStillSaysSomething() {
-        val hours = listOf(WidgetFeed.Hour("1p", 45, 0), WidgetFeed.Hour("2p", 47, 0))
-        val r = WidgetFeed.insights(feed(hours), prevTemp = null, prevAt = 0L, tomorrowHigh = null)
-        assertEquals(listOf("Dry for the next 2 hours", "Peaks at 47° in the next hours"), r)
+        val f = feed(listOf(h(13, 45, 0), h(14, 47, 0)))
+        assertNull(WidgetWords.rainLine(f))
+        assertEquals("Dry for the next 2 hours.", WidgetWords.weatherFacts(f).first().text)
+        assertTrue(WidgetWords.weatherStory(f).startsWith("Dry for the next 2 hours, topping out near 47°."))
+    }
+
+    @Test fun alertLeadsTheFacts() {
+        val f = feed(listOf(h(13, 45, 0)), alerts = listOf("Wind Advisory" to ""))
+        assertEquals(WidgetWords.Fact("alert", "Wind Advisory in effect."), WidgetWords.weatherFacts(f).first())
+        assertTrue(WidgetWords.weatherShort(f).startsWith("Wind Advisory."))
+    }
+
+    @Test fun pcLineFlagsHeatAndOtherwiseIsCalm() {
+        val calm = WidgetFeed.Pc(10, 50, 5, 45, 40, "C", 50, 1000, 100, 3600, 60)
+        assertTrue(WidgetWords.pcLine(feed(pc = calm)).startsWith("All calm"))
+        assertEquals("GPU hot at 86°.", WidgetWords.pcLine(feed(pc = calm.copy(gpuTemp = 86))))
+        assertTrue(WidgetWords.pcLine(feed(pc = calm, pcUp = false)).startsWith("Jarvis isn't answering"))
+    }
+
+    @Test fun newsCountsOutletsAndNewStories() {
+        val a = st("Storm closes mountain highway overnight", "AP", new = true)
+        val b = st("Mountain highway closes as storm hits overnight", "Reuters", new = true)
+        val c = st("Chip maker posts record quarter", "Verge")
+        val out = WidgetWords.outlets(listOf(a, b, c))
+        assertEquals(2, out[a.title]); assertEquals(1, out[c.title])
+        val f = feed(stories = listOf(a, c), more = listOf(WidgetFeed.Section("World", listOf(b))), newCount = 2)
+        assertEquals("2 new stories in Top and World. The lead story is in 2 outlets.", WidgetWords.newsBrief(f))
     }
 
     @Test fun groceryListIsFoundByName() {

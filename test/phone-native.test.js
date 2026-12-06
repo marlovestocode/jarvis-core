@@ -163,7 +163,7 @@ test('the widget key reads only non-personal data and opens no session; the main
     const w = await s.widget(phone, device);
     assert.strictEqual(w.status, 200, w.text);
     assert.strictEqual(w.json.weather.current.temp, 70);
-    assert.strictEqual(w.json.weather.hourly.length, 8);
+    assert.strictEqual(w.json.weather.hourly.length, 12);
     assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate', ends: null }]);
     assert.strictEqual(w.json.waiting, 1);
     assert.ok(!w.text.includes('synthetic private text'));
@@ -175,22 +175,30 @@ test('the widget key reads only non-personal data and opens no session; the main
   } finally { s.done(); }
 });
 
-test('the widget read also carries PC health and the top headlines (owner OK 2026-12-06), as plain fields only', async () => {
+test('the widget read also carries PC health and headlines from every section (owner OK 2026-12-06), as plain fields only', async () => {
   const pc = async () => ({ cpu: { load: 34.4, temp: 52.2 }, gpu: { load: 58, temp: 61 }, mem: { pct: 47 }, net: { rx: 1, tx: 2 }, disk: { volumes: [{ mount: 'C:\\', pct: 50 }] } });
   const items = Array.from({ length: 12 }, (_, i) => ({ title: `Story ${i}`, source: 'Synthetic News', link: 'https://example.com/a', published: '2026-12-06T00:00:00Z', summary: 'long summary text' }));
-  const news = async section => ({ sections: ['Top', 'Tech'], section: section || 'Top', items });
+  let reads = 0;
+  const news = async section => { reads++; return { sections: ['Top', 'Tech'], section: section || 'Top', items: section === 'Tech' ? items.map(i => ({ ...i, title: `Tech ${i.title}` })) : items }; };
   const s = await setup({ pc, news });
   try {
     const phone = softPhone();
     const device = await s.pair(phone);
     const w = await s.widget(phone, device);
     assert.strictEqual(w.status, 200, w.text);
-    assert.deepStrictEqual(w.json.pc, { up: true, cpu: { load: 34, temp: 52 }, gpu: { load: 58, temp: 61 }, ram: 47 });
+    const { uptime, jarvisUp, ...pcRest } = w.json.pc;
+    assert.ok(Number.isInteger(uptime) && Number.isInteger(jarvisUp));
+    assert.deepStrictEqual(pcRest, { up: true, cpu: { load: 34, temp: 52 }, gpu: { load: 58, temp: 61 }, ram: 47, disk: { mount: 'C', pct: 50 }, net: { rx: 1, tx: 2 } });
     assert.deepStrictEqual(w.json.news.sections, ['Top', 'Tech']);
     assert.strictEqual(w.json.news.items.length, 8);
-    assert.deepStrictEqual(w.json.news.items[0], { title: 'Story 0', source: 'Synthetic News', published: '2026-12-06T00:00:00Z' });
-    assert.ok(!w.text.includes('long summary text') && !w.text.includes('example.com'));
-    assert.strictEqual(w.json.weather.hourly.length, 8);
+    assert.deepStrictEqual(w.json.news.items[0], { title: 'Story 0', source: 'Synthetic News', published: '2026-12-06T00:00:00Z', summary: 'long summary text' });
+    assert.deepStrictEqual(w.json.news.more.map(m => [m.name, m.items.length, m.items[0].title]), [['Tech', 4, 'Tech Story 0']]);
+    assert.ok(!w.text.includes('example.com'), 'no links');
+    assert.strictEqual(w.json.weather.hourly.length, 12);
+    assert.strictEqual(w.json.weather.days.length, 2);
+    // a second read inside ten minutes reuses the headlines instead of reading the feeds again
+    await s.widget(phone, device);
+    assert.strictEqual(reads, 2);
   } finally { s.done(); }
 });
 
@@ -201,7 +209,7 @@ test('the widget read still answers when sysmon or the news are down', async () 
     const device = await s.pair(phone);
     const w = await s.widget(phone, device);
     assert.strictEqual(w.status, 200, w.text);
-    assert.deepStrictEqual(w.json.pc, { up: true, cpu: null, gpu: null, ram: null });
+    assert.deepStrictEqual({ ...w.json.pc, uptime: 0, jarvisUp: 0 }, { up: true, cpu: null, gpu: null, ram: null, disk: null, net: null, uptime: 0, jarvisUp: 0 });
     assert.strictEqual(w.json.news, null);
     assert.strictEqual(w.json.weather.current.temp, 70);
   } finally { s.done(); }
