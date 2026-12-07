@@ -22,7 +22,8 @@ fun Modifier.expand(key: String): Modifier {
         this@expand.sharedBounds(
             rememberSharedContentState(key), a,
             boundsTransform = { _, _ -> spring(dampingRatio = 0.86f, stiffness = 340f) },
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            // scaled, not re-laid out each frame: a full detail screen measured 60 times a second is what stuttered
+            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(androidx.compose.ui.layout.ContentScale.FillWidth, androidx.compose.ui.Alignment.TopCenter),
         )
     }
 }

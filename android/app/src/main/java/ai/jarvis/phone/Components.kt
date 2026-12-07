@@ -35,8 +35,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import kotlin.math.sin
+import kotlin.math.cos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -45,6 +52,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalView
@@ -64,43 +75,55 @@ const val TAP = HapticFeedbackConstants.VIRTUAL_KEY
 const val CONFIRM = HapticFeedbackConstants.CONFIRM
 const val REJECT = HapticFeedbackConstants.REJECT
 
-// ---------- backdrop: near-black with two slow, blurred accent glows ----------
-@Composable
-fun Backdrop(content: @Composable BoxScope.() -> Unit) {
-    val p = LocalPalette.current
-    val t = rememberInfiniteTransition(label = "bg")
-    val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-        Canvas(Modifier.fillMaxSize().blur(90.dp)) {
-            drawCircle(p.accent.copy(alpha = 0.22f * p.glow), radius = size.width * 0.55f, center = Offset(size.width * (0.15f + 0.2f * drift), size.height * 0.12f))
-            drawCircle(Color(0xFF3A6BFF).copy(alpha = 0.10f * p.glow), radius = size.width * 0.5f, center = Offset(size.width * (0.95f - 0.2f * drift), size.height * 0.75f))
-        }
-        content()
-    }
+// ---------- rise: a screen's cards arrive one after another (fade and a short lift) when the screen opens. Cards
+// scrolled back into view later just appear: only cards composed within the first moment after "born" animate. ----------
+fun Modifier.rise(index: Int, born: Long): Modifier = composed {
+    val fresh = remember { System.currentTimeMillis() - born < 500 }
+    val a = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(Unit) { if (fresh) { kotlinx.coroutines.delay(45L * index.coerceAtMost(8)); a.animateTo(1f, spring(0.9f, Spring.StiffnessLow)) } }
+    graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 18.dp.toPx() }
 }
 
 // ---------- glass card: frosted fill, hairline edge, a top highlight, spring press ----------
 @Composable
 fun Glass(
     modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, tint: Color? = null, radius: Dp = 26.dp, pad: Dp = 18.dp,
+    lit: Pair<String, Long>? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val p = LocalPalette.current
     val haptic = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(if (pressed) 0.97f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
     val shape = RoundedCornerShape(radius)
     val accent = tint ?: Color.White
+    // the edge lights when this card's data has just changed, then eases back
+    val now = if (lit != null) rememberNow() else 0L
+    val glowEdge by animateFloatAsState(if (lit != null && now - lit.second < 1800) 1f else 0f, tween(600), label = "lit")
     Column(
         modifier
             .scale(s)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(accent.copy(alpha = if (tint != null) 0.14f else 0.075f), Color.White.copy(alpha = 0.025f))))
-            .border(0.6.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.04f))), shape)
+            // solid panels: the field moves around the cards, never through the words on them
+            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(p.bar, accent, if (tint != null) 0.10f else 0.05f).copy(alpha = 0.96f), androidx.compose.ui.graphics.lerp(p.bg, p.bar, 0.6f).copy(alpha = 0.96f))))
+            .border((0.7f + 0.9f * glowEdge).dp, Brush.verticalGradient(listOf(p.edge.copy(alpha = (if (p.disc) 0.30f else 0.22f) + 0.5f * glowEdge), p.edge.copy(alpha = 0.06f + 0.3f * glowEdge))), shape)
             .then(if (onClick != null) Modifier.clickable(src, null) { haptic(TAP); onClick() } else Modifier)
             .padding(pad),
         content = content,
     )
+}
+
+// ---------- every small button: it dips and dims under your finger with a spring and a haptic tick, then acts. Put it
+// first in the modifier chain so the whole button (background included) moves. kind = null when the action already
+// gives its own haptic. ----------
+fun Modifier.tap(enabled: Boolean = true, kind: Int? = TAP, scale: Float = 0.9f, onClick: () -> Unit): Modifier = composed {
+    val haptic = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val s by animateFloatAsState(if (pressed && enabled) scale else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tap")
+    graphicsLayer { scaleX = s; scaleY = s; alpha = 1f - (1f - s) / (1f - scale).coerceAtLeast(0.01f) * 0.25f }
+        .clickable(src, null, enabled = enabled) { kind?.let(haptic); onClick() }
 }
 
 // ---------- small type ----------
@@ -129,36 +152,6 @@ fun HudLine(modifier: Modifier = Modifier) {
 
 @Composable
 fun Dot(color: Color, size: Dp = 7.dp) = Box(Modifier.size(size).clip(CircleShape).background(color))
-
-// ---------- the orb: rings turning at different speeds, a breathing core; faster while Jarvis is thinking ----------
-@Composable
-fun Orb(size: Dp, thinking: Boolean = false, modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    val t = rememberInfiniteTransition(label = "orb")
-    val speed = if (thinking) 0.35f else 1f
-    val a1 by t.animateFloat(0f, 360f, infiniteRepeatable(tween((3600 * speed).toInt(), easing = LinearEasing)), label = "a1")
-    val a2 by t.animateFloat(360f, 0f, infiniteRepeatable(tween((5200 * speed).toInt(), easing = LinearEasing)), label = "a2")
-    val a3 by t.animateFloat(0f, 360f, infiniteRepeatable(tween(26000, easing = LinearEasing)), label = "a3")
-    val breathe by t.animateFloat(0.86f, 1f, infiniteRepeatable(tween(if (thinking) 700 else 1600), RepeatMode.Reverse), label = "b")
-    Canvas(modifier.size(size)) {
-        val r = this.size.minDimension / 2
-        val c = center
-        drawCircle(Brush.radialGradient(listOf(p.accent.copy(alpha = 0.35f * p.glow), Color.Transparent), c, r), r, c)
-        drawCircle(Hairline, r * 0.96f, c, style = Stroke(1.dp.toPx()))
-        rotate(a3, c) {
-            drawArc(p.accent.copy(alpha = 0.35f), 0f, 300f, false, Offset(c.x - r * 0.72f, c.y - r * 0.72f), Size(r * 1.44f, r * 1.44f),
-                style = Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3f, 9f))))
-        }
-        rotate(a1, c) {
-            drawArc(Brush.sweepGradient(listOf(Color.Transparent, p.accent), c), 0f, 120f, false, Offset(c.x - r * 0.86f, c.y - r * 0.86f), Size(r * 1.72f, r * 1.72f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-        }
-        rotate(a2, c) {
-            drawArc(Sun.copy(alpha = 0.75f), 200f, 70f, false, Offset(c.x - r * 0.58f, c.y - r * 0.58f), Size(r * 1.16f, r * 1.16f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
-        }
-        val core = r * 0.26f * breathe
-        drawCircle(Brush.radialGradient(listOf(Color.White, p.accentSoft, p.accent, Color.Transparent), c, core * 1.6f), core * 1.6f, c)
-    }
-}
 
 // ---------- a ring meter (PC load) ----------
 @Composable

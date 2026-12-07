@@ -16,17 +16,18 @@ const TIMEOUT_MS = 10000;
 
 function createTiles({ tools, now = Date.now, log = () => {} }) {
   if (!tools || typeof tools.run !== 'function') throw new TypeError('tiles need the tool registry');
-  const cache = new Map();   // kind → { at, value }
+  const cache = new Map();   // person:kind → { at, value }  (a resident's tiles are her own: plan 2026-12-05-phone-resident.md)
   const inflight = new Map();
 
-  const turnCtx = () => ({ turn: { speaker: 'remote', source: 'phone', tainted: true } });
+  // the owner's phone runs as a 'remote' turn; a resident's as a 'household' turn bound to her own stores (registry.js)
+  const turnCtx = person => ({ turn: person === 'owner' ? { speaker: 'remote', source: 'phone', tainted: true } : { speaker: 'household', person, source: 'phone', tainted: true } });
 
-  async function load(kind) {
+  async function load(kind, person) {
     const k = KINDS[kind];
     let timer;
     try {
       const r = await Promise.race([
-        Promise.resolve().then(() => tools.run(k.tool, { ...k.args }, turnCtx())),
+        Promise.resolve().then(() => tools.run(k.tool, { ...k.args }, turnCtx(person))),
         new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timed out')), TIMEOUT_MS); }),
       ]);
       const text = String(r?.text ?? '').trim().slice(0, TEXT_MAX);
@@ -37,13 +38,16 @@ function createTiles({ tools, now = Date.now, log = () => {} }) {
     } finally { clearTimeout(timer); }
   }
 
-  async function get(kind) {
+  // get(kind, device?): a device without the resident role is the owner's
+  async function get(kind, device = null) {
     if (!Object.hasOwn(KINDS, kind)) return null;
-    const c = cache.get(kind);
+    const person = device?.role === 'resident' && device.person ? device.person : 'owner';
+    const key = `${person}:${kind}`;
+    const c = cache.get(key);
     if (c && now() - c.at < KINDS[kind].ttlMs) return c.value;
-    if (inflight.has(kind)) return inflight.get(kind);
-    const p = load(kind).then(v => { if (v.ok) cache.set(kind, { at: now(), value: v }); inflight.delete(kind); return v; });
-    inflight.set(kind, p);
+    if (inflight.has(key)) return inflight.get(key);
+    const p = load(kind, person).then(v => { if (v.ok) cache.set(key, { at: now(), value: v }); inflight.delete(key); return v; });
+    inflight.set(key, p);
     return p;
   }
 

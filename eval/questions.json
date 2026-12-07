@@ -83,6 +83,7 @@
   { "id": "radio-play-genre-place", "group": "tools", "q": "Play jazz radio near Paris.", "pick": "radio_play" },
   { "id": "radio-stop", "group": "tools", "q": "Stop the radio.", "pick": "radio_stop" },
   { "id": "radio-mix-stays-media", "group": "tools", "q": "Play some chill radio.", "pick": "youtube_music" },
+  { "id": "phone-card", "group": "tools", "q": "Put leave by 5 on my phone card.", "pick": "phone_card" },
   { "id": "f-pause", "group": "followup", "q": "Pause.", "pick": "media_control" },
   { "id": "f-skip", "group": "followup", "q": "Skip it.", "pick": "media_control" },
   { "id": "f-resume", "group": "followup", "q": "Okay, resume.", "pick": "media_control" },

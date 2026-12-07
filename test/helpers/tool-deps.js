@@ -19,6 +19,12 @@ function stubLocalBridges() {
   return { get: async (name, p) => (Object.hasOwn(bodies, p) ? { ok: true, body: fx(bodies[p]) } : { ok: false, reason: 'path not allowed' }), health: async () => ({ ok: false, reason: 'not running' }) };
 }
 
+// the lists store and the price book on it, as the lists plugin makes them (no fetcher: the regional fallback stays off)
+function listsAndPrices(dir) {
+  const lists = require('../../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') });
+  return { lists, prices: require('../../src/core/prices').createPrices({ dataDir: dir, lists, getConfig: () => DEFAULTS }) };
+}
+
 function toolDeps() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jtd-'));
   const any = new Proxy({}, { get: (t, k) => (k === 'then' ? undefined : () => ({})) });
@@ -28,7 +34,7 @@ function toolDeps() {
   const browserLink = { connected: false, request: async () => { throw new Error('no extension in tests'); } };
   const analytics = { metrics: { summary: () => 'ok', query: () => ({}) }, openDashboard: async () => 'http://127.0.0.1:47801/ai/dashboard' };
   const self = { getChecks: () => [], about: () => ({ version: '0.0.0', startedAt: 0 }), logFile: path.join(dir, 'jarvis.log'), dataDir: dir };
-  return { localBridges: stubLocalBridges(), self, analytics, browserLink, getStatus: async () => ({}), fetch: async () => ({}), fetcher: any, web: any, kiwix: any, getConfig: () => DEFAULTS, applySettings: () => [], bus: createBus(), media: any, ytm: any, lyrics: any, ytPlaylists: any, memory: any, chats: any, cortex: any, playLog: any, scheduler, lists: require('../../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') }), pc, vision: { client: { describe: async () => 'a screen' } }, routines: { tokens: createTokens() }, trips: { service: any, store: any, vehicleLookup: null, getConfig: () => DEFAULTS, hasKey: () => false }, stockman: require('../../src/core/stockman').createStockman({ env: {}, dataDir: dir, provider: require('../../src/core/stockman').createMockProvider() }) };
+  return { phoneGlance: require('../../src/core/phone/glance').createGlance(), localBridges: stubLocalBridges(), self, analytics, browserLink, getStatus: async () => ({}), fetch: async () => ({}), fetcher: any, web: any, kiwix: any, getConfig: () => DEFAULTS, applySettings: () => [], bus: createBus(), media: any, ytm: any, lyrics: any, ytPlaylists: any, memory: any, chats: any, cortex: any, playLog: any, scheduler, ...listsAndPrices(dir), pc, vision: { client: { describe: async () => 'a screen' } }, routines: { tokens: createTokens() }, trips: { service: any, store: any, vehicleLookup: null, getConfig: () => DEFAULTS, hasKey: () => false }, stockman: require('../../src/core/stockman').createStockman({ env: {}, dataDir: dir, provider: require('../../src/core/stockman').createMockProvider() }) };
 }
 
 // the real tool objects for some names, as the prompt now takes them (its guidance line is the tool's own hint)

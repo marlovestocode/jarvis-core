@@ -23,7 +23,7 @@ function createWhisperStt({
   // so voice works at once; the GPU is then tried again while idle (gpuRetryMs: 1 min, then 10 min, at most gpuRetries times),
   // and the server's last output lines go into the log, so a failed start says why.
   // Longer speech is split at its quietest point.
-  exe, model, cpuModel = model, gpu = false, minLogprob = -1.0, port = 47810, threads = Math.max(4, Math.min(10, os.cpus().length - 2)), prompt = '', extraArgs, maxChunkSec = 14,
+  exe, model, cpuModel = model, gpu = false, minLogprob = -1.0, doubtLogprob = -0.55, beamSize = 5, port = 47810, threads = Math.max(4, Math.min(10, os.cpus().length - 2)), prompt = '', extraArgs, maxChunkSec = 14,
   spawn = childProcess.spawn, fetch: doFetch = (...a) => globalThis.fetch(...a), exists = p => fs.existsSync(p),
   startTimeoutMs = 30000, log = () => {},
   gpuRetryMs = [60000, 600000, 600000], setTimer = setTimeout, clearTimer = clearTimeout,
@@ -106,13 +106,17 @@ function createWhisperStt({
     },
     available: () => installed(),
     warm: () => ensure().then(() => true, () => false),
-    async transcribe(pcm16, sampleRate, signal) {
+    async transcribe(pcm16, sampleRate, signal) { return (await this.hear(pcm16, sampleRate, signal)).text; },
+    // { text, unsure }: unsure when Whisper's own confidence is in the grey band (above minLogprob, below doubtLogprob),
+    // so the caller can check with the user instead of acting on a guess ("playing a script to Dallas")
+    async hear(pcm16, sampleRate, signal) {
       busy++;
       try {
         await ensure();
         const parts = [];
-        for (const chunk of splitAtQuiet(pcm16, sampleRate, maxChunkSec)) parts.push(await infer(chunk, sampleRate, signal));
-        return cleanTranscript(parts.join(' '));
+        for (const chunk of splitAtQuiet(levelUp(pcm16), sampleRate, maxChunkSec)) parts.push(await infer(chunk, sampleRate, signal));
+        const text = cleanTranscript(parts.map(p => p.text).join(' '));
+        return { text, unsure: !!text && parts.some(p => p.text && p.lp !== null && p.lp < doubtLogprob) };
       } finally { busy--; }
     },
     close() {
@@ -128,6 +132,8 @@ function createWhisperStt({
       form.append('file', new Blob([wavBytes(pcm16, sampleRate)], { type: 'audio/wav' }), 'speech.wav');
       form.append('response_format', 'verbose_json');
       form.append('temperature', '0');
+      // beam search: a few more ms on the GPU, fewer near-miss words than greedy decoding
+      if (beamSize > 1) form.append('beam_size', String(beamSize));
       const p = typeof prompt === 'function' ? prompt() : prompt;
       if (p) form.append('prompt', p);
       const r = await doFetch(base + '/inference', { method: 'POST', body: form, signal });
@@ -136,8 +142,8 @@ function createWhisperStt({
       const text = cleanTranscript(j.text);
       // a guess Whisper itself is unsure of is noise or mumbling, not a command: drop it rather than invent an answer
       const lp = meanLogprob(j.segments);
-      if (text && lp !== null && lp < minLogprob) { log(`stt dropped (low confidence ${lp.toFixed(2)}): "${text.slice(0, 60)}"`); return ''; }
-      return text;
+      if (text && lp !== null && lp < minLogprob) { log(`stt dropped (low confidence ${lp.toFixed(2)})`); return { text: '', lp }; }
+      return { text, lp };
     }
   }
 }
@@ -152,6 +158,24 @@ function meanLogprob(segments) {
     sum += g.avg_logprob * w; n += w;
   }
   return n ? sum / n : null;
+}
+
+// Quiet speech (a phone held away, a controller mic) is decoded worse: Whisper's log-mel scale is absolute. Remove the DC
+// offset and raise the peak to about -3 dBFS, with at most +24 dB of gain so a near-silent clip stays near-silent.
+// Never lowers a loud clip. Returns a new Int16Array; the input is not changed.
+const TARGET_PEAK = 0.7 * 32767, MAX_GAIN = 16;
+function levelUp(pcm) {
+  const n = pcm.length;
+  if (!n) return pcm;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += pcm[i];
+  const dc = sum / n;
+  let peak = 0;
+  for (let i = 0; i < n; i++) { const a = Math.abs(pcm[i] - dc); if (a > peak) peak = a; }
+  const gain = peak > 0 ? Math.min(MAX_GAIN, Math.max(1, TARGET_PEAK / peak)) : 1;
+  const out = new Int16Array(n);
+  for (let i = 0; i < n; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round((pcm[i] - dc) * gain)));
+  return out;
 }
 
 // Cut long audio into chunks of at most maxSec, each cut at the quietest 20 ms frame
@@ -190,4 +214,4 @@ function pickSttModel({ sttModel, sttGpu }) {
   return !sttGpu && sttModel === GPU_STT_MODEL ? DEFAULT_STT_MODEL : sttModel;
 }
 
-module.exports = { meanLogprob, pickSttModel, GPU_STT_MODEL, createWhisperStt, cleanTranscript, whisperModelPath, DEFAULT_STT_MODEL };
+module.exports = { levelUp, meanLogprob, pickSttModel, GPU_STT_MODEL, createWhisperStt, cleanTranscript, whisperModelPath, DEFAULT_STT_MODEL };

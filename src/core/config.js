@@ -6,7 +6,7 @@ const { DEFAULT_MONITORS, cleanMonitors, clampNumber } = require('./proactive/mo
 const { createConfigSchema } = require('./config-schema');
 
 // The version this build writes. Raise it only with a migration below (from: the old version) that turns an old file into the new shape.
-const CONFIG_VERSION = 3;
+const CONFIG_VERSION = 4;
 
 const DEFAULTS = Object.freeze({
   configVersion: CONFIG_VERSION,       // set by save/load, never by hand; see MIGRATIONS
@@ -25,7 +25,7 @@ const DEFAULTS = Object.freeze({
   wakeInterrupt: 'now',                // "Jarvis" while JARVIS speaks: 'now' cuts the speech | 'sentence' (old) lets it finish
   sttModel: 'ggml-small.en-q5_1.bin', // Whisper model file under engines/whisper (bare *.bin name); small.en on the GPU, base.en when sttGpu is off
   sttGpu: true,                        // Whisper on the GPU (CUDA); falls back to the CPU if it cannot start
-  sttPrompt: 'v0',                     // Whisper vocabulary prompt: v0 (original) | v1 (+ command words) | none
+  sttPrompt: 'v2',                     // Whisper vocabulary prompt: v0 (original) | v1 (+ command words) | v2 (+ trip words) | none
   vad: 'silero',                       // 'silero' (model, default since Gate 1) | 'energy' (old); silero falls back to energy if it cannot load
   endSilenceMs: 700,                   // quiet that ends a spoken turn; 550 passes the corpus pause set with Silero (Phase 4)
   continuationGuard: false,            // a turn ending on "and"/"the"/... listens 1.5 s more before answering (Phase 4)
@@ -42,7 +42,7 @@ const DEFAULTS = Object.freeze({
   constrainTools: true,                // repair a tool call that names no tool or has bad arguments with a schema-constrained decode (tools/constrain.js)
   port: 47801,
   // knowledge & live data (spec 2026-11-10-knowledge §3): allowlisted lookups only
-  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true, phone: false }),   // broker: Alpaca paper (StockMan, D23) is OFF until you switch it on; phone: the phone app's content-free push ping (fcm.googleapis.com), OFF until you switch it on
+  online: Object.freeze({ enabled: true, weather: true, news: true, sports: true, wiki: true, web: true, lyrics: true, finance: true, broker: false, alerts: false, maps: true, phone: false, prices: false }),   // prices: the regional average grocery prices (api.bls.gov, src/core/prices/regional.js), OFF until you switch it on; broker: Alpaca paper (StockMan, D23) is OFF until you switch it on; phone: the phone app's content-free push ping (fcm.googleapis.com), OFF until you switch it on
   // who the user is: JARVIS addresses them by name and treats this as known (settings or "call me ...")
   user: Object.freeze({ name: '', about: '' }),
   location: Object.freeze({ city: 'Abilene, TX', lat: 32.4487, lon: -99.7331, country: 'US', units: 'F' }),
@@ -106,7 +106,7 @@ function okValue(key, def, v) {
   if (key === 'speakerMargin') return typeof v === 'number' && v >= 0.02 && v <= 0.4;
   if (key === 'speakerLearnAbove') return typeof v === 'number' && v >= 0.5 && v <= 0.95;
   if (key === 'speakerThreshold') return typeof v === 'number' && v >= 0.2 && v <= 0.9;
-  if (key === 'sttPrompt') return ['v0', 'v1', 'none'].includes(v);
+  if (key === 'sttPrompt') return ['v0', 'v1', 'v2', 'none'].includes(v);
   if (key === 'sttModel') return typeof v === 'string' && /^[\w-][\w.-]*\.bin$/.test(v);
   if (typeof def === 'number') return typeof v === 'number' && Number.isFinite(v);
   return typeof v === typeof def;
@@ -142,6 +142,9 @@ const MIGRATIONS = Object.freeze([
   // The main model now reads the screen (2026-12-05): vision.model and vision.keepAlive are gone (merge() drops them), and the old
   // default capture size 1280 moves once to the new, faster 1024. Any other size was set by hand and stays.
   { from: 2, to: 3, name: 'screen vision on the main model', run: raw => (isObj(raw.vision) && raw.vision.maxEdge === 1280 ? { ...raw, vision: { ...raw.vision, maxEdge: 1024 } } : raw) },
+  // The Whisper prompt default moved from v0 to v2 (trip and command words, 2026-12-05): "plan a trip to Dallas" was misheard.
+  // v0 was the old default, so a file saying v0 moves once; any other choice stays, and picking v0 again later sticks.
+  { from: 3, to: 4, name: 'whisper prompt v0 to v2', run: raw => (raw.sttPrompt === 'v0' ? { ...raw, sttPrompt: 'v2' } : raw) },
 ]);
 
 // -> { raw, from, to } with raw migrated step by step; a file newer than this build is read as it is (unknown keys are dropped by merge())

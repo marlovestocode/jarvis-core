@@ -19,7 +19,7 @@ const MESSAGES = {
   KEY: KEY_HELP,
   QUOTA: "TomTom's daily limit for this key is used up, so I cannot plan more drives until tomorrow.",
   RATE: 'TomTom is busy right now (too many requests a second). Try again in a moment.',
-  NO_ROUTE: 'TomTom found no driving route to there.',
+  NO_ROUTE: 'TomTom found no driving route to there (an ocean or closed border in the way?). Trips are drives only; flights are not planned.',
   NOT_FOUND: 'I could not find that place.',
   NO_VEHICLE: 'I do not know that car. Say vehicle_show to see the cars I have, or set one up with vehicle_set.',
   NO_PLAN: 'There is no trip planned right now.',
@@ -204,7 +204,7 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
   const tripPlan = {
     name: 'trip_plan', risk: 'safe', effect: 'write', idempotent: true, untrusted: true, timeoutMs: PLAN_MS, journalRedact: ['to', 'via', 'stopAt'],   // where the user goes is not kept in the action journal
     examples: ['how long to drive to Dallas', 'plan a trip to Austin leaving at 3', 'route to the airport avoiding tolls', 'where should I stop for gas on the way to Houston', 'I need to be in Lubbock by 9 am tomorrow'],
-    hint: 'trip_plan / trip_status / trip_show / trip_cancel / trip_history: drive plans from home with live traffic, stops and fuel. Speak from the facts it returns, never add numbers. Times are local ISO date-times you work out from the Now line.',
+    hint: 'trip_plan / trip_status / trip_show / trip_cancel / trip_history: drive plans from home with live traffic, stops and fuel. Speak from the facts it returns, never add numbers. After a plan, answer in two or three short sentences: when to leave, arrival, drive time and the stops; the screen shows the written plan, so do not read it out, and name at most one "Not known" item. Times are local ISO date-times you work out from the Now line.',
     description: 'Plan a drive from home (or the current location) to a place with live traffic: drive time, when to leave or arrive, stops for gas, food and breaks, fuel use and cost, weather and road warnings. Returns the facts and the written plan. The plan is kept and kept fresh until departure.',
     params: obj({
       to: str('destination: a saved place name or an address'),

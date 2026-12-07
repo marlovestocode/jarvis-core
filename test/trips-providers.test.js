@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createPlaces } = require('../src/core/trips/providers/places');
 const { createEia } = require('../src/core/trips/providers/eia');
+const { createFoursquare, eitherPlaces } = require('../src/core/trips/providers/foursquare');
 const { weatherAlong, alertsAlong } = require('../src/core/trips/providers/route-weather');
 
 const GKEY = 'GOOG-TESTKEY-0123456789';
@@ -297,4 +298,53 @@ test('weatherAlong skips a sample whose time is not a time and keeps the rest', 
   const all = await weatherAlong(none, [{ ...OM_POINTS[0], at: undefined }, { ...OM_POINTS[1], at: NaN }], 'F');
   assert.equal(none.calls.length, 0);
   assert.deepEqual(all.map(r => r.code), [null, null]);
+});
+
+// ---------------------------------------------------------------- Foursquare (food ratings when Google is missing or refused)
+
+const FKEY = 'FSQ-TESTKEY-0123456789';
+const LINE = Array.from({ length: 41 }, (_, i) => ({ lat: 32.5 + i * 0.01, lon: -99.5 + i * 0.02 }));   // already minus the first 5 km
+
+test('foursquare is null without a key, asks nothing for gas, and searches three spots for food', async () => {
+  assert.equal(createFoursquare({ fetcher: fakeFetcher(), key: '', quota: fakeQuota() }), null);
+  const f = fakeFetcher({ get: url => ({ results: [
+    { fsq_place_id: 'a', name: 'Taco Stop', latitude: 32.6, longitude: -99.3, rating: 8.6 },
+    { fsq_place_id: 'b', name: 'No Rating Diner', latitude: 32.61, longitude: -99.31 },
+    { fsq_place_id: 'c', name: 'Bad', latitude: null, longitude: 1 },
+  ] }) });
+  const q = fakeQuota();
+  const fsq = createFoursquare({ fetcher: f, key: FKEY, quota: q });
+  assert.deepEqual(await fsq.alongRoute('enc', 'gas', LINE), []);
+  assert.equal(f.calls.length, 0);
+  const out = await fsq.alongRoute('enc', 'food', LINE);
+  assert.equal(f.calls.length, 3);
+  assert.deepEqual(q.taken, ['foursquare', 'foursquare', 'foursquare']);
+  assert.deepEqual(out, [{ name: 'Taco Stop', lat: 32.6, lon: -99.3, rating: 4.3 }, { name: 'No Rating Diner', lat: 32.61, lon: -99.31 }]);   // 0-10 halved; deduped
+  for (const c of f.calls) {
+    assert.match(c.url, /^https:\/\/places-api\.foursquare\.com\/places\/search\?query=restaurant&ll=/);
+    assert.equal(c.url.includes(FKEY), false);   // the key rides in a header only
+    assert.equal(c.opts.headers.Authorization, `Bearer ${FKEY}`);
+    assert.ok(c.opts.headers['X-Places-Api-Version']);
+    assert.equal(c.opts.disk, false);
+  }
+  // the spots come from the line it was given, never its first point (that end is nearest home)
+  assert.equal(f.calls.some(c => c.url.includes(`ll=${LINE[0].lat.toFixed(4)},`)), false);
+});
+
+test('foursquare errors: a refusal is KEY without the key, over quota makes no request', async () => {
+  await assert.rejects(createFoursquare({ fetcher: fakeFetcher({ get: () => { throw httpError(401, 'places-api.foursquare.com'); } }), key: FKEY, quota: fakeQuota() }).alongRoute('e', 'food', LINE), e => e.code === 'KEY' && !e.message.includes(FKEY));
+  const f = fakeFetcher({ get: () => ({ results: [] }) });
+  await assert.rejects(createFoursquare({ fetcher: f, key: FKEY, quota: fakeQuota(false) }).alongRoute('e', 'food', LINE), e => e.code === 'QUOTA');
+  assert.equal(f.calls.length, 0);
+});
+
+test('eitherPlaces: Google first, Foursquare when Google is refused or out of quota, other errors pass through', async () => {
+  const fsq = { alongRoute: async () => [{ name: 'F', lat: 1, lon: 1 }] };
+  const g = code => ({ alongRoute: async () => { throw Object.assign(new Error('x'), { code }); } });
+  assert.deepEqual(await eitherPlaces(g('KEY'), fsq).alongRoute('e', 'food', LINE), [{ name: 'F', lat: 1, lon: 1 }]);
+  assert.deepEqual(await eitherPlaces(g('QUOTA'), fsq).alongRoute('e', 'food', LINE), [{ name: 'F', lat: 1, lon: 1 }]);
+  await assert.rejects(eitherPlaces(g('ETIMEDOUT'), fsq).alongRoute('e', 'food', LINE), e => e.code === 'ETIMEDOUT');
+  assert.deepEqual(await eitherPlaces({ alongRoute: async () => [{ name: 'G', lat: 2, lon: 2 }] }, fsq).alongRoute('e', 'food', LINE), [{ name: 'G', lat: 2, lon: 2 }]);
+  assert.equal(eitherPlaces(null, fsq), fsq);
+  assert.equal(eitherPlaces(null, null), null);
 });

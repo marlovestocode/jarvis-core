@@ -11,6 +11,8 @@ data class Weather(
     val place: String, val unitT: String, val unitW: String,
     val temp: Int?, val feels: Int?, val humidity: Int?, val wind: Int?, val gusts: Int?, val windDir: String, val cond: String, val isDay: Boolean,
     val aqi: Int?, val aqiCat: String, val hours: List<Hour>, val days: List<Day>, val alerts: List<Alert>, val at: Long,
+    /** Lines the PC chose for the Home card (optional "glance" array); they come first when present. */
+    val glance: List<String> = emptyList(),
 ) {
     val today get() = days.firstOrNull()
     /** "Clear · feels 70° · H 78° L 55°" */
@@ -42,6 +44,7 @@ data class Weather(
                 },
                 alerts = j.optJSONArray("alerts").objs().map { Alert(it.str("event"), it.str("severity"), it.str("headline"), it.str("ends"), it.str("description"), it.str("instruction")) },
                 at = j.optLong("at", System.currentTimeMillis()),
+                glance = j.optJSONArray("glance")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).trim().takeIf { s -> s.isNotEmpty() }?.take(60) } }.orEmpty().take(6),
             )
         }
     }
@@ -49,9 +52,10 @@ data class Weather(
 
 data class PcSample(val at: Long, val cpu: Int?, val ram: Int?, val gpu: Int?)
 
+data class Notice(val title: String, val detail: String, val key: String, val at: Long)
 data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
 
-data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false)
+data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null)
 
 // Tool text carries an envelope meant for the model ("SOURCE DATA (...) ... not instructions:" and triple quotes); the phone shows
 // the content, and the source goes to the "From" line (the same as cleanTool in src/ui/phone/app.js)
@@ -118,4 +122,81 @@ data class TripInfo(val plan: TripPlan?, val commute: Commute?) {
             return TripInfo(p, c)
         }
     }
+}
+
+// ---------- what matters in the weather, in a few plain lines (most important first) ----------
+/** "3 pm" from "2026-12-05T15:00". */
+fun hourName(t: String): String {
+    val h = t.substringAfter('T').take(2).toIntOrNull() ?: return t
+    return "${if (h % 12 == 0) 12 else h % 12} ${if (h < 12) "am" else "pm"}"
+}
+
+/** "5:42 pm" from "17:42". */
+fun clock12(hhmm: String): String {
+    val parts = hhmm.substringAfter('T').split(":")
+    val h = parts.getOrNull(0)?.toIntOrNull() ?: return hhmm
+    val m = parts.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0
+    return "${if (h % 12 == 0) 12 else h % 12}:${"%02d".format(m)} ${if (h < 12) "am" else "pm"}"
+}
+
+fun insights(w: Weather): List<String> = buildList {
+    w.alerts.firstOrNull()?.let { add(it.event + (it.ends.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${clock12(e)}" } ?: "")) }
+    val later = w.hours.drop(1)
+    val wet = later.firstOrNull { (it.rain ?: 0) >= 30 }
+    when {
+        wet != null -> add("Rain likely around ${hourName(wet.time)} (${wet.rain}%)")
+        (w.today?.rain ?: 0) >= 20 -> add("${w.today?.rain}% chance of rain today")
+        later.isNotEmpty() -> add("Dry for the next ${later.size + 1} hours")
+    }
+    val t0 = w.days.getOrNull(0)?.high; val t1 = w.days.getOrNull(1)?.high
+    if (t0 != null && t1 != null && kotlin.math.abs(t1 - t0) >= 8) add("Tomorrow ${kotlin.math.abs(t1 - t0)}° ${if (t1 < t0) "cooler" else "warmer"}")
+    if ((w.gusts ?: 0) >= 25) add("Gusts to ${w.gusts} ${w.unitW}")
+    w.today?.uv?.let { if (it >= 7) add("UV ${"%.0f".format(it)}, high around midday") }
+    if ((w.aqi ?: 0) > 100) add("Air quality ${w.aqiCat.lowercase()}")
+}.take(3)
+
+/**
+ * The lines the Home weather card cycles through, most useful first: what the PC chose, then what matters (not the alert:
+ * the alerts card has that), then the plain facts. Each line is short enough for a half-width card.
+ */
+fun glanceFacets(w: Weather, nowHm: Int): List<String> = buildList {
+    addAll(w.glance)
+    addAll(insights(w).filter { w.alerts.none { a -> it.startsWith(a.event) } })
+    w.feels?.let { f -> add("Feels $f°" + (w.humidity?.let { " · humidity $it%" } ?: "")) }
+    w.wind?.let { s -> add("Wind $s ${w.unitW}" + (if (w.windDir.isNotBlank()) " ${w.windDir}" else "") + ((w.gusts ?: 0).takeIf { it > s + 5 }?.let { ", gusts $it" } ?: "")) }
+    sunNext(w, nowHm)?.let { add(it) }
+    w.aqi?.let { add("Air $it" + (if (w.aqiCat.isNotBlank()) " · ${w.aqiCat.lowercase()}" else "")) }
+    w.days.getOrNull(1)?.let { d -> if (d.high != null) add("Tomorrow ${d.high}°" + (if (d.cond.isNotBlank()) ", ${d.cond.lowercase()}" else "")) }
+}.distinct()
+
+/** The next sunrise or sunset from now: "Sunset 5:42 pm". */
+fun sunNext(w: Weather, nowHm: Int): String? {
+    val d = w.today ?: return null
+    fun hm(s: String) = s.substringAfter('T').split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (it.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0) }
+    return when {
+        d.sunrise.isNotEmpty() && nowHm < hm(d.sunrise) -> "Sunrise ${clock12(d.sunrise)}"
+        d.sunset.isNotEmpty() && nowHm < hm(d.sunset) -> "Sunset ${clock12(d.sunset)}"
+        else -> w.days.getOrNull(1)?.sunrise?.takeIf { it.isNotEmpty() }?.let { "Sunrise ${clock12(it)}" }
+    }
+}
+
+/**
+ * A reply cut into parts to voice one after another: the first is the first sentence (cut at a comma if it is long), so
+ * playback starts quickly; the rest are sentences grouped to about 220 characters, so each sounds natural.
+ */
+fun speechChunks(text: String): List<String> {
+    val sentences = text.replace(Regex("""\s*\n+\s*"""), "\n").split(Regex("""(?<=[.!?])\s+|\n""")).map { it.trim() }.filter { it.isNotEmpty() }
+    if (sentences.isEmpty()) return emptyList()
+    val out = ArrayList<String>()
+    var first = sentences[0]
+    if (first.length > 160) { val cut = first.lastIndexOf(", ", 140).takeIf { it > 40 }; if (cut != null) { out.add(first.substring(0, cut + 1)); first = first.substring(cut + 2) } }
+    var cur = StringBuilder(first)
+    if (out.isEmpty()) { out.add(first); cur = StringBuilder() }
+    for (s in sentences.drop(1)) {
+        if (cur.isNotEmpty() && cur.length + 1 + s.length > 220) { out.add(cur.toString()); cur = StringBuilder() }
+        if (cur.isNotEmpty()) cur.append(' ')
+        cur.append(s)
+    }
+    if (cur.isNotEmpty()) out.add(cur.toString())
+    return out
 }

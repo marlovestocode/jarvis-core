@@ -228,7 +228,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     spoken = '';
     const tts = pick('tts');
     const streaming = typeof tts?.createStream === 'function';
-    const t = tc = { my, tts, streaming, stream: null, splitter: streaming ? createSentenceSplitter() : null, text, off: null };
+    const t = tc = { my, tts, streaming, stream: null, splitter: streaming ? createSentenceSplitter({ minChars: 40 }) : null, text, off: null };
     // one listener for the turn: the reply's tokens come back as `token` events (timing, and sentences for a streaming engine)
     t.off = bus.on('token', ev => dispatch({ type: 'token', turn: my, text: ev.text }));
     let sending;

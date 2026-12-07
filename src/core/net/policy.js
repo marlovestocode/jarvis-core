@@ -18,11 +18,15 @@ const BASE_HOSTS = Object.freeze([
   'data.sec.gov', 'www.sec.gov', 'feeds.finance.yahoo.com',
   // trips (spec 2026-12-01), source 'maps', switch online.maps: TomTom routes and traffic, optional Google Places stops, EPA fuel economy, NHTSA vehicle decode, EIA fuel prices
   'api.tomtom.com', 'places.googleapis.com', 'www.fueleconomy.gov', 'vpic.nhtsa.dot.gov', 'api.eia.gov',
+  'places-api.foursquare.com',   // trips: rated food stops when Google Places is not set or refuses (owner OK 2026-12-06)
   // phone app push (plan 2026-12-05-phone-app, Phase 3), source 'phone', switch online.phone, OFF by default: an EMPTY Web Push ping to the
   // owner's paired phone (Android Chrome only receives push through Google). No text goes out; the phone fetches it over Tailscale.
   'fcm.googleapis.com',
+  // grocery prices (plan "Jarvis auto pricing plan", option A, owner-approved 2026-12-05), source 'prices', switch online.prices, OFF by default:
+  // BLS monthly average retail prices for the South region, the fallback for items with no receipt price. Only fixed series ids go out.
+  'api.bls.gov',
 ]);
-const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts', 'maps', 'phone'];
+const SOURCES = ['weather', 'news', 'sports', 'wiki', 'web', 'lyrics', 'finance', 'broker', 'email', 'alerts', 'maps', 'phone', 'prices'];
 const { isIP } = require('node:net');
 
 function feedUrl(value) {

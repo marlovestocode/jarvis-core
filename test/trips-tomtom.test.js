@@ -38,7 +38,7 @@ test('geocode prefers the nearest match and reports the address', async () => {
   const { url, source } = f.calls[0];
   assert.equal(source, 'maps');
   assert.match(url, /^https:\/\/api\.tomtom\.com\/search\/2\/geocode\/Dallas\.json\?/);
-  assert.match(url, /countrySet=US/);
+  assert.doesNotMatch(url, /countrySet/);   // any country: the owner plans drives anywhere (2026-12-06); near-home still breaks ties
   assert.match(url, /limit=5/);
   assert.match(url, /lat=32\.4487&lon=-99\.7331/);
   assert.match(url, new RegExp(`key=${KEY}`));

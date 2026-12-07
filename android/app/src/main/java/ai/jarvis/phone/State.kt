@@ -24,6 +24,7 @@ enum class Phase { Pair, Locked, Ready, Paused }
 class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val appCtx = ctx.applicationContext
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -31,6 +32,15 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private var api = Api(host)
 
     var phase by mutableStateOf(if (deviceId != null && Keys.exists()) Phase.Locked else Phase.Pair)
+    /** This phone was paired on the PC as a resident's (Mom's): her own lists, reminders and trip; no PC health, routines or price book.
+     *  The PC decides and enforces this (it refuses the rest); the app only leaves out what she cannot use. */
+    var resident by mutableStateOf(prefs.getBoolean("resident", false))
+        private set
+    private fun setRole(dev: JSONObject?) {
+        resident = dev?.optString("role") == "resident"
+        prefs.edit().putBoolean("resident", resident).apply()
+        if (resident) { tiles.remove("pc"); prefs.edit().remove("pc").apply() }
+    }
     var error by mutableStateOf<String?>(null)
     var working by mutableStateOf(false)
 
@@ -38,8 +48,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var hue by mutableStateOf(prefs.getFloat("hue", 268f))
     var materialYou by mutableStateOf(prefs.getBoolean("materialYou", false))
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
+    /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
+    var disc by mutableStateOf(prefs.getBoolean("disc", false))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
-    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("readAloud", readAloud).apply() }
+    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
 
     // data
     var weather by mutableStateOf(prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() })
@@ -49,6 +61,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var linked by mutableStateOf<Boolean?>(null)
     /** PC load samples while the app is open (time, CPU, RAM, GPU), for the PC health graph; memory only, about the last hour. */
     val pcHistory = mutableStateListOf<PcSample>()
+    /** The last thing that changed, in words, for the status strip ("Weather updated · 75°, up 2° since 4:31"). */
+    var notice by mutableStateOf<Notice?>(null)
+    /** A short tag on the card that just changed ("Warmer", "New"), with when. */
+    val tags = mutableStateMapOf<String, Pair<String, Long>>()
+    private fun tell(key: String, tag: String, title: String, detail: String) {
+        val now = System.currentTimeMillis(); tags[key] = tag to now; notice = Notice(title, detail, key, now)
+    }
+    private fun clock(at: Long) = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
 
     // chat
     val chat = mutableStateListOf<Msg>()
@@ -88,6 +108,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val dev = api.post("/api/pair/native", body).getJSONObject("device")
         deviceId = dev.getString("id")
         prefs.edit().putString("host", h).putString("device", deviceId).apply()
+        setRole(dev)
         phase = Phase.Locked
         doUnlock(authorize)
     }
@@ -102,9 +123,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
         idleMs = r.optLong("idleMs", idleMs)
+        setRole(r.optJSONObject("device"))
         phase = Phase.Ready
         linked = true
         refresh()
+        loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
     }
 
@@ -120,7 +143,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         lock()
         Keys.reset()
         deviceId = null
-        prefs.edit().remove("device").remove("weather").remove("pc").apply()
+        prefs.edit().remove("device").remove("weather").remove("pc").remove("resident").apply()
+        WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
+        resident = false
         weather = null; tiles.clear(); chat.clear()
         phase = Phase.Pair
     }
@@ -156,10 +181,23 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         scope.launch {
             runCatching { api.post("/api/weather") }.onSuccess { j ->
                 linked = true
-                if (j.optBoolean("ok")) Weather.parse(j)?.let { weather = it; prefs.edit().putString("weather", j.toString()).apply() }
+                if (j.optBoolean("ok")) Weather.parse(j)?.let { w ->
+                    val old = weather
+                    weather = w; prefs.edit().putString("weather", j.toString()).apply()
+                    if (old != null) {
+                        val fresh = w.alerts.filter { a -> old.alerts.none { it.event == a.event } }
+                        if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until $it" } ?: ""))
+                        else if (w.temp != null && old.temp != null) {
+                            val d = w.temp - old.temp
+                            val tag = when { d > 0 -> "Warmer"; d < 0 -> "Cooler"; else -> "Steady" }
+                            val how = when { d > 0 -> "up $d°"; d < 0 -> "down ${-d}°"; else -> "no change" }
+                            tell("weather", tag, "Weather updated", "${w.temp}°, $how since ${clock(old.at)}")
+                        }
+                    }
+                }
             }.onFailure { onFail(it) }
         }
-        for (kind in listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
+        for (kind in if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
     }
 
     fun refreshTile(kind: String) {
@@ -167,7 +205,21 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             runCatching { api.post("/api/tile", JSONObject().put("kind", kind)) }.onSuccess { j ->
                 val (text, source) = cleanTool(j.optString("text"))
                 val t = Tile(kind, j.optBoolean("ok"), text.ifEmpty { j.optString("text") }, source, j.optLong("at", System.currentTimeMillis()))
+                val old = tiles[kind]
                 tiles[kind] = t
+                if (t.ok && old != null && old.text != t.text) when (kind) {
+                    "pc" -> {
+                        val a = meters(old.text).toMap(); val b = meters(t.text).toMap()
+                        val cpu = b["CPU"]; val ram = b["RAM"]; val dc = (cpu ?: 0) - (a["CPU"] ?: 0)
+                        val tag = when { dc > 10 -> "Busier"; dc < -10 -> "Calmer"; else -> "Steady" }
+                        val high = b.filterValues { it > 85 }.keys
+                        tell("pc", tag, "PC checked", listOfNotNull(cpu?.let { "CPU $it%" }, ram?.let { "RAM $it%" }).joinToString(", ") +
+                            if (high.isEmpty()) ", nothing unusual" else " · ${high.joinToString(" and ")} high")
+                    }
+                    "news" -> tell("news", "New", "Headlines updated", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
+                    "lists" -> tell("lists", "Changed", "Lists changed", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
+                    "alerts" -> if (weather == null) tell("alerts", "New", "Alerts updated", plain(t.text).take(70))
+                }
                 if (kind == "pc" && t.ok) {
                     prefs.edit().putString("pc", JSONObject().put("text", t.text).put("at", t.at).toString()).apply()
                     val m = meters(t.text).toMap()
@@ -201,24 +253,37 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     // ---------- voice ----------
     var listening by mutableStateOf(false)
+    /** Words for the chat box to take (an unsure voice guess to fix); the box clears it once taken. */
+    var draft by mutableStateOf<String?>(null)
     /** Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message. */
     fun startTalking() {
         if (listening || thinking) return
-        voice.stopPlaying()
+        hush()
         listening = true
         scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
             thinking = true; step = "Listening"
             val mine = add(true, "…")
+            var planned = false
             try {
                 val last = api.stream("/api/voice", JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
+                    else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }
+                if (last.optBoolean("unsure")) {
+                    // Whisper was not sure: nothing ran on the PC. Check it here instead of acting on a guess; the words go in the box to fix.
+                    val heard = chat.firstOrNull { it.id == mine }?.text.orEmpty()
+                    draft = heard
+                    val rid = add(false, "Not sure I heard that right. Send it as is, or fix it in the box below.", ask = heard, askLabel = "Yes, send it")
+                    say("Did I get that right?", rid)
+                    return@launch
+                }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                add(false, reply)
-                if (last.optString("reply").isNotEmpty()) say(reply)   // asked by voice: answered by voice
+                val rid = add(false, reply)
+                if (last.optString("reply").isNotEmpty()) say(reply, rid)   // asked by voice: answered by voice
+                if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
                 add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
@@ -227,17 +292,33 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun stopTalking() = voice.stop()
 
+    /** What the mark shows: your voice first, then his, then thinking. */
+    val mood: Mood get() = when { listening -> Mood.Listen; voice.talking -> Mood.Talk; thinking -> Mood.Think; else -> Mood.Idle }
+
     var speakingId by mutableStateOf<Long?>(null)
-    /** A reply read aloud in Jarvis's voice (Kokoro on the PC). */
+    private var sayJob: Job? = null
+    /**
+     * A reply read aloud in Jarvis's voice (Kokoro on the PC). It used to send the whole reply and wait for all of it to be
+     * voiced before a sound played; now the first sentence goes alone and starts at once, and each next part is voiced
+     * while the one before it plays.
+     */
     fun say(text: String, id: Long? = null) {
-        scope.launch {
-            runCatching {
-                speakingId = id
-                voice.play(api.postBytes("/api/speak", JSONObject().put("text", plain(text).take(1200))))
-            }.onFailure { onFail(it) }
+        sayJob?.cancel()
+        sayJob = scope.launch {
+            speakingId = id
+            val parts = speechChunks(plain(text).take(1200))
+            val ready = Channel<ByteArray>(1)
+            val fetch = launch {
+                try { for (p in parts) ready.send(api.postBytes("/api/speak", JSONObject().put("text", p))) }
+                catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
+                finally { ready.close() }
+            }
+            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null }
         }
     }
-    fun hush() { voice.stopPlaying(); speakingId = null }
+    /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
+    private fun openGlobe() { scope.launch { runCatching { api.post("/api/trip") }.onSuccess { trip = TripInfo.parse(it); tripLoaded = true } }; GlobeNav.open = true }
+    fun hush() { sayJob?.cancel(); voice.stopPlaying(); speakingId = null }
 
     // ---------- chat ----------
     fun send(text: String) {
@@ -247,20 +328,23 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         thinking = true; step = ""
         scope.launch {
             try {
+                var planned = false
                 val last = api.stream("/api/chat", JSONObject().put("text", q)) { line ->
+                    if (line.optString("status") == "trip_plan") planned = true
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                add(false, reply)
-                if (readAloud && last.optString("reply").isNotEmpty()) say(reply)
+                val rid = add(false, reply)
+                if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
+                if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true, ask = q)
             } finally { thinking = false; step = "" }
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice)); return id }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); return id }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
@@ -270,19 +354,52 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val lists = mutableStateListOf<ListInfo>()
     val listItems = mutableStateMapOf<String, List<String>>()
     var trip by mutableStateOf<TripInfo?>(null)
+    /** Home on the globe (lat, lon), for the fly-in when nothing is planned. */
+    var home: Pair<Double, Double>? = null
+    /** The trip globe's data: the plan with its map section (route, ends, stops, weather). */
+    suspend fun tripData(): JSONObject {
+        runCatching { api.post("/api/globe") }.getOrNull()?.optJSONObject("home")?.let { home = it.optDouble("lat") to it.optDouble("lon") }
+        return api.post("/api/trip")
+    }
+    /** One News section (empty: the first), from the PC: { sections, section, items }. */
+    suspend fun news(section: String): JSONObject = api.post("/api/news", JSONObject().put("section", section))
+    /** A road or traffic map tile (PNG) from the PC's tile cache. */
+    suspend fun mapTile(layer: String, z: Int, x: Int, y: Int): ByteArray = api.postBytes("/api/map", JSONObject().put("layer", layer).put("z", z).put("x", x).put("y", y))
     var tripLoaded by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
     var acting by mutableStateOf<String?>(null)
 
     fun loadActions() {
         scope.launch {
-            runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
+            if (resident) routines.clear()
+            else runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/lists") }.onSuccess { j -> lists.clear(); lists.addAll(ListInfo.parse(j)) }.onFailure { onFail(it) }
             runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true }.onFailure { onFail(it) }
+            val g = WidgetSnapshot.groceryList(lists.map { it.name })
+            if (g != null && listItems[g] == null) openList(g) else saveWidgetSnapshot()
         }
     }
+    /** The personal widgets' snapshot (owner's choice A, 2026-12-06): saved only from what this unlocked session read. */
+    private fun saveWidgetSnapshot() {
+        val name = WidgetSnapshot.groceryList(lists.map { it.name })
+        val grocery = name?.let { n -> WidgetSnapshot.Grocery(n, listItems[n].orEmpty(), lists.firstOrNull { it.name == n }?.count ?: listItems[n].orEmpty().size, priced[n]?.total?.takeIf { it > 0 }) }
+        val now = System.currentTimeMillis(); val p = trip?.plan; val c = trip?.commute
+        val leave = when {
+            p?.leaveAt != null && p.leaveAt > now -> WidgetSnapshot.Leave(p.dest, p.leaveAt, p.travelMin, p.delayMin, true)
+            c?.leaveAt != null && c.leaveAt > now -> WidgetSnapshot.Leave(c.where, c.leaveAt, c.travelMin, c.delayMin, false)
+            else -> null
+        }
+        // the quick-actions and trip widgets: routine buttons (none on a resident's phone) and the next planned trip
+        val actions = WidgetSnapshot.actions(routines.toList()) { WidgetFeed.clock(it) }
+        val tripW = p?.leaveAt?.let { at -> WidgetSnapshot.Trip(p.dest, at, p.arriveAt, p.travelMin, p.delayMin, p.stops.size, p.advice ?: p.warnings.firstOrNull() ?: "") }
+        scope.launch { runCatching { WidgetSnapshot.save(appCtx, grocery, leave, actions, tripW); updateAllWidgets(appCtx) } }
+    }
     fun openList(name: String) {
-        scope.launch { runCatching { api.post("/api/list", JSONObject().put("name", name)) }.onSuccess { j -> listItems[name] = j.optJSONArray("items").strings() }.onFailure { onFail(it) } }
+        scope.launch {
+            runCatching { api.post("/api/list", JSONObject().put("name", name)) }
+                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it }; saveWidgetSnapshot() }
+                .onFailure { onFail(it) }
+        }
     }
     fun runRoutine(name: String) = act(name, "/api/routine/run", JSONObject().put("name", name)) { loadActions() }
     fun undoRoutine(name: String) = act(name, "/api/routine/undo", JSONObject().put("name", name)) { loadActions() }
@@ -293,9 +410,87 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun checkItem(list: String, item: String) {
         listItems[list] = listItems[list].orEmpty() - item   // at once; the PC's answer follows
-        act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item), quiet = true) { openList(list); loadActions() }
+        // checked off a shopping list = bought, so it counts toward "my usual" (not for to-do or packing lists)
+        val bought = !Regex("to ?do|task|chore|pack", RegexOption.IGNORE_CASE).containsMatchIn(list)
+        checked = list to item
+        act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item).put("bought", bought), quiet = true) { openList(list); loadActions() }
     }
     fun clearList(list: String) = act(list, "/api/list/clear", JSONObject().put("name", list)) { openList(list); loadActions() }
+
+    // ---------- grocery prices on the lists (src/core/prices on the PC) ----------
+    /** Each open list's prices, store totals and the usual items not on it. */
+    val priced = mutableStateMapOf<String, PricedList>()
+    /** Known items for what is being typed in a list's add field. */
+    val suggestions = mutableStateListOf<String>()
+    /** The last item checked off (list, item), for Undo. */
+    var checked by mutableStateOf<Pair<String, String>?>(null)
+    /** A receipt read by the PC, waiting for the owner to check it; reading = the PC is reading one now. */
+    var receipt by mutableStateOf<ReceiptDraft?>(null)
+    var reading by mutableStateOf(false)
+    /** The last saved receipt (id, words), for Undo. */
+    var savedReceipt by mutableStateOf<Pair<String, String>?>(null)
+    /** One item's price history, when its row is opened. */
+    val history = mutableStateMapOf<String, PriceHistory>()
+
+    fun uncheck() {
+        val (list, item) = checked ?: return
+        checked = null
+        addOne(list, item)
+    }
+    /** One item onto a list at once (a usual item, a suggestion, Undo): shown before the PC answers, so quick taps never wait on each other. */
+    fun addOne(list: String, item: String) {
+        suggestions.clear()
+        if (listItems[list].orEmpty().none { it.equals(item, ignoreCase = true) }) listItems[list] = listItems[list].orEmpty() + item
+        priced[list]?.let { p -> priced[list] = p.copy(usuals = p.usuals.filterNot { it.name.equals(item, ignoreCase = true) }) }
+        scope.launch {
+            runCatching { api.post("/api/list/add", JSONObject().put("name", list).put("items", org.json.JSONArray(listOf(item)))) }
+                .onSuccess { openList(list); loadActions() }
+                .onFailure { note = if (unreachable(it)) "Can't reach the PC." else (it.message ?: "That didn't work."); onFail(it); openList(list) }
+        }
+    }
+    fun addUsual(list: String, all: Boolean = false) = act(list, "/api/list/usual", JSONObject().put("name", list).put("all", all)) { openList(list); loadActions() }
+    private var suggestJob: Job? = null
+    fun suggest(text: String) {
+        suggestJob?.cancel()
+        val t = text.substringAfterLast(',').trim()
+        if (t.length < 2 || resident) { suggestions.clear(); return }
+        suggestJob = scope.launch {
+            kotlinx.coroutines.delay(180)   // wait for a pause in typing
+            runCatching { api.post("/api/list/suggest", JSONObject().put("text", t)) }
+                .onSuccess { j -> suggestions.clear(); suggestions.addAll(j.optJSONArray("names").strings()) }
+        }
+    }
+    fun loadHistory(item: String) {
+        scope.launch { runCatching { api.post("/api/price", JSONObject().put("item", item)) }.onSuccess { history[item] = PriceHistory.parse(it) }.onFailure { onFail(it) } }
+    }
+    /** A receipt photo (JPEG, base64) to the PC, which reads it in memory; the draft comes back for checking. Nothing is saved yet. */
+    fun readReceipt(jpegB64: String) {
+        if (reading) return
+        reading = true
+        scope.launch {
+            try {
+                val r = api.post("/api/receipt/read", JSONObject().put("image", jpegB64), timeoutMs = 150000)
+                if (r.optBoolean("ok")) receipt = ReceiptDraft.parse(r) else note = r.optString("error", "I could not read that receipt.")
+            } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
+            catch (e: Exception) { note = "Can't reach the PC."; onFail(e) }
+            finally { reading = false }
+        }
+    }
+    fun saveReceipt(d: ReceiptDraft, list: String) {
+        val lines = org.json.JSONArray()
+        for (l in d.lines) if (l.name.isNotBlank() && l.price.toDoubleOrNull() != null) lines.put(JSONObject().put("text", l.text).put("name", l.name.trim()).put("price", l.price.toDouble()).put("qty", l.qty))
+        act("receipt", "/api/receipt/save", JSONObject().put("store", d.store.trim()).put("date", d.date).put("lines", lines).put("list", list), quiet = true) {
+            receipt = null
+            savedReceipt = (lastId ?: "") to "Saved ${lines.length()} prices from ${d.store.trim()}."
+            openList(list)
+        }
+    }
+    fun undoReceipt(list: String) {
+        val id = savedReceipt?.first ?: return
+        savedReceipt = null
+        act("receipt", "/api/receipt/undo", JSONObject().put("id", id)) { openList(list) }
+    }
+    private var lastId: String? = null
 
     // one action; when the PC answers { confirm, action } the fingerprint signs that exact action, then it is sent again
     private fun act(what: String, path: String, body: JSONObject, quiet: Boolean = false, after: () -> Unit) {
@@ -311,6 +506,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     sig.update(Keys.message("confirm", host, ch, r.getString("action")))
                     r = api.post(path, body.put("challenge", ch).put("signature", Keys.b64u(sig.sign())), timeoutMs = 120000)
                 }
+                lastId = r.optString("id").ifEmpty { null }
                 if (!quiet || r.has("text")) note = r.optString("text").ifEmpty { if (r.optBoolean("ok", true)) "Done." else "That didn't work." }
                 after()
             } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }

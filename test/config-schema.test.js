@@ -19,7 +19,7 @@ test('defaults and their meaning are unchanged: the security switches keep their
   assert.equal(DEFAULTS.speakerGate, true);
   assert.equal(DEFAULTS.provider, 'null');
   assert.equal(DEFAULTS.configVersion, CONFIG_VERSION);
-  assert.equal(CONFIG_VERSION, 3);
+  assert.equal(CONFIG_VERSION, 4);
 });
 
 test('a v0 file (no configVersion) loads with its values unchanged and is not logged as a problem', () => {
@@ -33,8 +33,8 @@ test('a v0 file (no configVersion) loads with its values unchanged and is not lo
   assert.equal(c.online.finance, true);
   assert.equal(c.speakerMode, 'block');
   assert.equal(c.user.name, 'Sam');
-  assert.equal(c.configVersion, 3);
-  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)', 'config: migrated config.json from version 1 to 2 (voice piper to kokoro)', 'config: migrated config.json from version 2 to 3 (screen vision on the main model)']);
+  assert.equal(c.configVersion, 4);
+  assert.deepEqual(lines, ['config: migrated config.json from version 0 to 1 (stamp configVersion)', 'config: migrated config.json from version 1 to 2 (voice piper to kokoro)', 'config: migrated config.json from version 2 to 3 (screen vision on the main model)', 'config: migrated config.json from version 3 to 4 (whisper prompt v0 to v2)']);
 });
 
 test('the file gains configVersion on the next save, and a current file loads silently', () => {
@@ -42,7 +42,7 @@ test('the file gains configVersion on the next save, and a current file loads si
   put(d, { voiceRate: 1.1 });
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, undefined);
   saveConfig(d, loadConfig(d));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 3);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8')).configVersion, 4);
   const lines = [];
   assert.equal(loadConfig(d, { log: l => lines.push(l) }).voiceRate, 1.1);
   assert.deepEqual(lines, []);

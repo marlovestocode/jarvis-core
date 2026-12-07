@@ -8,9 +8,16 @@ const STT_PROMPTS = Object.freeze({
     + 'YouTube Music, Chrome. Play, pause, skip, next song, previous, shuffle, repeat, volume up, volume down, mute, '
     + 'queue, playlist, album. Weather, forecast, rain, news headlines, scores, NFL, NBA, MLB, NHL. '
     + 'Wikipedia, look up, convert, calculate, integrate, derivative, solve, square root.',
+  // v2: v1 plus the trips words. "plan a trip to Dallas" was heard as "playing a script to Dallas" (2026-12-05);
+  // the place names themselves come in as terms (saved places, past trips, the home city), see withTerms.
+  v2: 'JARVIS, Ollama, sysmon, Wallpaper Engine, Ryzen, RTX 3050, GPU, CPU, VRAM, RAM, Spotify, Discord, Steam, '
+    + 'YouTube Music, Chrome. Play, pause, skip, next song, previous, shuffle, repeat, volume up, volume down, mute, '
+    + 'queue, playlist, album. Weather, forecast, rain, news headlines, scores, NFL, NBA, MLB, NHL. '
+    + 'Wikipedia, look up, convert, calculate, integrate, derivative, solve, square root. '
+    + 'Plan a trip to, drive to, how long to drive, leave by, traffic, route, gas stop, avoid tolls, commute, cancel the trip.',
 });
 
-const sttPrompt = name => (name === 'none' ? '' : STT_PROMPTS[name] ?? STT_PROMPTS.v1);
+const sttPrompt = name => (name === 'none' ? '' : STT_PROMPTS[name] ?? STT_PROMPTS.v2);
 
 // Add the user's own words (playlist names, followed teams, their name) so "suicide timing" is heard as the
 // playlist, not "Play My Part by Timing". Extra terms are capped so the prompt stays short and cheap to decode.

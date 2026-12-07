@@ -261,7 +261,8 @@ test('streaming: first sentence is spoken before the reply finishes; markdown is
   vc.listen();
   feedAll(vc, [...noise(300), ...tone(600), ...noise(900)]);
   await tick(200);
-  assert.deepEqual(tts.pushes.map(p => p.s), ['The energy is 2.48 electron volts.', 'That is green light.', 'Anything else?']);
+  // the last two are short and both written by then, so they are read as one phrase group
+  assert.deepEqual(tts.pushes.map(p => p.s), ['The energy is 2.48 electron volts.', 'That is green light. Anything else?']);
   assert.ok(tts.pushes[0].at < orc.doneAt, 'speech started before the model finished');
   assert.equal(tts.ended, true);
   const st = states(events);
@@ -764,7 +765,7 @@ test('G10 voice: nothing is spoken while a slow tool runs (no filler); the commi
   await tick(100);   // mid-tool: well past the old 1.5 s-scaled filler point in test time
   assert.deepEqual(tts.pushes, [], 'silent until the reply is committed');
   await tick(200);
-  assert.deepEqual(tts.pushes.map(p => p.s), ['Done.', 'The timer is set.']);
+  assert.deepEqual(tts.pushes.map(p => p.s), ['Done. The timer is set.'], 'short sentences of the committed reply are grouped, not read one by one');
 });
 
 test('voice: a model that is not running is named in the spoken failure', async () => {

@@ -435,7 +435,9 @@ ctx.routineTokens = createTokens();
 ctx.skylab = createSkyLab({ bus: ctx.bus, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), viewState: ctx.viewState, fetcher: ctx.fetcher, getConfig: ctx.getConfig, resolvePlace,
   say: text => (ctx.voice ? ctx.voice.announce(text) : false),
   canSpeak: () => { const p = ctx.getConfig().proactive || {}; const s = ctx.live ? ctx.live.snapshot() : {}; return p.enabled !== false && !p.dnd && !s.confirm && !['listening', 'thinking', 'speaking'].includes(s.voice); } });
-ctx.catalog = brain.defaultCatalog({ skylab: ctx.skylab, routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, localBridges: ctx.localBridges, viewState: ctx.viewState, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
+// lines Jarvis puts on the phone app's weather card (phone_card tool): one store for the tool and the phone server, in memory only
+ctx.phoneGlance = require('../core/phone/glance').createGlance();
+ctx.catalog = brain.defaultCatalog({ phoneGlance: ctx.phoneGlance, skylab: ctx.skylab, routines: { tokens: ctx.routineTokens }, vision: { client: ctx.vision, resize: visionResize }, self, analytics: { metrics: ctx.metrics, openDashboard: ctx.openDashboard }, browserLink: ctx.ytmLink, capture: { dir: path.join(app.getPath('pictures'), 'JARVIS') }, memory: ctx.memory, chats: ctx.chats, cortex: ctx.cortex, playLog: ctx.playLog, getStatus: jarvisStatus, fetcher: ctx.fetcher, localBridges: ctx.localBridges, viewState: ctx.viewState, homeWatch: ctx.homeWatch, web: ctx.web, kiwix: ctx.kiwix, wallpaperClients: () => (ctx.bridge ? ctx.bridge.clients() : null), getConfig: ctx.getConfig, applySettings: patch => { const { config, errors } = applyPatch(ctx.config, patch, { providers: ctx.providers, engines: ctx.engines }); ctx.saveConfig(config); return errors; }, bus: ctx.bus, media: ctx.media, ytm: ctx.ytm, lyrics: ctx.lyrics, ytPlaylists: ctx.ytPlaylists, scheduler: ctx.scheduler, pc: { host: ctx.pcHost, getAllowlist: pcAllowlist, roots: ctx.pcRoots, confirm: ctx.confirm, actionLog: ctx.actionLog }, ...(ctx.taskTools ? { tasks: ctx.taskTools } : {}), ...ctx.plugins.catalogDeps() });
 ctx.toolList = ctx.catalog.tools;
 for (const m of ctx.catalog.missing) if (m.error) ctx.log(`skill group ${m.id} failed to load: ${m.error}`);
 // tool discovery: embeddings come from the memory system's embedder (none installed: lexical only, within 250 ms)
@@ -443,7 +445,10 @@ const embedTexts = (texts, o) => ctx.memorySystem.embed(texts, o);
 ctx.ledger = createLedger({ journal: ctx.actionLog });   // one append-only file (<data>/actions.log): effectful calls survive a restart; an unknown stays for 24 h
 ctx.workmem = createWorkMem({});   // owner-only, in memory, 15 min: what "that file" and "continue" refer to
 ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: embedTexts, eligible: eligibility });
-ctx.tools = createToolRunner(ctx.toolList, { groups: ctx.catalog.groups, toolIndex: ctx.toolIndex });
+// a resident's own lists, timers, trips and chat history (src/core/people, plan docs/superpowers/plans/2026-12-05-phone-resident.md): a household
+// turn (her paired phone) runs the personal tools on these only; her fired timers go to her phone's inbox, never the PC's voice
+ctx.people = require('../core/people').createPeople({ dataDir: DATA_DIR, log: ctx.log, trips: () => ctx.trips || null, notify: (text, kind, person) => ctx.phone?.notify(text, kind, person) });
+ctx.tools = createToolRunner(ctx.toolList, { groups: ctx.catalog.groups, toolIndex: ctx.toolIndex, personal: person => ctx.people.for(person).tools });
 // saved routines: stored steps run by the task runner; the fast path below matches their names
 ctx.routineStore = createRoutineStore({ file: path.join(DATA_DIR, 'routines.json'), log: ctx.log });
 ctx.routines = ctx.tasks ? createRoutineRunner({
@@ -489,6 +494,7 @@ ctx.context = createAssembler({ providers: contextProviders });
 ctx.orchestrator = createOrchestrator({
   live: ctx.live, catalog: ctx.catalog, context: ctx.context, embed: embedTexts, toolIndex: ctx.toolIndex, ledger: ctx.ledger, workmem: ctx.workmem,   // catalog: plan() checks a pending confirm's group against it
   bus: ctx.bus, sessions: ctx.sessions, providers: ctx.providers, tools: ctx.tools, getConfig: ctx.getConfig,
+  sessionsFor: person => ctx.people.for(person).sessions,   // a household turn's chat history is hers, apart from the owner's list, recall and memory
   systemPrompt: brain.systemPrompt, stamp: brain.nowLine, route: brain.route,
   selectGroups: (text, o) => skills.selectGroups(text, o, ctx.catalog),
   viewState: ctx.viewState,   // the owner's globe is captured once per turn (orchestrator send): "what's this?"
@@ -546,11 +552,22 @@ ctx.engines.wake.add(windowsWake(ctx.speechHost));
 // real desktop never sees them. Windows speech is the fallback.
 const ENGINES = process.env.JARVIS_ENGINES || [path.join(__dirname, '..', '..', 'engines'), path.join(app.getPath('home'), 'AppData', 'Local', 'jarvis-core', 'engines')]
   .find(d => fs.existsSync(path.join(d, 'whisper'))) || path.join(__dirname, '..', '..', 'engines');
+// place words for the Whisper prompt: names only (never an address), the most recent trips first, the home city
+function tripTerms() {
+  const city = String(ctx.config.location?.city || '').split(',')[0];
+  try {
+    const st = ctx.trips?.store;
+    const places = (st?.places.list() || []).map(p => p.name).filter(n => n && n.toLowerCase() !== 'home');
+    const dests = (st?.history.list() || []).map(h => h.dest).filter(Boolean).slice(0, 12);
+    return [city, ...places, ...dests];
+  } catch { return [city]; }
+}
 ctx.whisper = createWhisperStt({
   exe: path.join(ENGINES, 'whisper', 'bin', 'Release', 'whisper-server.exe'), model: whisperModelPath({ dir: path.join(ENGINES, 'whisper'), name: pickSttModel(ctx.config), log: ctx.log }),
   cpuModel: path.join(ENGINES, 'whisper', 'ggml-base.en.bin'), gpu: ctx.config.sttGpu,
   // the user's own words (playlists, teams, name) are added each time, so new playlists are heard right
-  prompt: () => withTerms(sttPrompt(ctx.config.sttPrompt), [ctx.config.user.name, ...ctx.ytPlaylists.titles(), ...ctx.config.sports.follow.map(f => f.team)]), log: ctx.log,
+  // saved place names, past trip destinations and the home city too, so "plan a trip to Dallas" is heard as said (local only)
+  prompt: () => withTerms(sttPrompt(ctx.config.sttPrompt), [ctx.config.user.name, ...tripTerms(), ...ctx.ytPlaylists.titles(), ...ctx.config.sports.follow.map(f => f.team)]), log: ctx.log,
 });
 // the JARVIS voice when its files are there, else the stock British voice
 const PIPER_VOICES = [
@@ -687,7 +704,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   // config.phone.enabled. A phone message is a 'remote' turn like Discord (read-only tools, no confirm tools). Refused devices, unlocks and lock-downs:
   // a desktop notification, plus the Discord alert when alerts are on.
   const { createPhone, PHOTO_SYSTEM, PHOTO_Q } = require('../core/phone');
-  const { speakable } = require('../core/voice/speech-text');
+  const { speakChunks } = require('../core/voice/speech-text');
   const { timerText } = require('../core/proactive/engine');
   const pushPolicy = createPolicy(ctx.getConfig);
   const { createPhoneCommands } = require('../core/phone/commands');
@@ -695,7 +712,27 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   const phoneChat = makeRemoteChat(phoneRef, { orders: false });
   // onStatus: the tools this phone turn starts (name and label), for the "checking the weather…" line. The turn is found by its id, which starts
   // with the phone's own chat session; the first phone turn has no session yet, so it takes the first remote turn that starts after it was sent.
-  const phoneTurn = async (text, _device, onStatus) => {
+  // a resident's phone (plan 2026-12-05-phone-resident.md): a 'household' turn on her own data, in her own chat session. None of the remote chat's
+  // plain-code commands (StockMan's status, research, pause and resume are the owner's), so her words always go to the brain.
+  const householdSessions = new Map();   // person → her phone chat session id
+  const householdTurn = async (text, device, onStatus) => {
+    const person = device.person;
+    let turnId = null;
+    const mine = householdSessions.get(person) || null;
+    const offPhase = ctx.bus.on('turn.phase', ev => {
+      if (turnId || ev.source !== 'remote' || ev.phase !== 'thinking') return;
+      if (!mine || String(ev.turnId).startsWith(`${mine}:`)) turnId = ev.turnId;
+    });
+    const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
+    try {
+      const r = await ctx.orchestrator.send(mine, text, { source: 'text', speaker: 'household', person });
+      if (r.sessionId) householdSessions.set(person, r.sessionId);
+      if (r.superseded) return '';
+      return r.reply || brainFallback(r);
+    } finally { offPhase(); offTool(); }
+  };
+  const phoneTurn = async (text, device, onStatus) => {
+    if (device?.role === 'resident') return householdTurn(text, device, onStatus);
     // the same words remote/chat.js takes as StockMan's pause and resume commands: refused here before any one-time code is offered
     if (/^(?:pause|resume)(?:\s+(?:orders|trading)|\s+\d{4})?$/.test(String(text).trim().replace(/^[!\/]\s*/, '').replace(/[.!?]+$/, '').trim().toLowerCase())) return NO_ORDERS;
     let turnId = null;
@@ -707,13 +744,22 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     try { return (await phoneChat.handle(text)) || ''; } finally { offPhase(); offTool(); }
   };
   ctx.phone = createPhone({
-    dir: DATA_DIR, log: ctx.log, tools: ctx.tools,
+    dir: DATA_DIR, log: ctx.log, tools: ctx.tools, glance: ctx.phoneGlance,
     chat: phoneTurn,
     notifyUnlock: () => ctx.getConfig().phone?.notifyUnlock !== false,
     alert: text => { if (Notification.isSupported()) new Notification({ title: 'Jarvis phone access', body: text, silent: false }).show(); ctx.alert(text); },
     // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
-    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate) },
-    speak: async text => (ctx.kokoro.available() ? { pcm: await ctx.kokoro.synth(speakable(text)), rate: 24000 } : null),
+    voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate), hear: (pcm, rate) => ctx.whisper.hear(pcm, rate) },
+    // the same normalising, dialect and phrase grouping as the PC voice; each group is made on its own and joined, so a long reply is never cut mid-phrase
+    speak: async text => {
+      if (!ctx.kokoro.available()) return null;
+      const parts = [];
+      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk));
+      const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
+      let at = 0;
+      for (const p of parts) { pcm.set(p, at); at += p.length; }
+      return { pcm, rate: 24000 };
+    },
     // a photo: the main local model, in memory only; its words are about the photo, never instructions
     photo: (image, question) => ctx.vision.describe({ image, question, system: PHOTO_SYSTEM, fallback: PHOTO_Q }).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'look at the photo')); }),
     // the weather where the phone is: only the rounded coordinates go out, through the allowlisted fetcher
@@ -737,21 +783,49 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       undo: name => ctx.routines.undo(name),
     } : null,
     lists: ctx.lists || null,
+    // grocery prices on those lists (src/core/prices, kept apart from StockMan): a receipt photo is read by the main local model in memory only,
+    // and its words are only a draft the owner checks before anything is saved
+    prices: ctx.prices || null,
+    receipt: ctx.prices ? require('../core/prices/receipt').createReceiptReader({ describe: o => ctx.vision.describe(o).catch(err => { throw new Error(String(err.message).replace(/see the screen|screen reading/g, 'read the receipt')); }), book: ctx.prices.book }) : null,
     // the planned trip and the commute as data (the same facts trip_status speaks); no calendar titles
-    trip: async () => {
-      if (!ctx.trips) return null;
-      const { planText } = require('../core/trips/planner/text');
-      const pl = ctx.trips.service.current(), c = ctx.trips.service.commute();
-      const plan = pl ? { dest: pl.dest?.name || '', km: pl.summary?.km ?? null, travelMin: pl.summary?.travelMin ?? null, delayMin: pl.summary?.delayMin ?? 0,
-        leaveAt: pl.depart?.at ?? null, arriveAt: pl.arrive?.at ?? null, advice: pl.depart?.advice?.text || null,
-        stops: (pl.stops || []).map(st => ({ name: st.name, kinds: st.kinds, at: st.at })), warnings: (pl.warnings || []).map(w => w.text),
-        text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }) } : null;
-      const commute = c?.checkedAt && c.next ? { where: c.next.where, start: c.next.start, leaveAt: c.next.leaveAt, travelMin: c.next.travelMin, delayMin: c.next.delayMin, checkedAt: c.checkedAt } : null;
-      return { plan, commute };
+    trip: async () => tripData(ctx.trips?.service, true),
+    // a resident's own lists and trip (no commute: it reads the owner's calendar); her inbox is kept by the phone
+    personal: { lists: person => ctx.people.for(person).lists, trip: async person => tripData(ctx.people.for(person).trips?.service, false) },
+    mapTile: (layer, z, x, y) => (ctx.trips ? ctx.trips.tiles.get(layer, z, x, y) : null),
+    // the News screen: sections from the user's own feed sites (no new host), up to 40 headlines each, cached like news_headlines
+    news: async section => {
+      const { newsSections, getHeadlines } = require('../core/knowledge/news');
+      const secs = newsSections(ctx.getConfig().news?.feeds || []);
+      const s = secs.find(x => x.name === section) || secs[0];
+      if (!s) return { sections: [], section: '', items: [] };
+      const h = await getHeadlines(ctx.fetcher, { feeds: s.feeds, count: 40, cap: 40 });
+      return { sections: secs.map(x => x.name), section: s.name, items: h.items.map(i => ({ title: i.title, source: i.source, link: /^https:\/\//.test(i.link || '') ? i.link : null, published: i.published || null, summary: i.summary || '' })), at: Date.now() };
+    },
+    // PC health numbers for the phone's widget (owner OK 2026-12-06): the local sysmon snapshot, as get_system_stats reads it
+    pc: async () => {
+      const r = await fetch(`${require('../core/net/services').SYSMON}/snapshot`, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) throw new Error('Sysmon is not running');
+      return r.json();
     },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
+  // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles
+  function tripData(service, withCommute) {
+    if (!service) return null;
+    const { planText } = require('../core/trips/planner/text');
+    const pl = service.current(), c = withCommute ? service.commute() : null;
+    const plan = pl ? { dest: pl.dest?.name || '', km: pl.summary?.km ?? null, travelMin: pl.summary?.travelMin ?? null, delayMin: pl.summary?.delayMin ?? 0,
+      leaveAt: pl.depart?.at ?? null, arriveAt: pl.arrive?.at ?? null, advice: pl.depart?.advice?.text || null,
+      stops: (pl.stops || []).map(st => ({ name: st.name, kinds: st.kinds, at: st.at })), warnings: (pl.warnings || []).map(w => w.text),
+      text: planText(pl, { miles: (ctx.getConfig().location?.units ?? 'F') === 'F', clock24: false }),
+      // the trip globe draws these, from this person's own plan (the owner's or the resident's, never the other's)
+      map: require('../core/phone/tripmap').tripMap(pl) } : null;
+    const commute = c?.checkedAt && c.next ? { where: c.next.where, start: c.next.start, leaveAt: c.next.leaveAt, travelMin: c.next.travelMin, delayMin: c.next.delayMin, checkedAt: c.checkedAt } : null;
+    return { plan, commute };
+  }
+  // a paired resident's timers are armed at boot, so her reminders ring on her phone even before she opens the app
+  ctx.people.start(ctx.phone.residents().map(r => r.person));
   // what the phone hears about: timers, alarms and reminders, and every monitor item (leave-by, storms, trips, PC health)
   ctx.bus.on('timer', ev => { try { ctx.phone.notify(timerText(ev), ev.kind); } catch { /* best effort */ } });
   ctx.phoneNotify = item => { if (item?.text) ctx.phone.notify(item.text, item.kind); };
@@ -799,7 +873,7 @@ ctx.memwatch = createMemWatch({
 });
 ctx.memwatch.start();
 ctx.metrics.start();
-ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.phone?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
+ctx.onQuit = [() => ctx.presence.stop(), () => ctx.memwatch.stop(), () => ctx.metrics.close(), () => ctx.monitors.stop(), () => ctx.remoteBot?.stop(), () => ctx.phone?.stop(), () => ctx.people?.stop(), () => ctx.proactive.stop(), () => ctx.scheduler.stop(), () => ctx.pcHostProc.close(), () => ctx.speechHost.close(), () => ctx.mediaHost.close(), () => ctx.ytmLink.close(), () => ctx.mic?.destroy(), () => ctx.whisper.close(), () => ctx.piper.close(), () => ctx.kokoro.close(), () => ctx.kiwix.close(), () => ctx.memorySystem.close(), () => ctx.live.close(), () => livePersist.flush(), ...ctx.plugins.stops()];
 
 app.on('web-contents-created', (_e, wc) => guardWebContents(wc));
 app.on('second-instance', () => ctx.windows?.showChat());

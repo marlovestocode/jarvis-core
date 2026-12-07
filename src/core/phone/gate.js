@@ -3,13 +3,17 @@
 // Who is asking comes from `tailscale serve`: it is the only thing that can reach the server (127.0.0.1), it adds Tailscale-User-Login
 // for a device of a tailnet user, strips any copy the client sent, and sends nothing for Funnel (public) or tagged devices.
 // So: no login header = not a person's device in the tailnet (Funnel, a tagged node, or a local program) = refused.
-// Once a phone is paired, its login is the owner's; any other login is a stranger and is refused.
+// Once a phone is paired, its login is the owner's; any other login is a stranger and is refused, unless admits(id, req) says it is a
+// paired resident's own login, or a resident's pair code is live and the request is for pairing (index.js; plan 2026-12-05-phone-resident.md).
 // Failures are strikes. 5 strikes in 10 minutes blocks the key for 24 hours; the 3rd block lasts until the owner unblocks it.
 // Every refusal is logged and the owner is alerted (at most once per key per 30 minutes, and at every block).
 // The stranger only ever gets REFUSAL, fixed text, the same for every reason. Nothing is ever sent towards their device.
 const REFUSAL = 'This is a private assistant. This device is not allowed to connect. Please disconnect. Thank you.';
 const STRIKES = 5, STRIKE_WINDOW_MS = 10 * 60000, BLOCK_MS = 24 * 3600000, FOREVER_AFTER = 3;
 const RATE_PER_MIN = 120;
+// The trip globe's map tiles (/api/map) come in bursts of 100+ while you zoom, so they have their own bucket; going over it is answered
+// "slow down" (429), never a strike, since a tile asks for nothing secret. Every other door check still runs on them.
+const MAP_RATE_PER_MIN = 900;
 const ALERT_GAP_MS = 30 * 60000;
 const LOG_MAX = 300;
 
@@ -20,7 +24,7 @@ const LOGIN_RE = /^[^\s<>"']{1,200}$/;
 
 const one = v => (Array.isArray(v) ? v[0] : v);
 
-function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, onAttempt = () => {} } = {}) {
+function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, onAttempt = () => {}, admits = () => false } = {}) {
   if (!store || typeof store.get !== 'function' || typeof store.update !== 'function') throw new TypeError('gate needs a store');
   const strikes = new Map();   // key → [t, ...] in the window
   const buckets = new Map();   // key → { n, start }
@@ -85,23 +89,25 @@ function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, o
     }
   }
 
-  function rateOk(key) {
+  function rateOk(key, limit = RATE_PER_MIN) {
     const t = now();
     const b = buckets.get(key);
     if (!b || t - b.start >= 60000) { buckets.set(key, { n: 1, start: t }); return true; }
     b.n += 1;
-    return b.n <= RATE_PER_MIN;
+    return b.n <= limit;
   }
 
   // The door check for every request. { ok: true, id } or { ok: false, id } (send REFUSAL, 403).
-  function check(req) {
+  // { tiles: true } for /api/map: its own per-minute bucket, and over it { ok: false, slow: true } with no strike.
+  function check(req, { tiles = false } = {}) {
     const id = identify(req);
     if (!id.local) { strike(id, 'did not come through tailscale serve'); return { ok: false, id }; }
     if (blockOf(id.key)) { record(id, 'blocked'); return { ok: false, id }; }
-    if (!rateOk(id.key)) { strike(id, 'too many requests'); return { ok: false, id }; }
+    if (tiles) { if (!rateOk(`${id.key}#map`, MAP_RATE_PER_MIN)) return { ok: false, id, slow: true }; }
+    else if (!rateOk(id.key)) { strike(id, 'too many requests'); return { ok: false, id }; }
     if (!id.login) { strike(id, 'no tailnet identity (Funnel, a tagged device, or not via tailscale serve)'); return { ok: false, id }; }
     const owner = store.get().ownerLogin;
-    if (owner && id.login !== owner) { strike(id, 'not the owner\'s Tailscale account'); return { ok: false, id }; }
+    if (owner && id.login !== owner && admits(id, req) !== true) { strike(id, 'not the owner\'s Tailscale account'); return { ok: false, id }; }
     return { ok: true, id };
   }
 
@@ -120,4 +126,4 @@ function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, o
   return { check, strike, record, identify, unblock, blocked, attempts: () => attempts.slice().reverse() };
 }
 
-module.exports = { createGate, REFUSAL, STRIKES, STRIKE_WINDOW_MS, BLOCK_MS, FOREVER_AFTER, RATE_PER_MIN, TAILNET_IP };
+module.exports = { createGate, REFUSAL, STRIKES, STRIKE_WINDOW_MS, BLOCK_MS, FOREVER_AFTER, RATE_PER_MIN, MAP_RATE_PER_MIN, TAILNET_IP };

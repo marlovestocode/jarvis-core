@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_ask_desc"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:minWidth="250dp" android:minHeight="50dp"
+    android:minResizeWidth="50dp" android:minResizeHeight="50dp"
+    android:targetCellWidth="4" android:targetCellHeight="1"
+    android:maxResizeWidth="420dp" android:maxResizeHeight="520dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen|keyguard" />

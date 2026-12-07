@@ -34,7 +34,7 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 | 📈 **StockMan** | A plugin that runs a market-data and paper-trading research engine in its own process. Paper only: there is no live-money route. |
 | 🛡️ **Guard rails** | Taint tracking for outside text, confirm-before-act on risky tools, a claim guard against invented actions, a network allowlist, and memory that refuses secrets. |
 | 🖥️ **Desktop link** | A local event stream drives the 3D wallpaper, palette and sounds in the companion repo [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop). |
-| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. Or the Jarvis phone app: an installable web app over your private Tailscale tunnel, paired by code, opened with the phone's fingerprint or PIN, strangers refused, logged and blocked (Settings → PHONE). Hold-to-talk with replies in Jarvis's own voice, photos, weather where you are, a light globe, home tiles with presets, and push alerts that carry no words. |
+| 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. Or the Jarvis phone app: an installable web app over your private Tailscale tunnel, paired by code, opened with the phone's fingerprint or PIN, strangers refused, logged and blocked (Settings → PHONE). Hold-to-talk with replies in Jarvis's own voice (a guess Whisper is unsure of is shown for you to fix, not acted on), photos, weather where you are, a trip globe that plans and draws your drive, a News screen with sections from your own feed sites, home tiles with presets, and push alerts that carry no words. |
 
 > **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data. The phone app's optional push alert is an empty ping through Google; the words stay on your PC.
 
@@ -169,7 +169,8 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | Group | Tools | What they do |
 |---|---|---|
 | `timers` | `set_timer`, `set_alarm`, `set_reminder`, `list_timers`, `cancel_timer` | spoken when they fire, kept across restarts |
-| `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠ | named lists: grocery, todo, shopping |
+| `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠, `list_add_usual`, `list_price`, `price_check`, `price_record` | named lists: grocery, todo, shopping; "add my usual", what a list costs at your usual stores, and item prices from your own receipts (`src/core/prices`) |
+| `phone` | `phone_card` | up to 4 short lines shown first on the phone app's weather card, for a while (only when the phone is set up) |
 | `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
 | `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
 | `math` | `calculate`, `solve_equation`, `solve_system`, `simplify_expression`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra (exact roots, inequalities, linear systems, expand and factor, each with its steps and a check by substitution, on mathjs), units, constants and date maths, computed by code, not guessed by the model |

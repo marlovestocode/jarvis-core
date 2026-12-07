@@ -8,7 +8,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createPhoneStore } = require('../src/core/phone/store');
-const { createGate } = require('../src/core/phone/gate');
+const { createGate, MAP_RATE_PER_MIN } = require('../src/core/phone/gate');
 const { createPairing } = require('../src/core/phone/pairing');
 const { createPhoneServer } = require('../src/core/phone/server');
 const { createInbox } = require('../src/core/phone/push');
@@ -163,8 +163,8 @@ test('the widget key reads only non-personal data and opens no session; the main
     const w = await s.widget(phone, device);
     assert.strictEqual(w.status, 200, w.text);
     assert.strictEqual(w.json.weather.current.temp, 70);
-    assert.strictEqual(w.json.weather.hourly.length, 6);
-    assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate' }]);
+    assert.strictEqual(w.json.weather.hourly.length, 12);
+    assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate', ends: null }]);
     assert.strictEqual(w.json.waiting, 1);
     assert.ok(!w.text.includes('synthetic private text'));
     assert.ok(!w.text.includes('Secure loose objects'));
@@ -172,6 +172,46 @@ test('the widget key reads only non-personal data and opens no session; the main
     assert.strictEqual(s.inbox.size(), 1, 'a widget read leaves the inbox alone');
     assert.strictEqual((await s.widget(phone, device, { key: phone.main })).status, 401);
     assert.strictEqual((await s.widget(phone, device, { purpose: 'unlock' })).status, 401);
+  } finally { s.done(); }
+});
+
+test('the widget read also carries PC health and headlines from every section (owner OK 2026-12-06), as plain fields only', async () => {
+  const pc = async () => ({ cpu: { load: 34.4, temp: 52.2 }, gpu: { load: 58, temp: 61 }, mem: { pct: 47 }, net: { rx: 1, tx: 2 }, disk: { volumes: [{ mount: 'C:\\', pct: 50 }] } });
+  const items = Array.from({ length: 12 }, (_, i) => ({ title: `Story ${i}`, source: 'Synthetic News', link: 'https://example.com/a', published: '2026-12-06T00:00:00Z', summary: 'long summary text' }));
+  let reads = 0;
+  const news = async section => { reads++; return { sections: ['Top', 'Tech'], section: section || 'Top', items: section === 'Tech' ? items.map(i => ({ ...i, title: `Tech ${i.title}` })) : items }; };
+  const s = await setup({ pc, news });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    const w = await s.widget(phone, device);
+    assert.strictEqual(w.status, 200, w.text);
+    const { uptime, jarvisUp, ...pcRest } = w.json.pc;
+    assert.ok(Number.isInteger(uptime) && Number.isInteger(jarvisUp));
+    assert.deepStrictEqual(pcRest, { up: true, cpu: { load: 34, temp: 52 }, gpu: { load: 58, temp: 61 }, ram: 47, disk: { mount: 'C', pct: 50 }, net: { rx: 1, tx: 2 } });
+    assert.deepStrictEqual(w.json.news.sections, ['Top', 'Tech']);
+    assert.strictEqual(w.json.news.items.length, 8);
+    assert.deepStrictEqual(w.json.news.items[0], { title: 'Story 0', source: 'Synthetic News', published: '2026-12-06T00:00:00Z', summary: 'long summary text' });
+    assert.deepStrictEqual(w.json.news.more.map(m => [m.name, m.items.length, m.items[0].title]), [['Tech', 4, 'Tech Story 0']]);
+    assert.ok(!w.text.includes('example.com'), 'no links');
+    assert.strictEqual(w.json.weather.hourly.length, 12);
+    assert.strictEqual(w.json.weather.days.length, 2);
+    // a second read inside ten minutes reuses the headlines instead of reading the feeds again
+    await s.widget(phone, device);
+    assert.strictEqual(reads, 2);
+  } finally { s.done(); }
+});
+
+test('the widget read still answers when sysmon or the news are down', async () => {
+  const s = await setup({ pc: async () => { throw new Error('Sysmon is not running'); }, news: async () => { throw new Error('offline'); } });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    const w = await s.widget(phone, device);
+    assert.strictEqual(w.status, 200, w.text);
+    assert.deepStrictEqual({ ...w.json.pc, uptime: 0, jarvisUp: 0 }, { up: true, cpu: null, gpu: null, ram: null, disk: null, net: null, uptime: 0, jarvisUp: 0 });
+    assert.strictEqual(w.json.news, null);
+    assert.strictEqual(w.json.weather.current.temp, 70);
   } finally { s.done(); }
 });
 
@@ -306,4 +346,108 @@ test('app actions: the trip as data, nulls when nothing is planned', async () =>
     assert.deepStrictEqual((await n.req('/api/trip', { token })).json.plan, null);
     assert.strictEqual((await n.req('/api/routines', { token })).status, 503);
   } finally { n.done(); }
+});
+
+// ---- grocery prices on the lists (src/core/prices); synthetic stores, items and prices only
+test('app prices: a list comes with prices and usual items; checked off counts as bought; usual items one tap away', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-prices-'));
+  const lists = require('../src/core/lists/store').createListStore({ file: path.join(dir, 'lists.json') });
+  const prices = require('../src/core/prices').createPrices({ dataDir: dir, lists, getConfig: () => ({ online: { prices: false } }) });
+  const reads = [];
+  const receipt = async img => { reads.push(img.length); return { store: 'Walmart', date: '2026-11-02', lines: [{ text: 'MILK', name: 'milk', price: 3.48, qty: 1 }], total: 3.48, sum: 3.48 }; };
+  const s = await setup({ lists, prices, receipt });
+  try {
+    assert.strictEqual((await s.req('/api/receipt/save', { body: { store: 'Walmart', lines: [] } })).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    // a receipt: read (nothing saved), then saved as confirmed
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200)]).toString('base64');
+    assert.strictEqual((await s.req('/api/receipt/read', { body: { image: 'bm90IGEganBlZw==' }, token })).status, 400);
+    const draft = await s.req('/api/receipt/read', { body: { image: jpeg }, token });
+    assert.strictEqual(draft.json.ok, true);
+    assert.strictEqual(draft.json.lines[0].name, 'milk');
+    assert.deepStrictEqual(prices.book.pricesOf('milk'), [], 'reading saves nothing');
+    const saved = await s.req('/api/receipt/save', { body: { store: 'Walmart', date: '2026-11-02', lines: [{ text: 'MILK', name: 'milk', price: 3.48 }, { name: 'eggs', price: '2.99' }] }, token });
+    assert.strictEqual(saved.status, 200, saved.text);
+    assert.strictEqual(saved.json.lines, 2);
+    // the list with prices, and usual items not on it
+    await s.req('/api/list/add', { body: { name: 'Grocery', items: ['milk', 'bread'] }, token });
+    const l = (await s.req('/api/list', { body: { name: 'grocery' }, token })).json;
+    assert.deepStrictEqual(l.items, ['milk', 'bread']);
+    assert.strictEqual(l.priced.items[0].best.price, 3.48);
+    assert.strictEqual(l.priced.items[1].best, null);
+    assert.deepStrictEqual(l.priced.stores.map(x => x.store), ['Walmart']);
+    assert.deepStrictEqual(l.usuals.map(u => u.name), ['eggs']);
+    // checked off in the store: off the list and counted as bought
+    assert.strictEqual((await s.req('/api/list/remove', { body: { name: 'Grocery', item: 'bread', bought: true }, token })).json.ok, true);
+    assert.ok(prices.book.usuals('grocery').some(u => u.name === 'bread'));
+    // one tap: the usual items onto the list
+    const u = await s.req('/api/list/usual', { body: { name: 'Grocery' }, token });
+    assert.ok(u.json.added.includes('eggs'), u.text);
+    assert.deepStrictEqual((await s.req('/api/list/suggest', { body: { text: 'eg' }, token })).json.names, ['eggs']);
+    const h = (await s.req('/api/price', { body: { item: 'Milk' }, token })).json;
+    assert.deepStrictEqual(h.buys.map(b => [b.store, b.price]), [['Walmart', 3.48]]);
+    assert.strictEqual(h.regional, null, 'the regional switch is off');
+    const st = (await s.req('/api/price/stores', { body: { store: 'Walmart', pin: 'pin' }, token })).json;
+    assert.strictEqual(st.stores[0].pinned, true);
+    assert.strictEqual(st.receipts[0].id, saved.json.id);
+    assert.strictEqual((await s.req('/api/receipt/undo', { body: { id: saved.json.id }, token })).json.ok, true);
+    assert.deepStrictEqual(prices.book.pricesOf('milk'), []);
+    assert.strictEqual((await s.req('/api/receipt/undo', { body: { id: saved.json.id }, token })).status, 404);
+  } finally { s.done(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('app prices: without the price book the old list answers stay as they were', async () => {
+  const s = await setup({ lists: fakeLists() });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    await s.req('/api/list/add', { body: { name: 'Grocery', items: ['milk'] }, token });
+    assert.deepStrictEqual((await s.req('/api/list', { body: { name: 'grocery' }, token })).json, { name: 'Grocery', items: ['milk'] });
+    assert.strictEqual((await s.req('/api/list/usual', { body: { name: 'grocery' }, token })).status, 503);
+    assert.strictEqual((await s.req('/api/receipt/read', { body: { image: 'x' }, token })).status, 503);
+  } finally { s.done(); }
+});
+
+test('trip globe map tiles: from the PC tile cache, checked, and capped per phone per day', async () => {
+  const asked = [];
+  const s = await setup({ mapTile: async (layer, z, x, y) => { asked.push([layer, z, x, y]); return Buffer.from('PNG'); } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const r = await s.req('/api/map', { token, body: { layer: 'road', z: 10, x: 230, y: 410 } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(asked, [['road', 10, 230, 410]]);
+    for (const bad of [{ layer: 'sat', z: 10, x: 1, y: 1 }, { layer: 'road', z: 18, x: 1, y: 1 }, { layer: 'road', z: 3, x: 8, y: 1 }, { layer: 'road', z: 3.5, x: 1, y: 1 }]) assert.strictEqual((await s.req('/api/map', { token, body: bad })).status, 400, JSON.stringify(bad));
+    assert.strictEqual((await s.req('/api/map', { body: { layer: 'road', z: 10, x: 1, y: 1 } })).status, 401);
+  } finally { s.done(); }
+});
+
+test('trip globe map tiles have their own per-minute budget: a burst never strikes or blocks the phone', async () => {
+  const s = await setup({ mapTile: async () => Buffer.from('PNG') });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const codes = [];
+    for (let i = 0; i < MAP_RATE_PER_MIN + 5; i++) codes.push((await s.req('/api/map', { token, body: { layer: 'road', z: 10, x: i % 1024, y: 410 } })).status);
+    assert.ok(codes.slice(0, MAP_RATE_PER_MIN).every(c => c === 200), 'tiles up to the map budget are served');
+    assert.deepStrictEqual(codes.slice(MAP_RATE_PER_MIN), [429, 429, 429, 429, 429], 'past it: slow down, not a strike');
+    // the phone's normal requests still pass: the tiles did not spend its 120 a minute, and nothing was blocked
+    for (let i = 0; i < 3; i++) assert.notStrictEqual((await s.req('/api/trip', { token })).status, 403);
+  } finally { s.done(); }
+});
+
+test('news screen: sections and headlines from the PC; locked without a session; a failure is a gentle answer', async () => {
+  const asked = [];
+  const s = await setup({ news: async section => { asked.push(section); if (section === 'boom') throw new Error('x'); return { sections: ['Top', 'World'], section: section || 'Top', items: [{ title: 'Hello', source: 'NPR', link: null, published: null, summary: '' }] }; } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const r = await s.req('/api/news', { token, body: { section: 'World' } });
+    assert.deepStrictEqual(r.json.sections, ['Top', 'World']);
+    assert.strictEqual(r.json.items[0].title, 'Hello');
+    assert.strictEqual((await s.req('/api/news', { token, body: { section: 'boom' } })).json.error, 'News is not available right now.');
+    assert.strictEqual((await s.req('/api/news', { body: {} })).status, 401);
+    assert.deepStrictEqual(asked, ['World', 'boom']);
+  } finally { s.done(); }
 });

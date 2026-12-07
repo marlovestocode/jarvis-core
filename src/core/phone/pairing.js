@@ -8,6 +8,10 @@
 // The native Android app pairs and unlocks the same way with its own Keystore keys instead of a passkey (native.js); its devices are
 // { kind: 'native', spki, widgetSpki } and have no credId, so the passkey steps never match them.
 // Unpairing a device deletes its key and ends its sessions at once.
+// Roles (owner-approved 2026-12-05, plan docs/superpowers/plans/2026-12-05-phone-resident.md): a pair code is made on the PC for the owner's
+// phone or for a resident (Mom). The role and the person are fixed on the device record by the PC, never by the phone; old records are the
+// owner's. A resident code can only be made once the owner has paired (so a resident can never become the owner login), and it lets one
+// other Tailscale login (the resident's own account, the PC shared with it) through the door for pairing (index.js admits).
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
 const { verifyRegistration, verifyAssertion, b64u } = require('./webauthn');
@@ -20,6 +24,7 @@ const SESSION_MAX_MS = 12 * 3600000;
 const MAX_CHALLENGES = 50;
 const MAX_DEVICES = 4;
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';   // no 0/O, 1/I/L, U
+const PERSON_RE = /^[a-z][a-z0-9-]{0,23}$/;
 const HOST_RE = /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 // the relying party from the Host header tailscale serve forwards (the PC's ts.net name). null for anything that is not a plain DNS name.
@@ -28,54 +33,90 @@ function rpOf(host) {
   return HOST_RE.test(h) && !isIP(h) && !/(^|\.)localhost$/.test(h) ? { id: h, origin: `https://${h}` } : null;
 }
 
+// 'Mom' → 'mom': the folder name of the person's own data (people/<person>), so letters, digits and dashes only, never 'owner'
+function personOf(label) {
+  const p = String(label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
+  return PERSON_RE.test(p) && p !== 'owner' ? p : null;
+}
+// a device record's role and person; anything but a well-formed resident is the owner's (records from before roles)
+const roleOfDevice = d => (d?.role === 'resident' && PERSON_RE.test(String(d.person || '')) && d.person !== 'owner' ? 'resident' : 'owner');
+const personOfDevice = d => (roleOfDevice(d) === 'resident' ? d.person : 'owner');
+const roleOf = who => (who.role === 'resident' ? { role: 'resident', person: who.person, label: who.label } : { role: 'owner' });
+// the finish step's login check: the owner's pairing from the owner's login (or the first ever), a resident's never from the owner's
+function loginWrong(s, who, id) {
+  if (who.role === 'owner') return s.ownerLogin && s.ownerLogin !== id.login ? 'not the owner\'s Tailscale account' : null;
+  return !id.login || id.login === s.ownerLogin ? 'pair this phone with its own Tailscale account' : null;
+}
+
 function createPairing({ store, now = Date.now, random = n => crypto.randomBytes(n) } = {}) {
-  let code = null;                // { value, until }
+  let code = null;                // { value, until, role, person, label }
   const challenges = new Map();   // challenge → { kind, key, until }
   const sessions = new Map();     // token → { deviceId, key, start, last }
 
-  function newCode() {
+  // newCode() or newCode({ role: 'resident', name: 'Mom' }) → { code, expiresAt, role, person } or { error }
+  function newCode({ role = 'owner', name = '' } = {}) {
+    let who = { role: 'owner', person: 'owner', label: 'Owner' };
+    if (role === 'resident') {
+      if (!store.get().ownerLogin) return { error: 'Pair your own phone first.' };
+      const label = String(name || 'Mom').replace(/[^\w .'-]/g, '').trim().slice(0, 24) || 'Mom';
+      const person = personOf(label);
+      if (!person) return { error: 'Pick a name with letters in it.' };
+      who = { role: 'resident', person, label };
+    } else if (role !== 'owner') return { error: 'Pick who the phone is for.' };
     const bytes = random(8);
     let value = '';
     for (let i = 0; i < 8; i++) value += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
-    code = { value, until: now() + CODE_TTL_MS };
-    return { code: value, expiresAt: code.until };
+    code = { value, until: now() + CODE_TTL_MS, ...who };
+    return { code: value, expiresAt: code.until, role: who.role, person: who.person };
   }
+  // whether a resident's pair code is live: index.js lets a login other than the owner's reach the pairing routes only then
+  // (or, for the finish step, while this address holds a resident's pairing challenge)
+  const residentCodeLive = (key = null) => (!!code && code.until > now() && code.role === 'resident')
+    || (key !== null && [...challenges.values()].some(v => v.key === key && v.who?.role === 'resident' && v.until > now()));
 
-  function issue(kind, key) {
+  function issue(kind, key, who = null) {
     const t = now();
     for (const [c, v] of challenges) if (v.until <= t) challenges.delete(c);
     while (challenges.size >= MAX_CHALLENGES) challenges.delete(challenges.keys().next().value);
     const c = b64u(random(32));
-    challenges.set(c, { kind, key, until: t + CHALLENGE_TTL_MS });
+    challenges.set(c, { kind, key, until: t + CHALLENGE_TTL_MS, who });
     return c;
   }
 
-  // one use: the challenge is gone whether or not the answer is good
+  // one use: the challenge is gone whether or not the answer is good. The pairing's role when good (who), else null
   function take(challenge, kind, key) {
     const v = challenges.get(challenge);
     challenges.delete(challenge);
-    return !!v && v.kind === kind && v.key === key && v.until > now();
+    return !!v && v.kind === kind && v.key === key && v.until > now() ? (v.who || { role: 'owner', person: 'owner' }) : null;
   }
 
   const normCode = s => String(s || '').toUpperCase().replace(/[\s-]/g, '');
 
-  // the pair code, used up when right. null when it is good, else the reason (a wrong code is a strike: the caller counts it)
-  function useCode(given) {
+  // the pair code, used up when right. null when it is good, else the reason (a wrong code is a strike: the caller counts it).
+  // A good code becomes the pairing's role: it rides on the one-use challenge to the finish step, so the phone never names its own role.
+  // An owner code only works from the owner's login (or the first login ever); a resident code never from the owner's.
+  let used = null;
+  function useCode(given, id) {
     if (!code || code.until <= now()) { code = null; return 'no live pair code'; }
     const a = Buffer.from(normCode(given)), b = Buffer.from(code.value);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return 'wrong pair code';
+    const c = code;
     code = null;
     if (store.get().devices.length >= MAX_DEVICES) return 'too many paired devices; unpair one on the PC first';
+    const owner = store.get().ownerLogin;
+    if (c.role === 'owner' && owner && owner !== id.login) return 'not the owner\'s Tailscale account';
+    if (c.role === 'resident' && (!id.login || id.login === owner)) return 'pair this phone with its own Tailscale account';
+    used = { role: c.role, person: c.person, label: c.label };
     return null;
   }
 
   // step 2. { ok, options } or { ok: false, why }.
   function startPair(id, given, rp) {
     if (!rp) return { ok: false, why: 'bad host' };
-    const why = useCode(given);
+    const why = useCode(given, id);
     if (why) return { ok: false, why };
     const s = store.get();
-    const challenge = issue('pair', id.key);
+    const challenge = issue('pair', id.key, used);
     return {
       ok: true,
       options: {
@@ -94,17 +135,19 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
   // step 3
   function finishPair(id, body, rp, name) {
     if (!rp) return { ok: false, why: 'bad host' };
-    if (!take(String(body?.challenge || ''), 'pair', id.key)) return { ok: false, why: 'pairing expired, start again' };
+    const who = take(String(body?.challenge || ''), 'pair', id.key);
+    if (!who) return { ok: false, why: 'pairing expired, start again' };
     let cred;
     try { cred = verifyRegistration(body, { challenge: body.challenge, origin: rp.origin, rpId: rp.id }); } catch (err) { return { ok: false, why: err.message }; }
     const s = store.get();
-    if (s.ownerLogin && s.ownerLogin !== id.login) return { ok: false, why: 'not the owner\'s Tailscale account' };
+    const bad = loginWrong(s, who, id);
+    if (bad) return { ok: false, why: bad };
     if (s.devices.some(d => d.credId === cred.credId)) return { ok: false, why: 'this passkey is already paired' };
     const device = {
       id: b64u(random(9)), name: String(name || 'Phone').replace(/[^\w .'-]/g, '').slice(0, 40) || 'Phone',
-      credId: cred.credId, spki: cred.spki, signCount: cred.signCount, rpId: rp.id, login: id.login, pairedAt: now(), lastSeen: now(),
+      credId: cred.credId, spki: cred.spki, signCount: cred.signCount, rpId: rp.id, login: id.login, pairedAt: now(), lastSeen: now(), ...roleOf(who),
     };
-    store.update(st => { st.ownerLogin = st.ownerLogin || id.login; st.devices.push(device); });
+    store.update(st => { if (who.role === 'owner') st.ownerLogin = st.ownerLogin || id.login; st.devices.push(device); });
     return { ok: true, device: publicDevice(device) };
   }
 
@@ -138,29 +181,31 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
   // pairing: the code, then a challenge both keys sign. { ok, challenge } or { ok: false, why }
   function startPairNative(id, given, rp) {
     if (!rp) return { ok: false, why: 'bad host' };
-    const why = useCode(given);
+    const why = useCode(given, id);
     if (why) return { ok: false, why };
-    return { ok: true, challenge: issue('pair-native', id.key), rpId: rp.id };
+    return { ok: true, challenge: issue('pair-native', id.key, used), rpId: rp.id, role: used.role };
   }
   // body { challenge, key, widgetKey, signature, widgetSignature }: the main key signs 'pair' with the widget key's hash, the widget key
   // signs 'pair-widget' with the main key's hash, so neither key can be swapped for another one
   function finishPairNative(id, body, rp, name) {
     if (!rp) return { ok: false, why: 'bad host' };
     const challenge = String(body?.challenge || '');
-    if (!take(challenge, 'pair-native', id.key)) return { ok: false, why: 'pairing expired, start again' };
+    const who = take(challenge, 'pair-native', id.key);
+    if (!who) return { ok: false, why: 'pairing expired, start again' };
     let spki, widgetSpki;
     try { spki = native.checkKey(body.key); widgetSpki = native.checkKey(body.widgetKey); } catch (err) { return { ok: false, why: err.message }; }
     if (spki === widgetSpki) return { ok: false, why: 'the two keys must differ' };
     if (!native.verify(spki, 'pair', rp.id, challenge, body.signature, native.keyHash(widgetSpki))) return { ok: false, why: 'signature does not verify' };
     if (!native.verify(widgetSpki, 'pair-widget', rp.id, challenge, body.widgetSignature, native.keyHash(spki))) return { ok: false, why: 'widget signature does not verify' };
     const s = store.get();
-    if (s.ownerLogin && s.ownerLogin !== id.login) return { ok: false, why: 'not the owner\'s Tailscale account' };
+    const bad = loginWrong(s, who, id);
+    if (bad) return { ok: false, why: bad };
     if (s.devices.some(d => d.spki === spki || d.widgetSpki === spki || d.spki === widgetSpki || d.widgetSpki === widgetSpki)) return { ok: false, why: 'this key is already paired' };
     const device = {
       id: b64u(random(9)), kind: 'native', name: String(name || 'Phone').replace(/[^\w .'-]/g, '').slice(0, 40) || 'Phone',
-      spki, widgetSpki, rpId: rp.id, login: id.login, pairedAt: now(), lastSeen: now(),
+      spki, widgetSpki, rpId: rp.id, login: id.login, pairedAt: now(), lastSeen: now(), ...roleOf(who),
     };
-    store.update(st => { st.ownerLogin = st.ownerLogin || id.login; st.devices.push(device); });
+    store.update(st => { if (who.role === 'owner') st.ownerLogin = st.ownerLogin || id.login; st.devices.push(device); });
     return { ok: true, device: publicDevice(device) };
   }
   const nativeDevice = (deviceId, rp) => store.get().devices.find(d => d.kind === 'native' && d.id === deviceId && d.rpId === rp.id) || null;
@@ -212,12 +257,15 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
     if (!s) return null;
     const t = now();
     const device = store.get().devices.find(d => d.id === s.deviceId);
-    if (!device || s.key !== id.key || t - s.last > SESSION_IDLE_MS || t - s.start > SESSION_MAX_MS) { sessions.delete(token); return null; }
+    // a resident's token only works from her own login, and the owner's from his
+    if (!device || s.key !== id.key || (device.login && device.login !== id.login) || t - s.last > SESSION_IDLE_MS || t - s.start > SESSION_MAX_MS) { sessions.delete(token); return null; }
     s.last = t;
     return publicDevice(device);
   }
 
   const endSession = token => sessions.delete(token);
+  // a resident's panic button: only that person's sessions end
+  const endPerson = person => { let n = 0; for (const [tok, s] of sessions) { const d = store.get().devices.find(x => x.id === s.deviceId); if (d && personOfDevice(d) === person) { sessions.delete(tok); n++; } } return n; };
   // panic lock and unpair-all: every open phone session ends now
   const endAll = () => { const n = sessions.size; sessions.clear(); return n; };
 
@@ -239,11 +287,15 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
     return had;
   }
 
-  const publicDevice = d => ({ id: d.id, name: d.name, kind: d.kind === 'native' ? 'native' : 'web', pairedAt: d.pairedAt, lastSeen: d.lastSeen, login: d.login });
+  const publicDevice = d => ({ id: d.id, name: d.name, kind: d.kind === 'native' ? 'native' : 'web', pairedAt: d.pairedAt, lastSeen: d.lastSeen, login: d.login, role: roleOfDevice(d), person: personOfDevice(d), ...(d.label ? { label: d.label } : {}) });
+  // the logins of paired residents: the door lets these in (index.js), and only to their own device
+  const residentLogins = () => store.get().devices.filter(d => roleOfDevice(d) === 'resident' && d.login).map(d => d.login);
+  // the people with a paired phone other than the owner, for their own stores (main.js)
+  const residents = () => [...new Map(store.get().devices.filter(d => roleOfDevice(d) === 'resident').map(d => [personOfDevice(d), { person: personOfDevice(d), label: d.label || personOfDevice(d) }])).values()];
   const list = () => store.get().devices.map(publicDevice);
-  const codeState = () => (code && code.until > now() ? { code: code.value, expiresAt: code.until } : null);
+  const codeState = () => (code && code.until > now() ? { code: code.value, expiresAt: code.until, role: code.role, person: code.person } : null);
 
-  return { newCode, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, checkConfirm, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
+  return { newCode, residentCodeLive, residentLogins, residents, endPerson, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, checkConfirm, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
 }
 
-module.exports = { createPairing, rpOf, CODE_TTL_MS, CHALLENGE_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, MAX_DEVICES };
+module.exports = { createPairing, rpOf, personOf, roleOfDevice, personOfDevice, CODE_TTL_MS, CHALLENGE_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, MAX_DEVICES };

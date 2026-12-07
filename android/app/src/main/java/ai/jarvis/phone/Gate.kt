@@ -59,12 +59,12 @@ fun PrimaryButton(text: String, busy: Boolean = false, enabled: Boolean = true, 
 }
 
 @Composable
-fun Field(value: String, onChange: (String) -> Unit, hint: String, style: TextStyle, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, onDone: () -> Unit = {}) {
+fun Field(value: String, onChange: (String) -> Unit, hint: String, style: TextStyle, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, onDone: () -> Unit = {}, inner: Modifier = Modifier) {
     val p = LocalPalette.current
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.05f)).border(0.6.dp, if (value.isNotEmpty()) p.accent.copy(alpha = 0.6f) else Hairline, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 16.dp)) {
         if (value.isEmpty()) Text(hint, style = style.copy(color = Faint))
         BasicTextField(value, onChange, singleLine = true, textStyle = style.copy(color = Ink), cursorBrush = SolidColor(p.accent), keyboardOptions = keyboard,
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }, onGo = { onDone() }), modifier = Modifier.fillMaxWidth())
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }, onGo = { onDone() }), modifier = inner.fillMaxWidth())
     }
 }
 
@@ -117,7 +117,7 @@ fun LockScreen(state: AppState, authorize: Authorize) {
     LaunchedEffect(state.unlockNudge) { go() }   // the prompt comes up by itself on opening, and again once a down PC is back
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Spacer(Modifier.weight(1f))
-        Orb(180.dp, thinking = state.working)
+        Orb(180.dp, mood = if (state.working) Mood.Think else Mood.Idle)
         Spacer(Modifier.height(32.dp))
         Text("J A R V I S", style = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono, fontWeight = FontWeight.Light, letterSpacing = 4.sp))
         Spacer(Modifier.height(8.dp))

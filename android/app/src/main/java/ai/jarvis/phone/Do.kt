@@ -54,14 +54,39 @@ private fun mins(m: Int?) = when { m == null -> "—"; m < 60 -> "$m min"; else 
 fun DoScreen(state: AppState, top: Int, bottom: Int) {
     LaunchedEffect(Unit) { state.loadActions() }
     LaunchedEffect(state.note) { if (state.note != null) { delay(4500); state.note = null } }
+    // a widget tap that named a list: bring its card into view (the card opens itself, Grocery.kt)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(WidgetNav.list, state.lists.size) {
+        val i = state.lists.indexOfFirst { it.name == WidgetNav.list }
+        if (i < 0) return@LaunchedEffect
+        val ask = if (WidgetNav.routine?.let { n -> state.routines.any { it.name == n } } == true) 1 else 0
+        val before = ask + 1 + (if (state.resident) 0 else 1 + (if (state.routines.isEmpty()) 1 else state.routines.size)) + 1
+        runCatching { listState.animateScrollToItem(before + i) }
+    }
+    LaunchedEffect(WidgetNav.routine) { if (WidgetNav.routine != null) runCatching { listState.animateScrollToItem(0) } }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // a widget's routine button: ask here, so nothing runs from the home screen without a look
+            WidgetNav.routine?.let { name -> state.routines.firstOrNull { it.name == name } }?.let { r ->
+                item(key = "ask") {
+                    Glass(Modifier.fillMaxWidth()) {
+                        Text("Run ${r.name}?", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(r.text.substringAfter(": ", r.text), style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Pill("▶  Run", LocalPalette.current.accent, Modifier.tap(enabled = state.acting == null) { WidgetNav.routine = null; state.runRoutine(r.name) })
+                            Text("Not now", Modifier.tap { WidgetNav.routine = null }.padding(horizontal = 10.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge.copy(color = Muted))
+                        }
+                    }
+                }
+            }
             item { TripCard(state) }
-            item { Label("Routines", Modifier.padding(start = 4.dp, top = 6.dp)) }
-            if (state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
+            if (!state.resident) item { Label("Routines", Modifier.padding(start = 4.dp, top = 6.dp)) }
+            if (!state.resident && state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
             items(state.routines, key = { "r:" + it.name }) { RoutineCard(state, it) }
             item { Label("Lists", Modifier.padding(start = 4.dp, top = 6.dp)) }
-            items(state.lists, key = { "l:" + it.name }) { ListCard(state, it) }
+            items(state.lists, key = { "l:" + it.name }) { GroceryListCard(state, it) }
             item { NewList(state) }
         }
         AnimatedVisibility(state.note != null, Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom + 6).dp), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -90,6 +115,8 @@ private fun TripCard(state: AppState) {
                     Readout("Drive", mins(plan.travelMin), Modifier.weight(1f))
                 }
                 CountdownLine(plan.leaveAt)
+                Spacer(Modifier.height(10.dp))
+                Pill("Open on the globe  ›", LocalPalette.current.accent, Modifier.tap { GlobeNav.open = true })
                 if (plan.delayMin >= 5) { Spacer(Modifier.height(8.dp)); Pill("+${plan.delayMin} min traffic", Warn) }
                 plan.advice?.let { Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyMedium) }
                 AnimatedVisibility(open) {
@@ -127,6 +154,16 @@ private fun TripCard(state: AppState) {
             }
             CountdownLine(c.leaveAt)
         }
+        // the lock-screen countdown (LeaveAlarm) needs Android's notification permission: ask here, where a leave-by time shows
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var allowed by androidx.compose.runtime.remember { mutableStateOf(LeaveAlarm.allowed(ctx)) }
+        val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+            allowed = ok; if (ok) LeaveAlarm.show(ctx)
+        }
+        if (!allowed && (plan?.leaveAt != null || t?.commute?.leaveAt != null)) {
+            Spacer(Modifier.height(10.dp))
+            Pill("Count down on the lock screen  ›", LocalPalette.current.accentSoft, Modifier.tap { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) })
+        }
     }
 }
 
@@ -156,7 +193,7 @@ private fun RoutineCard(state: AppState, r: Routine) {
                 if (r.closes) { Spacer(Modifier.height(6.dp)); Text("Closes apps · asks for your fingerprint", style = MaterialTheme.typography.labelMedium.copy(color = Faint)) }
             }
             Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(52.dp).clip(CircleShape).background(if (busy) p.accent.copy(alpha = 0.4f) else p.accent).clickable(enabled = state.acting == null) { haptic(CONFIRM); state.runRoutine(r.name) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.tap(enabled = state.acting == null, kind = null) { haptic(CONFIRM); state.runRoutine(r.name) }.size(52.dp).clip(CircleShape).background(if (busy) p.accent.copy(alpha = 0.4f) else p.accent), contentAlignment = Alignment.Center) {
                 Text(if (busy) "…" else "▶", style = MaterialTheme.typography.titleMedium.copy(color = Color.White))
             }
         }
@@ -164,46 +201,8 @@ private fun RoutineCard(state: AppState, r: Routine) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Last run ${ago(r.lastRunAt)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                Text("Undo", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.undoRoutine(r.name) }.padding(horizontal = 10.dp, vertical = 4.dp),
+                Text("Undo", Modifier.tap(enabled = state.acting == null, kind = null) { haptic(TAP); state.undoRoutine(r.name) }.clip(RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ListCard(state: AppState, l: ListInfo) {
-    val p = LocalPalette.current
-    val haptic = rememberHaptics()
-    var open by rememberSaveable(l.name) { mutableStateOf(false) }
-    var text by rememberSaveable(l.name) { mutableStateOf("") }
-    Glass(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clickable { haptic(TICK); open = !open; if (open) state.openList(l.name) }, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.List, p.accentSoft, 20.dp)
-            Spacer(Modifier.width(12.dp))
-            Text(l.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text("${l.count}", style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, color = Muted))
-        }
-        AnimatedVisibility(open) {
-            Column(Modifier.padding(top = 12.dp)) {
-                val items = state.listItems[l.name]
-                if (items == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium)
-                else if (items.isEmpty()) Text("Empty.", style = MaterialTheme.typography.bodyMedium)
-                for (it in items.orEmpty()) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { haptic(CONFIRM); state.checkItem(l.name, it) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).border(1.4.dp, p.accent.copy(alpha = 0.7f), CircleShape))
-                        Spacer(Modifier.width(12.dp))
-                        Text(it, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Field(text, { text = it }, "Add items (commas for several)", MaterialTheme.typography.bodyLarge, keyboard = KeyboardOptions(imeAction = ImeAction.Done),
-                    onDone = { if (text.isNotBlank()) { haptic(TAP); state.addItems(l.name, text); text = "" } })
-                if (!items.isNullOrEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text("Clear list", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.clearList(l.name) }.padding(horizontal = 6.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium.copy(color = Warn))
-                }
             }
         }
     }

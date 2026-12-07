@@ -34,7 +34,7 @@ test('articulation: times, dates, money, ranges, abbreviations, acronyms, pauses
   const { speakable } = require('../src/core/voice/speech-text');
   const formal = { dialect: require('../src/core/voice/dialect').resolve({ dialect: 'british-formal' }) };
   assert.equal(speakable('Meeting at 3:05 PM, or 15:00, or 9am.', formal), 'Meeting at 3 oh 5 P M, or fifteen hundred, or 9 A M.');
-  assert.equal(speakable('Released 2026-11-10 for $5.99, not $1.5 million.', formal), 'Released November 10, twenty twenty-six for 5 dollars 99 cents, not 1.5 million dollars.');
+  assert.equal(speakable('Released 2026-11-10 for $5.99, not $1.5 million.', formal), 'Released November tenth, twenty twenty-six for 5 dollars and 99 cents, not 1.5 million dollars.');
   assert.equal(speakable('Takes 10-20 ms on the GPU (about 4 GB); e.g. Chrome vs. Edge — fine.'),
     'Takes 10 to 20 milliseconds on the G P U, about 4 gigabytes. for example Chrome versus Edge, fine.');
   assert.equal(speakable('Song by Scrim feat. Ghostemane, #1 hit.'), 'Song by Scrim featuring Ghostemane, number 1 hit.');
@@ -85,8 +85,8 @@ test('speech: 24-hour times are spoken as words, 12-hour ones as before', () => 
 });
 
 test('speech: date order follows the setting, month first by default', () => {
-  assert.equal(say('On 2026-11-12.'), 'On November 12, twenty twenty-six.');
-  assert.equal(say('On 2026-11-12.', { dateOrder: 'dmy' }), 'On 12 November twenty twenty-six.');
+  assert.equal(say('On 2026-11-12.'), 'On November twelfth, twenty twenty-six.');
+  assert.equal(say('On 2026-11-12.', { dateOrder: 'dmy' }), 'On the twelfth of November twenty twenty-six.');
 });
 
 test('speech: the dialect decides the register; formal rewrites casual words, neutral and casual leave them', () => {
@@ -140,4 +140,75 @@ test('natural: titles and plain numbers that merely look like times or years sur
 test('natural: "on tomorrow" is not said', () => {
   assert.equal(natural('Meeting on 2026-11-15 at 3:45 PM.'), 'Meeting tomorrow at quarter to four.');
   assert.equal(natural('Meeting on 2026-11-18.'), 'Meeting on Wednesday.');
+});
+
+// ---- text normalisation before TTS: abbreviations, dates, zones, weather words, phone numbers, clause grouping ----
+const dec5 = new Date(2026, 11, 5);   // a Saturday
+
+test('normalize: month and weekday abbreviations are read in full, days as ordinals', () => {
+  assert.equal(say('From Jan 3 through Feb. 14th.'), 'From January third through February fourteenth.');
+  assert.equal(say('Sept 9 and Dec 2026.'), 'September ninth and December twenty twenty-six.');
+  assert.equal(say('Mon, Tue and Wed look dry; Thurs is wet.'), 'Monday, Tuesday and Wednesday look dry. Thursday is wet.');
+  assert.equal(say('Rain Sat and Sun, then clear.'), 'Rain Saturday and Sunday, then clear.');
+  assert.equal(say('The Sun is bright. I may go. Mark the Mar plan.'), 'The Sun is bright. I may go. Mark the Mar plan.', 'words that only look like abbreviations stay');
+  assert.equal(say('Due May 5.'), 'Due May fifth.');
+});
+
+test('normalize: full dates read as dates in every form, years as years', () => {
+  assert.equal(say('Updated Dec 5, 2026.'), 'Updated December fifth, twenty twenty-six.');
+  assert.equal(say('Expires 12/31/2026.'), 'Expires December thirty-first, twenty twenty-six.');
+  assert.equal(say('On 2026-11-12.'), 'On November twelfth, twenty twenty-six.');
+  assert.equal(say('On 2026-11-12.', { dateOrder: 'dmy' }), 'On the twelfth of November twenty twenty-six.');
+  assert.equal(say('Code 13/45/2026 stays.'), 'Code 13/45/2026 stays.');
+  assert.equal(natural('Updated Dec 5, 2026.', dec5), 'Updated today.');
+  assert.equal(natural('Due 12/6/2026.', dec5), 'Due tomorrow.');
+  assert.equal(natural('Party Dec 25.', dec5), 'Party December twenty-fifth.');
+});
+
+test('normalize: time zones after a time are said as a person says them', () => {
+  assert.equal(natural('Updated Dec 5, 2026 at 2:37 PM CST.', dec5), 'Updated today at two thirty-seven Central time.');
+  assert.equal(say('Until 9 PM EDT, or 01:00 UTC.'), 'Until 9 P M Eastern time, or 1 o\'clock U T C.');
+  assert.equal(say('Kickoff 7:30 PT.'), 'Kickoff 7 30 Pacific time.');
+});
+
+test('normalize: weather words, states and initialisms', () => {
+  assert.equal(say('The NWS issued a warning for Austin, TX until 9 PM.'), 'The N W S issued a warning for Austin, Texas until 9 P M.');
+  assert.equal(say('Wind NW 10 mph, gusts from the SSE at 25 mph.'), 'Wind northwest 10 miles per hour, gusts from the south-southeast at 25 miles per hour.');
+  assert.equal(say('Check the SPC outlook and the HTML. NASA agrees.'), 'Check the S P C outlook and the H T M L. NASA agrees.');
+  assert.equal(say('Fine, OK. Tulsa, OK 74103.', { dialect: 'neutral' }),'Fine, OK. Tulsa, Oklahoma 74103.', 'OK is a state only before a ZIP code');
+  assert.equal(say('Revenue rose 12% YoY, ETA Friday.'), 'Revenue rose 12 percent year over year, E T A Friday.');
+});
+
+test('normalize: negatives, phone numbers, money, units after big numbers, titles and streets', () => {
+  assert.equal(say('Low of -5°F, change -0.5%.'), 'Low of minus 5 degrees Fahrenheit, change minus 0.5 percent.');
+  assert.equal(say('Call 512-555-0199 or (512) 555-0100.'), 'Call five one two, five five five, oh one nine nine or five one two, five five five, oh one oh oh.');
+  assert.equal(say('It costs $1,250.50 and $5.99.', { dialect: 'neutral' }), 'It costs one thousand two hundred fifty dollars and 50 cents and 5 dollars and 99 cents.');
+  assert.equal(say('Mt. Rainier is 14,410 ft.', { dialect: 'neutral' }), 'Mount Rainier is fourteen thousand four hundred ten feet.');
+  assert.equal(say('Dr. Smith lives at 123 Main St. near Oak Ave. in St. Louis.'), 'Doctor Smith lives at 123 Main Street near Oak Avenue in Saint Louis.');
+  assert.equal(say('Meet at 40 Elm St. Then call.'), 'Meet at 40 Elm Street. Then call.');
+  assert.equal(say('Ranges 10-20 and 5 - 3 stay.'), 'Ranges 10 to 20 and 5 minus 3 stay.');
+});
+
+test('splitter: abbreviations and a lowercase next word are not sentence ends', () => {
+  const s = createSentenceSplitter();
+  assert.deepEqual(s.push('Updated Dec. 5 at 3 p.m. today. Mt. Rainier is clear. '), ['Updated Dec. 5 at 3 p.m. today.']);
+  assert.deepEqual(s.push('Then'), ['Mt. Rainier is clear.'], 'a full stop is a break once the next word shows it is not an abbreviation');
+});
+
+test('splitter: short sentences are grouped with the next so speech flows; a long run breaks at a clause', () => {
+  const s = createSentenceSplitter({ minChars: 40 });
+  assert.deepEqual(s.push('Done. It is 72 and clear. Rain later, about 40 percent after six tonight. Next'),
+    ['Done.\nIt is 72 and clear.\nRain later, about 40 percent after six tonight.']);
+  assert.deepEqual(s.flush(), ['Next']);
+  const c = createSentenceSplitter({ maxChars: 80 });
+  const out = c.push('The front moves through overnight, so expect wind, a sharp temperature drop and maybe some sleet by the morning commute');
+  assert.equal(out.length, 1);
+  assert.match(out[0], /overnight,$/, 'cuts before a joining word, not at the last comma');
+});
+
+test('speakChunks: a whole reply becomes grouped, normalised pieces for one-shot synthesis', () => {
+  const { speakChunks } = require('../src/core/voice/speech-text');
+  const d = dialectOf({ dialect: 'british-formal' });
+  assert.deepEqual(speakChunks('Done. The NWS says 72°F on Dec 6.', { dialect: d }), ['Done. The N W S says 72 degrees Fahrenheit on December sixth.']);
+  assert.deepEqual(speakChunks('', { dialect: d }), []);
 });

@@ -31,22 +31,55 @@ const GUEST_TOOLS = new Map([
 ]);
 // Remote turns (turn.speaker 'remote': the owner, authenticated by their own Discord user id, typing from away, CL-0104, widened the same day at the owner's request) are DEFAULT DENY
 // with their own list: everything that does not act on or read the owner's PC. Allowed: lookups, news, weather (the owner's own home and teams are fine here, so no argument is
-// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, and read-only PC health numbers. Denied: apps, windows, files, clipboard,
-// screen, browser, media and music, timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
+// demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, read-only PC health numbers, and the timers, alarms and
+// reminders: reading them (list_timers), setting a reminder (set_reminder) and cancelling one (cancel_timer), owner-approved 2026-12-05 so the phone
+// controls the owner's reminders (a reminder also reaches the phone's inbox when it fires; timers and alarms are still set on the PC). Denied: apps, windows, files, clipboard,
+// screen, browser, media and music, setting timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
 // writes (the tainted turn refuses them as well) and every confirm tool. A new tool stays denied until added here.
 const REMOTE_TOOLS = new Set([
-  'get_time', 'more_skills', 'find_tools', 'jarvis_status',
+  'get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer',
   'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines',
   'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',
   'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove',
+  'list_add_usual', 'list_price', 'price_check', 'price_record',   // grocery prices on the owner's own lists; owner-approved 2026-12-05
+  'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list',   // plan drives from the phone; owner-approved 2026-12-05 (saving places and the car stay PC-only)
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
+]);
+// Household turns (turn.speaker 'household', turn.person: a resident such as Mom on her own paired phone; owner-approved 2026-12-05, plan
+// docs/superpowers/plans/2026-12-05-phone-resident.md) are DEFAULT DENY with their own list: public lookups, math, lyrics, and her OWN lists,
+// timers, alarms, reminders and trips. Nothing of the owner's: no memory, chats, StockMan, PC, Jarvis's status or logs, routines, price book.
+// The tools in PERSONAL_TOOLS read or write a person's own data: in a household turn they run only as that person's own copy
+// (createToolRunner's personal(person)), never the owner's; without one they are refused. A value names an argument she must give herself
+// (the followed teams are the owner's). A new tool stays denied until added here.
+const HOUSEHOLD_TOOLS = new Map([
+  ['get_time', null], ['more_skills', null], ['find_tools', null],
+  ['lookup_knowledge', null], ['read_article', null], ['web_search', null], ['web_open', null], ['news_headlines', null],
+  ['get_weather', null], ['weather_alerts', null], ['weather_threat', null], ['sports_scores', 'team'],
+  ['calculate', null], ['solve_equation', null], ['integrate', null], ['differentiate', null], ['statistics', null],
+  ['convert_units', null], ['physics_constant', null], ['date_calc', null],
+  ['get_lyrics', null], ['find_song_by_lyric', null],
+  ['list_show', null], ['list_add', null], ['list_remove', null],
+  ['set_timer', null], ['set_alarm', null], ['set_reminder', null], ['list_timers', null], ['cancel_timer', null],
+  ['trip_plan', null], ['trip_history', null], ['trip_status', null], ['trip_show', null], ['trip_cancel', null], ['place_list', null], ['vehicle_show', null],
+]);
+const PERSONAL_TOOLS = new Set([
+  'list_show', 'list_add', 'list_remove', 'list_clear', 'list_add_usual', 'list_price', 'price_check', 'price_record',
+  'set_timer', 'set_alarm', 'set_reminder', 'list_timers', 'cancel_timer',
+  'vehicle_set', 'vehicle_show', 'place_save', 'place_list', 'place_forget', 'trip_plan', 'trip_history', 'trip_status', 'trip_show', 'trip_cancel', 'commute_time',
 ]);
 // null = the tool may run for this turn; otherwise the refusal
 function guestRefusal(tool, args, ctx) {
   if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
+  if (ctx.turn?.speaker === 'household') {
+    if (!HOUSEHOLD_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
+    const need = HOUSEHOLD_TOOLS.get(tool.name);
+    const v = need && args && typeof args === 'object' ? args[need] : undefined;
+    if (need && !(typeof v === 'string' && v.trim())) return { ok: false, denied: true, text: `Error: name the ${need}.` };
+    return null;
+  }
   if (ctx.turn?.speaker !== 'guest') return null;
   if (!GUEST_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   const need = GUEST_TOOLS.get(tool.name);
@@ -60,6 +93,7 @@ function guestRefusal(tool, args, ctx) {
 function eligibility(tool, turn = {}) {
   if (turn.speaker === 'guest' && !GUEST_TOOLS.has(tool.name)) return 'guest';
   if (turn.speaker === 'remote' && !REMOTE_TOOLS.has(tool.name)) return 'remote';
+  if (turn.speaker === 'household' && !HOUSEHOLD_TOOLS.has(tool.name)) return 'household';
   if (turn.tainted && (tool.risk === 'confirm' || tool.needsClean === true)) return 'tainted';
   return null;
 }
@@ -78,7 +112,8 @@ function callAbort(turnSignal) {
 // a read or an idempotent tool can just run again; any other tool may already have done its work when the timer fired
 const mayHaveRun = tool => { const c = toolContract(tool); return c.effect !== 'read' && !c.idempotent; };
 
-function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex = null } = {}) {
+// personal(person) → Map of tool name → that person's own copy of a PERSONAL_TOOLS tool (her lists, timers, trips), or null
+function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex = null, personal = null } = {}) {
   const byName = new Map(tools.map(t => [t.name, t]));
   const names = [...byName.keys()];
   for (const t of tools) for (const a of t.aliases || []) if (!byName.has(a)) byName.set(a, t);
@@ -117,6 +152,13 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
     // a guest turn runs only the allowlisted tools (GUEST_TOOLS)
     const guest = guestRefusal(tool, args, ctx);
     if (guest) return guest;
+    // a household turn's personal tools run on that person's own data, or not at all (fail closed: never the owner's)
+    if (ctx.turn?.speaker === 'household' && PERSONAL_TOOLS.has(tool.name)) {
+      let own = null;
+      try { own = personal && ctx.turn.person ? personal(String(ctx.turn.person))?.get(tool.name) || null : null; } catch { own = null; }
+      if (!own) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
+      tool = own;
+    }
     // confirm tools only start from the user's own words (see brain/guard.js)
     if (tainted(tool, ctx)) return taintedText(ctx);
     // the arguments must fit the tool's own schema before its code runs ("5" becomes 5; a missing or impossible value is refused, not guessed)
@@ -290,7 +332,9 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
 
 // read-only views of the two hand-kept allowlists (a vault constraint: contents change only with the user's approval)
 const REMOTE_TOOL_NAMES = Object.freeze([...REMOTE_TOOLS]);
+const HOUSEHOLD_TOOL_NAMES = Object.freeze([...HOUSEHOLD_TOOLS.keys()]);
+const PERSONAL_TOOL_NAMES = Object.freeze([...PERSONAL_TOOLS]);
 const GUEST_TOOL_NAMES = Object.freeze([...GUEST_TOOLS.keys()]);
 const GUEST_TOOL_ARGS = Object.freeze(Object.fromEntries(GUEST_TOOLS));   // name -> the argument a guest must give itself, or null
 
-module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS, REMOTE_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS };
+module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS, REMOTE_TOOL_NAMES, HOUSEHOLD_TOOL_NAMES, PERSONAL_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS };

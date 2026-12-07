@@ -93,6 +93,7 @@
       <label class="row"><span>Sports</span><input type="checkbox" class="hud-switch" id="onlineSports"></label>
       <label class="row"><span>Online Wikipedia fallback</span><input type="checkbox" class="hud-switch" id="onlineWiki"></label>
       <label class="row"><span>Web search (any public site, logged)</span><input type="checkbox" class="hud-switch" id="onlineWeb"></label>
+      <label class="row"><span>Regional grocery prices for items with no receipt price (BLS averages)</span><input type="checkbox" class="hud-switch" id="onlinePrices"></label>
       <p class="hint" id="locationDetail"></p>
       <form id="placeForm" class="editor"><input id="placeQuery" aria-label="Search city" placeholder="City, state or country" maxlength="200"><button type="submit" id="placeSearch">SEARCH</button></form>
       <label class="row" id="placeRow" hidden><span>Choose location</span><select id="placePick"></select></label>
@@ -157,7 +158,8 @@
       <div class="editor"><button type="button" id="phonePanic">LOCK DOWN NOW</button><button type="button" id="phoneResume" hidden>RESUME PHONE ACCESS</button></div>
       <p class="hint">Away from the PC? Send <code>lock phone</code>, <code>resume phone</code>, <code>unpair phone</code> or <code>phone status</code> to the Discord bot.</p>
       <p class="hint" id="phoneServeWrap" hidden>Once, in PowerShell on this PC: <code id="phoneServe"></code> <button type="button" id="phoneCopy">COPY</button></p>
-      <div class="editor"><button type="button" id="phoneCode">NEW PAIR CODE</button><span class="phone-code" id="phoneCodeShow" aria-live="polite"></span></div>
+      <div class="editor"><button type="button" id="phoneCode">NEW PAIR CODE</button><button type="button" id="phoneCodeMom">PAIR CODE FOR MOM</button><span class="phone-code" id="phoneCodeShow" aria-live="polite"></span></div>
+      <p class="hint">Mom's phone gets her own lists, notes, reminders and trips, and nothing of yours (no PC, StockMan, routines or your alerts). Pair your own phone first. She signs in to her own Tailscale account, and you share this PC with her in Tailscale.</p>
       <h3 class="sub">PAIRED</h3>
       <ul class="items" id="phoneDevices"></ul>
       <h3 class="sub">BLOCKED</h3>

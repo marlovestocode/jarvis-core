@@ -272,19 +272,19 @@ test('trips plugin manifest validates, names its events and builds nothing witho
 });
 
 test('plugin create makes the service from the environment; health says which keys are set, never what they are', () => {
-  const saved = { TOMTOM_API_KEY: process.env.TOMTOM_API_KEY, GOOGLE_PLACES_API_KEY: process.env.GOOGLE_PLACES_API_KEY, EIA_API_KEY: process.env.EIA_API_KEY };
+  const saved = { TOMTOM_API_KEY: process.env.TOMTOM_API_KEY, GOOGLE_PLACES_API_KEY: process.env.GOOGLE_PLACES_API_KEY, EIA_API_KEY: process.env.EIA_API_KEY, FOURSQUARE_API_KEY: process.env.FOURSQUARE_API_KEY };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trips-plug-'));
   const make = () => { const ctx = { dataDir: dir, log: () => {}, fetcher: { getJson: async () => ({}) }, web: {}, getConfig: () => ({}), bus: { emit() {} } }; tripsPlugin.create(ctx); return ctx; };
   try {
     for (const k of Object.keys(saved)) delete process.env[k];
     let ctx = make();
-    assert.deepEqual(tripsPlugin.health(ctx), { tomtom: false, google: false, eia: false });
+    assert.deepEqual(tripsPlugin.health(ctx), { tomtom: false, google: false, foursquare: false, eia: false });
     assert.equal(ctx.trips.hasKey(), false);
     tripsPlugin.start(ctx);
     assert.equal(ctx.tripsTimer, undefined, 'no key, no watch');
     process.env.TOMTOM_API_KEY = KEY; process.env.EIA_API_KEY = 'eia-secret-456';
     ctx = make();
-    assert.deepEqual(tripsPlugin.health(ctx), { tomtom: true, google: false, eia: true });
+    assert.deepEqual(tripsPlugin.health(ctx), { tomtom: true, google: false, foursquare: false, eia: true });
     assert.doesNotMatch(JSON.stringify(tripsPlugin.health(ctx)), /secret/);
     assert.deepEqual(Object.keys(tripsPlugin.catalog(ctx)), ['trips']);
     assert.equal(typeof tripsPlugin.routes.build(ctx).tile, 'function');

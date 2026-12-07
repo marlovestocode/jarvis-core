@@ -133,7 +133,7 @@ function createTomTom({ fetcher, key, quota, sleep = ms => new Promise(r => setT
   async function geocode(text, { near } = {}) {
     const q = String(text ?? '').trim();
     if (!q) return [];
-    let params = 'countrySet=US&limit=5';
+    let params = 'limit=5';   // worldwide (owner asked 2026-12-06): no country filter; the lat/lon below only ranks nearer places first
     const hasNear = near && Number.isFinite(near.lat) && Number.isFinite(near.lon);   // a bad point is left out, not sent as NaN
     if (hasNear) params += `&lat=${near.lat}&lon=${near.lon}`;
     const data = await getJson(`/search/2/geocode/${encodeURIComponent(q)}.json`, params, GEOCODE_TTL_MS, { allowStale: true });

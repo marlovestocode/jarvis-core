@@ -1,4 +1,6 @@
 package ai.jarvis.phone
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +52,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val Cold = Color(0xFF6BB8FF)
-private val Rain = Color(0xFF5B8CFF)
+internal val Rain = Color(0xFF5B8CFF)
 
 @Composable
 fun WeatherScreen(w: Weather?) {
@@ -61,6 +64,13 @@ fun WeatherScreen(w: Weather?) {
             Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp))
             Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal))
             w.today?.let { Text("H ${it.high ?: "–"}°   L ${it.low ?: "–"}°", style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, color = Muted)) }
+            val notes = insights(w)
+            if (notes.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    notes.forEachIndexed { i, s -> Pill(s, if (i == 0 && w.alerts.isNotEmpty()) Warn else Sun) }
+                }
+            }
         }
         // alerts first, in full: they matter most
         for (a in w.alerts) AlertCard(a)
@@ -132,11 +142,16 @@ private fun Hourly(hours: List<Hour>) {
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     var sel by remember { mutableStateOf(0) }
+    val at by androidx.compose.animation.core.animateFloatAsState(sel.toFloat(), androidx.compose.animation.core.spring(0.82f, androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "sel")
     val temps = hours.map { it.temp ?: 0 }
     val lo = temps.min(); val hi = maxOf(temps.max(), lo + 1)
     val step = 52.dp
     Box(Modifier.horizontalScroll(rememberScrollState())) {
-        Canvas(Modifier.width(step * hours.size).height(150.dp).pointerInput(hours.size) { detectTapGestures { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) } }) {
+        // tap an hour, or hold and slide along the chart to scrub through them
+        Canvas(Modifier.width(step * hours.size).height(150.dp)
+            .pointerInput(hours.size) { detectTapGestures { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) } }
+            .pointerInput(hours.size) { detectDragGesturesAfterLongPress(onDragStart = { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) }) { ch, _ ->
+                val n = (ch.position.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); if (n != sel) { sel = n; haptic(TICK) } } }) {
             val sx = step.toPx()
             val top = 26.dp.toPx(); val bottom = size.height - 44.dp.toPx()
             fun y(t: Int) = bottom - (bottom - top) * (t - lo) / (hi - lo).toFloat()
@@ -149,12 +164,19 @@ private fun Hourly(hours: List<Hour>) {
             drawPath(fill, Brush.verticalGradient(listOf(Sun.copy(alpha = 0.22f), Color.Transparent), top, bottom))
             drawPath(line, Brush.horizontalGradient(listOf(Sun, p.accent)), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
             val paint = android.graphics.Paint().apply { isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
-            run { val x = sx * sel + sx / 2; drawRoundRect(Color.White.copy(alpha = 0.06f), Offset(x - sx / 2 + 3.dp.toPx(), 0f), Size(sx - 6.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())) }
+            run {
+                val x = sx * at + sx / 2
+                val l = Offset(x - sx / 2 + 3.dp.toPx(), 0f); val s = Size(sx - 6.dp.toPx(), size.height); val cr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
+                drawRoundRect(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.22f), p.accent.copy(alpha = 0.06f))), l, s, cr)
+                drawRoundRect(p.accentSoft.copy(alpha = 0.45f), l, s, cr, style = Stroke(1.dp.toPx()))
+                drawLine(p.accentSoft.copy(alpha = 0.35f), Offset(x, top - 6.dp.toPx()), Offset(x, bottom), 1.dp.toPx())
+            }
             hours.forEachIndexed { i, h ->
                 val x = sx * i + sx / 2
                 val t = temps[i]
-                drawCircle(if (i == sel) Color.White else Sun, (if (i == sel) 4.5f else 2.5f).dp.toPx(), Offset(x, y(t)))
-                paint.textSize = 12.sp.toPx(); paint.color = android.graphics.Color.WHITE
+                if (i == sel) drawCircle(Sun.copy(alpha = 0.25f), 10.dp.toPx(), Offset(x, y(t)))
+                drawCircle(if (i == sel) Color.White else Sun, (if (i == sel) 5f else 2.5f).dp.toPx(), Offset(x, y(t)))
+                paint.textSize = (if (i == sel) 14 else 12).sp.toPx(); paint.isFakeBoldText = i == sel; paint.color = if (i == sel) android.graphics.Color.WHITE else 0xCCFFFFFF.toInt()
                 drawContext.canvas.nativeCanvas.drawText("$t°", x, y(t) - 9.dp.toPx(), paint)
                 val r = h.rain ?: 0
                 if (r > 0) {
@@ -169,10 +191,18 @@ private fun Hourly(hours: List<Hour>) {
     }
     val h = hours[sel]
     Spacer(Modifier.height(12.dp))
-    Row(Modifier.fillMaxWidth()) {
-        Readout(if (sel == 0) "Now" else hourLabel(h.time).let { it.dropLast(1) + (if (it.endsWith("a")) " am" else " pm") }, "${h.temp ?: "–"}°", Modifier.weight(1f))
-        Readout("Rain", "${h.rain ?: 0}%", Modifier.weight(1f))
-        Readout("Sky", h.cond.replaceFirstChar { it.uppercase() }, Modifier.weight(1.6f))
+    // the focused hour, large, with what it means
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.accent.copy(alpha = 0.10f)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Label(if (sel == 0) "Now" else hourName(h.time), color = p.accentSoft)
+            Text(h.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            val r = h.rain ?: 0
+            Text(when { r >= 60 -> "Rain likely, $r%"; r >= 30 -> "Rain possible, $r%"; r > 0 -> "Small chance of rain, $r%"; else -> "Dry" },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = if (r >= 30) Color(0xFF9DBBFF) else Muted))
+        }
+        androidx.compose.animation.AnimatedContent(h.temp, transitionSpec = { (fadeIn() + androidx.compose.animation.slideInVertically { it / 3 }) togetherWith (fadeOut() + androidx.compose.animation.slideOutVertically { -it / 3 }) }, label = "t") { t ->
+            Text("${t ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
+        }
     }
 }
 
@@ -186,7 +216,10 @@ private fun hourLabel(t: String): String {
 private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, unitW: String, onClick: () -> Unit) {
     val name = if (i == 0) "Today" else runCatching { LocalDate.parse(d.date).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }.getOrDefault(d.date)
     val haptic = rememberHaptics()
-    Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptic(TICK); onClick() }) {
+    val p = LocalPalette.current
+    val lit by androidx.compose.animation.core.animateFloatAsState(if (open) 1f else 0f, androidx.compose.animation.core.tween(260), label = "day")
+    Column(Modifier.tap(kind = null, scale = 0.98f) { haptic(TICK); onClick() }.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(p.accent.copy(alpha = 0.10f * lit)).border((1f * lit).dp, p.accentSoft.copy(alpha = 0.35f * lit), RoundedCornerShape(16.dp)).padding(horizontal = (8 * lit).dp)) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(62.dp))
         Box(Modifier.width(44.dp)) { if ((d.rain ?: 0) >= 20) Text("${d.rain}%", style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFF7FA6FF))) }
@@ -202,7 +235,9 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
     }
     AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         Column(Modifier.padding(bottom = 14.dp)) {
-            Text(d.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp))
+            Text(d.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
+            Text("High ${d.high ?: "–"}°, low ${d.low ?: "–"}°" + ((d.rain ?: 0).let { if (it >= 20) ", $it% chance of rain" else ", dry" }) + (d.windMax?.let { ", wind up to $it $unitW" } ?: "") + ".",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp))
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 Readout("Rain", "${d.rain ?: 0}%", Modifier.weight(1f))
