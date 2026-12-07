@@ -86,6 +86,7 @@ import kotlin.coroutines.resume
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) WidgetNav.take(this, intent)
         enableEdgeToEdge()
         setContent {
             val scope = rememberCoroutineScope()
@@ -130,6 +131,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // a widget tap while the app is already open (singleTask): go where it asked
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        WidgetNav.take(this, intent)
+    }
+
     // the fingerprint or PIN prompt; the Keystore lets the signature be used only after it succeeds
     private suspend fun authorize(sig: Signature, title: String): Signature? = suspendCancellableCoroutine { cont ->
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
@@ -157,6 +164,30 @@ fun Shell(state: AppState) {
     val homeList = rememberLazyListState()
     BackHandler(overlay != null || tab != Tab.Home) { if (overlay != null) overlay = null else tab = Tab.Home }
     val ask = { q: String -> overlay = null; tab = Tab.Chat; state.send(q) }
+    // a widget tap: open the screen it named (WidgetNav). Shell only exists once unlocked, so this waits for the fingerprint.
+    val navScope = rememberCoroutineScope()
+    val navCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(WidgetNav.pending) {
+        val place = WidgetNav.pending ?: return@LaunchedEffect
+        WidgetNav.pending = null
+        GlobeNav.open = false
+        val (where, arg) = WidgetNav.split(place)
+        when (where) {
+            "weather", "alerts" -> { tab = Tab.Home; overlay = where }
+            "pc" -> { tab = Tab.Home; overlay = if (state.resident) null else "pc" }
+            "news" -> { tab = Tab.Home; WidgetNav.newsSection = arg.ifBlank { null }; overlay = "news" }
+            "do" -> { overlay = null; tab = Tab.Do }
+            "list", "list+", "receipt" -> { overlay = null; tab = Tab.Do; WidgetNav.listMode = when (where) { "list+" -> "add"; "receipt" -> if (state.resident) "" else "scan"; else -> "" }; WidgetNav.list = arg.ifBlank { null } }
+            "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
+            "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
+            "chat" -> { overlay = null; tab = Tab.Chat }
+            "voice" -> {
+                overlay = null; tab = Tab.Chat
+                val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (mic) WidgetNav.handsFree(state, navScope)
+            }
+        }
+    }
     // the field follows Jarvis: his mood and voice drive it, each tool step and each reply pulse from the mark, and a
     // card whose data changed pulses from where it sits
     val field = LocalField.current

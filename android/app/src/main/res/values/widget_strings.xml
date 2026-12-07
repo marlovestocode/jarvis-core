@@ -8,4 +8,9 @@
     <string name="widget_glance_desc">Weather, alerts, top story and PC in one card</string>
     <string name="widget_grocery_desc">Your shopping list and total, as of your last unlock</string>
     <string name="widget_leave_desc">When to leave for your next drive or trip</string>
+    <string name="widget_quickadd_desc">Add to your shopping list in one tap, or talk</string>
+    <string name="widget_talk_desc">One tap to talk to Jarvis</string>
+    <string name="widget_receipt_desc">Scan a receipt into your shopping list</string>
+    <string name="widget_actions_desc">Your routines and shopping list as buttons, as of your last unlock</string>
+    <string name="widget_trip_desc">Days until your next trip, then when to leave</string>
 </resources>

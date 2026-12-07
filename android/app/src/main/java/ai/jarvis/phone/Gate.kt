@@ -59,12 +59,12 @@ fun PrimaryButton(text: String, busy: Boolean = false, enabled: Boolean = true, 
 }
 
 @Composable
-fun Field(value: String, onChange: (String) -> Unit, hint: String, style: TextStyle, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, onDone: () -> Unit = {}) {
+fun Field(value: String, onChange: (String) -> Unit, hint: String, style: TextStyle, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, onDone: () -> Unit = {}, inner: Modifier = Modifier) {
     val p = LocalPalette.current
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.05f)).border(0.6.dp, if (value.isNotEmpty()) p.accent.copy(alpha = 0.6f) else Hairline, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 16.dp)) {
         if (value.isEmpty()) Text(hint, style = style.copy(color = Faint))
         BasicTextField(value, onChange, singleLine = true, textStyle = style.copy(color = Ink), cursorBrush = SolidColor(p.accent), keyboardOptions = keyboard,
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }, onGo = { onDone() }), modifier = Modifier.fillMaxWidth())
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }, onGo = { onDone() }), modifier = inner.fillMaxWidth())
     }
 }
 

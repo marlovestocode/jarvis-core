@@ -54,8 +54,33 @@ private fun mins(m: Int?) = when { m == null -> "—"; m < 60 -> "$m min"; else 
 fun DoScreen(state: AppState, top: Int, bottom: Int) {
     LaunchedEffect(Unit) { state.loadActions() }
     LaunchedEffect(state.note) { if (state.note != null) { delay(4500); state.note = null } }
+    // a widget tap that named a list: bring its card into view (the card opens itself, Grocery.kt)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(WidgetNav.list, state.lists.size) {
+        val i = state.lists.indexOfFirst { it.name == WidgetNav.list }
+        if (i < 0) return@LaunchedEffect
+        val ask = if (WidgetNav.routine?.let { n -> state.routines.any { it.name == n } } == true) 1 else 0
+        val before = ask + 1 + (if (state.resident) 0 else 1 + (if (state.routines.isEmpty()) 1 else state.routines.size)) + 1
+        runCatching { listState.animateScrollToItem(before + i) }
+    }
+    LaunchedEffect(WidgetNav.routine) { if (WidgetNav.routine != null) runCatching { listState.animateScrollToItem(0) } }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // a widget's routine button: ask here, so nothing runs from the home screen without a look
+            WidgetNav.routine?.let { name -> state.routines.firstOrNull { it.name == name } }?.let { r ->
+                item(key = "ask") {
+                    Glass(Modifier.fillMaxWidth()) {
+                        Text("Run ${r.name}?", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(r.text.substringAfter(": ", r.text), style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Pill("▶  Run", LocalPalette.current.accent, Modifier.tap(enabled = state.acting == null) { WidgetNav.routine = null; state.runRoutine(r.name) })
+                            Text("Not now", Modifier.tap { WidgetNav.routine = null }.padding(horizontal = 10.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge.copy(color = Muted))
+                        }
+                    }
+                }
+            }
             item { TripCard(state) }
             if (!state.resident) item { Label("Routines", Modifier.padding(start = 4.dp, top = 6.dp)) }
             if (!state.resident && state.routines.isEmpty()) item { Glass(Modifier.fillMaxWidth()) { Text("No routines yet. Make one on the PC, for example \"good night: night light on, volume 20\".", style = MaterialTheme.typography.bodyMedium) } }
@@ -128,6 +153,16 @@ private fun TripCard(state: AppState) {
                 Readout("Drive", mins(c.travelMin), Modifier.weight(1f))
             }
             CountdownLine(c.leaveAt)
+        }
+        // the lock-screen countdown (LeaveAlarm) needs Android's notification permission: ask here, where a leave-by time shows
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var allowed by androidx.compose.runtime.remember { mutableStateOf(LeaveAlarm.allowed(ctx)) }
+        val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+            allowed = ok; if (ok) LeaveAlarm.show(ctx)
+        }
+        if (!allowed && (plan?.leaveAt != null || t?.commute?.leaveAt != null)) {
+            Spacer(Modifier.height(10.dp))
+            Pill("Count down on the lock screen  ›", LocalPalette.current.accentSoft, Modifier.tap { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) })
         }
     }
 }

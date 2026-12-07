@@ -193,4 +193,25 @@ object WidgetWords {
         snap?.grocery?.takeIf { it.count > 0 }?.let { add("${it.count} ${if (it.count == 1) "thing" else "things"} on the ${it.list.lowercase()} list.") }
         if (f != null && f.pcUp && f.fresh) pcLine(f).takeIf { !it.startsWith("All") }?.let { add("PC: $it") }
     }.joinToString(" ")
+
+    // ---------- trip ----------
+
+    /** Whole days from now's date to the leave date (local), 0 on the day. */
+    fun daysTo(at: Long, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long =
+        java.time.temporal.ChronoUnit.DAYS.between(java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate())
+
+    fun driveTime(min: Int): String = if (min < 60) "$min min" else "${min / 60} h${if (min % 60 > 0) " ${min % 60} m" else ""}"
+
+    /** "Leave Friday by 6:00 AM. 9 h 10 m drive, 2 stops. +15 min traffic." */
+    fun tripLine(t: WidgetSnapshot.Trip, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val d = daysTo(t.leaveAt, now, zone)
+        val time = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(java.time.Instant.ofEpochMilli(t.leaveAt).atZone(zone))
+        val day = when (d) { 0L -> "today"; 1L -> "tomorrow"; in 2L..6L -> java.time.Instant.ofEpochMilli(t.leaveAt).atZone(zone).dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.US)
+            else -> java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US).format(java.time.Instant.ofEpochMilli(t.leaveAt).atZone(zone)) }
+        return listOfNotNull(
+            "Leave $day by $time.",
+            t.travelMin?.let { driveTime(it) + " drive" + (if (t.stops > 0) ", ${t.stops} ${if (t.stops == 1) "stop" else "stops"}" else "") + "." },
+            if (t.delayMin >= 5) "+${t.delayMin} min traffic." else null,
+        ).joinToString(" ")
+    }
 }

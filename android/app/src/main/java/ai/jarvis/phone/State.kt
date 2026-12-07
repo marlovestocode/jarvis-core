@@ -389,7 +389,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             c?.leaveAt != null && c.leaveAt > now -> WidgetSnapshot.Leave(c.where, c.leaveAt, c.travelMin, c.delayMin, false)
             else -> null
         }
-        scope.launch { runCatching { WidgetSnapshot.save(appCtx, grocery, leave); updateAllWidgets(appCtx) } }
+        // the quick-actions and trip widgets: routine buttons (none on a resident's phone) and the next planned trip
+        val actions = WidgetSnapshot.actions(routines.toList()) { WidgetFeed.clock(it) }
+        val tripW = p?.leaveAt?.let { at -> WidgetSnapshot.Trip(p.dest, at, p.arriveAt, p.travelMin, p.delayMin, p.stops.size, p.advice ?: p.warnings.firstOrNull() ?: "") }
+        scope.launch { runCatching { WidgetSnapshot.save(appCtx, grocery, leave, actions, tripW); updateAllWidgets(appCtx) } }
     }
     fun openList(name: String) {
         scope.launch {

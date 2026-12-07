@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import androidx.compose.ui.focus.focusRequester
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -116,6 +117,19 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
     var open by rememberSaveable(l.name) { mutableStateOf(false) }
     var text by rememberSaveable(l.name) { mutableStateOf("") }
     val pr = state.priced[l.name]
+    // a widget tap that named this list: open it, and put the cursor in the add box or start the receipt camera
+    val addFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var scanNow by remember { mutableStateOf(false) }
+    LaunchedEffect(WidgetNav.list) {
+        if (WidgetNav.list != l.name) return@LaunchedEffect
+        WidgetNav.list = null
+        if (!open) { open = true; state.openList(l.name) }
+        when (WidgetNav.listMode) {
+            "add" -> { kotlinx.coroutines.delay(350); runCatching { addFocus.requestFocus() } }
+            "scan" -> scanNow = true
+        }
+        WidgetNav.listMode = ""
+    }
     Glass(Modifier.fillMaxWidth().animateContentSize()) {
         Row(Modifier.fillMaxWidth().clickable { haptic(TICK); open = !open; if (open) state.openList(l.name) }, verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.List, p.accentSoft, 20.dp)
@@ -149,7 +163,7 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
 
                 // quick add, with known items offered while typing
                 Field(text, { text = it; state.suggest(it) }, "Add items (commas for several)", MaterialTheme.typography.bodyLarge, keyboard = KeyboardOptions(imeAction = ImeAction.Done),
-                    onDone = { if (text.isNotBlank()) { haptic(TAP); state.addItems(l.name, text); text = ""; state.suggestions.clear() } })
+                    onDone = { if (text.isNotBlank()) { haptic(TAP); state.addItems(l.name, text); text = ""; state.suggestions.clear() } }, inner = Modifier.focusRequester(addFocus))
                 if (state.suggestions.isNotEmpty() && text.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -195,7 +209,7 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
                 }
 
                 Spacer(Modifier.height(12.dp))
-                ListButtons(state, l.name, hasItems = !items.isNullOrEmpty())
+                ListButtons(state, l.name, hasItems = !items.isNullOrEmpty(), scanNow = scanNow) { scanNow = false }
             }
         }
     }
@@ -287,7 +301,7 @@ fun Chip(text: String, color: Color, dot: Boolean = false, onClick: () -> Unit) 
 
 // Scan a receipt with the camera, or pick a photo of one; and clear the list (which asks for the fingerprint first)
 @Composable
-private fun ListButtons(state: AppState, list: String, hasItems: Boolean) {
+private fun ListButtons(state: AppState, list: String, hasItems: Boolean, scanNow: Boolean = false, scanned: () -> Unit = {}) {
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     val ctx = LocalContext.current
@@ -306,14 +320,17 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean) {
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) send(uri, null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!state.resident) Chip("Scan receipt", p.accent) {
-            if (state.reading) return@Chip
-            haptic(TAP)
-            val dir = File(ctx.cacheDir, "receipts").apply { mkdirs() }
-            val f = File(dir, "receipt.jpg").apply { delete() }
-            shot = f
-            camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
+        val scan = {
+            if (!state.reading) {
+                haptic(TAP)
+                val dir = File(ctx.cacheDir, "receipts").apply { mkdirs() }
+                val f = File(dir, "receipt.jpg").apply { delete() }
+                shot = f
+                camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
+            }
         }
+        LaunchedEffect(scanNow) { if (scanNow && !state.resident) { scanned(); scan() } }
+        if (!state.resident) Chip("Scan receipt", p.accent) { scan() }
         if (!state.resident) Chip("From photos", Muted) { if (!state.reading) { haptic(TAP); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
         Spacer(Modifier.weight(1f))
         if (hasItems) Text("Clear list", Modifier.clip(RoundedCornerShape(50)).clickable(enabled = state.acting == null) { haptic(TAP); state.clearList(list) }.padding(horizontal = 6.dp, vertical = 6.dp),

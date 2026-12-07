@@ -170,7 +170,7 @@ private fun NewsDetail(state: AppState, ask: (String) -> Unit) {
     val p = LocalPalette.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var sections by remember { mutableStateOf<List<String>>(emptyList()) }
-    var section by remember { mutableStateOf("") }
+    var section by remember { mutableStateOf(WidgetNav.newsSection.also { WidgetNav.newsSection = null } ?: "") }   // a widget tap names one
     var items by remember { mutableStateOf<List<NewsStory>?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
     var old by remember { mutableStateOf(false) }

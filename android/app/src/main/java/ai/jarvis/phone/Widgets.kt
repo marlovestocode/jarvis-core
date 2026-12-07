@@ -88,10 +88,15 @@ suspend fun updateAllWidgets(ctx: Context) {
     WeatherWidget().updateAll(ctx); AlertWidget().updateAll(ctx); PcWidget().updateAll(ctx)
     NewsWidget().updateAll(ctx); AskWidget().updateAll(ctx); GlanceWidget().updateAll(ctx)
     GroceryWidget().updateAll(ctx); LeaveWidget().updateAll(ctx)
+    QuickAddWidget().updateAll(ctx); TalkWidget().updateAll(ctx); ReceiptWidget().updateAll(ctx)
+    ActionsWidget().updateAll(ctx); TripWidget().updateAll(ctx)
 }
 
 private val openApp = actionStartActivity<MainActivity>()
-private fun openTab(tab: String) = actionStartActivity<MainActivity>(actionParametersOf(ActionParameters.Key<String>("jarvis.open") to tab))
+/** Opens the app at a place (WidgetNav): "weather", "news:Tech", "list+:Groceries", "voice"... with this install's token. */
+@Composable
+private fun openTab(tab: String) = actionStartActivity<MainActivity>(actionParametersOf(
+    ActionParameters.Key<String>(WidgetNav.OPEN) to tab, ActionParameters.Key<String>(WidgetNav.TOKEN) to WidgetNav.token(LocalContext.current)))
 
 /** The card every widget sits on: solid, rounded, hairline edge. */
 @Composable
@@ -352,7 +357,7 @@ private fun NewsBody(look: WidgetLook, f: WidgetFeed.Feed, pick: String) {
     val outlets = WidgetWords.outlets(all)
     val sec = f.sections.firstOrNull { it.name == pick } ?: f.sections.first()
     val newLabel = if (f.newCount > 0) "${f.newCount} new" else stamp(f)
-    Card(look, tab = "news") {
+    Card(look, tab = "news:" + (f.sections.firstOrNull { it.name == pick } ?: f.sections.first()).name) {
         Column(GlanceModifier.fillMaxSize()) {
             when {
                 s.width < 220.dp -> {
@@ -459,8 +464,8 @@ private fun BriefBody(look: WidgetLook, f: WidgetFeed.Feed?, snap: WidgetSnapsho
                 f.alerts.firstOrNull()?.let { BriefRow(look, "ALERT", it.first + (it.second.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${WidgetFeed.clockOf(e) ?: e}" } ?: ""), Warn, Warn, "weather") }
             }
             if (s.height >= 260.dp) {
-                snap?.leave?.takeIf { it.leaveAt > now }?.let { l -> BriefRow(look, "NEXT", "Leave ${WidgetFeed.clock(l.leaveAt)}${if (l.where.isNotBlank()) " for ${l.where}" else ""}${l.travelMin?.let { " · $it min" } ?: ""}", tab = "do") }
-                snap?.grocery?.takeIf { it.count > 0 }?.let { g -> BriefRow(look, "LIST", "${g.list} · ${g.count} items${g.total?.let { " · about $" + Math.round(it) } ?: ""}", tab = "do") }
+                snap?.leave?.takeIf { it.leaveAt > now }?.let { l -> BriefRow(look, "NEXT", "Leave ${WidgetFeed.clock(l.leaveAt)}${if (l.where.isNotBlank()) " for ${l.where}" else ""}${l.travelMin?.let { " · $it min" } ?: ""}", tab = if (l.trip) "globe" else "do") }
+                snap?.grocery?.takeIf { it.count > 0 }?.let { g -> BriefRow(look, "LIST", "${g.list} · ${g.count} items${g.total?.let { " · about $" + Math.round(it) } ?: ""}", tab = "list:${g.list}") }
                 f?.stories?.firstOrNull()?.let { BriefRow(look, "NEWS", it.title + if (f.newCount > 0) " · ${f.newCount} new" else "", tab = "news") }
                 f?.takeIf { it.pc != null || !it.pcUp }?.let { BriefRow(look, "PC", WidgetWords.pcLine(it).trimEnd('.'), if (it.fresh && it.pcUp && WidgetWords.pcLine(it).startsWith("All")) Good else Sun, tab = "pc") }
                 if (snap != null) Text("Personal rows as of ${WidgetFeed.clock(snap.at)}", style = ts(9.5.sp, Muted, mono = true), modifier = GlanceModifier.padding(top = 4.dp))
@@ -498,7 +503,7 @@ class GroceryWidget : GlanceAppWidget() {
 @Composable
 private fun GroceryBody(look: WidgetLook, g: WidgetSnapshot.Grocery, at: Long) {
     val s = LocalSize.current
-    Card(look, tab = "do") {
+    Card(look, tab = "list:${g.list}") {
         Column(GlanceModifier.fillMaxSize()) {
             Label(look, g.list, g.total?.let { "about " + money(it) } ?: "", refresh = false, rightColor = look.accent)
             Text("${g.count} ${if (g.count == 1) "item" else "items"} to get" + (g.total?.let { ", about ${money(it)} all told." } ?: "."), style = ts(12.sp, look.soft), maxLines = 1, modifier = GlanceModifier.padding(top = 3.dp))
@@ -542,7 +547,7 @@ class LeaveWidget : GlanceAppWidget() {
 @Composable
 private fun LeaveBody(look: WidgetLook, l: WidgetSnapshot.Leave, at: Long) {
     val s = LocalSize.current
-    Card(look, tab = "do") {
+    Card(look, tab = if (l.trip) "globe" else "do") {
         Column(GlanceModifier.fillMaxSize()) {
             if (s.height >= 100.dp) Label(look, if (l.trip) "Trip" else "Next", snapStamp(at), refresh = false)
             Text("Leave by ${WidgetFeed.clock(l.leaveAt)}", style = ts(16.sp, Ink, FontWeight.Medium), maxLines = 1)
@@ -551,6 +556,195 @@ private fun LeaveBody(look: WidgetLook, l: WidgetSnapshot.Leave, at: Long) {
     }
 }
 
+// ---------- quick bars: one tap to the add box, the mic, or the receipt camera ----------
+// The list's name comes from the unlock snapshot (home screen only); before there is one they open the Do tab instead.
+
+class QuickAddWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val g = WidgetSnapshot.load(context)?.grocery; val look = WidgetLook.of(context)
+        provideContent { QuickAddBody(look, g) }
+    }
+}
+
+@Composable
+private fun QuickAddBody(look: WidgetLook, g: WidgetSnapshot.Grocery?) {
+    val s = LocalSize.current
+    Box(GlanceModifier.fillMaxSize().cornerRadius(999.dp).background(ImageProvider(look.bg)).padding(6.dp), contentAlignment = Alignment.Center) {
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(GlanceModifier.defaultWeight().cornerRadius(999.dp).background(cp(look.chip)).padding(horizontal = 10.dp, vertical = 8.dp)
+                .clickable(openTab(if (g != null) "list+:${g.list}" else "do")), verticalAlignment = Alignment.CenterVertically) {
+                Text("＋", style = ts(15.sp, look.accent, FontWeight.Medium))
+                Spacer(GlanceModifier.width(8.dp))
+                Column(GlanceModifier.defaultWeight()) {
+                    Text(if (g != null) "Add to ${g.list}…" else "Add to a list…", style = ts(13.5.sp, Ink), maxLines = 1)
+                    if (g != null && s.height >= 64.dp) Text("${g.count} on the list", style = ts(10.sp, Muted, mono = true), maxLines = 1)
+                }
+            }
+            if (s.width >= 200.dp) {
+                Spacer(GlanceModifier.width(6.dp))
+                Box(GlanceModifier.size(38.dp).cornerRadius(19.dp).background(cp(look.accent)).clickable(openTab("voice")), contentAlignment = Alignment.Center) {
+                    Image(ImageProvider(R.drawable.widget_mic), "Talk to Jarvis", GlanceModifier.size(18.dp), colorFilter = ColorFilter.tint(cp(Color(0xFF120D06))))
+                }
+            }
+        }
+    }
+}
+
+class TalkWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val look = WidgetLook.of(context)
+        provideContent {
+            Box(GlanceModifier.fillMaxSize().cornerRadius(999.dp).background(ImageProvider(look.bg)).clickable(openTab("voice")), contentAlignment = Alignment.Center) {
+                Box(GlanceModifier.size(44.dp).cornerRadius(22.dp).background(cp(look.accent)), contentAlignment = Alignment.Center) {
+                    Image(ImageProvider(R.drawable.widget_mic), "Talk to Jarvis", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(Color(0xFF120D06))))
+                }
+            }
+        }
+    }
+}
+
+class ReceiptWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val g = WidgetSnapshot.load(context)?.grocery; val look = WidgetLook.of(context)
+        provideContent {
+            Box(GlanceModifier.fillMaxSize().cornerRadius(22.dp).background(ImageProvider(look.bg)).clickable(openTab(if (g != null) "receipt:${g.list}" else "do")).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(ImageProvider(R.drawable.widget_ic_receipt), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(look.accent)))
+                    Spacer(GlanceModifier.width(8.dp))
+                    Column {
+                        Text("Scan a receipt", style = ts(13.sp, Ink, FontWeight.Medium), maxLines = 1)
+                        if (g != null) Text("into ${g.list}", style = ts(10.sp, Muted, mono = true), maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- quick actions: your routines and the shopping list as buttons (home screen only, from the unlock snapshot) ----------
+// A tap opens Jarvis on the Do tab and asks "Run it?" there; nothing runs from the home screen by itself.
+
+class ActionsWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
+        provideContent { if (s == null) Sealed(look, "Quick actions", "do") else ActionsBody(look, s) }
+    }
+}
+
+@Composable
+private fun ActionButton(look: WidgetLook, icon: String, name: String, hint: String, place: String, modifier: GlanceModifier, showHint: Boolean) {
+    Row(modifier.cornerRadius(14.dp).background(cp(look.chip)).padding(horizontal = 8.dp, vertical = 6.dp).clickable(openTab(place)), verticalAlignment = Alignment.CenterVertically) {
+        Box(GlanceModifier.size(22.dp).cornerRadius(11.dp).background(cp(look.accent.copy(alpha = 0.22f))), contentAlignment = Alignment.Center) {
+            Text(icon, style = ts(10.sp, look.accent, FontWeight.Medium))
+        }
+        Spacer(GlanceModifier.width(7.dp))
+        Column(GlanceModifier.defaultWeight()) {
+            Text(name, style = ts(12.sp, Ink, FontWeight.Medium), maxLines = 1)
+            if (showHint && hint.isNotBlank()) Text(hint, style = ts(9.5.sp, Muted, mono = true), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ActionsBody(look: WidgetLook, snap: WidgetSnapshot.Snap) {
+    val s = LocalSize.current
+    val buttons = snap.actions.map { Triple("▶", it, "routine:${it.name}") } +
+        listOfNotNull(snap.grocery?.let { Triple("+", WidgetSnapshot.Action("Add to ${it.list}", "${it.count} on the list"), "list+:${it.list}") })
+    val cols = if (s.width >= 220.dp) 2 else 1
+    val tall = s.height >= 110.dp
+    val rowH = if (cols == 2 && tall) 44 else 34
+    val rows = ((s.height.value - 30) / (rowH + 5)).toInt().coerceAtLeast(1)
+    val shown = buttons.take(rows * cols)
+    Card(look, tab = "do") {
+        Column(GlanceModifier.fillMaxSize()) {
+            Label(look, "Do", refresh = false)
+            if (shown.isEmpty()) Text("No routines yet. Make one on the PC.", style = ts(12.sp, Muted), maxLines = 2, modifier = GlanceModifier.padding(top = 6.dp))
+            shown.chunked(cols).forEach { line ->
+                Spacer(GlanceModifier.height(5.dp))
+                Row(GlanceModifier.fillMaxWidth()) {
+                    line.forEachIndexed { i, (ic, a, place) ->
+                        if (i > 0) Spacer(GlanceModifier.width(6.dp))
+                        ActionButton(look, ic, a.name, a.hint, place, GlanceModifier.defaultWeight(), showHint = cols == 2 && tall)
+                    }
+                    if (line.size < cols) { Spacer(GlanceModifier.width(6.dp)); Spacer(GlanceModifier.defaultWeight()) }
+                }
+            }
+        }
+    }
+}
+
+// ---------- trip countdown (home screen only, from the unlock snapshot) ----------
+
+class TripWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val s = WidgetSnapshot.load(context); val look = WidgetLook.of(context)
+        provideContent {
+            val t = s?.trip?.takeIf { it.leaveAt > System.currentTimeMillis() - 6 * 3600_000L }
+            when {
+                s == null -> Sealed(look, "Trip", "do")
+                t == null -> Card(look, tab = "do") { Column { Label(look, "Trip", snapStamp(s.at), refresh = false); Spacer(GlanceModifier.height(6.dp))
+                    Text("No trip planned. Ask Jarvis to plan one, or use the Trips card.", style = ts(12.5.sp, Muted), maxLines = 3) } }
+                else -> TripBody(look, t, s.at)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripBody(look: WidgetLook, t: WidgetSnapshot.Trip, at: Long) {
+    val s = LocalSize.current
+    val now = System.currentTimeMillis()
+    val days = WidgetWords.daysTo(t.leaveAt, now)
+    val left = t.leaveAt - now
+    // on the day: hours and minutes to leave; before it: days to go
+    val (num, unit) = when {
+        left <= 0 -> "Now" to "time to go"
+        days == 0L -> (if (left >= 3600_000) "${left / 3600_000}h ${(left % 3600_000) / 60_000}m" else "${left / 60_000}m") to "to leave"
+        else -> "$days" to if (days == 1L) "day to go" else "days to go"
+    }
+    Card(look, tab = "globe") {
+        Column(GlanceModifier.fillMaxSize()) {
+            Label(look, if (s.width < 220.dp) "Trip" else "Trip · ${t.dest}", if (s.width < 220.dp) "" else snapStamp(at), refresh = false)
+            if (s.width < 220.dp) {
+                Text(num, style = ts(if (num.length > 4) 26.sp else 38.sp), modifier = GlanceModifier.padding(top = 2.dp))
+                Text(if (num == "Now") unit else "$unit · ${t.dest}", style = ts(12.sp, Ink), maxLines = 1)
+                Spacer(GlanceModifier.defaultWeight())
+                Text(WidgetWords.tripLine(t, now), style = ts(11.sp, look.soft), maxLines = 2)
+            } else {
+                Row(GlanceModifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Column(GlanceModifier.width(104.dp)) {
+                        Text(num, style = ts(if (num.length > 4) 28.sp else 44.sp))
+                        Text(unit, style = ts(10.5.sp, Muted))
+                    }
+                    Column(GlanceModifier.defaultWeight()) {
+                        Text(WidgetWords.tripLine(t, now), style = ts(12.5.sp, look.soft), maxLines = 3)
+                        if (t.note.isNotBlank() && s.height >= 150.dp) Text(t.note, style = ts(11.sp, Muted), maxLines = 2, modifier = GlanceModifier.padding(top = 3.dp))
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                Row(GlanceModifier.fillMaxWidth()) {
+                    Chip(look, "LEAVE", WidgetFeed.clock(t.leaveAt), "", GlanceModifier.defaultWeight())
+                    Spacer(GlanceModifier.width(6.dp))
+                    Chip(look, "DRIVE", t.travelMin?.let { WidgetWords.driveTime(it) } ?: "–", "", GlanceModifier.defaultWeight())
+                    Spacer(GlanceModifier.width(6.dp))
+                    Chip(look, "ARRIVE", t.arriveAt?.let { WidgetFeed.clock(it) } ?: "–", "", GlanceModifier.defaultWeight())
+                }
+            }
+        }
+    }
+}
+
+class ActionsWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = ActionsWidget() }
+class TripWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = TripWidget() }
+class QuickAddWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = QuickAddWidget() }
+class TalkWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = TalkWidget() }
+class ReceiptWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = ReceiptWidget() }
 class GroceryWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = GroceryWidget() }
 class LeaveWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = LeaveWidget() }
 class WeatherWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = WeatherWidget() }

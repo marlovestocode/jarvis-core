@@ -64,6 +64,22 @@ class WidgetFeedTest {
         assertEquals("2 new stories in Top and World. The lead story is in 2 outlets.", WidgetWords.newsBrief(f))
     }
 
+    @Test fun widgetPlacesSplitIntoScreenAndName() {
+        assertEquals("list+" to "Costco shopping", WidgetNav.split("list+:Costco shopping"))
+        assertEquals("news" to "U.S.", WidgetNav.split("news:U.S."))
+        assertEquals("weather" to "", WidgetNav.split("weather"))
+    }
+
+    @Test fun tripLineCountsDaysAndSaysWhen() {
+        val z = java.time.ZoneId.of("America/Chicago")
+        fun at(d: Int, h: Int, m: Int = 0) = java.time.ZonedDateTime.of(2026, 12, d, h, m, 0, 0, z).toInstant().toEpochMilli()
+        val now = at(6, 21)
+        val t = WidgetSnapshot.Trip("Lake", at(11, 6), at(11, 15), 550, 0, 2, "")
+        assertEquals(5L, WidgetWords.daysTo(t.leaveAt, now, z))
+        assertEquals("Leave Friday by 6:00 AM. 9 h 10 m drive, 2 stops.", WidgetWords.tripLine(t, now, z))
+        assertEquals("Leave tomorrow by 6:00 AM. 45 min drive. +12 min traffic.", WidgetWords.tripLine(t.copy(leaveAt = at(7, 6), travelMin = 45, stops = 0, delayMin = 12), now, z))
+    }
+
     @Test fun groceryListIsFoundByName() {
         assertEquals("Groceries", WidgetSnapshot.groceryList(listOf("To do", "Groceries")))
         assertEquals("Costco shopping", WidgetSnapshot.groceryList(listOf("Packing", "Costco shopping")))
