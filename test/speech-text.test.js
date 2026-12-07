@@ -212,3 +212,16 @@ test('speakChunks: a whole reply becomes grouped, normalised pieces for one-shot
   assert.deepEqual(speakChunks('Done. The NWS says 72°F on Dec 6.', { dialect: d }), ['Done. The N W S says 72 degrees Fahrenheit on December sixth.']);
   assert.deepEqual(speakChunks('', { dialect: d }), []);
 });
+
+test('tables are read row by row with their column names; a code block is never read line by line', () => {
+  const { speakChunks } = require('../src/core/voice/speech-text');
+  const d = dialectOf({ dialect: 'neutral' });
+  const table = 'Here is the week:\n\n| Day | High | Low |\n|---|---|---|\n| Monday | 72°F | 55°F |\n| Tuesday | 68°F | 50°F |\n\nStay dry.';
+  assert.equal(speakChunks(table, { dialect: d }).join(' '),
+    'Here is the week: Monday: High 72 degrees Fahrenheit, Low 55 degrees Fahrenheit. Tuesday: High 68 degrees Fahrenheit, Low 50 degrees Fahrenheit. Stay dry.');
+  const code = 'Run this:\n```js\nconst a = 1;\nconsole.log(a);\n```\nThat prints one.';
+  assert.equal(speakChunks(code, { dialect: d }).join(' '), 'Run this: I put the code in the chat. That prints one.');
+  const s = createSentenceSplitter({ minChars: 40 });
+  const parts = [...s.push(code), ...s.flush()];
+  assert.ok(parts.every(p => !/console|const a/.test(p)), 'the streaming splitter drops code too');
+});

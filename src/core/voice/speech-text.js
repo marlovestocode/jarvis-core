@@ -233,10 +233,31 @@ function pace(text) {
   }).join(' ');
 }
 
+// Blocks that only make sense whole, done before the text is cut into sentences: a code block becomes one line saying it is in the
+// chat (cut first, its lines were read aloud), and a markdown table becomes one sentence per row with its column names
+// ("Monday: High 72, Low 55."), never a run of pipes and dashes.
+const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+function speechBlocks(text) {
+  const lines = String(text || '').replace(/```[\s\S]*?(```|$)/g, '\nI put the code in the chat.\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!(lines[i].includes('|') && TABLE_RULE.test(lines[i + 1] || ''))) { out.push(lines[i]); continue; }
+    const head = cells(lines[i]);
+    i += 2;
+    for (; i < lines.length && lines[i].includes('|'); i++) {
+      const row = cells(lines[i]);
+      const rest = row.slice(1).map((c, k) => (c ? `${head[k + 1] ? head[k + 1] + ' ' : ''}${c}` : '')).filter(Boolean);
+      out.push(`${row[0]}${rest.length ? ': ' + rest.join(', ') : ''}.`);
+    }
+    i--;
+  }
+  return out.join('\n');
+}
+
 // opts.dialect: a resolved dialect (dialect.resolve(config.speech)); the default is the British formal one
 function speakable(text, { dialect = DEFAULT_DIALECT } = {}) {
-  let s = String(text || '');
-  s = s.replace(/```[\s\S]*?(```|$)/g, ' I put the code in the chat. ');
+  let s = speechBlocks(text);
   s = s.split('\n').map(l => delatex(l)).join('\n');
   s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/`([^`]*)`/g, '$1').replace(/https?:\/\/\S+/g, 'the link');
   s = s.replace(/\(([^()]*)\)\s*\/\s*\(([^()]*)\)/g, '$1 over $2');            // (hc)/(λ) from LaTeX fractions
@@ -300,7 +321,7 @@ function createSentenceSplitter({ maxChars = 160, minChars = 0 } = {}) {
     }
   }
   return {
-    push(text) { buf += String(text || ''); return take(); },
+    push(text) { buf = speechBlocks(buf + String(text || '')); return take(); },
     flush() {
       const out = [], rest = buf.trim();
       buf = '';

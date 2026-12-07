@@ -56,7 +56,7 @@ Quick chat (no tools) gets a compressed version: never say you did anything, tit
 
 ## Voice and dialect (human-jarvis, 2026-11-14)
 
-- Default dialect is `human-jarvis` (`src/core/voice/dialect.js`): concise, dry, human speaking habits, contractions. `british-formal`, `neutral` and `casual` remain selectable in Settings under "How he talks". A saved `speech.dialect` in the user's config overrides the default.
+- Default dialect is `human-jarvis` (`src/core/voice/dialect.js`): concise, dry, human speaking habits, contractions. `american-butler` (added 2026-12-07 to match the American Kokoro voice, Michael: a British-worded butler read by an American voice sounded put on), `british-formal`, `neutral` and `casual` remain selectable in Settings under "How he talks". A saved `speech.dialect` in the user's config overrides the default.
 - Each preset has a `spoken` flag. `natural` makes `articulate()` (`voice/speech-text.js`) say times ("quarter past three"), and dates in any form (ISO, "12/31/2026", "Dec 5, 2026": "today", "tomorrow", a weekday, "December twenty-fifth"); `literal` keeps "3 oh 5 P M" and reads dates as "November tenth, twenty twenty-six".
 - `voice/spoken-list.js` phrases lists and durations for speech (`spokenSongs`, `spokenDuration`, `parseClock`) and varies canned confirmations (`pick`, never the same line twice in a row). Used by `media/skill.js` in voice mode only; typed chat keeps its numbered list with exact lengths and total. The model-facing `record` text stays literal.
 - Spec: `docs/superpowers/specs/2026-11-14-humanized-voice-design.md`; plan: `docs/superpowers/plans/2026-11-14-humanized-voice.md`.

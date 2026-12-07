@@ -94,11 +94,13 @@ function files() {
     'bm_george.bin': voice(1), 'bm_lewis.bin': voice(2),
   };
 }
+const BLEND = { bm_george: 0.6, bm_lewis: 0.4 };
 function setup({ installed = true } = {}) {
   const ort = fakeOrt(), f = files(), played = [];
   const base = p => p.split(/[\\/]/).pop();
   const play = (pcm, rate, { onLevel } = {}) => { played.push({ samples: pcm.length, rate }); onLevel?.(0.3); return new Promise(r => setTimeout(r, 5)); };
-  const tts = createKokoroTts({ dir: 'K', play, ort, espeak: async () => 'ɡˈʊd', exists: p => installed && base(p) in f, readFile: p => f[base(p)] });
+  // the mechanics are tested with a two-voice British blend at 0.9 (a blend shows the weighting; the default voice is one voice)
+  const tts = createKokoroTts({ dir: 'K', play, ort, espeak: async () => 'ɡˈʊd', exists: p => installed && base(p) in f, readFile: p => f[base(p)], mix: BLEND, baseSpeed: 0.9, american: false });
   return { tts, ort, played };
 }
 
@@ -116,7 +118,7 @@ test('kokoro: each sentence is one run with pads, the blended style row for its 
   assert.deepEqual(a.input_ids.dims, [1, 7]);
   assert.equal(b.input_ids.dims[1], 12);
   // George 0.6 x 1 + Lewis 0.4 x 2
-  assert.ok(Math.abs(a.style.data[0] - (VOICE_MIX.bm_george * 1 + VOICE_MIX.bm_lewis * 2)) < 1e-6);
+  assert.ok(Math.abs(a.style.data[0] - (BLEND.bm_george * 1 + BLEND.bm_lewis * 2)) < 1e-6);
   assert.ok(Math.abs(a.speed.data[0] - 0.9) < 1e-6);
   assert.equal(played.length, 2);
   assert.equal(played[0].rate, 24000);
@@ -158,4 +160,34 @@ test('kokoro: missing files → not available, and createStream says so', async 
   assert.equal(tts.available(), false);
   assert.equal((await tts.status()).ready, false);
   assert.throws(() => tts.createStream(), /Kokoro is not installed/);
+});
+
+// ---- American voice (Michael): American sounds, not British ones read by an American voice ----
+test('g2p american: espeak (en-us) symbols map to misaki\'s American set: flap T, O, rhotic r, no length marks', async () => {
+  const { fromEspeakUs } = require('../src/core/voice/kokoro-g2p');
+  assert.equal(fromEspeakUs('dʒˈækɪt'), 'ʤˈækɪt', '"jacket" keeps æ (British maps it to a, which an American voice reads as "jock")');
+  assert.equal(fromEspeakUs('wˈɔːɾɚ hˈoʊm sˌɜː ɐbˌaʊt kˈɑːɹ'), 'wˈɔTəɹ hˈOm sˌɜɹ əbˌWt kˈɑɹ');
+});
+
+test('g2p american: our own words and the letters of a.m. use American sounds', async () => {
+  const p = createG2p({ espeak: async () => 'tˈɛst', american: true });
+  assert.equal(await p.phonemes('Jarvis'), 'ʤˈɑɹvɪs');
+  assert.match(await p.phonemes('at 5 pm.'), /pˌiˈɛm\.$/);
+  assert.equal(await p.phonemes('I am'), 'tˈɛst ˌæm');
+});
+
+test('deepen: pitch goes down by stretching the samples; the length grows by the same factor', () => {
+  const { deepen } = require('../src/core/voice/kokoro');
+  const x = Float32Array.from({ length: 1000 }, (_, i) => Math.sin(i / 5));
+  const y = deepen(x, 1.06);
+  assert.equal(y.length, Math.round(1000 * 1.06));
+  assert.ok(Math.abs(y[530] - Math.sin(500 / 5)) < 0.02, 'sample i of the output is sample i/f of the input');
+  assert.equal(deepen(x, 1), x, 'factor 1 is a no-op');
+});
+
+test('the default voice is Michael alone, American sounds, at 1.15', () => {
+  const { VOICE, BASE_SPEED } = require('../src/core/voice/kokoro');
+  assert.deepEqual({ ...VOICE_MIX }, { am_michael: 1 });
+  assert.equal(BASE_SPEED, 1.15);
+  assert.equal(VOICE.american, true);
 });

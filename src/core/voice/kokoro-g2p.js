@@ -25,17 +25,27 @@ const E2M = [
   ['æ', 'a'], ['ɐ', 'ə'], ['r', 'ɹ'], ['x', 'k'], ['ç', 'k'], ['ɬ', 'l'], ['ʲ', ''], ['ʔ', 't'], ['e', 'ɛ'],
 ];
 const fromEspeak = ps => E2M.reduce((s, [a, b]) => s.split(a).join(b), ps);
+// espeak (en-us) → misaki's American set, for an American voice: æ stays æ (the British set writes it a, which an American voice
+// reads as "jock" for "jacket"), O = oʊ, T = the flap in "water", rhotic r after vowels, and no length marks
+const E2M_US = [
+  ['eɪ', 'A'], ['aɪ', 'I'], ['aʊ', 'W'], ['ɔɪ', 'Y'], ['oʊ', 'O'], ['əʊ', 'O'], ['dʒ', 'ʤ'], ['tʃ', 'ʧ'], ['ɜːɹ', 'ɜɹ'], ['ɜː', 'ɜɹ'], ['ɪə', 'iə'],
+  ['ɚ', 'əɹ'], ['ɐ', 'ə'], ['ɾ', 'T'], ['r', 'ɹ'], ['x', 'k'], ['ç', 'k'], ['ɬ', 'l'], ['ʲ', ''], ['ʔ', 't'], ['e', 'ɛ'], ['ː', ''],
+];
+const fromEspeakUs = ps => E2M_US.reduce((s, [a, b]) => s.split(a).join(b), ps);
+const OWN_US = { am: 'ˌæm', ayem: 'ˌAˈɛm', peeem: 'pˌiˈɛm', jarvis: 'ʤˈɑɹvɪs', kokoro: 'kˈOkəɹO', ollama: 'əlˈɑmə', linux: 'lˈɪnəks', kiwix: 'kˈiwɪks', wifi: 'wˈIfI', stockman: 'stˈɑkmən' };
 
 const LETTER_A = 'ˈA';
 const VOWEL_START =/^[aeiouAEIOUæɑɒɔəɛɜɪʊʌIAWYQO]/;
 const PUNCT = ';:,.!?—…"()';
 const TOKEN = /([A-Za-z][A-Za-z']*|\d+(?:[.,]\d+)*)|([;:,.!?—…"()]+)|(\S)/g;
 
-function createG2p({ gold = {}, silver = {}, espeak }) {
+// american: an American voice (espeak en-us symbols, our own words in American sounds); the dictionaries are then American ones or none
+function createG2p({ gold = {}, silver = {}, espeak, american = false }) {
+  const own = american ? OWN_US : OWN, mapEspeak = american ? fromEspeakUs : fromEspeak;
   const pick = e => (typeof e === 'string' ? e : e && typeof e === 'object' ? (e.DEFAULT ?? Object.values(e).find(v => typeof v === 'string')) : undefined);
   function lookup(word) {
     const lower = word.toLowerCase();
-    if (OWN[lower.replace(/[^a-z]/g, '')]) return OWN[lower.replace(/[^a-z]/g, '')];
+    if (own[lower.replace(/[^a-z]/g, '')]) return own[lower.replace(/[^a-z]/g, '')];
     for (const w of [word, lower, lower[0].toUpperCase() + lower.slice(1)]) {
       const p = pick(gold[w]) ?? pick(silver[w]);
       if (p) return p;
@@ -81,7 +91,7 @@ function createG2p({ gold = {}, silver = {}, espeak }) {
       let j = i;
       while (j < tokens.length && out[j] == null) j++;
       const run = tokens.slice(i, j).map(x => x.word).join(' ');
-      const ps = fromEspeak(String(await espeak(run)).trim());
+      const ps = mapEspeak(String(await espeak(run)).trim());
       out[i] = ps;
       for (let k = i + 1; k < j; k++) out[k] = '';
       i = j - 1;
@@ -99,4 +109,4 @@ function createG2p({ gold = {}, silver = {}, espeak }) {
   return { phonemes, lookup };
 }
 
-module.exports = { createG2p, fromEspeak, PUNCT };
+module.exports = { createG2p, fromEspeak, fromEspeakUs, PUNCT };
