@@ -437,6 +437,21 @@ test('trip globe map tiles have their own per-minute budget: a burst never strik
   } finally { s.done(); }
 });
 
+test('a chat can carry where the phone is (a plain point, checked), and nothing else from it reaches the turn', async () => {
+  const got = [];
+  const s = await setup({ chat: async (text, device, onStatus, extra) => { got.push(extra); return 'ok'; } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    await s.req('/api/chat', { token, body: { text: 'how far am I from the airport', here: { lat: 32.45, lon: -99.73, name: 'x' } } });
+    await s.req('/api/chat', { token, body: { text: 'hi' } });
+    await s.req('/api/chat', { token, body: { text: 'tell me a joke', here: { lat: 32.45, lon: -99.73 } } });   // not about a drive: dropped
+    await s.req('/api/chat', { token, body: { text: 'hi', here: { lat: 'x', lon: 1 } } });
+    await s.req('/api/chat', { token, body: { text: 'hi', here: { lat: 95, lon: 1 } } });
+    assert.deepStrictEqual(got, [{ here: { lat: 32.45, lon: -99.73 } }, { here: null }, { here: null }, { here: null }, { here: null }]);
+  } finally { s.done(); }
+});
+
 test('news screen: sections and headlines from the PC; locked without a session; a failure is a gentle answer', async () => {
   const asked = [];
   const s = await setup({ news: async section => { asked.push(section); if (section === 'boom') throw new Error('x'); return { sections: ['Top', 'World'], section: section || 'Top', items: [{ title: 'Hello', source: 'NPR', link: null, published: null, summary: '' }] }; } });

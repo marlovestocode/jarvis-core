@@ -171,7 +171,13 @@ function createPhoneServer({
   }
 
   // one phone turn: the text comes from getText (typed, or what Whisper heard), then the remote chat; streams steps when asked
-  async function runTurn(req, res, device, getText) {
+  // where the phone is, when the owner's app sent it with a trip question (owner OK 2026-12-06): a plain point or nothing, never logged
+  const hereOf = v => (v && typeof v === 'object' && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180 ? { lat: v.lat, lon: v.lon } : null);
+
+  // ...and only with a message about a drive: any other message's turn never gets it (the app checks too)
+  const TRIP_WORDS = /\b(?:trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(?:ing)? to|from here)\b/i;
+
+  async function runTurn(req, res, device, getText, extra = {}) {
     if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
     busy.add(device.id);
     const stream = /application\/x-ndjson/.test(String(req.headers.accept || ''));
@@ -186,7 +192,7 @@ function createPhoneServer({
       // null: getText already answered (Whisper was unsure; the phone asks the owner to check what it heard)
       if (text === null) return finish({ reply: '', unsure: true });
       if (!text) return finish({ reply: '', heard: '', error: "I didn't catch that. Try again." });
-      const reply = await chat(text, device, onStatus);
+      const reply = await chat(text, device, onStatus, { ...extra, here: extra.here && TRIP_WORDS.test(text) ? extra.here : null });
       return finish({ reply: typeof reply === 'string' ? reply : '' });
     } catch (err) {
       log(`phone: turn failed: ${String(err?.message || err).slice(0, 160)}`);
@@ -511,7 +517,7 @@ function createPhoneServer({
         if (!device) { gate.record(id, 'chat without a live session'); return json(res, 401, { error: 'locked' }); }
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text || text.length > TEXT_MAX) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX} characters` });
-        return runTurn(req, res, device, async () => text);
+        return runTurn(req, res, device, async () => text, { here: hereOf(body.here) });
       }
       case '/api/voice': {
         const device = pairing.session(bearer(req), id);
@@ -526,7 +532,7 @@ function createPhoneServer({
           if (heard && r.unsure) { line({ heard, unsure: true }); return null; }
           line({ heard });
           return heard;
-        });
+        }, { here: hereOf(body.here) });
       }
       case '/api/speak': {
         const device = pairing.session(bearer(req), id);

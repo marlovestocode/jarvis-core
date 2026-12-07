@@ -113,7 +113,7 @@ async function runRound({ jobs, run, turn, signal, parallelSafeOf, parallel = tr
   for (const batch of batches) {
     if (signal?.aborted) { for (const _ of batch) out.push({ ok: false, text: 'Error: aborted' }); continue; }
     const results = await runBatch(batch, run, rec);
-    for (const res of results) if (res?.untrusted) turn.tainted = true;
+    for (const res of results) if (res?.untrusted) { turn.tainted = true; turn.readOutside = true; }
     out.push(...results);
   }
   return out;

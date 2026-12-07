@@ -254,9 +254,12 @@ test('the trips group lists exactly the plugin tools, is picked for drive questi
   for (const t of g.tools.filter(t => ['trip_plan', 'trip_status', 'commute_time'].includes(t.name))) assert.equal(t.untrusted, true, t.name);
   const catalog = buildCatalog(loadGroups(toolDeps()));
   assert.ok(catalog.ids.indexOf('trips') > catalog.ids.indexOf('knowledge'));
-  for (const q of ['how long to drive to Dallas', 'when do I need to leave for my appointment', 'where should I stop for gas on the way to Austin', 'what is the traffic like to work', 'my car is a 2019 Honda Accord']) {
+  for (const q of ['how long to drive to Dallas', 'when do I need to leave for my appointment', 'where should I stop for gas on the way to Austin', 'what is the traffic like to work', 'my car is a 2019 Honda Accord',
+    // said on the phone 2026-12-06 and routed to plain chat (no trip tools): the car and distance questions
+    "I'm in a buick lesabre 1996", 'I drive a 2012 Ford F-150', 'how far am I from hendricks', 'how far is Midland from here', 'distance to Austin']) {
     assert.ok(selectGroups(q, { lastGroups: [], source: 'text' }, catalog).includes('trips'), q);
   }
+  assert.ok(!selectGroups('how far along is the download', { lastGroups: [], source: 'text' }, catalog).includes('trips'));
   assert.ok(!selectGroups('add milk to my grocery list', { lastGroups: [], source: 'text' }, catalog).includes('trips'));
 });
 

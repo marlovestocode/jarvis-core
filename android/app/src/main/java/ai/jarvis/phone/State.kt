@@ -51,6 +51,31 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
     var disc by mutableStateOf(prefs.getBoolean("disc", false))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
+    /** Trips start where the phone is (owner's choice, 2026-12-06): sent to the PC only with a drive question, only while this is on. */
+    var tripHere by mutableStateOf(prefs.getBoolean("tripHere", false))
+    fun saveTripHere() { prefs.edit().putBoolean("tripHere", tripHere).apply() }
+    private val tripWords = Regex("\b(trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(ing)? to|from here)\b", RegexOption.IGNORE_CASE)
+    /** Where the phone is now, for a trip's start: a fresh fix (up to 4 s), else a last-known one under 10 minutes old; null when off. */
+    private suspend fun here(): JSONObject? {
+        if (!tripHere || resident) return null
+        val fine = androidx.core.content.ContextCompat.checkSelfPermission(appCtx, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarse = androidx.core.content.ContextCompat.checkSelfPermission(appCtx, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return null
+        val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+        val prov = if (fine && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) android.location.LocationManager.GPS_PROVIDER else android.location.LocationManager.NETWORK_PROVIDER
+        val fresh = runCatching {
+            withTimeoutOrNull(4000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<android.location.Location?> { k ->
+                    val cancel = android.os.CancellationSignal()
+                    k.invokeOnCancellation { cancel.cancel() }
+                    lm.getCurrentLocation(prov, cancel, appCtx.mainExecutor) { k.resume(it) { } }
+                }
+            }
+        }.getOrNull()
+        val loc = fresh ?: runCatching { listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
+        if (loc == null || System.currentTimeMillis() - loc.time > 10 * 60_000) return null
+        return JSONObject().put("lat", loc.latitude).put("lon", loc.longitude)
+    }
     fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
 
     // data
@@ -267,7 +292,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             val mine = add(true, "…")
             var planned = false
             try {
-                val last = api.stream("/api/voice", JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))) { line ->
+                // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
+                val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
+                here()?.let { body.put("here", it) }
+                val last = api.stream("/api/voice", body) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
                     else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
@@ -329,7 +357,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         scope.launch {
             try {
                 var planned = false
-                val last = api.stream("/api/chat", JSONObject().put("text", q)) { line ->
+                val body = JSONObject().put("text", q)
+                if (tripWords.containsMatchIn(q)) here()?.let { body.put("here", it) }   // only a drive question carries it
+                val last = api.stream("/api/chat", body) { line ->
                     if (line.optString("status") == "trip_plan") planned = true
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
                 }

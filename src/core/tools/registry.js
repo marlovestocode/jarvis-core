@@ -44,7 +44,8 @@ const REMOTE_TOOLS = new Set([
   'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove',
   'list_add_usual', 'list_price', 'price_check', 'price_record',   // grocery prices on the owner's own lists; owner-approved 2026-12-05
-  'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list',   // plan drives from the phone; owner-approved 2026-12-05 (saving places and the car stay PC-only)
+  'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list',   // plan drives from the phone; owner-approved 2026-12-05 (saving places stays PC-only)
+  'vehicle_set', 'vehicle_show',   // the car, from the owner's paired phone only (PHONE_ONLY below); owner-approved 2026-12-06
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
 ]);
@@ -65,6 +66,9 @@ const HOUSEHOLD_TOOLS = new Map([
   ['set_timer', null], ['set_alarm', null], ['set_reminder', null], ['list_timers', null], ['cancel_timer', null],
   ['trip_plan', null], ['trip_history', null], ['trip_status', null], ['trip_show', null], ['trip_cancel', null], ['place_list', null], ['vehicle_show', null],
 ]);
+// remote tools the Discord bridge may not run: only the paired phone, on a turn that has read nothing from outside (phoneClean)
+const PHONE_ONLY = new Set(['vehicle_set']);
+const phoneClean = (tool, turn) => PHONE_ONLY.has(tool.name) && turn?.speaker === 'remote' && turn.channel === 'phone' && turn.readOutside === false;
 const PERSONAL_TOOLS = new Set([
   'list_show', 'list_add', 'list_remove', 'list_clear', 'list_add_usual', 'list_price', 'price_check', 'price_record',
   'set_timer', 'set_alarm', 'set_reminder', 'list_timers', 'cancel_timer',
@@ -72,7 +76,7 @@ const PERSONAL_TOOLS = new Set([
 ]);
 // null = the tool may run for this turn; otherwise the refusal
 function guestRefusal(tool, args, ctx) {
-  if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
+  if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) && (!PHONE_ONLY.has(tool.name) || ctx.turn.channel === 'phone') ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   if (ctx.turn?.speaker === 'household') {
     if (!HOUSEHOLD_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
     const need = HOUSEHOLD_TOOLS.get(tool.name);
@@ -92,9 +96,9 @@ function guestRefusal(tool, args, ctx) {
 // exec() and guestRefusal() above still decide, so a wrong answer here can never grant anything.
 function eligibility(tool, turn = {}) {
   if (turn.speaker === 'guest' && !GUEST_TOOLS.has(tool.name)) return 'guest';
-  if (turn.speaker === 'remote' && !REMOTE_TOOLS.has(tool.name)) return 'remote';
+  if (turn.speaker === 'remote' && (!REMOTE_TOOLS.has(tool.name) || (PHONE_ONLY.has(tool.name) && turn.channel !== 'phone'))) return 'remote';
   if (turn.speaker === 'household' && !HOUSEHOLD_TOOLS.has(tool.name)) return 'household';
-  if (turn.tainted && (tool.risk === 'confirm' || tool.needsClean === true)) return 'tainted';
+  if (turn.tainted && (tool.risk === 'confirm' || (tool.needsClean === true && !phoneClean(tool, turn)))) return 'tainted';
   return null;
 }
 
@@ -139,7 +143,7 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
 (The tool is called ${real}, not ${name}.)` } : res);
   const groupList = () => (catalog ? catalog.groups.map(g => ({ id: g.id, label: g.label })) : []);
   // confirm tools need a known clean turn; durable-state tools (needsClean: memory) only refuse a turn known to be tainted
-  const tainted = (tool, ctx) => (tool.risk === 'confirm' && (!ctx.turn || ctx.turn.tainted)) || (tool.needsClean === true && !!ctx.turn?.tainted);
+  const tainted = (tool, ctx) => (tool.risk === 'confirm' && (!ctx.turn || ctx.turn.tainted)) || (tool.needsClean === true && !!ctx.turn?.tainted && !phoneClean(tool, ctx.turn));
   const pageText = { ok: false, denied: true, text: "Error: I won't start that from text I read. Ask me directly." };
   // a turn tainted by who is speaking (speaker recognition: unsure or guest) says so; a page or file taint keeps the text above
   const taintedText = ctx => { const r = speakerReason(ctx.turn); return r ? { ok: false, denied: true, text: `Error: ${r}` } : pageText; };
@@ -337,4 +341,5 @@ const PERSONAL_TOOL_NAMES = Object.freeze([...PERSONAL_TOOLS]);
 const GUEST_TOOL_NAMES = Object.freeze([...GUEST_TOOLS.keys()]);
 const GUEST_TOOL_ARGS = Object.freeze(Object.fromEntries(GUEST_TOOLS));   // name -> the argument a guest must give itself, or null
 
-module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS, REMOTE_TOOL_NAMES, HOUSEHOLD_TOOL_NAMES, PERSONAL_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS };
+const PHONE_ONLY_NAMES = Object.freeze([...PHONE_ONLY]);
+module.exports = { createToolRunner, eligibility, MAX_EXTRA_LOADS, REMOTE_TOOL_NAMES, PHONE_ONLY_NAMES, HOUSEHOLD_TOOL_NAMES, PERSONAL_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS };

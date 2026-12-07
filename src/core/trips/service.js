@@ -76,6 +76,8 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     if (!Number.isFinite(l.lat) || !Number.isFinite(l.lon)) throw fail('NO_ORIGIN', 'There is no home address or location to start from');
     return { name: l.city || 'your area', lat: l.lat, lon: l.lon, exact: false };
   }
+  // where the trip starts: the paired phone's own location when it sent one (owner OK 2026-12-06), else home, else the city
+  const startOf = (cfg, from) => (from && Number.isFinite(from.lat) && Number.isFinite(from.lon) ? { name: 'Your location', lat: from.lat, lon: from.lon, exact: true, live: true } : originOf(cfg));
   const homePoint = () => { const h = store.places.get('home'); return h && Number.isFinite(h.lat) ? { lat: h.lat, lon: h.lon } : null; };
 
   async function geocodeText(text, near) {
@@ -143,7 +145,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     const departMs = toMs(req.departAt), arriveMs = toMs(req.arriveBy), returnMs = toMs(req.returnAt);
     if (arriveMs !== null && arriveMs <= t + MIN) throw fail('BAD_TIME', 'That arrival time has already passed');
     const vehicle = vehicleFor(req.vehicleId);
-    const origin = originOf(cfg);
+    const origin = startOf(cfg, req.from);
     const dest = await resolve(req.to, origin);
     const viaNames = list(req.via).map(s => String(s).trim()).filter(Boolean), allAsked = list(req.stopAt).map(s => String(s).trim()).filter(Boolean);
     const via = [];
@@ -154,6 +156,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     const request = {
       dest, via, askedNames, extraIgnored: viaNames.length > MAX_NAMES || allAsked.length > MAX_NAMES, departAt: future, arriveAt: arriveMs, avoidTolls: !!req.avoidTolls, avoidHighways: !!req.avoidHighways,
       startFuel: req.startFuel ?? 'full', vehicleId: vehicle?.id ?? null, leaveNow, chosen: usualStops(dest.name),
+      from: origin.live ? { lat: origin.lat, lon: origin.lon } : null,   // a refresh starts from the same place the plan did
     };
     const id = `t${crypto.randomBytes(4).toString('hex')}`;
     const spec = specOf(request, { id, rev: 1, createdAt: t, origin, vehicle, cfg, sample: !leaveNow });
@@ -177,7 +180,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
   function specOf(request, { id, rev, createdAt, origin, vehicle, cfg, sample = false, advice = null }) {
     return {
       origin, dest: request.dest, waypoints: request.via, departAt: request.departAt, arriveAt: request.arriveAt,
-      avoidTolls: request.avoidTolls, avoidHighways: request.avoidHighways, startFuel: request.startFuel, vehicle, config: cfg, home: homePoint(),
+      avoidTolls: request.avoidTolls, avoidHighways: request.avoidHighways, startFuel: request.startFuel, vehicle, config: cfg, home: request.from || homePoint(),   // a live start is kept from Google and Foursquare like home
       sample, advice, askedNames: request.askedNames, asked: request.asked, chosen: request.chosen, id, rev, createdAt,
     };
   }
@@ -213,7 +216,7 @@ function createTripService({ store, tomtom, places = null, eia = null, vehicleLo
     const cfg = getConfig();
     let built;
     try {
-      built = await legs.build(specOf(prev._req, { id: prev.id, rev: prev.rev + 1, createdAt: prev.createdAt, origin: originOf(cfg), vehicle: vehicleFor(prev._req.vehicleId), cfg, advice: prev.depart?.advice ?? null }), reuse || {});
+      built = await legs.build(specOf(prev._req, { id: prev.id, rev: prev.rev + 1, createdAt: prev.createdAt, origin: startOf(cfg, prev._req.from), vehicle: vehicleFor(prev._req.vehicleId), cfg, advice: prev.depart?.advice ?? null }), reuse || {});
     } catch (err) {
       if (err?.code !== 'QUOTA') throw err;
       if (prev.stale && prev.missing.includes(STALE_PHRASE)) return { plan: publicPlan(prev), changes: [] };

@@ -1,7 +1,7 @@
 'use strict';
 // The phone app, put together (plan docs/superpowers/plans/2026-12-05-phone-app.md). main.js makes one with createPhone() and
 // starts it when config.phone.enabled is on. Off by default. The Settings window's PHONE panel reads status() and calls the rest.
-//   chat(text, device, onStatus) → reply text; the same remote handler as the Discord chat (remote/chat.js): fixed commands, then a 'remote' turn
+//   chat(text, device, onStatus, { here }) → reply text (here: where the phone is, sent with a trip question, owner OK 2026-12-06); the same remote handler as the Discord chat (remote/chat.js): fixed commands, then a 'remote' turn
 //   alert(text)        → how the owner hears about a refused or blocked device, an unlock and a panic lock (desktop notification, and the
 //                        Discord alert if that is on)
 //   notifyUnlock()     → true to be told each time the phone app unlocks (config.phone.notifyUnlock)

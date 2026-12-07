@@ -13,7 +13,7 @@ function tripMap(plan, { max = 600 } = {}) {
   const at = i => { let k = 0; while (k < keep.length - 1 && keep[k] < i) k++; return k; };   // an old point index → the kept one
   const origin = end(plan.origin);
   return {
-    origin: origin ? { ...origin, name: plan.origin?.exact === false ? origin.name : 'Home' } : null,
+    origin: origin ? { ...origin, name: plan.origin?.exact === false || plan.origin?.name === 'Your location' ? origin.name : 'Home' } : null,
     dest: end(plan.dest),
     points: keep.map(i => pts[i]),
     traffic: (plan.route?.traffic || []).filter(t => num(t.from) !== null && num(t.to) !== null).map(t => ({ from: at(t.from), to: at(t.to), kind: String(t.kind || ''), delayMin: num(t.delayMin) ?? 0 })),

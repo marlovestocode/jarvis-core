@@ -688,7 +688,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       pause: () => (orders ? ask('pauseOrders', 'Paper orders are paused. Send `resume` to start them again.', 'Could not pause') : NO_ORDERS),
       resume: () => (orders ? ask('resumeOrders', 'Paper orders are switched back on.', 'Could not resume') : NO_ORDERS),
       brain: async text => {
-        const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote' });
+        // ref.turnOpts: the phone's own turn (channel 'phone', and where it is when it sent that): set by phoneTurn for this one message
+        const r = await ctx.orchestrator.send(remoteSession, text, { source: 'text', speaker: 'remote', ...(ref.turnOpts || {}) });
         remoteSession = r.sessionId || remoteSession;
         ref.session = remoteSession;
         if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
@@ -731,7 +732,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       return r.reply || brainFallback(r);
     } finally { offPhase(); offTool(); }
   };
-  const phoneTurn = async (text, device, onStatus) => {
+  const phoneTurn = async (text, device, onStatus, extra = {}) => {
     if (device?.role === 'resident') return householdTurn(text, device, onStatus);
     // the same words remote/chat.js takes as StockMan's pause and resume commands: refused here before any one-time code is offered
     if (/^(?:pause|resume)(?:\s+(?:orders|trading)|\s+\d{4})?$/.test(String(text).trim().replace(/^[!\/]\s*/, '').replace(/[.!?]+$/, '').trim().toLowerCase())) return NO_ORDERS;
@@ -741,7 +742,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       if (!phoneRef.session || String(ev.turnId).startsWith(`${phoneRef.session}:`)) turnId = ev.turnId;
     });
     const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
-    try { return (await phoneChat.handle(text)) || ''; } finally { offPhase(); offTool(); }
+    phoneRef.turnOpts = { channel: 'phone', here: extra.here || null };   // the owner's phone only (a resident's turn returned above)
+    try { return (await phoneChat.handle(text)) || ''; } finally { phoneRef.turnOpts = null; offPhase(); offTool(); }
   };
   ctx.phone = createPhone({
     dir: DATA_DIR, log: ctx.log, tools: ctx.tools, glance: ctx.phoneGlance,

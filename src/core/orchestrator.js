@@ -295,9 +295,12 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe, person, store })); } finally { slot.release(); }
   }
 
-  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions } = {}) {
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions, channel = null, here: hereIn = null } = {}) {
     const sessions = store;   // a household turn saves into its person's own store (send())
     const speaker = speakerOf(speakerIn);
+    // the owner's paired phone (not Discord): its turn may save the car, and may carry where the phone is for a trip's start (owner OK 2026-12-06)
+    const phone = speaker === 'remote' && channel === 'phone';
+    const here = phone && hereIn && Number.isFinite(hereIn.lat) && Number.isFinite(hereIn.lon) && Math.abs(hereIn.lat) <= 90 && Math.abs(hereIn.lon) <= 180 ? { lat: hereIn.lat, lon: hereIn.lon } : null;
     const owner = speaker === 'owner';
     // turn.phase is the orchestrator's one channel for "what the turn is doing" (presence.js derives the legacy 'state' from it)
     const origin = remoteLike(speaker) ? 'remote' : source;
@@ -538,7 +541,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const seenCalls = new Set();   // name+args of every call this turn
       let okTools = 0;   // tools that ran, did not fail and can back an action claim (lookups cannot)
       // tainted: text from outside (pages, files) came in this turn, or the speaker is not known to be the owner (turn.speaker says which)
-      const turn = owner ? { source, tainted: false } : speaker === 'household' ? { source, tainted: true, speaker, person } : { source, tainted: true, speaker };
+      // readOutside: a tool result from outside (page, file, web) came in this turn (tainted also covers who is speaking)
+      const turn = owner ? { source, tainted: false } : speaker === 'household' ? { source, tainted: true, speaker, person } : { source, tainted: true, speaker, ...(phone ? { channel: 'phone', readOutside: false, ...(here ? { here } : {}) } : {}) };
       let question = null;   // a confirm tool is waiting for the user's yes: this is the question
       let asked = false;     // ...and the user got it (not lost to a stop or an error)
       let sentChars = 0;
@@ -721,7 +725,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const skipped = !!(preset || res.skipped);   // a synthetic result or a ledger answer: the tool did not run, so live state skips it
           if (!res.ok && !res.badArgs) failed.set(failKey(call), (failed.get(failKey(call)) || 0) + 1);
           bus.emit('tool', { id: call.id, name: call.name, phase: 'end', ok: res.ok, soft: res.ok && (softFail(res.text) || res.verified === false) || undefined, badArgs: res.badArgs || undefined, skipped: skipped || undefined });
-          if (res.untrusted) turn.tainted = true;
+          if (res.untrusted) { turn.tainted = true; turn.readOutside = true; }
           if (res.ok && String(res.text).startsWith(NEEDS_OK)) question = String(res.text).slice(NEEDS_OK.length);
           else if (res.ok && !/^error/i.test(String(res.text)) && !softFail(res.text) && res.verified !== false && !res.untrusted && !res.groupLoad && call.name !== 'more_skills') okTools++;   // loading a skill is not an action
           s.messages.push({ role: 'tool', content: capText(res.text, 6000), toolCallId: call.id, name: call.name, label });

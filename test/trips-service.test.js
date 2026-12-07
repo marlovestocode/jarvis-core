@@ -131,6 +131,22 @@ test('planTrip without home uses config.location and sets origin.exact false', a
   assert.deepEqual([h.calls.route[0].points[0].lat, h.calls.route[0].points[0].lon], [CONFIG.location.lat, CONFIG.location.lon]);
 });
 
+test('planTrip from the phone own location starts there, says nothing about home, and a refresh starts there again', async () => {
+  const h = harness({ home: false });
+  const here = { lat: 32.47, lon: -99.71 };
+  const plan = await h.svc.planTrip({ to: 'Dallas', from: here });
+  assert.equal(plan.origin.name, 'Your location');
+  assert.equal(plan.origin.exact, true);
+  assert.equal(plan.missing.some(m => /home address not set/.test(m)), false);
+  assert.deepEqual([h.calls.route[0].points[0].lat, h.calls.route[0].points[0].lon], [here.lat, here.lon]);
+  await h.svc.refresh();
+  const last = h.calls.route.at(-1).points[0];
+  assert.deepEqual([last.lat, last.lon], [here.lat, here.lon]);
+  // a bad point is ignored: home or the city as before
+  const p2 = await h.svc.planTrip({ to: 'Dallas', from: { lat: NaN, lon: 1 } });
+  assert.equal(p2.origin.exact, false);
+});
+
 test('planTrip rejects an arrival time that has passed and an unknown vehicle, and spends no route call', async () => {
   const h = harness();
   await assert.rejects(h.svc.planTrip({ to: 'Dallas', arriveBy: T0 - HOUR }), { code: 'BAD_TIME' });
