@@ -86,6 +86,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (loc == null || System.currentTimeMillis() - loc.time > 10 * 60_000) return null
         return JSONObject().put("lat", loc.latitude).put("lon", loc.longitude)
     }
+    /** The comfort forecast's personal shift in °F (negative: runs cold), from the Weather page's Comfort card. */
+    var comfortShift by mutableStateOf(Comfort.clampShift(prefs.getInt("comfortShift", 0)))
+    fun saveComfort(shift: Int) { comfortShift = Comfort.clampShift(shift); prefs.edit().putInt("comfortShift", comfortShift).apply() }
     fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
 
     // data
