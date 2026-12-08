@@ -34,10 +34,11 @@ let last = null;
 // a named destination, or a surprise that is not the same as last time
 function pick(destination, random = Math.random) {
   const d = String(destination || '').trim();
-  if (d && !/^(?:surprise|anywhere|somewhere|random|amazing)/i.test(d)) {
+  if (d) {
     const hit = BY_ID.get(d.toLowerCase()) || BY_ID.get((WORDS.find(([re]) => re.test(d)) || [])[1]);
     if (hit) return (last = hit.id, hit);
-    return null;
+    // the tool gets the whole sentence ("open Sky Lab", "take me somewhere amazing"): a plain ask for Sky Lab or a surprise picks one
+    if (!/\b(?:surprise|anywhere|somewhere|random|amazing|sky ?lab|tour)\b/i.test(d)) return null;
   }
   const pool = STOPS.filter(s => s.id !== last), s = pool[Math.floor(random() * pool.length) % pool.length];
   last = s.id; return s;

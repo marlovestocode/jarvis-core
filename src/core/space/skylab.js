@@ -75,7 +75,7 @@ const REWIND_CH = [['first light|big bang|beginning', 'cosmos'], ['milky way|gal
 const ECLIPSES = [['2017', '2017-08-21'], ['2023|ring of fire', '2023-10-14'], ['2024', '2024-04-08']];
 
 const VIEWS = {
-  sky: { title: 'the sky time machine', words: /\b(?:(?:night )?sky|stars?|constellations?|heavens)\b.*\b(?:in|on|at|from|around|of|bc|ad|ago|years?|look(?:ed)? like|tonight)\b|\bsky time machine\b|\bwhat (?:did|will) the (?:night )?sky look like\b/,
+  sky: { title: 'the sky time machine', words: /\b(?:(?:night )?sky|stars?|constellations?|heavens)\b.*\b(?:in|on|at|from|around|of|bc|ad|ago|years?|look(?:ed)? like|tonight)\b|\b(?:sky )?time machine\b|\bwhat (?:did|will) the (?:night )?sky look like\b/,
     params(t) {
       const w = timeOf(t), d = dateOf(t), p = {}, now = NOW_YEAR();
       const year = w.year ?? (w.ago != null ? Math.round(now - w.ago) : w.ahead != null ? Math.round(now + w.ahead) : undefined);

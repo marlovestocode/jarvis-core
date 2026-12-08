@@ -14,9 +14,13 @@ const TOUR = /\b(?:take me (?:somewhere|anywhere) (?:amazing|cool|incredible|in 
 // any Sky Lab view named with its settings ("the sky in 10,000 BC", "drop a 1 km rock on Dallas"): core/space/skylab.js
 const LAB = { test: t => !!openOf(t) };
 
+// Sky Lab or its time machine named outright: a sure match. Without it "open Sky Lab" tied the pc group's "open <app>" and
+// "take me to the time machine" tied "the time", the match was only medium, and the interpreter asked instead of opening it.
+const NAMED = /\b(?:sky ?lab|(?:sky )?time machine)\b/i;
+
 function createGroup({ getConfig, fetcher, bus, wallpaperClients, viewState, skylab } = {}) {
   const tools = createSpaceTools({ getConfig, fetcher, bus, wallpaperClients, viewState, skylab });
-  return { id: 'space', label: 'Night sky from home, space facts and Sky Lab tours', summary: 'Works out the night sky from home (where to point, best nights), personal space facts such as birthday stars and weight on Mars, and opens and steers Sky Lab space views on the wallpaper.', examples: ['where do I point to see Saturn', 'what planets are up tonight', 'what would I weigh on Mars'], sideEffects: 'none', triggers: [{ re: SKY, w: 3 }, { re: FACTS, w: 3 }, { re: TOUR, w: 4 }, { re: LAB, w: 4 }],
+  return { id: 'space', label: 'Night sky from home, space facts and Sky Lab tours', summary: 'Works out the night sky from home (where to point, best nights), personal space facts such as birthday stars and weight on Mars, and opens and steers Sky Lab space views on the wallpaper.', examples: ['where do I point to see Saturn', 'what planets are up tonight', 'what would I weigh on Mars'], sideEffects: 'none', triggers: [{ re: SKY, w: 3 }, { re: FACTS, w: 3 }, { re: TOUR, w: 4 }, { re: LAB, w: 4 }, { re: NAMED, w: 4 }],
     tools: tools.map(t => own(t, t.name === 'sky_find' ? ['night_sky', 'planet_position', 'find_planet'] : [])) };
 }
 
