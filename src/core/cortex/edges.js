@@ -53,9 +53,32 @@ function createEdges(db, { now = Date.now } = {}) {
   const AROUND_SQL = `SELECT * FROM (SELECT dst AS other, type, weight, last_used, 1 AS out FROM edge WHERE src = ?1 ORDER BY weight DESC LIMIT ${AROUND})
                       UNION ALL SELECT * FROM (SELECT src AS other, type, weight, last_used, 0 AS out FROM edge WHERE dst = ?1 ORDER BY weight DESC LIMIT ${AROUND})`;
 
+  // The same read for many nodes in one statement (recall's spread asked once per expanded node: up to 80 queries a recall, perf audit #2).
+  // Per node and direction the AROUND strongest stored weights, in the order the single-node read returns them (ties: the index's order).
+  const AROUND_MANY_SQL = `WITH ids(id) AS (SELECT DISTINCT value FROM json_each(?1))
+    SELECT node, other, type, weight, last_used, out FROM (
+      SELECT e.src AS node, e.dst AS other, e.type, e.weight, e.last_used, 1 AS out,
+             ROW_NUMBER() OVER (PARTITION BY e.src ORDER BY e.weight DESC, e.dst, e.type) AS rn
+      FROM edge e WHERE e.src IN (SELECT id FROM ids)
+      UNION ALL
+      SELECT e.dst AS node, e.src AS other, e.type, e.weight, e.last_used, 0 AS out,
+             ROW_NUMBER() OVER (PARTITION BY e.dst ORDER BY e.weight DESC, e.src, e.type) AS rn
+      FROM edge e WHERE e.dst IN (SELECT id FROM ids))
+    WHERE rn <= ${AROUND} ORDER BY node, out DESC, rn`;
+
   // both directions of one node, effective weights, fan-out capped per type; `out` is true when the edge leaves this node
-  function around(id, t, types) {
-    let rows = db.stmt(AROUND_SQL).all(id);
+  function around(id, t, types) { return shape(db.stmt(AROUND_SQL).all(id), t, types); }
+
+  // around() for each id: Map id → the same list around(id) gives
+  function aroundMany(ids, t, types) {
+    const by = new Map(ids.map(id => [id, []]));
+    if (!ids.length) return by;
+    for (const r of db.stmt(AROUND_MANY_SQL).all(JSON.stringify(ids))) by.get(r.node)?.push(r);
+    for (const [id, rows] of by) by.set(id, shape(rows, t, types));
+    return by;
+  }
+
+  function shape(rows, t, types) {
     if (types) rows = rows.filter(r => types.has(r.type));
     const out = [];
     for (const r of rows) out.push({ id: r.other, type: r.type, out: r.out === 1, weight: effective(r.weight, r.last_used, r.type, t) });
@@ -133,7 +156,7 @@ function createEdges(db, { now = Date.now } = {}) {
     return { removed, nextSrc: srcs.length > limit ? srcs[limit] : null };
   }
 
-  return { link, unlink, neighbors, strengthen, weaken, weakenEdge, prune, around };
+  return { link, unlink, neighbors, strengthen, weaken, weakenEdge, prune, around, aroundMany };
 }
 
 module.exports = { createEdges, effective, TYPES, STRUCTURAL, PROPAGATE, REVERSE, ETA_LINK, ETA_USE, FLOOR };

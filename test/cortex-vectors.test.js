@@ -114,3 +114,19 @@ test('cortex-vectors: zero query returns nothing useful but never throws', () =>
   vectors.put(addNode('a'), randomUnit(rng(1), 64));
   assert.doesNotThrow(() => vectors.search(new Float32Array(64), 3));
 });
+
+test('cortex-vectors: the first search at or over the size alarm logs one line with the scan time; under it, nothing (perf audit #2)', () => {
+  const db = openDb({ file: ':memory:' });
+  const logs = [];
+  const vectors = createVectors(db, { dim: 8, model: 'fake', log: m => logs.push(m), warnAt: 5 });
+  const r = rng(3);
+  const add = () => vectors.put(Number(db.stmt('INSERT INTO node(kind, text, created, updated) VALUES (?, ?, 1, 1)').run('fact', 'x').lastInsertRowid), randomUnit(r, 8));
+  for (let i = 0; i < 4; i++) add();
+  vectors.search(randomUnit(r, 8), 2);
+  assert.equal(logs.length, 0, 'under the alarm: quiet');
+  add();
+  vectors.search(randomUnit(r, 8), 2);
+  vectors.search(randomUnit(r, 8), 2);
+  assert.equal(logs.length, 1, 'once');
+  assert.match(logs[0], /^cortex: 5 vectors; one memory search scan took \d+ ms/);
+});

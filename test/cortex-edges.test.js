@@ -139,3 +139,24 @@ test('cortex-edges: unlink', () => {
   assert.equal(stored(a, b, 'mentions'), undefined);
   assert.equal(edges.unlink(a, b, 'mentions'), false);
 });
+
+test('cortex-edges: aroundMany gives each node exactly what around gives, with hubs over the read cap and tied weights (perf audit #2)', () => {
+  const { db, edges, ids } = setup(260);
+  const types = Object.keys(TYPES);
+  let seed = 11; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const ins = db.stmt('INSERT OR IGNORE INTO edge(src, dst, type, weight, created, last_used) VALUES (?, ?, ?, ?, ?, ?)');
+  const T = 1_700_000_000_000;
+  // node 0 and node 1 are hubs with 200+ links each way; weights come from 4 values, so ties are everywhere
+  for (let i = 2; i < ids.length; i++) {
+    ins.run(ids[0], ids[i], types[i % types.length], [0.2, 0.4, 0.4, 0.8][i % 4], T, T - Math.floor(rnd() * 90) * DAY);
+    ins.run(ids[i], ids[1], types[(i * 7) % types.length], [0.3, 0.3, 0.6, 0.9][i % 4], T, T - Math.floor(rnd() * 90) * DAY);
+  }
+  for (let k = 0; k < 600; k++) { const a = ids[2 + Math.floor(rnd() * 258)], b = ids[2 + Math.floor(rnd() * 258)]; if (a !== b) ins.run(a, b, types[k % types.length], Math.round(rnd() * 4) / 4 || 0.25, T, T - Math.floor(rnd() * 30) * DAY); }
+  const pick = [ids[0], ids[1], ...ids.slice(2, 60), 999999];   // 999999: no such node
+  const many = edges.aroundMany(pick, T, null);
+  for (const id of pick) assert.deepEqual(many.get(id), edges.around(id, T, null), `node ${id}`);
+  const only = new Set(['similar', 'mentions']);
+  const manyT = edges.aroundMany(pick, T, only);
+  for (const id of pick) assert.deepEqual(manyT.get(id), edges.around(id, T, only), `node ${id} filtered`);
+  assert.equal(edges.aroundMany([], T, null).size, 0);
+});

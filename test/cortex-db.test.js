@@ -25,11 +25,11 @@ test('cortex-db: pragmas set on a file', () => {
 test('cortex-db: migrations apply once', () => {
   const file = tmpFile();
   const a = openDb({ file });
-  assert.equal(a.version, 1);
+  assert.equal(a.version, 2);
   assert.equal(a.readOnly, false);
   a.close();
   const b = openDb({ file });
-  assert.equal(b.version, 1);
+  assert.equal(b.version, 2);
   assert.equal(b.readOnly, false);
   b.close();
 });
@@ -38,10 +38,10 @@ test('cortex-db: failed migration rolls back and opens read-only', () => {
   const file = tmpFile();
   openDb({ file }).close();
   const logs = [];
-  const bad = { version: 2, name: 'bad', up(raw) { raw.exec('CREATE TABLE x(a)'); throw new Error('boom'); } };
+  const bad = { version: 3, name: 'bad', up(raw) { raw.exec('CREATE TABLE x(a)'); throw new Error('boom'); } };
   const db = openDb({ file, migrations: [...defaultMigrations, bad], log: m => logs.push(m) });
   assert.equal(db.readOnly, true);
-  assert.equal(db.version, 1);
+  assert.equal(db.version, 2);
   assert.equal(db.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name = 'x'").get().n, 0);
   assert.ok(logs.some(l => /boom/.test(l)));
   assert.throws(() => addNode(db));
@@ -159,4 +159,18 @@ test('cortex-db: only db.js requires node:sqlite', () => {
   const walk = d => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (p.endsWith('.js') && /node:sqlite/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(path.join(__dirname, '..'), p).replace(/\\/g, '/')); } };
   walk(path.join(__dirname, '..', 'src'));
   assert.deepEqual(hits, ['src/core/cortex/db.js']);
+});
+
+test('cortex-db: 002 adds the source(kind, ref) index to a version-1 file, and sources.find uses it (perf audit #2)', () => {
+  const file = tmpFile();
+  const v1 = openDb({ file, migrations: defaultMigrations.filter(m => m.version === 1) });
+  assert.equal(v1.version, 1);
+  v1.raw.prepare("INSERT INTO source(kind, trust, ref, at) VALUES ('tool', 50, 'get_weather', 1)").run();
+  v1.close();
+  const db = openDb({ file });
+  assert.equal(db.version, 2);
+  assert.equal(db.raw.prepare("SELECT count(*) n FROM source").get().n, 1, 'rows are kept');
+  const plan = db.raw.prepare("EXPLAIN QUERY PLAN SELECT id FROM source WHERE kind = ? AND ref IS ? ORDER BY id DESC LIMIT 1").all('tool', 'x').map(r => r.detail).join(' | ');
+  assert.match(plan, /source_kind_ref/);
+  db.close();
 });

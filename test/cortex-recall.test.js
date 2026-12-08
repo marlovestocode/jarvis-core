@@ -178,7 +178,7 @@ test('cortex-recall: spread never expands a node whose activation cannot pass th
   edges.link(seed, weak, 'mentions', { weight: 0.1 });   // hop 1: 1 × 0.1 × 0.5 = 0.05 — kept (≥ 0.02)
   edges.link(weak, far, 'mentions', { weight: 1 });      // hop 2 from it: 0.05 × 1 × 0.25 = 0.0125 < 0.02, never kept
   const calls = [];
-  const spy = { ...edges, around: (id, t, ty) => { calls.push(id); return edges.around(id, t, ty); } };
+  const spy = { ...edges, aroundMany: (ids, t, ty) => { calls.push(...ids); return edges.aroundMany(ids, t, ty); } };
   const r = createRecall({ db, edges: spy, vectors: createVectors(db, { dim: 8 }), now: () => T0 });
   const out = await r.recall('vet visit', { debug: true });
   assert.ok(out.stages.spread.some(x => x.id === weak));
@@ -197,7 +197,7 @@ test('cortex-recall: at most 40 nodes are expanded per hop, strongest first', as
     mids.push(m);
   }
   const calls = [];
-  const spy = { ...edges, around: (id, t, ty) => { calls.push(id); return edges.around(id, t, ty); } };
+  const spy = { ...edges, aroundMany: (ids, t, ty) => { calls.push(...ids); return edges.aroundMany(ids, t, ty); } };
   const r = createRecall({ db, edges: spy, vectors: createVectors(db, { dim: 8 }), now: () => T0 });
   await r.recall('vet visit');
   assert.equal(calls.length, 1 + 40);
