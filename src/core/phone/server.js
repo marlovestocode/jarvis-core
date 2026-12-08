@@ -9,7 +9,7 @@
 //   POST /api/unlock/start             WebAuthn get options
 //   POST /api/unlock/finish { ...sig } { token, device }             | a bad signature is a strike
 //   POST /api/lock                     ends the session (and the turn that phone has running: the reply is dropped, the stream ends with { stopped: true })
-//   POST /api/chat { text }            { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
+//   POST /api/chat { text, length? }   { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
 //                                      With Accept: application/x-ndjson: one JSON line per step ({ status: tool name, label }), then { reply }.
 //                                      Only the finished reply is ever sent: it is released by the turn's claim guard, never token by token.
 //                                      { reply, sources: [{ n?, title, site, url }] } when the turn searched the web: the pages it read, cards under the answer.
@@ -19,7 +19,9 @@
 //   POST /api/voice { audio }          hold-to-talk (Phase 2): audio is base64 16 kHz mono 16-bit PCM, at most 30 s. Whisper on the PC turns it
 //                                      into text, then the same turn as /api/chat; NDJSON: { heard }, step lines, { reply }. When Whisper is
 //                                      unsure: { heard, unsure: true } then { reply: '', unsure: true } and no turn runs (the phone asks)
-//   POST /api/speak { text }           audio/wav of the text in Jarvis's own voice (Kokoro on the PC), for a reply the phone reads aloud
+//   POST /api/speak { text, rate? }    audio/wav of the text in Jarvis's own voice (Kokoro on the PC), for a reply the phone reads aloud;
+//                                      rate 0.7 to 1.6 (the phone's speaking speed, 1 = his own pace)
+//   length? on /api/chat and /api/voice: 'short' or 'detailed', the phone's answer-length setting (anything else: the usual answer)
 //   POST /api/photo { image, text }    a JPEG (base64, at most 1.5 MB) and an optional question; the main local model describes it. Kept in memory
 //                                      for that one look, never written to disk; the answer is untrusted text about the photo, shown as text
 //   POST /api/push/key                 { key } the VAPID public key the phone subscribes with (Phase 3)
@@ -202,6 +204,9 @@ function createPhoneServer({
   // one phone turn: the text comes from getText (typed, or what Whisper heard), then the remote chat; streams steps when asked
   // where the phone is, when the owner's app sent it with a trip question (owner OK 2026-12-06): a plain point or nothing, never logged
   const hereOf = v => (v && typeof v === 'object' && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180 ? { lat: v.lat, lon: v.lon } : null);
+  // the phone's Voice settings: an answer length (only these two words reach the turn) and a speaking speed (clamped; not a number: 1)
+  const lengthOf = v => (v === 'short' || v === 'detailed' ? { length: v } : {});
+  const rateOf = v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1);
 
   // ...and only with a message about a drive: any other message's turn never gets it (the app checks too)
   const TRIP_WORDS = /\b(?:trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(?:ing)? to|from here)\b/i;
@@ -690,7 +695,7 @@ function createPhoneServer({
         if (!device) { gate.record(id, 'chat without a live session'); return json(res, 401, { error: 'locked' }); }
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text || text.length > TEXT_MAX) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX} characters` });
-        return runTurn(req, res, device, async () => text, { here: hereOf(body.here) });
+        return runTurn(req, res, device, async () => text, { here: hereOf(body.here), ...lengthOf(body.length) });
       }
       case '/api/voice': {
         const device = pairing.session(bearer(req), id);
@@ -708,7 +713,7 @@ function createPhoneServer({
           if (heard && body.localReminders === true && isPhoneReminder(heard)) { line({ heard, local: 'reminder' }); return LOCAL; }
           line({ heard });
           return heard;
-        }, { here: hereOf(body.here) });
+        }, { here: hereOf(body.here), ...lengthOf(body.length) });
       }
       case '/api/speak': {
         const device = pairing.session(bearer(req), id);
@@ -717,7 +722,7 @@ function createPhoneServer({
         if (!text) return json(res, 400, { error: 'no text' });
         if (!speak) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
         try {
-          const out = await speak(text);
+          const out = await speak(text, { rate: rateOf(body.rate) });
           if (!out || !(out.pcm instanceof Int16Array) || !out.pcm.length) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
           return send(res, 200, wavBytes(out.pcm, out.rate), 'audio/wav', { 'Cache-Control': 'no-store' });
         } catch (err) {

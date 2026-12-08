@@ -332,7 +332,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe, person, store })); } finally { outer?.removeEventListener('abort', onOuter); slot.release(); }
   }
 
-  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions, channel = null, here: hereIn = null } = {}) {
+  async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions, channel = null, here: hereIn = null, length = null } = {}) {
     const sessions = store;   // a household turn saves into its person's own store (send())
     const speaker = speakerOf(speakerIn);
     // the owner's paired phone (not Discord): its turn may save the car, and may carry where the phone is for a trip's start (owner OK 2026-12-06)
@@ -550,7 +550,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let sys = null;
       // the prompt needs each tool's own risk and untrusted flags (the "only ASK first" and "fetched text is data" lines); specs carry only the schema
       const promptTools = sp => (sp || []).map(x => { const t = tools.get?.(x.name); return t ? { ...x, ...(t.risk && { risk: t.risk }), ...(t.untrusted === true && { untrusted: true }) } : x; });
-      const buildSys = () => systemPrompt({ source, now: turnNow, tools: promptTools(useTools), model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' || speaker === 'household' || speaker === 'unsure' ? { ...GUEST_DROP, guest: speaker === 'unsure' ? 'unsure' : true } : {}) });
+      const buildSys = () => systemPrompt({ source, now: turnNow, tools: promptTools(useTools), model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...(length ? { length } : {}), ...info, ...(speaker === 'guest' || speaker === 'household' || speaker === 'unsure' ? { ...GUEST_DROP, guest: speaker === 'unsure' ? 'unsure' : true } : {}) });
       // the prep group: prompt facts, memory recall and the provider status run together, so the wait is the slowest of them, not the sum.
       // Recall waits for the prompt facts only for the profile ids it must not repeat (turn/stages/recall.js); the assembler runs beside them.
       // The machine enters RECALLING for this group when recall will run (an owner turn with a memory block); FILTERING and LINKING have no stage in this

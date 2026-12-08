@@ -491,3 +491,11 @@ test('voice ID: a resident (mom) or family turn gets the guest view: no owner co
     assert.match(c.sys(1), /not the owner/i, who);
   }
 });
+
+test('the phone\'s answer length reaches the system prompt of its own turn only', async () => {
+  const c = setup([say('Short.'), say('Usual.')]);
+  await c.orc.send(c.s.id, 'why is the sky blue', { source: 'text', speaker: 'remote', channel: 'phone', length: 'short' });
+  assert.match(c.sys(0), /asked for short answers/);
+  await c.orc.send(c.s.id, 'why is the sky blue', { source: 'text', speaker: 'remote', channel: 'phone' });
+  assert.doesNotMatch(c.sys(1), /asked for (short|detailed) answers/);
+});

@@ -64,6 +64,17 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var amoled by mutableStateOf(prefs.getBoolean("amoled", false))
     var dim by mutableStateOf(Looks.dimOf(prefs.getString("dim", null)))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
+    /** Voice settings (VoiceStyle.kt): whose voice reads replies, how fast, how long an answer. */
+    var voiceSource by mutableStateOf(VoiceSource.of(prefs.getString("voiceSource", null)))
+    var phoneVoice by mutableStateOf(prefs.getString("phoneVoice", null))
+    var speechRate by mutableStateOf(SpeechRate.snap(prefs.getFloat("speechRate", 1f)))
+    var answerLength by mutableStateOf(AnswerLength.of(prefs.getString("answerLength", null)))
+    fun saveVoiceStyle() {
+        prefs.edit().putString("voiceSource", voiceSource.key).putString("phoneVoice", phoneVoice).putFloat("speechRate", speechRate)
+            .putString("answerLength", answerLength.key).apply()
+    }
+    /** Adds the answer-length setting to a question for the PC; Normal sends nothing. */
+    private fun JSONObject.styled(): JSONObject = apply { answerLength.wire?.let { put("length", it) } }
     /** Trips start where the phone is (owner's choice, 2026-12-06): sent to the PC only with a drive question, only while this is on. */
     var tripHere by mutableStateOf(prefs.getBoolean("tripHere", false))
     fun saveTripHere() { prefs.edit().putBoolean("tripHere", tripHere).apply() }
@@ -452,7 +463,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             try {
                 // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
-                    .put("localReminders", true)   // "remind me ... when I get home" comes back as words only; the phone keeps it
+                    .put("localReminders", true).styled()   // "remind me ... when I get home" comes back as words only; the phone keeps it
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) { replace(mine, h); lastHeard = h }; step = "Thinking" }
@@ -512,9 +523,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private var sayJob: Job? = null
     private var says = 0
     /**
-     * A reply read aloud in Jarvis's voice (Kokoro on the PC). It used to send the whole reply and wait for all of it to be
-     * voiced before a sound played; now the first sentence goes alone and starts at once, and each next part is voiced
-     * while the one before it plays.
+     * A reply read aloud, in the voice and at the speed chosen in You > Voice. Jarvis's voice (Kokoro on the PC): the first sentence
+     * goes alone and starts at once, and each next part is voiced while the one before it plays. If the PC can't voice even the first
+     * part (asleep, unreachable, no Kokoro), the phone's own voice reads it instead, so a spoken question still gets a spoken answer.
      */
     fun say(text: String, id: Long? = null) {
         sayJob?.cancel()
@@ -523,15 +534,30 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             val hold = "say" + (++says)   // its own tag: a cancelled reply's release can't end the next one's watch
             Flip.hold(appCtx, hold)
             speakingId = id
-            val parts = speechChunks(plain(text).take(1200))
-            val ready = Channel<ByteArray>(1)
-            val fetch = launch {
-                try { for (p in parts) ready.send(api.postBytes("/api/speak", JSONObject().put("text", p))) }
-                catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
-                finally { ready.close() }
-            }
-            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null; Flip.release(hold) }
+            try {
+                val words = plain(text).take(1200)
+                if (voiceSource == VoiceSource.Phone || !sayOnPc(words)) voice.speakOnPhone(words, speechRate, phoneVoice)
+            } finally { if (speakingId == id) speakingId = null; Flip.release(hold) }
         }
+    }
+    /** False when nothing could be voiced on the PC (the phone's voice takes over); true once any part played. */
+    private suspend fun sayOnPc(words: String): Boolean = kotlinx.coroutines.coroutineScope {
+        val parts = speechChunks(words)
+        val ready = Channel<ByteArray>(1)
+        var voiced = 0
+        val fetch = launch {
+            try {
+                for (p in parts) {
+                    val body = JSONObject().put("text", p)
+                    if (speechRate != 1f) body.put("rate", speechRate.toDouble())
+                    ready.send(api.postBytes("/api/speak", body)); voiced++
+                }
+            }
+            catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
+            finally { ready.close() }
+        }
+        try { voice.playAll(ready) } finally { fetch.cancel() }
+        voiced > 0 || parts.isEmpty()
     }
     /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
     private fun openGlobe() { scope.launch { runCatching { api.post("/api/trip") }.onSuccess { trip = TripInfo.parse(it); tripLoaded = true } }; GlobeNav.open = true }
@@ -587,7 +613,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private suspend fun turn(id: Long, q: String) {
             try {
                 var planned = false
-                val body = JSONObject().put("text", q)
+                val body = JSONObject().put("text", q).styled()
                 if (tripWords.containsMatchIn(q)) here()?.let { body.put("here", it) }   // only a drive question carries it
                 val last = api.stream("/api/chat", body) { line ->
                     if (line.optString("status") == "trip_plan") planned = true
@@ -661,7 +687,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         r.optString("reply").ifEmpty { r.optString("error", "No answer.") }
                     }
                 } else {
-                    val last = api.stream("/api/chat", JSONObject().put("text", screenPrompt(kind, screen.app, screen.text, question))) { line ->
+                    val last = api.stream("/api/chat", JSONObject().put("text", screenPrompt(kind, screen.app, screen.text, question)).styled()) { line ->
                         line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
                     }
                     sources = Sources.parse(last.optJSONArray("sources"))

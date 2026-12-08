@@ -143,6 +143,24 @@ test('a reply in Jarvis\'s voice comes back as a WAV file; without the voice, 50
   try { assert.strictEqual((await q.req('/api/speak', { token: await q.login(), body: { text: 'hi' } })).status, 503); } finally { q.done(); }
 });
 
+test('the phone\'s speaking speed reaches the voice, clamped; the answer length reaches the turn, only as short or detailed', async () => {
+  const rates = [];
+  const extras = [];
+  const s = await setup({
+    speak: async (text, o) => { rates.push(o?.rate); return { pcm: new Int16Array(24), rate: 24000 }; },
+    voice: { transcribe: async () => 'is it raining' },
+    chat: async (t, device, onStatus, extra) => { extras.push(extra.length ?? null); return 'ok'; },
+  });
+  try {
+    const token = await s.login();
+    for (const rate of [1.3, 9, 0.1, 'fast', undefined]) await s.req('/api/speak', { token, body: { text: 'Hi.', rate } });
+    assert.deepStrictEqual(rates, [1.3, 1.6, 0.7, 1, 1]);
+    for (const length of ['short', 'detailed', 'novel', undefined]) await s.req('/api/chat', { token, body: { text: 'why', length } });
+    await s.req('/api/voice', { token, body: { audio: tone(1), length: 'short' } });
+    assert.deepStrictEqual(extras, ['short', 'detailed', null, null, 'short']);
+  } finally { s.done(); }
+});
+
 test('wavBytes writes a mono 16-bit header', () => {
   const w = wavBytes(new Int16Array([1, -1]), 16000);
   assert.strictEqual(w.toString('latin1', 8, 12), 'WAVE');

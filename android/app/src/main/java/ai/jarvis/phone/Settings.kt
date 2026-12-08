@@ -133,6 +133,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
         item {
             Panel("VOX-03", "Voice", Modifier.rise(2, born), status = if (state.readAloud) "Aloud" else "Quiet", statusColor = if (state.readAloud) Good else p.mut) {
                 SetRow("Read replies aloud", "Typed questions too. Spoken ones are always answered aloud.", state.readAloud, first = true) { haptic(TICK); state.readAloud = it; state.saveLook() }
+                VoiceStyleSettings(state)
             }
         }
         item {
@@ -288,5 +289,66 @@ private fun ThemeTile(name: String, sub: String, color: Color, face: Color, on: 
         Spacer(Modifier.height(10.dp))
         Text(name, style = MaterialTheme.typography.titleMedium)
         Text(sub, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+// You > Voice: whose voice, how fast, how long an answer (VoiceStyle.kt). Each change is saved at once.
+@Composable
+private fun VoiceStyleSettings(state: AppState) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    val title = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink)
+    val sub = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut)
+    Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+    Text("Speaking voice", Modifier.padding(top = 12.dp), style = title)
+    Text(if (state.voiceSource == VoiceSource.Jarvis) "His own voice, made on your PC. If the PC can't be reached, the phone's voice reads instead."
+        else "A voice installed on this phone. Works with the PC asleep.", style = sub)
+    val sources = VoiceSource.values().toList()
+    Seg(sources.map { it.label }, sources.indexOf(state.voiceSource), Modifier.padding(top = 6.dp)) { i ->
+        haptic(TICK); state.voiceSource = sources[i]; state.saveVoiceStyle()
+    }
+    if (state.voiceSource == VoiceSource.Phone) {
+        var voices by remember { mutableStateOf<List<PhoneVoiceOption>?>(null) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { voices = state.voice.phone.voices() }
+        var open by remember { mutableStateOf(false) }
+        val list = voices
+        val current = list?.firstOrNull { it.name == state.phoneVoice }?.label ?: "Phone default"
+        Box(Modifier.padding(bottom = 12.dp)) {
+            Btn(when { list == null -> "Finding phone voices…"; list.isEmpty() -> "No English voice on this phone"; else -> "Phone voice: $current" },
+                BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Vol, enabled = !list.isNullOrEmpty()) { haptic(TAP); open = true }
+            androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                (listOf(PhoneVoiceOption("", "Phone default")) + list.orEmpty()).forEach { o ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(o.label) }, onClick = {
+                        haptic(TICK); open = false; state.phoneVoice = o.name.ifEmpty { null }; state.saveVoiceStyle()
+                        state.say("Good evening. This is how I'll sound.")
+                    })
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Speed", style = title)
+            Text("How fast replies are read", style = sub)
+        }
+        Text(SpeechRate.label(state.speechRate), style = monoStyle(13f, p.mut))
+    }
+    val steps = SpeechRate.STEPS
+    Slider(value = steps.indexOf(state.speechRate).coerceAtLeast(0).toFloat(), onValueChange = { v -> state.speechRate = steps[v.roundToInt().coerceIn(0, steps.lastIndex)] },
+        valueRange = 0f..steps.lastIndex.toFloat(), steps = steps.size - 2, onValueChangeFinished = { state.saveVoiceStyle(); state.say("Good evening. This is how I'll sound.") },
+        colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Speaking speed, ${SpeechRate.label(state.speechRate)}" },
+        thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
+    Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(1.dp).background(p.line))
+    Text("Answers", Modifier.padding(top = 12.dp), style = title)
+    Text(when (state.answerLength) {
+        AnswerLength.Short -> "A sentence or three, the answer first."
+        AnswerLength.Normal -> "As long as the question needs."
+        AnswerLength.Detailed -> "The reasoning and specifics too."
+    } + " Typed and spoken questions.", style = sub)
+    val lengths = AnswerLength.values().toList()
+    Seg(lengths.map { it.label }, lengths.indexOf(state.answerLength), Modifier.padding(top = 6.dp)) { i ->
+        haptic(TICK); state.answerLength = lengths[i]; state.saveVoiceStyle()
     }
 }

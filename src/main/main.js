@@ -758,7 +758,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       if (phoneRef.session && String(ev.turnId).startsWith(`${phoneRef.session}:`)) turnId = ev.turnId;
     });
     const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
-    phoneRef.turnOpts = { channel: 'phone', here: extra.here || null, signal };   // the owner's phone only (a resident's turn returned above)
+    phoneRef.turnOpts = { channel: 'phone', here: extra.here || null, length: extra.length || null, signal };   // length: the phone's answer-length setting   // the owner's phone only (a resident's turn returned above)
     phoneRef.sources = [];
     try {
       const reply = (await phoneChat.handle(text)) || '';
@@ -773,10 +773,11 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
     voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate), hear: (pcm, rate) => ctx.whisper.hear(pcm, rate) },
     // the same normalising, dialect and phrase grouping as the PC voice; each group is made on its own and joined, so a long reply is never cut mid-phrase
-    speak: async text => {
+    // rate: the phone's speaking speed (1 = Jarvis's own pace), on top of Kokoro's base speed
+    speak: async (text, { rate = 1 } = {}) => {
       if (!ctx.kokoro.available()) return null;
       const parts = [];
-      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk));
+      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk, rate));
       const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
       let at = 0;
       for (const p of parts) { pcm.set(p, at); at += p.length; }
