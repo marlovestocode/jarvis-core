@@ -23,10 +23,15 @@ const nudgeGround = figs => `Your reply gave figures that appear in no tool resu
 const nudgeCite = bad => `Some citations point at a source that does not say that: ${bad.slice(0, 2).map(b => `"${b.sentence.replace(/\s+/g, ' ').slice(0, 120)}" (${b.reason})`).join('; ')}. Answer again from the passages: put each [n] only after a fact that passage states, and leave out what no passage says.`;
 // It used to end "say plainly what you could not get": sent after a tool that worked, the small model made up a failure (2026-12-04).
 const NUDGE_CAP = 'Stop calling tools. Answer the user now from the tool results above. Mention something you could not get only if a tool failed or none was called for it.';
-const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one; answer from what you know or say you cannot do it.';
+const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one. For a question you cannot answer for sure, search the web (web_research or web_search) and answer from it; never tell the user to look it up. Otherwise answer from what you know or say you cannot do it.';
 // Typed text is not a transcript: "I did not catch that" on a typed request is a router miss, not a mishearing.
 const REFUSAL = /\b(?:did ?n[o']?t|didn't) catch\b|\bsay it again\b/i;
 const NUDGE_REDO = 'The user typed this request; it is not a mishearing. If a tool can do what they asked, call it now and answer from its result. If no tool fits, answer plainly.';
+// A reply that sends the user off to search ("I'd recommend checking online", "you can look that up") on a turn where no web search ran:
+// Jarvis can search, so it must (owner ask 2026-12-08: "if Jarvis is going to tell me to search something up, he should search it up himself").
+const SELF_SEARCH = /\b(?:I(?:'d| would)? (?:recommend|suggest)(?:ing)? (?:you )?(?:check|search|look|visit|consult|google)|(?:you|users?) (?:can|could|may|might|should|would need to|will need to|'ll need to|need to|want to|would want to|may want to|might want to) (?:try )?(?:search|look (?:it |that |this |them |those )?up|look online|google|check (?:online|the web|local|official|with|out|a |an |the )|visit|consult|refer to)|(?:search|look|google) (?:it|that|this) (?:up|online)|try (?:searching|googling|looking (?:it |that )?up)|(?:check|search(?:ing)?|look(?:ing)?) online|a quick (?:google |web |online )?search|(?:search|check) (?:on )?(?:google|the (?:web|internet))|I (?:can(?:not|'t)|do(?:n't| not)) (?:browse|search|access) the (?:web|internet))/i;
+const WEB_TOOLS = new Set(['web_research', 'web_search', 'web_open']);
+const nudgeSelfSearch = tool => `Do not tell the user to search or look it up: you can search the web yourself. Call ${tool} now with the user's question in plain words, then answer from what it returns${tool === 'web_research' ? ' and name the sources' : ''}. If it finds nothing, say so.`;
 const LOOKUP_ASK = /call lookup_knowledge with the query "([^"]+)"/;
 const NUDGE_FREE = new Set(['more_skills', 'find_tools']);   // loading tools is not a tool the model could have used to answer
 const nameOf = t => t.name || t.function?.name;
@@ -95,6 +100,17 @@ const RULES = Object.freeze([
     log: () => 'Reply gave up without trying a tool; asking again with the tool names',
   },
   {
+    // the reply tells the user to search or look it up, and no web search ran this turn: run it ourselves (owner ask 2026-12-08)
+    name: 'selfSearch',
+    maxTries: 1,
+    applies: (d, c) => {
+      if (!(c.useTools && c.webTool && !c.error && !c.stopped && !c.question && d.text.trim() && SELF_SEARCH.test(d.text))) return false;
+      return c.messages.slice(c.turnStart).some(m => m.role === 'tool' && WEB_TOOLS.has(m.name)) ? false : c.webTool;
+    },
+    nudge: (d, c, tool) => nudgeSelfSearch(tool),
+    log: () => 'Reply told the user to search it up; asking for the web search',
+  },
+  {
     // text chat, after tools ran: a precise figure in the answer that no tool result or message contains is checked once
     name: 'ground',
     maxTries: 1,
@@ -160,4 +176,4 @@ function createPolicy(rules = RULES) {
   };
 }
 
-module.exports = { RULES, LIMITS, createPolicy, NUDGE_CAP, NUDGE_NO_MATCH };
+module.exports = { RULES, LIMITS, createPolicy, NUDGE_CAP, NUDGE_NO_MATCH, SELF_SEARCH };

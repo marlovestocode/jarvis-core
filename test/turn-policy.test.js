@@ -10,7 +10,7 @@ const view = (over = {}) => ({
 const draft = text => ({ text });
 
 test('the validator rules, in priority order: this is the order of the old `continue` statements and it must not change', () => {
-  assert.deepEqual(RULES.map(r => r.name), ['empty', 'escalate', 'claim', 'describe', 'gaveUp', 'ground', 'cite']);
+  assert.deepEqual(RULES.map(r => r.name), ['empty', 'escalate', 'claim', 'describe', 'gaveUp', 'selfSearch', 'ground', 'cite']);
   assert.deepEqual({ ...LIMITS }, { model: 1, cap: 1 });
   for (const r of RULES) {
     assert.equal(r.maxTries, 1, r.name);

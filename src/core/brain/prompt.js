@@ -97,10 +97,13 @@ function systemPrompt({ source = 'text', now = new Date(), tools: toolsIn = [], 
   // Only math turns: on every typed tool turn it made weather, trips and prices come out as "72.384°F" (owner review 2026-12-07).
   if (source !== 'voice' && tools.some(isMathTool)) L.push('- Quote math tool results with at least 5 significant figures (every digit when exact); round only if the user asks.');
   L.push('- Code: give complete working code for Windows (PowerShell, Node, Python), then a short explanation.');
-  L.push('- If you do not know or cannot check something (internet, news, live prices), say so plainly. Never invent numbers, sources or facts.');
+  const webTool = ['web_research', 'web_search'].find(n => tools.includes(n));
+  L.push(webTool
+    ? `- If you do not know something or it may have changed (news, live prices, counts, local facts), search the web with ${webTool} and answer from it. Never tell the user to search, google or look it up themselves: you can, so do it. Never invent numbers, sources or facts.`
+    : '- If you do not know or cannot check something (internet, news, live prices), say so plainly. Never invent numbers, sources or facts.');
   L.push(...RULES);
   L.push(tools.includes('lookup_knowledge')
-    ? '- Facts: for any specific fact about the world (people, places, events, shows, characters, counts, lists, dates) call lookup_knowledge first and answer only from what it returns. If it finds nothing, say you found nothing and do not fill the gap from memory. A list or count you are not sure of is not an answer.'
+    ? '- Facts: for any specific fact about the world (people, places, events, shows, characters, counts, lists, dates) call lookup_knowledge first and answer only from what it returns. If it finds nothing, search the web before you say you found nothing, and do not fill the gap from memory. A list or count you are not sure of is not an answer.'
     : '- Facts: you cannot look things up right now. For a specific, obscure or uncertain fact (a person, a case, a character, a count, a list) say you cannot verify it instead of inventing details.');
   if (source === 'voice') {
     L.push('- This reply will be spoken aloud: 1 to 3 short sentences of plain words. No markdown, lists, symbols, formulas, URLs or emoji. Write units, times and abbreviations as they should be said ("5 kilometers", "3:30 PM", "for example"). Say numbers the way a person would ("about 21 degrees", not 21.4 or 21.437), and give exact figures only when asked. ' + D.diction);

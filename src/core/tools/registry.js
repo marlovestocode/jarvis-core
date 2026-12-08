@@ -40,6 +40,7 @@ const GUEST_TOOLS = new Map([
 const REMOTE_TOOLS = new Set([
   'get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer',
   'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines',
+  'web_research',   // reads several pages and cites them, changes nothing; the owner's phone (owner ask 2026-12-08: "he should search it up himself")
   'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc',
   'get_lyrics', 'find_song_by_lyric',

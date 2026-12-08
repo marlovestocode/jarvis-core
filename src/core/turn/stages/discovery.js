@@ -6,8 +6,9 @@
 const { spoken } = require('../spoken');
 
 // what a phone question falls back to when its words matched only PC tools: public, read-only lookups that both the remote and the
-// household lists already allow (tools/registry.js REMOTE_TOOLS and HOUSEHOLD_TOOLS; a test pins that)
-const LOOKUPS = Object.freeze(['web_search', 'lookup_knowledge', 'read_article', 'web_open', 'news_headlines', 'calculate', 'convert_units']);
+// household lists already allow (tools/registry.js REMOTE_TOOLS and HOUSEHOLD_TOOLS; a test pins that). web_research is on the remote list
+// only: offer() drops it for a resident.
+const LOOKUPS = Object.freeze(['web_research', 'web_search', 'lookup_knowledge', 'read_article', 'web_open', 'news_headlines', 'calculate', 'convert_units']);
 const LOOKUP_SPEAKERS = new Set(['remote', 'household']);
 
 /** @type {import('../../types/turn').Stage} */

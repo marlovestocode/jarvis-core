@@ -29,7 +29,7 @@ const REMOTE_NO = "I don't do that over chat. Do it on the PC. This is a rule fo
 test('the fallback lookups are on both phone lists, so offering them grants nothing new', () => {
   for (const n of discovery.LOOKUPS) {
     assert.ok(REMOTE_TOOL_NAMES.includes(n), `${n} must be on REMOTE_TOOLS`);
-    assert.ok(HOUSEHOLD_TOOL_NAMES.includes(n), `${n} must be on HOUSEHOLD_TOOLS`);
+    if (n !== 'web_research') assert.ok(HOUSEHOLD_TOOL_NAMES.includes(n), `${n} must be on HOUSEHOLD_TOOLS`);
   }
 });
 
