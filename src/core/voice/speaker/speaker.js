@@ -37,7 +37,7 @@ function to16k(pcm, rate) {
   return out;
 }
 
-function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), exists = fs.existsSync, log = () => {} }) {
+function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), exists = fs.existsSync, log = () => {}, record = null }) {
   let session = null, loading = null, failed = false;
   let prints = [];      // unit-length embeddings, oldest first
   let learned = [];     // parallel to prints: true = learned from use, false = enrolled
@@ -148,6 +148,8 @@ function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), ex
   }
 
   let warned = false;
+  // numbers only (never audio, prints, names or text); a failing recorder must not touch verify
+  const note = r => { if (typeof record !== 'function') return; try { record({ t: Date.now(), ...r }); } catch { /* ignore */ } };
   // model down: with 2+ people enrolled an unknown voice could be anyone's (guest, as when the model cannot tell people apart); one person: unsure
   const downVerdict = () => (people().length > 1 ? 'guest' : 'unsure');
   const warnDown = () => { if (!warned) { warned = true; log('speaker model unavailable: unknown voices get limited tools'); } };
@@ -156,13 +158,14 @@ function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), ex
   async function verify(pcm, rate = RATE, { lenient = false, strict = false, learn: learnOpt = true } = {}) {
     if (!enrolled()) return { ok: true, score: null, verdict: 'owner', reason: 'no gate' };
     // voices are enrolled but the model is missing: an unknown voice must not pass as the owner. 'error:' keeps a strict (spoken yes) check failing closed
-    if (!available()) { warnDown(); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: speaker model unavailable' }; }
+    const ms = x => Math.round((x.length / (rate || RATE)) * 1000);
+    if (!available()) { warnDown(); note({ score: null, second: null, people: people().length, verdict: downVerdict(), lenient, strict, ms: ms(pcm), threshold: null, guestBelow: null, reason: 'model-missing' }); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: speaker model unavailable' }; }
     const cfg = getConfig() || {};
     const shift = lenient ? 0.1 : 0;
     const threshold = r3(num(cfg.speakerThreshold, 0.45) - shift);
     const guestBelow = Math.min(r3(num(cfg.speakerGuestBelow, 0.30) - shift), threshold);
     let e;
-    try { e = await embed(pcm, rate); } catch (err) { warnDown(); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: ' + err.message }; }   // a broken model is never the owner: 'unsure' (limited tools), or 'guest' with several people enrolled
+    try { e = await embed(pcm, rate); } catch (err) { warnDown(); note({ score: null, second: null, people: people().length, verdict: downVerdict(), lenient, strict, ms: ms(pcm), threshold, guestBelow, reason: 'embed-error' }); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: ' + err.message }; }   // a broken model is never the owner: 'unsure' (limited tools), or 'guest' with several people enrolled
     if (!e) return { ok: !strict, score: null, verdict: null, reason: 'too short' };
     const margin = num(cfg.speakerMargin, 0.10);
     // each person's score: the mean of their top 3 cosines
@@ -177,6 +180,7 @@ function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), ex
     if (verdict === 'unsure' && ranked.length > 1 && !(confident && role === 'owner')) verdict = 'guest';   // with others enrolled an unsure voice could be anyone's
     recentScores.push({ t: Date.now(), score, verdict });
     if (recentScores.length > RECENT) recentScores.shift();
+    note({ score, second: ranked.length > 1 ? ranked[1].score : null, people: ranked.length, verdict, lenient, strict, ms: ms(pcm), threshold, guestBelow });
     if (confident && verdict !== 'unsure' && learnOpt && cfg.speakerLearn !== false && score >= num(cfg.speakerLearnAbove, 0.60) && (to16k(pcm, rate).length / RATE) * 1000 >= MIN_LEARN_MS) learn(e, best.id);
     const ok = strict ? verdict === 'owner' : confident && role === 'owner';
     return { ok, score, verdict, threshold };

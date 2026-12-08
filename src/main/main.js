@@ -127,6 +127,7 @@ const { createMcpRecords } = require('../mcp/tools');
 const { createSettings: createMcpSettings } = require('../mcp/settings');
 const { writeLink, removeLink } = require('../mcp/link');
 const { createSpeaker } = require('../core/voice/speaker/speaker');
+const { createScoreLog } = require('../core/voice/speaker/score-log');
 const { enrollVoice, recordPhrase, finishEnroll, cancelEnroll } = require('../core/voice/speaker/enroll');
 const { createPlayLog } = require('../core/music/log');
 const { createMemorySystem } = require('../core/memory/system');
@@ -602,6 +603,7 @@ ctx.sileroVad.getModel();   // start loading now so the first capture already ha
 ctx.speaker = createSpeaker({
   ort: require('onnxruntime-node'), modelPath: path.join(ENGINES, 'speaker', 'wespeaker_en_voxceleb_resnet34_LM.onnx'),
   profileFile: path.join(DATA_DIR, 'voiceprint.json'), getConfig: ctx.getConfig, log: ctx.log,
+  record: createScoreLog({ file: path.join(DATA_DIR, 'speaker-scores.jsonl') }).record,   // match scores only, for tuning thresholds
 });
 ctx.voice = createVoiceController({
   bus: ctx.bus, orchestrator: ctx.orchestrator, speaker: ctx.speaker, confirmPending: () => !!ctx.confirm.pending(),
