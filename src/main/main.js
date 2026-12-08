@@ -855,6 +855,8 @@ installCrashHandlers({
   log: ctx.log,
   flush: () => { for (const fn of ctx.onQuit || []) { try { fn(); } catch { /* keep going */ } } },
   exit: code => app.exit(code),
+  // a crash brings Jarvis back (tray only); crash.js stops after 3 relaunches in 10 min
+  relaunch: args => app.relaunch({ args }),
 });
 // "Jarvis" heard: a short chime says it is listening (the orb flares too)
 ctx.bus.on('wake', () => { ctx.log('wake word heard'); ctx.mic?.play(chime(), 22050).catch(() => {}); });
