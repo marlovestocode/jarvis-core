@@ -103,7 +103,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     else fadeIn(androidx.compose.animation.core.tween(320))) {
                     val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
                     if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
-                    else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.text?.let { q -> { haptic(TAP); state.send(q) } })
+                    else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.text?.let { q -> { state.send(q) } })
                 }
             }
             if (state.listening) item(key = "listening") {
@@ -143,11 +143,10 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
 @Composable
 private fun Composer(state: AppState, bottom: Int) {
     val p = LocalPalette.current
-    val haptic = rememberHaptics()
     var text by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(state.draft) { state.draft?.let { text = it; state.draft = null } }
-    val send = { if (text.isNotBlank() && !state.thinking) { haptic(TAP); state.send(text); text = "" } }
+    val send = { if (text.isNotBlank() && !state.thinking) { state.send(text); text = "" } }
     // .composer: suggestions over the box, on a fade so messages dissolve under it instead of colliding with it
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to p.bg, 1f to p.bg)).padding(bottom = bottom.dp, top = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -217,7 +216,7 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit, onRetry: (() 
             Rich(m.text)
             m.ask?.let { q ->
                 Spacer(Modifier.height(12.dp))
-                Btn(m.askLabel ?: "Try again", BtnKind.S, glyph = G.Spark) { haptic(TAP); state.draft = null; state.send(q) }
+                Btn(m.askLabel ?: "Try again", BtnKind.S, glyph = G.Spark) { state.draft = null; state.send(q) }
             }
         }
         // .acts: under the reply, quiet until pressed

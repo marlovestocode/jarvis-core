@@ -142,6 +142,13 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             }
         }
         item {
+            Panel("FEL-06", "Feel", Modifier.rise(3, born), status = when { Feel.haptics && Feel.sounds -> "Touch + sound"; Feel.haptics -> "Touch"; Feel.sounds -> "Sound"; else -> "Off" },
+                statusColor = if (Feel.haptics || Feel.sounds) Good else p.mut) {
+                SetRow("Haptics", "A light touch when he listens, hears you, answers, and when you unlock or check something off.", Feel.haptics, first = true) { Feel.turnHaptics(it) }
+                SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
+            }
+        }
+        item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
@@ -152,7 +159,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     else { state.tripHere = false; state.saveTripHere() }
                 }
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { haptic(CONFIRM); state.lock() }
+                    Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { Feel.cue(Cue.Lock); state.lock() }
                     Btn(if (confirm) "Tap again to unpair" else "Unpair this phone", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Power) { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }
                     if (confirm) Text("Deletes this phone's keys. Also remove it on the PC (Settings → Phone).", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                 }

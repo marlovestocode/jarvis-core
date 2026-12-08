@@ -25,6 +25,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
     private val appCtx = ctx.applicationContext
+    init { Feel.init(appCtx) }
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -200,6 +201,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         idleMs = r.optLong("idleMs", idleMs)
         setRole(r.optJSONObject("device"))
         phase = Phase.Ready
+        Feel.cue(Cue.Unlock)
         linked = true
         refresh()
         loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
@@ -263,6 +265,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     weather = w; prefs.edit().putString("weather", j.toString()).apply()
                     if (old != null) {
                         val fresh = w.alerts.filter { a -> old.alerts.none { it.event == a.event } }
+                        if (fresh.isNotEmpty()) Feel.cue(Cue.Alert)
                         if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until ${untilText(it)}" } ?: ""))
                         else if (w.temp != null && old.temp != null && w.temp != old.temp) {
                             // only a real change is news: a refresh that found the same temperature says nothing
@@ -326,6 +329,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         // Jarvis's smart weather alerts: a notification on the Weather channel and a note, not a chat line
                         if (it.optString("kind") == "weather") {
                             WeatherAlerts.show(appCtx, it)
+                            Feel.cue(Cue.Alert)
                             tell("weather", "Alert", "Weather alert", plain(text).trim().take(120))
                             loadWeatherDetail()
                             return@let
@@ -333,8 +337,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         // the PC's own load alerts go where the phone's do (the notification centre), stamped with when they fired,
                         // since a spike may be over by the time you look; everything else is Jarvis talking, so it goes to chat
                         if (Regex("""\b(CPU|RAM|GPU|memory)\b.*\d+%.*limit""", RegexOption.IGNORE_CASE).containsMatchIn(text))
-                            tell("pcspike", "Spike", "PC hit its limit", plain(text).trim().trimEnd('.') + " · at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()).lowercase())
-                        else add(false, text, notice = true)
+                            { Feel.cue(Cue.Alert); tell("pcspike", "Spike", "PC hit its limit", plain(text).trim().trimEnd('.') + " · at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()).lowercase()) }
+                        else { Feel.cue(Cue.Reply); add(false, text, notice = true) }
                     }
                 }.onFailure { e ->
                     onFail(e)
@@ -373,11 +377,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         hush()
         dropTalk = false
         listening = true
+        Feel.cue(Cue.Listen)
         lastHeard = ""; lastReply = ""
         return scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
             if (dropTalk) { dropTalk = false; return@launch }   // cancelled on the listening screen: nothing is sent
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
+            Feel.cue(Cue.Heard)
             thinking = true; step = "Listening"
             val mine = add(true, "…")
             var planned = false
@@ -408,6 +414,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
+                Feel.cue(Cue.Reply)
                 lastReply = reply
                 if (last.optString("reply").isNotEmpty() && speak()) say(reply, rid)   // asked by voice: answered by voice
                 if (planned) openGlobe()
@@ -457,6 +464,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val q = text.trim()
         if (q.isEmpty() || thinking) return
         add(true, q)
+        Feel.cue(Cue.Send)
         thinking = true; step = ""
         scope.launch {
             try {
@@ -469,6 +477,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
+                Feel.cue(Cue.Reply)
                 if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
                 if (planned) openGlobe()
             } catch (e: Exception) {

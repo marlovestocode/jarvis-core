@@ -219,7 +219,7 @@ fun Shell(state: AppState) {
     LaunchedEffect(state.step) { if (state.thinking && state.step.isNotEmpty()) field.pulseCore() }
     var chatSeen by remember { androidx.compose.runtime.mutableIntStateOf(state.chat.size) }
     LaunchedEffect(state.chat.size) {
-        if (state.chat.size > chatSeen && state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); haptic(TICK); if (tab != Tab.Chat) unread[Tab.Chat] = true }
+        if (state.chat.size > chatSeen && state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); if (tab != Tab.Chat) unread[Tab.Chat] = true }
         chatSeen = state.chat.size
     }
     LaunchedEffect(tab) { unread.remove(tab); sub = null }
@@ -302,7 +302,7 @@ fun Shell(state: AppState) {
             ),
             "Session" to listOf(
                 DrawerItem(G.Refresh, "Refresh everything", "SYNC") { layer = null; state.refreshAll() },
-                DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; state.lock() },
+                DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; Feel.cue(Cue.Lock); state.lock() },
             ),
         ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
         val notes = state.notes.map(::noteOf) + state.weather?.alerts.orEmpty().map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false) }
