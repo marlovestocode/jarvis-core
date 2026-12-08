@@ -224,6 +224,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 Btn("See what he knows", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); state.openKnows() }
             }
         }
+        item { PlacesPanel(Modifier.rise(3, born)) }
         item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
