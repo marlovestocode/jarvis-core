@@ -49,7 +49,7 @@ const REMOTE_TOOLS = new Set([
   'vehicle_set', 'vehicle_show',   // the car, from the owner's paired phone only (PHONE_ONLY below); owner-approved 2026-12-06
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
-  'task_run', 'task_control',   // agent mode from the phone (PHONE_ONLY): a plan waits as a checklist until the owner taps Approve; its steps still run under this list
+  'task_run', 'task_control',   // agent mode from the phone (PHONE_ONLY; owner-approved 2026-12-08): a plan waits as a checklist until the owner taps Approve; its steps still run under this list
 ]);
 // Household turns (turn.speaker 'household', turn.person: a resident such as Mom on her own paired phone; owner-approved 2026-12-05, plan
 // docs/superpowers/plans/2026-12-05-phone-resident.md) are DEFAULT DENY with their own list: public lookups, math, lyrics, and her OWN lists,
