@@ -287,9 +287,9 @@ fun Shell(state: AppState) {
                                 } }
                             }
                             AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
-                                onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, modifier = Modifier.align(Alignment.TopCenter))
+                                onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, onLink = { haptic(TAP); layer = "link" }, modifier = Modifier.align(Alignment.TopCenter))
                             val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
-                            OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
+                            OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp), onOpen = { haptic(TAP); layer = "link" })
                             if (!offBar) TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
                             Dock(tab, unread.keys, state.listening, onPick = pick, onMic = talk, modifier = Modifier.align(Alignment.BottomCenter), level = { state.voice.level })
                         }
@@ -326,12 +326,14 @@ fun Shell(state: AppState) {
             ),
             "Session" to listOf(
                 DrawerItem(G.Refresh, "Refresh everything", "SYNC") { layer = null; state.refreshAll() },
+                DrawerItem(G.Link, "Connection", "LINK", layer == "link") { layer = "link" },
                 DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; Feel.cue(Cue.Lock); state.lock() },
             ),
         ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
         val notes = state.notes.map(::noteOf) + state.weather?.alerts.orEmpty().map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false) }
         NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> see(if (k == "pc" && state.resident) "weather" else k) } },
             onDismiss = { nt -> state.notes.removeAll { noteOf(it).id == nt.id } }, onClear = { state.notes.clear() }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
+        ConnectionSheet(layer == "link", state, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
         // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
         ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
         VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })
