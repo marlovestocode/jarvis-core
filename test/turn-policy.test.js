@@ -10,7 +10,7 @@ const view = (over = {}) => ({
 const draft = text => ({ text });
 
 test('the validator rules, in priority order: this is the order of the old `continue` statements and it must not change', () => {
-  assert.deepEqual(RULES.map(r => r.name), ['empty', 'escalate', 'claim', 'describe', 'gaveUp', 'ground']);
+  assert.deepEqual(RULES.map(r => r.name), ['empty', 'escalate', 'claim', 'describe', 'gaveUp', 'ground', 'cite']);
   assert.deepEqual({ ...LIMITS }, { model: 1, cap: 1 });
   for (const r of RULES) {
     assert.equal(r.maxTries, 1, r.name);
@@ -139,4 +139,25 @@ test('limits: "model" and "cap" are counted once each; mark() uses one up', () =
   // 2026-12-04: "say plainly what you could not get" on every cap made the model invent a failure after a tool that worked
   assert.doesNotMatch(NUDGE_CAP, /say plainly what you could not get/);
   assert.match(NUDGE_CAP, /only if a tool failed/);
+});
+
+test('cite: a web_research reply whose [n] is not backed is asked again once, then the unbacked sentences are taken out', async () => {
+  const { createWebTools } = require('../src/core/tools/web');
+  const { createResearch } = require('../src/core/web/research');
+  const page = { title: 'Bridge', url: 'https://bridges.example.org/ggb', host: 'bridges.example.org', published: '', text: 'The Golden Gate Bridge opened to traffic in 1937 after four years of construction work on the strait.' };
+  const web = { checkQuery: q => q, search: async () => [{ title: 'Bridge', url: page.url, host: page.host, snippet: 'opened 1937' }], open: async () => page };
+  const [deep] = createWebTools({ web, research: createResearch({ web, gapMs: 0 }) });
+  const pack = await deep.run({ question: 'when did the golden gate bridge open' }, { turn: { source: 'text' } });
+  const v = view({ toolRounds: 1, okTools: 0, messages: [{ role: 'user', content: 'when did it open?' }, { role: 'tool', name: 'web_research', content: pack }] });
+  const p = createPolicy();
+  assert.equal(p.check(draft('It opened to traffic in 1937. [1]'), v), null, 'a backed citation stands');
+  const hit = p.check(draft('It opened to traffic in 1937. [1] It was painted by pirates. [1]'), v);
+  assert.equal(hit.rule, 'cite');
+  assert.match(hit.nudge, /pirates/);
+  assert.match(hit.log, /\[1\]/);
+  const again = draft('It opened to traffic in 1937. [1] It was painted by pirates. [1]');
+  assert.equal(p.check(again, v), null, 'asked once only');
+  assert.equal(again.text, 'It opened to traffic in 1937. [1]');
+  const plain = view({ toolRounds: 1, messages: [{ role: 'tool', name: 'get_time', content: 'NOON' }] });
+  assert.equal(createPolicy().check(draft('It is noon. [1]'), plain), null, 'no web_research this turn: the rule does not judge');
 });

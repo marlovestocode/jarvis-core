@@ -98,9 +98,10 @@ function createPublicFetch({ request = https.request, lookup = dns.lookup, timeo
     });
   }
 
-  async function get(url, { accept = 'text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.1', maxBytes: cap = maxBytes } = {}) {
+  // timeoutMs per call can only shorten the total time limit, never lengthen it
+  async function get(url, { accept = 'text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.1', maxBytes: cap = maxBytes, timeoutMs: callMs } = {}) {
     const t0 = now();
-    const deadline = t0 + timeoutMs;
+    const deadline = t0 + (callMs > 0 ? Math.min(callMs, timeoutMs) : timeoutMs);
     let u = checkUrl(url);
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const r = await once(u, { accept, cap, deadline });

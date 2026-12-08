@@ -9,7 +9,7 @@
 // draft is { text }: a rule may rewrite it only through spent(). c is the compose view (see TurnView): plain values read when the check runs.
 // Two limits are not about a draft and live beside the table: 'model' (a failed model call is tried once more) and 'cap' (the tool-round
 // limit gives one last round with no tools); policy.take() counts them the same way.
-const { unbackedClaim, ungroundedFigures } = require('../brain/guard');
+const { unbackedClaim, ungroundedFigures, unbackedCitations, stripUnbackedCitations } = require('../brain/guard');
 
 // Asked of a model that answered nothing: say it once more, plainly. Never saved to the chat.
 const NUDGE_AFTER_TOOL = 'Answer the user now, in one or two sentences, using the tool results above.';
@@ -20,6 +20,7 @@ const GAVE_UP = /\b(?:I (?:cannot|can't|can not|am unable|am not able|do not hav
 const nudgeGaveUp = names => `You answered without trying a tool, but these tools are loaded for this request: ${names.join(', ')}. Read-only questions need no confirmation. Pick the one that fits and call it now, then answer from its result. Only say you cannot do it if none of them fits.`;
 const NUDGE_CLAIM = 'Your last reply said something was done, or stated what is playing, without calling a tool. Call the tool that does it or checks it now, then answer only from its result. If no tool fits, say you cannot do that.';
 const nudgeGround = figs => `Your reply gave figures that appear in no tool result or message, or sit under a different label there: ${figs.join(', ')}. Answer again using only the numbers the tools returned, each next to the label the tool gave it, or say you could not confirm them.`;
+const nudgeCite = bad => `Some citations point at a source that does not say that: ${bad.slice(0, 2).map(b => `"${b.sentence.replace(/\s+/g, ' ').slice(0, 120)}" (${b.reason})`).join('; ')}. Answer again from the passages: put each [n] only after a fact that passage states, and leave out what no passage says.`;
 // It used to end "say plainly what you could not get": sent after a tool that worked, the small model made up a failure (2026-12-04).
 const NUDGE_CAP = 'Stop calling tools. Answer the user now from the tool results above. Mention something you could not get only if a tool failed or none was called for it.';
 const NUDGE_NO_MATCH = 'No tool matches this request: do not invent one; answer from what you know or say you cannot do it.';
@@ -29,6 +30,7 @@ const NUDGE_REDO = 'The user typed this request; it is not a mishearing. If a to
 const LOOKUP_ASK = /call lookup_knowledge with the query "([^"]+)"/;
 const NUDGE_FREE = new Set(['more_skills', 'find_tools']);   // loading tools is not a tool the model could have used to answer
 const nameOf = t => t.name || t.function?.name;
+const researchTexts = c => c.messages.slice(c.turnStart).filter(m => m.role === 'tool').map(m => String(m.content));
 const refusalOf = (draft, c) => c.source !== 'voice' && REFUSAL.test(draft.text);   // a refusal like "I didn't catch that" is only a router miss on typed text
 
 /** @type {ReadonlyArray<import('../types/turn').PolicyRule>} */
@@ -104,6 +106,20 @@ const RULES = Object.freeze([
     },
     nudge: (d, c, figs) => nudgeGround(figs),
     log: (d, c, figs) => `Reply had figures no tool result contains (${figs.join(', ')}); asking again`,
+  },
+  {
+    // after web_research: each [n] in the reply must point at a source whose passage says what the sentence says (owner OK 2026-12-08).
+    // Asked once; if the next draft still fails, the unbacked sentences are taken out before the reply goes out.
+    name: 'cite',
+    maxTries: 1,
+    applies: (d, c) => {
+      if (!(c.toolRounds > 0 && !c.error && d.text.trim())) return false;
+      const bad = unbackedCitations(d.text, researchTexts(c));
+      return bad.length ? bad : false;
+    },
+    nudge: (d, c, bad) => nudgeCite(bad),
+    log: (d, c, bad) => `Reply cited sources that do not back it (${[...new Set(bad.map(b => `[${b.n}]`))].join(', ')}); asking again`,
+    spent(d, c) { d.text = stripUnbackedCitations(d.text, researchTexts(c)); },
   },
 ]);
 

@@ -47,6 +47,9 @@ function dropElements(html) {
 function htmlToText(html, { maxChars = 20000 } = {}) {
   const raw = String(html || '');
   const title = decodeEntities((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw)?.[1] || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  const published = publishedDate(raw);
+  // the page's own schema.org mark for paid content: the text a plain fetch gets is then only the teaser
+  const paywalled = /"isAccessibleForFree"\s*:\s*(?:false|"false"|"False")/.test(raw.slice(0, 300000));
   let s = dropElements(raw.replace(/^[\s\S]*?(?=<)/, ''));
   const main = /<(main|article)\b[^>]*>([\s\S]*)<\/\1\s*>/i.exec(s);
   if (main && main[2].replace(/<[^>]*>/g, '').trim().length > 400) s = main[2];
@@ -65,7 +68,21 @@ function htmlToText(html, { maxChars = 20000 } = {}) {
   }
   let text = lines.join('\n');
   if (text.length > maxChars) text = text.slice(0, maxChars);
-  return { title, text };
+  return { title, text, published, paywalled };
+}
+
+// the page's own publish date (YYYY-MM-DD) from its metadata, so an answer can say how old a source is; '' when the page gives none
+function publishedDate(raw) {
+  const head = raw.slice(0, 200000);
+  const m = /<meta[^>]+(?:property|name|itemprop)\s*=\s*["'](?:article:published_time|datePublished|date|pubdate|publish-date|og:published_time|dc\.date)["'][^>]*>/i.exec(head);
+  const fromMeta = m && /content\s*=\s*["']([^"']+)["']/i.exec(m[0])?.[1];
+  const fromLd = /"datePublished"\s*:\s*"([^"]+)"/.exec(head)?.[1];
+  const fromTime = /<time[^>]+datetime\s*=\s*["']([^"']+)["']/i.exec(head)?.[1];
+  for (const v of [fromMeta, fromLd, fromTime]) {
+    const d = /^\s*((?:19|20)\d\d-[01]\d-[0-3]\d)/.exec(String(v || ''))?.[1];
+    if (d) return d;
+  }
+  return '';
 }
 
 module.exports = { htmlToText, decodeEntities };

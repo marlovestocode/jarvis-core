@@ -124,6 +124,30 @@ function mislabelledFigures(reply, evidence = []) {
   return bad;
 }
 
+// Citations after web_research (text replies): each [n] must point at a source whose passage states what the sentence says.
+// The evidence is read back from the turn's own web_research results (tools/web.js formatResearch writes them), never from the reply.
+const { checkCitations, dropUnbacked } = require('../web/research');
+const { parseResearch } = require('../tools/web');
+function researchOf(toolTexts = []) {
+  const all = { sources: [], passages: [] };
+  for (const t of toolTexts) { const r = parseResearch(t); if (r) { all.sources.push(...r.sources); all.passages.push(...r.passages); } }
+  return all.sources.length ? all : null;
+}
+// → [{ sentence, n, reason }] for each citation no passage backs; [] when the turn ran no web_research or the reply cites nothing
+function unbackedCitations(reply, toolTexts = []) {
+  if (!/\[\d{1,2}\]/.test(String(reply || ''))) return [];
+  const r = researchOf(toolTexts);
+  return r ? checkCitations(reply, r).bad : [];
+}
+// the reply with the sentences whose citations fail taken out; when nothing is left, the reply with one line saying it could not be confirmed
+const UNCITED_FIX = 'I could not confirm that against the sources I read.';
+function stripUnbackedCitations(reply, toolTexts = []) {
+  const r = researchOf(toolTexts);
+  if (!r) return reply;
+  const kept = dropUnbacked(reply, r);
+  return kept === null ? UNCITED_FIX : kept;
+}
+
 const UNBACKED_FIX = "I haven't actually done that: no tool confirmed it.";
 
 // The reply with every sentence that claims an action taken out, plus one plain line saying nothing was done.
@@ -158,4 +182,4 @@ const isYes = t => {
 };
 const isNo = t => NO.has(plain(t));
 
-module.exports = { NOT_CLAIM, ungroundedFigures, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, isSummaryExcluded, NEEDS_OK };
+module.exports = { NOT_CLAIM, ungroundedFigures, unbackedCitations, stripUnbackedCitations, UNCITED_FIX, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, isSummaryExcluded, NEEDS_OK };

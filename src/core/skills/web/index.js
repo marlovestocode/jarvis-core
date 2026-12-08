@@ -1,8 +1,10 @@
 const { createWebTools } = require('../../tools/web');
+const { createResearch } = require('../../web/research');
 const { own } = require('../util');
 
 const ALIASES = {
   web_search: ['search_web', 'internet_search', 'google', 'search_internet', 'browse_web', 'duckduckgo'],
+  web_research: ['research_web', 'research_online', 'deep_search', 'web_lookup'],
   web_open: ['open_page', 'read_webpage', 'fetch_url', 'open_url', 'read_url', 'visit_page'],
 };
 
@@ -24,8 +26,10 @@ const PHRASINGS = [
   'research the theory of relativity for me',
 ];
 
-function createGroup({ web, getConfig } = {}) {
-  const tools = web ? createWebTools({ web }) : [];
+function createGroup({ web, getConfig, webEmbed = null } = {}) {
+  // webEmbed: the memory system's local embedder (nomic on CPU), used to rank results and passages; missing or slow → keyword ranking
+  const research = web ? createResearch({ web, embed: webEmbed }) : null;
+  const tools = web ? createWebTools({ web, research }) : [];
   const status = () => (web?.enabled() ? { ok: true, detail: 'web search on' } : { ok: false, detail: 'web search is off in settings' });
   return {
     status,
