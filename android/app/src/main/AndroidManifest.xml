@@ -33,7 +33,33 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- long-press the icon: "Listen" (also what Samsung Routines or a back-tap action can open) -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- hands-free (QuickVoice.kt): a line of light along the bottom of the screen, not the app. ASSIST makes Jarvis
+             selectable as the phone's digital assistant app, so the side key can open it. The mic opens only while it shows. -->
+        <activity
+            android:name=".QuickVoiceActivity"
+            android:exported="true"
+            android:label="Listen"
+            android:theme="@style/Theme.Jarvis.Quick"
+            android:taskAffinity="ai.jarvis.phone.quick"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".JarvisTileService"
+            android:exported="true"
+            android:label="Jarvis"
+            android:icon="@drawable/widget_mic"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <!-- a receipt photo from the camera goes to this app's cache only for the moment it is sent to the PC, then it is deleted -->
         <provider
             android:name="androidx.core.content.FileProvider"

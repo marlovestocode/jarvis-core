@@ -30,8 +30,8 @@ class Voice(private val ctx: Context) {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
         val out = ByteArrayOutputStream()
-        val buf = ShortArray(1600)
-        val bytes = ByteArray(3200)
+        val buf = ShortArray(800)   // 50 ms a read, so the level (and the hands-free endpoint) moves in 50 ms steps
+        val bytes = ByteArray(1600)
         recording = true
         rec.startRecording()
         try {

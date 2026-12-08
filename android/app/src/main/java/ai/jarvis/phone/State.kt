@@ -226,6 +226,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
 
     // the app went to the background / came back: past the PC's idle time the session is gone anyway, so lock now
+    /** Past the PC's idle time since the app was last in front, the session is gone anyway: lock now (hands-free start). */
+    fun checkIdle() { if (phase == Phase.Ready && backgroundAt > 0 && System.currentTimeMillis() - backgroundAt > idleMs) lock() }
     fun onBackground() { backgroundAt = System.currentTimeMillis(); foreground = false }
     fun onForeground() {
         foreground = true
@@ -347,13 +349,32 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var listening by mutableStateOf(false)
     /** Words for the chat box to take (an unsure voice guess to fix); the box clears it once taken. */
     var draft by mutableStateOf<String?>(null)
-    /** Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message. */
-    fun startTalking() {
-        if (listening || thinking) return
+    /** Hands-free (QuickVoice.kt): after a reply, keep listening a few seconds for a follow-up (owner's choice, 2026-12-08). */
+    var followUp by mutableStateOf(prefs.getBoolean("followUp", true))
+    /** Hands-free replies are shown, not spoken, while the phone is on silent or vibrate and no headphones or car are connected. */
+    var quietOnSilent by mutableStateOf(prefs.getBoolean("quietOnSilent", true))
+    fun saveHandsFree() { prefs.edit().putBoolean("followUp", followUp).putBoolean("quietOnSilent", quietOnSilent).apply() }
+    /** The last voice turn's words and Jarvis's answer, for the hands-free caption. Blank words: nothing was heard. */
+    var lastHeard by mutableStateOf("")
+        private set
+    var lastReply by mutableStateOf("")
+        private set
+    /** Until a reply being read aloud has finished. */
+    suspend fun awaitSpeech() { sayJob?.join() }
+
+    /**
+     * Hold to talk: records until stopTalking(), then the PC hears it (Whisper) and answers like a typed message.
+     * quick: a hands-free turn, which says nothing when nothing was heard (the caption just goes) and reads the answer aloud
+     * only if speak() still says so when it arrives (the caption may have been closed, or the phone is on silent).
+     * Returns the turn, or null when one is already running.
+     */
+    fun startTalking(quick: Boolean = false, speak: () -> Boolean = { true }): Job? {
+        if (listening || thinking) return null
         hush()
         dropTalk = false
         listening = true
-        scope.launch {
+        lastHeard = ""; lastReply = ""
+        return scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
             if (dropTalk) { dropTalk = false; return@launch }   // cancelled on the listening screen: nothing is sent
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
@@ -366,14 +387,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
-                    if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) replace(mine, h); step = "Thinking" }
+                    if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) { replace(mine, h); lastHeard = h }; step = "Thinking" }
                     else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
                 }
                 if (silent) {
                     // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
                     chat.removeAll { it.id == mine }
-                    toast("I didn't hear anything. Tap the mic to try again.")
+                    if (!quick) toast("I didn't hear anything. Tap the mic to try again.")
                     return@launch
                 }
                 if (last.optBoolean("unsure")) {
@@ -381,16 +402,20 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     val heard = chat.firstOrNull { it.id == mine }?.text.orEmpty()
                     draft = heard
                     val rid = add(false, "Not sure I heard that right. Send it as is, or fix it in the box below.", ask = heard, askLabel = "Yes, send it")
-                    say("Did I get that right?", rid)
+                    lastReply = "Not sure I heard that right. Open Jarvis to send it or fix it."
+                    if (speak()) say("Did I get that right?", rid)
                     return@launch
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
-                if (last.optString("reply").isNotEmpty()) say(reply, rid)   // asked by voice: answered by voice
+                lastReply = reply
+                if (last.optString("reply").isNotEmpty() && speak()) say(reply, rid)   // asked by voice: answered by voice
                 if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+                val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
+                add(false, why, notice = true)
+                lastReply = why
             } finally { thinking = false; step = "" }
         }
     }

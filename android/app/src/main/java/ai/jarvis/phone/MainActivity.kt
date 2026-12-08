@@ -90,8 +90,7 @@ class MainActivity : FragmentActivity() {
         AlertWatch.schedule(applicationContext)   // alerts while the app is closed
         enableEdgeToEdge()
         setContent {
-            val scope = rememberCoroutineScope()
-            val state = remember { AppState(applicationContext, scope).also { it.authorize = ::authorize } }
+            val state = remember { app.also { it.authorize = auth } }
             val owner = LocalLifecycleOwner.current
             DisposableEffect(owner) {
                 val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) state.onBackground() else if (e == Lifecycle.Event.ON_START) state.onForeground() }
@@ -138,16 +137,18 @@ class MainActivity : FragmentActivity() {
         WidgetNav.take(this, intent)
     }
 
-    // the fingerprint or PIN prompt; the Keystore lets the signature be used only after it succeeds
-    private suspend fun authorize(sig: Signature, title: String): Signature? = suspendCancellableCoroutine { cont ->
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { if (cont.isActive) cont.resume(result.cryptoObject?.signature) }
-            override fun onAuthenticationError(code: Int, msg: CharSequence) { if (cont.isActive) cont.resume(null) }
-        })
-        val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("Jarvis on ${android.os.Build.MODEL}")
-            .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).setConfirmationRequired(false).build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(sig))
-        cont.invokeOnCancellation { prompt.cancelAuthentication() }
+    // the fingerprint or PIN prompt (Jarvis.kt); whichever Jarvis screen is in front owns it
+    private suspend fun authorize(sig: Signature, title: String): Signature? = fingerprint(sig, title)
+    private val auth: Authorize = { sig, title -> authorize(sig, title) }
+    private val app by lazy { Jarvis.state(applicationContext) }
+
+    override fun onResume() { super.onResume(); app.authorize = auth }
+
+    override fun onDestroy() {
+        if (app.authorize === auth) app.authorize = null
+        // leaving the app (Back, or swiped away) locks it, as before; the hands-free line then asks for a fingerprint first
+        if (isFinishing) app.lock()
+        super.onDestroy()
     }
 }
 

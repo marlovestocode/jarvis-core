@@ -13,4 +13,6 @@
     <string name="widget_receipt_desc">Scan a receipt into your shopping list</string>
     <string name="widget_actions_desc">Your routines and shopping list as buttons, as of your last unlock</string>
     <string name="widget_trip_desc">Days until your next trip, then when to leave</string>
+    <string name="shortcut_listen">Listen</string>
+    <string name="shortcut_listen_long">Talk to Jarvis hands-free</string>
 </resources>

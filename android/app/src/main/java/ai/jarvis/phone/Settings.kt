@@ -119,6 +119,29 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             }
         }
         item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Panel("HND-05", "Hands-free", Modifier.rise(2, born), status = if (state.followUp) "Follow-ups" else "One question", statusColor = if (state.followUp) Good else p.mut) {
+                SetRow("Listen for a follow-up", "After he answers, the line stays lit a few seconds so you can keep talking.", state.followUp, first = true) { haptic(TICK); state.followUp = it; state.saveHandsFree() }
+                SetRow("Quiet when on silent", "On silent or vibrate, answers show as text unless headphones or the car are connected.", state.quietOnSilent) { haptic(TICK); state.quietOnSilent = it; state.saveHandsFree() }
+                Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows.",
+                    Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Set the side key", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Mic) {
+                        haptic(TAP)
+                        // the phone's own "Digital assistant app" setting; Samsung's side-key setting then offers it
+                        runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            .recoverCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 33) Btn("Add the quick-settings tile", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Plus) {
+                        haptic(TAP)
+                        val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
+                        sbm.requestAddTileService(android.content.ComponentName(ctx, JarvisTileService::class.java), "Jarvis",
+                            android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.widget_mic), ctx.mainExecutor) { }
+                    }
+                }
+            }
+        }
+        item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
