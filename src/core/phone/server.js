@@ -66,6 +66,14 @@
 //   POST /api/receipt/save { store, date, lines }  the draft as the owner fixed it → { id, store, date, lines, total }
 //   POST /api/receipt/undo { id }                  takes a saved receipt back out
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
+// "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
+// Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
+// extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
+//   POST /api/memory { challenge?, signature? }    { items, pending, stats } items: [{ id, text, tier, from, created, updated }], newest first
+//   POST /api/memory/edit { id, text?, tier? }     fixes the words, or moves it between 'profile' (always in mind) and 'note'
+//   POST /api/memory/forget { id }                 deletes one thing he knows
+//   POST /api/memory/approve { id, text? }  /api/memory/reject { id }   a guess from past chats: keep it (as written, or fixed) or drop it
+//   POST /api/memory/add { text }                  "remember that…" typed on the phone
 // A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
 // her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
 // are refused (403) or left out. Her panic button ends her own sessions only.
@@ -92,6 +100,10 @@ const TEXT_MAX = 2000;
 // what a resident's phone gets for the owner's things (routines, the price book, the PC and Jarvis tiles)
 const NOT_HERE = 'That is not on this phone.';
 const OWNER_ONLY = new Set(['/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
+const MEMORY_OPEN_MS = 10 * 60000;   // "Jarvis knows" stays open this long after the fingerprint, from its last use
+const MEMORY_WHY = { empty: 'Write something first.', long: 'Keep it under 200 characters.', secret: 'That looks like a password, code or card number, so Jarvis will not keep it.',
+  meta: 'That is about Jarvis, not about you, so he will not keep it.', incomplete: 'That sentence looks cut off. Finish it and try again.', full: 'His memory is full. Delete something first.',
+  not_found: 'That is already gone.', tier: 'Pick always or sometimes.', invalid: 'Jarvis could not save that.' };
 const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
 const NEWS_WIDGET_MS = 10 * 60000;   // the widgets' headlines: the feeds are read at most this often
@@ -128,6 +140,7 @@ function createPhoneServer({
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null, glance = null,
   routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
   errors = null,
+  memory = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -403,6 +416,42 @@ function createPhoneServer({
 
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
+  // "Jarvis knows" (owner only): session token → when the fingerprint-opened page closes
+  const memoryOpen = new Map();
+  const memoryItem = i => ({ id: i.id, text: i.text, tier: i.tier, from: i.sessionId ? 'chat' : 'you', created: i.created, updated: i.updated });
+  const memoryWhy = r => MEMORY_WHY[r?.reason] || MEMORY_WHY.invalid;
+  async function memoryAction(p, body, device, token, id, rp, res) {
+    if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+    if (!memory) return json(res, 503, { error: 'Memory is not available on the PC.' });
+    const t = Date.now();
+    for (const [k, until] of memoryOpen) if (until <= t) memoryOpen.delete(k);
+    if (!memoryOpen.has(token)) {
+      if (p !== '/api/memory') return json(res, 403, { error: 'Open Jarvis knows again with your fingerprint.', reopen: true });
+      if (!confirmed(body, device, id, rp, res, 'memory:open', 'Show what Jarvis knows about you')) return undefined;
+      log(`phone: memory opened from ${device.name}`);
+    }
+    memoryOpen.set(token, t + MEMORY_OPEN_MS);
+    const factId = Number(body.id);
+    const needId = p !== '/api/memory' && p !== '/api/memory/add';
+    if (needId && !(Number.isSafeInteger(factId) && factId > 0)) return json(res, 400, { error: 'Which one?' });
+    const text = typeof body.text === 'string' ? body.text.slice(0, 400) : undefined;
+    let r;
+    switch (p) {
+      case '/api/memory': return json(res, 200, { items: memory.active({ limit: 500 }).map(memoryItem), pending: memory.pending().map(memoryItem), stats: memory.stats(), openMs: MEMORY_OPEN_MS });
+      case '/api/memory/edit': {
+        const tier = body.tier === 'profile' || body.tier === 'note' ? body.tier : undefined;
+        if (text === undefined && tier === undefined) return json(res, 400, { error: 'Nothing to change.' });
+        r = memory.edit(factId, { text, tier }); break;
+      }
+      case '/api/memory/forget': r = memory.remove(factId); if (r.ok) log(`phone: a memory was deleted from ${device.name}`); break;
+      case '/api/memory/approve': r = memory.approve(factId, text === undefined ? {} : { text }); break;
+      case '/api/memory/reject': r = memory.reject(factId); break;
+      case '/api/memory/add': if (text === undefined) return json(res, 400, { error: MEMORY_WHY.empty }); r = memory.add(text); break;
+      default: return json(res, 404, { error: 'not found' });
+    }
+    return json(res, 200, r.ok ? { ok: true, ...(r.duplicate && { duplicate: true }) } : { ok: false, error: memoryWhy(r) });
+  }
+
   async function handle(req, res) {
     const door = gate.check(req, { tiles: req.method === 'POST' && String(req.url).split('?')[0] === '/api/map', paired: id => pairing.live?.(bearer(req), id) === true });
     if (door.slow) return json(res, 429, { error: 'slow down' });
@@ -505,6 +554,13 @@ function createPhoneServer({
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
         try { return await action(p, body, device, id, rp, res); }
+        catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
+      case '/api/memory': case '/api/memory/edit': case '/api/memory/forget': case '/api/memory/approve': case '/api/memory/reject': case '/api/memory/add': {
+        const token = bearer(req);
+        const device = pairing.session(token, id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        try { return await memoryAction(p, body, device, token, id, rp, res); }
         catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
       }
       case '/api/inbox/wait': {

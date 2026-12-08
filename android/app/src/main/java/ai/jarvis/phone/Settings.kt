@@ -215,6 +215,13 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
             }
         }
+        // what Jarvis has learned about the owner (KnowsScreen.kt): opens with a fresh fingerprint; not on a resident's phone
+        if (!state.resident) item {
+            Panel("MEM-07", "Jarvis knows", Modifier.rise(3, born), status = if (state.knows != null) "Open" else "Fingerprint", statusColor = if (state.knows != null) Good else p.mut) {
+                Text("Everything he's learned about you from your chats. Fix what's wrong, or make him forget it.", style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, color = p.mut))
+                Btn("See what he knows", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); state.openKnows() }
+            }
+        }
         item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
