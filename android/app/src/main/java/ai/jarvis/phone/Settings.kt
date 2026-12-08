@@ -1,4 +1,12 @@
 package ai.jarvis.phone
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,111 +51,104 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 private val HUES = listOf(268f, 215f, 190f, 160f, 40f, 15f, 340f, 300f)
+private val HUE_NAMES = listOf("Lavender", "Blue", "Cyan", "Mint", "Amber", "Orange", "Rose", "Pink")
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     var confirm by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val born = remember { System.currentTimeMillis() }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Glass(Modifier.fillMaxWidth()) {
-                Label("Theme")
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ThemeTile("Jarvis", "Your accent", Color.hsl(state.hue, 0.92f, 0.70f), Color(0xFF05050A), !state.disc, Modifier.weight(1f)) {
-                        state.disc = false; state.saveLook()
-                    }
-                    ThemeTile("Jarvis Disc", "Black and gold", DiscGold, DiscBlack, state.disc, Modifier.weight(1f)) {
-                        state.disc = true; state.materialYou = false; state.saveLook()
+            Panel("DEV-01", "This phone", Modifier.rise(0, born), status = if (state.linked == false) "Unreachable" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Orb(52.dp, mood = state.mood)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(if (state.resident) "Paired as a family phone" else "Paired with your PC", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.ink))
+                        Text("Key held in this phone's secure chip · ${state.host}", style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 2)
                     }
                 }
             }
         }
         item {
-            Glass(Modifier.fillMaxWidth()) {
-                Label(if (state.disc) "Accent · off while Jarvis Disc is on" else "Accent")
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    for (h in HUES) {
-                        val on = !state.disc && !state.materialYou && (state.hue - h).let { it * it } < 1f
-                        val ring by animateDpAsState(if (on) 2.dp else 0.dp, spring(Spring.DampingRatioMediumBouncy), label = "swatch")
-                        Box(Modifier.tap(kind = TICK, scale = 0.82f) { state.hue = h; state.materialYou = false; state.disc = false; state.saveLook() }
-                            .size(32.dp).clip(CircleShape).background(Color.hsl(h, 0.92f, 0.70f).copy(alpha = if (state.disc) 0.45f else 1f)).border(ring, Color.White, CircleShape))
+            Panel("APR-02", "Appearance", Modifier.rise(1, born)) {
+                // .thm: the design's three looks
+                val look = when { state.materialYou -> "wall"; state.disc -> "disc"; state.hue in 250f..262f -> "violet"; state.hue in 182f..198f -> "reactor"; else -> "custom" }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeChip("Reactor", Color(0xFF4FE0FF), Color(0xFF05080D), look == "reactor", Modifier.weight(1f)) { state.disc = false; state.materialYou = false; state.hue = 190f; state.saveLook() }
+                    ThemeChip("Disc", Color(0xFFF0C674), Color(0xFF0A0806), look == "disc", Modifier.weight(1f)) { state.disc = true; state.materialYou = false; state.saveLook() }
+                    ThemeChip("Violet", Color(0xFFA98BFF), Color(0xFF07060D), look == "violet", Modifier.weight(1f)) { state.disc = false; state.materialYou = false; state.hue = 256f; state.saveLook() }
+                }
+                // .sw: any accent, so a custom colour can always be picked again after trying a look
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Accent", Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                    // the looks above are presets; say so when the user's own colour is in use
+                    if (look == "custom") Text("Custom · ${HUES.indexOfFirst { kotlin.math.abs(state.hue - it) < 6f }.takeIf { it >= 0 }?.let { HUE_NAMES[it] } ?: "your colour"}", style = monoStyle(12f, p.accent))
+                }
+                // two rows of four, so every slot is a full 44 dp target
+                HUES.indices.chunked(4).forEach { rowIdx -> Row(Modifier.fillMaxWidth()) {
+                    rowIdx.forEach { idx -> val h = HUES[idx]
+                        val on = !state.disc && !state.materialYou && kotlin.math.abs(state.hue - h) < 6f
+                        val c = Color.hsl(h, 1f, if (h in 230f..300f) 0.77f else 0.655f)
+                        // eight equal slots across the row, each a 44 dp target with a 30 dp swatch; the chosen one gets a ring
+                        Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
+                            .semantics { contentDescription = "${HUE_NAMES[idx]} accent"; selected = on; role = Role.RadioButton }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(36.dp).border(2.dp, if (on) c else Color.Transparent, RoundedCornerShape(50)).padding(5.dp).clip(RoundedCornerShape(50)).background(c))
+                        }
                     }
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hue", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.3f))
-                    Slider(state.hue, { v -> if (v.roundToInt() % 6 == 0) haptic(TICK); state.hue = v; state.materialYou = false; state.disc = false }, valueRange = 0f..359f, onValueChangeFinished = state::saveLook,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = p.accent, inactiveTrackColor = Color.White.copy(alpha = 0.1f)), modifier = Modifier.weight(1f))
-                    Text("${state.hue.roundToInt()}°", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(0.25f))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Glow", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.3f))
-                    Slider(state.glow, { v -> state.glow = v }, valueRange = 0f..1f, onValueChangeFinished = state::saveLook,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = p.accent, inactiveTrackColor = Color.White.copy(alpha = 0.1f)), modifier = Modifier.weight(1f))
-                    Text("${(state.glow * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(0.25f))
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                } }
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Wallpaper colors", style = MaterialTheme.typography.bodyLarge)
-                        Text("Material You picks the accent", style = MaterialTheme.typography.bodyMedium)
+                        Text("Glow", style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                        Text("How bright live elements shine", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                     }
-                    Switch(state.materialYou, { haptic(TICK); state.materialYou = it; if (it) state.disc = false; state.saveLook() }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+                    Text("${(state.glow * 100).roundToInt()}%", style = monoStyle(13f, p.mut))
                 }
+                Slider(value = state.glow, onValueChange = { v -> state.glow = v }, valueRange = 0f..1f, onValueChangeFinished = state::saveLook,
+                    colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent), modifier = Modifier.fillMaxWidth(),
+                    thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
+                SetRow("Wallpaper colors", "Material You picks the accent from your wallpaper", state.materialYou) { haptic(TICK); state.materialYou = it; if (it) state.disc = false; state.saveLook() }
             }
         }
         item {
-            Glass(Modifier.fillMaxWidth()) {
-                Label("Voice")
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Read replies aloud", style = MaterialTheme.typography.bodyLarge)
-                        Text("Typed questions too. Spoken ones are always answered aloud.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(state.readAloud, { haptic(TICK); state.readAloud = it; state.saveLook() }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
-                }
+            Panel("VOX-03", "Voice", Modifier.rise(2, born), status = if (state.readAloud) "Aloud" else "Quiet", statusColor = if (state.readAloud) Good else p.mut) {
+                SetRow("Read replies aloud", "Typed questions too. Spoken ones are always answered aloud.", state.readAloud, first = true) { haptic(TICK); state.readAloud = it; state.saveLook() }
             }
         }
-        if (!state.resident) item {
+        item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
-            Glass(Modifier.fillMaxWidth()) {
-                Label("Trips")
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Start trips where I am", style = MaterialTheme.typography.bodyLarge)
-                        Text("Sends this phone's location to your PC only with a drive question, like \"how far am I from…\". Off: trips start from home.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(state.tripHere, { on ->
-                        haptic(TICK)
-                        if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
-                        else { state.tripHere = false; state.saveTripHere() }
-                    }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+            Panel("PRV-04", "Privacy", Modifier.rise(3, born), status = "On this phone", statusColor = Good) {
+                if (!state.resident) SetRow("Start trips where I am", "Sends this phone's location to your PC only with a drive question. Off: trips start from home.", state.tripHere, first = true) { on ->
+                    haptic(TICK)
+                    if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                    else { state.tripHere = false; state.saveTripHere() }
+                }
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { haptic(CONFIRM); state.lock() }
+                    Btn(if (confirm) "Tap again to unpair" else "Unpair this phone", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Power) { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }
+                    if (confirm) Text("Deletes this phone's keys. Also remove it on the PC (Settings → Phone).", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                 }
             }
         }
-        item {
-            Glass(Modifier.fillMaxWidth()) {
-                Label("Connection")
-                Spacer(Modifier.height(12.dp))
-                Readout("PC", state.host)
-                Spacer(Modifier.height(12.dp))
-                Readout("Sign-in", "Fingerprint key · this phone only")
-            }
+    }
+}
+
+// .thm button: a swatch of the look's ground with its accent glowing in the middle
+@Composable
+private fun ThemeChip(name: String, color: Color, face: Color, on: Boolean, modifier: Modifier, pick: () -> Unit) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.tap(kind = CONFIRM, scale = 0.95f, onClick = pick).clip(shape).background(p.s1).border(if (on) 2.dp else 1.dp, if (on) p.accent else p.line, shape).padding(10.dp)
+        .semantics { contentDescription = "$name theme"; selected = on }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(face), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(36.dp)) { drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.7f), Color.Transparent)), size.minDimension / 2); drawCircle(color, 11.dp.toPx()) }
         }
-        item { PrimaryButton("Lock now") { haptic(CONFIRM); state.lock() } }
-        item {
-            Glass(Modifier.fillMaxWidth(), onClick = { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }, tint = Warn, radius = 18.dp) {
-                Text(if (confirm) "Tap again to unpair this phone" else "Unpair this phone", style = MaterialTheme.typography.titleMedium.copy(color = Warn))
-                Text("Deletes this phone's keys. Also remove it on the PC (Settings → Phone).", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
+        Text(name, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink))
     }
 }
 

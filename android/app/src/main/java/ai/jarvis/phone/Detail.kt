@@ -47,6 +47,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.layout.offset
+import kotlin.math.roundToInt
 
 // what "Ask Jarvis for more" asks, by card; fixed words, so nothing from a card's data is sent back as a question
 private val DEEPER = mapOf(
@@ -58,31 +73,53 @@ private val DEEPER = mapOf(
 )
 private val GPU = Color(0xFF5BE3D0)
 
+private val CODES = mapOf("weather" to "WX-01", "pc" to "SYS-02", "alerts" to "ALR-03", "news" to "NWS-04", "lists" to "LST-05")
+
 /** A card opened full screen. key is the card's own key ("pc", "weather@hero"), so it grows out of that card. */
 @Composable
 fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> Unit) {
     val kind = key.substringBefore('@')
-    // no second field here: the app's own field shows through, so opening a card starts no new simulation
-    Box(Modifier.expand(key).fillMaxSize().clip(RoundedCornerShape(26.dp)).background(LocalPalette.current.bg.copy(alpha = 0.72f))) {
-        run {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.tap(kind = null, onClick = onClose).size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) { Icon(Ic.Back, Ink, 18.dp) }
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (kind == "weather") "Weather" else TILE_NAMES[kind] ?: kind, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                    if (kind != "weather" && kind != "news") Box(Modifier.tap { state.refreshTile(kind) }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) { Icon(Ic.Spark, Muted, 18.dp) }
-                }
-                Spacer(Modifier.height(6.dp))
-                when (kind) {
-                    "weather" -> WeatherScreen(state.weather)
-                    "pc" -> PcDetail(state)
-                    "news" -> NewsDetail(state, ask)
-                    else -> TextDetail(state.tiles[kind])
-                }
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("Ask Jarvis for more") { ask(DEEPER[kind] ?: "Tell me more.") }
-                Spacer(Modifier.height(24.dp))
+    val p = LocalPalette.current
+    val scroll = rememberScrollState()
+    Box(Modifier.expand(key).fillMaxSize().background(p.bg)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 14.dp)) {
+            Spacer(Modifier.statusBarsPadding().height(80.dp))
+            when (kind) {
+                "weather" -> WeatherScreen(state.weather)
+                "pc" -> PcDetail(state)
+                "news" -> NewsDetail(state, ask)
+                else -> TextDetail(state.tiles[kind], kind, state.weather?.alerts.orEmpty().isNotEmpty())
             }
+            Spacer(Modifier.height(14.dp))
+            Btn("Ask Jarvis for more", BtnKind.P, Modifier.fillMaxWidth(), glyph = G.Spark) { ask(DEEPER[kind] ?: "Tell me more.") }
+            Spacer(Modifier.height(24.dp))
+        }
+        // .dtop: back, the panel's code, its title and how live it is, on a fade from the void
+        val t = state.tiles[kind]
+        val w = state.weather
+        Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to p.bg, 0.9f to p.bg, 1f to p.bg.copy(alpha = 0f))).statusBarsPadding()
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBtn(G.Back, "Back", onClick = onClose)
+            Spacer(Modifier.width(10.dp))
+            CodeChip(CODES[kind] ?: kind.uppercase().take(6))
+            Spacer(Modifier.width(10.dp))
+            Text(if (kind == "weather") "Weather" else TILE_NAMES[kind] ?: kind, Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.18).sp, color = p.ink), maxLines = 1)
+            val at = if (kind == "weather") w?.at else t?.at
+            if (at != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                // the same rule as Home: past 45 minutes it is "updated 2h ago", not live
+                // "Live" only for a reading under two minutes old; otherwise say when it was updated
+                // ticks with the clock; the PC goes stale with its own panel (PC_FRESH_MS), weather after 45 minutes
+                val age = rememberNow() - at
+                val stale = age > (if (kind == "pc") PC_FRESH_MS else 45 * 60_000L)
+                LiveDot(if (stale) Sun else Good); Spacer(Modifier.width(5.dp))
+                Text(if (age < 2 * 60_000) "Live" else if (stale && kind == "pc") "Last seen ${ago(at)} ago" else "Updated ${ago(at)} ago", style = monoStyle(11.5f, p.mut))
+            }
+            if (kind != "weather" && kind != "news") { Spacer(Modifier.width(6.dp)); IconBtn(G.Refresh, "Refresh") { state.refreshOne(kind, TILE_NAMES[kind] ?: "Panel") } }
+        }
+        // a dark band behind the system buttons, so content never scrolls under them
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(20.dp).background(Brush.verticalGradient(listOf(p.bg.copy(alpha = 0f), p.bg))))
+            Box(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding())
         }
     }
 }
@@ -92,69 +129,106 @@ private fun Updated(t: Tile) =
     Text("Updated ${ago(t.at)}${if (ago(t.at) == "now") "" else " ago"}${if (t.source.isNotEmpty()) " · from ${t.source}" else ""}", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp, color = Faint))
 
 @Composable
-private fun TextDetail(t: Tile?) {
-    Glass(Modifier.fillMaxWidth(), pad = 20.dp) {
-        if (t == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium) else { Rich(t.text); Spacer(Modifier.height(16.dp)); Updated(t) }
+private fun TextDetail(t: Tile?, kind: String = "", alertsOn: Boolean = false) {
+    val p = LocalPalette.current
+    Panel(CODES[kind] ?: "TXT", if (kind == "alerts") (if (alertsOn) "In effect" else "Storm alerts") else if (kind == "lists") "All lists" else "Detail", Modifier.fillMaxWidth(),
+        status = if (t == null) "Loading" else "Synced", statusColor = if (t == null) Sun else Good, age = t?.let { ago(it.at) } ?: "") {
+        if (t == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut)) else { Rich(t.text); PanelFoot(if (t.source.isNotEmpty()) "from ${t.source}" else "from your PC", "updated ${ago(t.at)}") }
     }
 }
 
-// PC health: the live rings, a graph of the load since the app opened (sampled every 30 s while this is open), and every reading
+// PC health: the live rings, a graph of the load since the app opened (sampled every 30 s while this is open) that you
+// can scrub, series you can switch off, and every reading
 @Composable
 private fun PcDetail(state: AppState) {
     val p = LocalPalette.current
     LaunchedEffect(Unit) { while (true) { state.refreshTile("pc"); delay(30000) } }
     val t = state.tiles["pc"]
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Glass(Modifier.fillMaxWidth(), pad = 20.dp) {
-            val m = t?.let { meters(it.text) }.orEmpty()
-            if (m.isEmpty()) Text(t?.text ?: "Loading…", style = MaterialTheme.typography.bodyMedium)
-            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { m.forEach { (k, v) -> Ring(k, v, 78.dp, if (v > 85) Warn else if (k == "GPU") GPU else if (k == "RAM") Sun else p.accent) } }
+    // series colours that carry no status meaning (green/red are for OK/busy)
+    val colors = listOf(p.accent, RamSeries, GpuSeries)
+    val names = listOf("CPU", "RAM", "GPU")
+    var on by remember { mutableStateOf(listOf(true, true, true)) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val m = t?.let { meters(it.text) }.orEmpty().toMap()
+        Panel("NOW", "Load now", Modifier.fillMaxWidth(), status = if (state.linked == false) "Offline" else if (t != null && System.currentTimeMillis() - t.at > PC_FRESH_MS) "Last seen" else if (state.pcHot.isNotEmpty()) "Busy" else "OK",
+            statusColor = if (state.linked == false || state.pcHot.isNotEmpty()) Warn else Good, age = t?.let { ago(it.at) } ?: "") {
+            if (m.isEmpty()) Text(t?.text ?: "Loading…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { names.forEachIndexed { i, k -> m[k]?.let { v -> Ring(k, v, 78.dp, if (k in state.pcHot) Warn else colors[i]) } } }
         }
-        Glass(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("Load", Modifier.weight(1f))
-                Legend("CPU", p.accent); Spacer(Modifier.width(10.dp)); Legend("RAM", Sun); Spacer(Modifier.width(10.dp)); Legend("GPU", GPU)
-            }
-            Spacer(Modifier.height(12.dp))
-            val h = state.pcHistory
-            if (h.size < 2) Text("The graph fills in while this screen is open (a reading every 30 seconds).", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp))
-            else LoadGraph(h, listOf(p.accent, Sun, GPU))
-            if (h.size >= 2) { Spacer(Modifier.height(6.dp)); Text("${h.size} readings · ${ago(h.first().at)} to now", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp, color = Faint)) }
-        }
-        if (t != null) Glass(Modifier.fillMaxWidth()) {
-            Label("Readings")
-            Spacer(Modifier.height(6.dp))
-            statRows(t.text).forEachIndexed { i, (k, v) ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
-                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
-                    Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), modifier = Modifier.width(96.dp))
-                    Text(v, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp, color = Ink.copy(alpha = 0.9f)), modifier = Modifier.weight(1f))
+        val h = state.pcHistory
+        Panel("HIST", "Load history", Modifier.fillMaxWidth(), status = if (h.size < 2) "Collecting" else "${h.size} readings, every 30 s", statusColor = p.accent, age = "") {
+            if (h.size < 2) Text("The graph fills in while this screen is open: a reading every 30 seconds.", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = p.mut))
+            else LoadGraph(h, colors, on, names)
+            // .lg: tap a series to hide it
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                names.forEachIndexed { i, k ->
+                    Row(Modifier.tap(kind = TICK, scale = 0.94f) { on = on.toMutableList().also { it[i] = !it[i] } }.graphicsLayer { alpha = if (on[i]) 1f else 0.4f }
+                        .height(44.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp)
+                        .semantics { role = androidx.compose.ui.semantics.Role.Switch; selected = on[i]; contentDescription = "$k series" },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(colors[i]))
+                        Spacer(Modifier.width(6.dp))
+                        Text(k, style = monoStyle(12f, p.ink))
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Updated(t)
+        }
+        if (t != null) Panel("SENS", "Readings", Modifier.fillMaxWidth()) {
+            // the rings already show the percentages: here only what they don't (temperatures, network, disk, drives)
+            pcReadings(t.text).forEachIndexed { i, (k, v) ->
+                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
+                    Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = p.ink), modifier = Modifier.width(96.dp))
+                    Text(v, style = monoStyle(13.5f, p.ink), modifier = Modifier.weight(1f))
+                }
+            }
+            PanelFoot(if (t.source.isNotEmpty()) "from ${t.source}" else "from your PC", "updated ${ago(t.at)}")
         }
     }
 }
 
+// the load graph: drag along it to read any moment (.chart scrub), a tooltip over the line and the numbers below
 @Composable
-private fun Legend(k: String, c: Color) = Row(verticalAlignment = Alignment.CenterVertically) { Dot(c, 6.dp); Spacer(Modifier.width(4.dp)); Text(k, style = MaterialTheme.typography.labelSmall) }
-
-@Composable
-private fun LoadGraph(h: List<PcSample>, colors: List<Color>) {
-    Canvas(Modifier.fillMaxWidth().height(140.dp)) {
-        for (k in 1..3) { val y = size.height * k / 4f; drawLine(Hairline, Offset(0f, y), Offset(size.width, y), 1f) }
+private fun LoadGraph(h: List<PcSample>, colors: List<Color>, on: List<Boolean>, names: List<String>) {
+    val p = LocalPalette.current
+    var sel by remember(h.size) { mutableStateOf(h.size - 1) }
+    val i = sel.coerceIn(0, h.size - 1)
+    val tm = rememberTextMeasurer()
+    val haptic = rememberHaptics()
+    Canvas(Modifier.padding(top = 30.dp).fillMaxWidth().height(150.dp).pointerInput(h.size) {
+        fun pick(x: Float) { val k = ((x / size.width) * (h.size - 1)).roundToInt().coerceIn(0, h.size - 1); if (k != sel) { sel = k; haptic(TICK) } }
+        detectTapGestures { pick(it.x) }
+    }.pointerInput(h.size) {
+        detectHorizontalDragGestures { c, _ -> val k = ((c.position.x / size.width) * (h.size - 1)).roundToInt().coerceIn(0, h.size - 1); if (k != sel) { sel = k; haptic(TICK) } }
+    }) {
+        for (k in 0..4) { val y = size.height * k / 4f; drawLine(p.line, Offset(0f, y), Offset(size.width, y), 1f) }
         val series = listOf(h.map { it.cpu }, h.map { it.ram }, h.map { it.gpu })
+        val x = { k: Int -> size.width * k / (h.size - 1).coerceAtLeast(1) }
         series.forEachIndexed { si, vals ->
-            if (vals.count { it != null } < 2) return@forEachIndexed
+            if (!on[si] || vals.count { it != null } < 2) return@forEachIndexed
             val path = Path(); var started = false
-            vals.forEachIndexed { i, v ->
+            vals.forEachIndexed { k, v ->
                 if (v == null) return@forEachIndexed
-                val x = size.width * i / (vals.size - 1).coerceAtLeast(1); val y = size.height * (1 - v / 100f)
-                if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+                val y = size.height * (1 - v / 100f)
+                if (!started) { path.moveTo(x(k), y); started = true } else path.lineTo(x(k), y)
             }
-            drawPath(path, colors[si], style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, colors[si], style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
+            vals[i]?.let { v -> drawCircle(p.bg, 4.5.dp.toPx(), Offset(x(i), size.height * (1 - v / 100f))); drawCircle(colors[si], 3.dp.toPx(), Offset(x(i), size.height * (1 - v / 100f))) }
         }
+        drawLine(p.line2, Offset(x(i), 0f), Offset(x(i), size.height), 1.dp.toPx())
+        val label = if (i == h.size - 1) "now" else ago(h[i].at) + " ago"
+        val lay = tm.measure(label, androidx.compose.ui.text.TextStyle(fontFamily = Mono, fontSize = 11.5.sp, color = p.ink))
+        val bw = lay.size.width + 16.dp.toPx(); val bh = lay.size.height + 6.dp.toPx()
+        val bx = (x(i) - bw / 2).coerceIn(0f, size.width - bw); val by = -bh - 6.dp.toPx()
+        drawRoundRect(p.s3, Offset(bx, by), Size(bw, bh), CornerRadius(8.dp.toPx()))
+        drawRoundRect(p.line2, Offset(bx, by), Size(bw, bh), CornerRadius(8.dp.toPx()), style = Stroke(1.dp.toPx()))
+        drawText(lay, topLeft = Offset(bx + 8.dp.toPx(), by + 3.dp.toPx()))
+    }
+    // the rings above already say "now": the readout shows only once the user reads back in time
+    if (i != h.size - 1) ReadoutBox {
+        Text(if (i == h.size - 1) "Now" else ago(h[i].at) + " ago", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, color = p.ink))
+        val s = h[i]
+        listOf(s.cpu, s.ram, s.gpu).forEachIndexed { k, v -> if (on[k] && v != null) Text(androidx.compose.ui.text.buildAnnotatedString { append(names[k] + " "); pushStyle(androidx.compose.ui.text.SpanStyle(color = p.ink)); append("$v%"); pop() }, style = monoStyle(12.5f, p.mut)) }
     }
 }
 
@@ -189,45 +263,34 @@ private fun NewsDetail(state: AppState, ask: (String) -> Unit) {
         }.onFailure { e -> if (e is ApiError && e.status == 404) old = true else { failed = "News is not available right now."; items = emptyList() } }
     }
     if (old) { OldNews(state, ask); return }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (name in sections) {
-                val on = name == section
-                Text(name, Modifier.tap { section = name }.clip(RoundedCornerShape(16.dp)).background(if (on) p.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
-                    .border(0.7.dp, if (on) p.accent else Hairline, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelLarge.copy(color = if (on) p.accentSoft else Ink))
-            }
-        }
+    Column {
+        if (sections.isNotEmpty()) UnderlineTabs(sections, sections.indexOf(section).coerceAtLeast(0), Modifier.padding(top = 4.dp, bottom = 6.dp).offset(x = (-14).dp).fillMaxWidth(1f)) { section = sections[it] }
         val list = items
         val what = section.ifEmpty { "headlines" }
-        when {
-            list == null -> Glass(Modifier.fillMaxWidth()) { Text("Loading $what…", style = MaterialTheme.typography.bodyMedium) }
-            list.isEmpty() -> Glass(Modifier.fillMaxWidth()) { Text(failed ?: "No stories in this section right now.", style = MaterialTheme.typography.bodyMedium) }
-            else -> list.forEachIndexed { i, s ->
-                Glass(Modifier.fillMaxWidth(), onClick = { open = if (open == i) null else i }, pad = 16.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label(s.source, Modifier.weight(1f), color = p.accentSoft)
-                        Text(newsAge(s.published), style = MaterialTheme.typography.labelSmall.copy(color = Faint))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(s.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = if (i == 0) 19.sp else 16.sp, lineHeight = if (i == 0) 25.sp else 22.sp))
-                    AnimatedVisibility(open == i, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        Column {
-                            if (s.summary.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Text(s.summary, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = Ink.copy(alpha = 0.85f))) }
-                            Spacer(Modifier.height(14.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Glass(Modifier.weight(1f), onClick = { ask(askAbout(s.title, s.source)) }, tint = p.accent, radius = 16.dp, pad = 12.dp) {
-                                    Text("Ask Jarvis", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                                }
-                                val link = s.link
-                                if (link != null) Glass(Modifier.weight(1f), onClick = { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) } }, radius = 16.dp, pad = 12.dp) {
-                                    Text("Read on the site", style = MaterialTheme.typography.titleSmall)
+        Panel("NWS-04", what, Modifier.fillMaxWidth().padding(top = 8.dp), status = when { list == null -> "Loading"; list.isEmpty() -> "Empty"; else -> "${list.size} stories" },
+            statusColor = if (list.isNullOrEmpty()) Sun else p.accent) {
+            when {
+                list == null -> Text("Loading $what…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
+                list.isEmpty() -> Text(failed ?: "No stories in this section right now.", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
+                else -> list.forEachIndexed { i, s ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+                    Column(Modifier.fillMaxWidth().tap(kind = TICK, scale = 0.985f) { open = if (open == i) null else i }.padding(vertical = 10.dp)) {
+                        Text((s.source + newsAge(s.published).let { if (it.isEmpty()) "" else " · $it" }).uppercase(), style = monoStyle(11f, androidx.compose.ui.graphics.lerp(p.mut, p.accent, 0.7f), track = 0.08f), maxLines = 1)
+                        Text(s.title, Modifier.padding(top = 3.dp), style = androidx.compose.ui.text.TextStyle(fontSize = if (i == 0) 18.sp else 15.sp, lineHeight = if (i == 0) 24.sp else 20.25.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, color = p.ink))
+                        AnimatedVisibility(open == i, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Column {
+                                if (s.summary.isNotEmpty()) Text(s.summary, Modifier.padding(top = 8.dp), style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = p.mut))
+                                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Btn("Ask Jarvis", BtnKind.P, Modifier.weight(1f), glyph = G.Spark) { ask(askAbout(s.title, s.source)) }
+                                    val link = s.link
+                                    if (link != null) Btn("Read on site", BtnKind.S, Modifier.weight(1f), glyph = G.Link) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) } }
                                 }
                             }
                         }
                     }
                 }
             }
+            PanelFoot("Wire · independent · reporters · commentators", "tap a story")
         }
     }
 }
