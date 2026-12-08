@@ -212,8 +212,6 @@ private fun LoadGraph(h: List<PcSample>, colors: List<Color>, on: List<Boolean>,
         val hotY = size.height * (1 - PC_HOT / 100f)
         drawLine(Warn.copy(alpha = 0.55f), Offset(0f, hotY), Offset(size.width, hotY), 1.dp.toPx(),
             pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
-        val hl = tm.measure("busy $PC_HOT%", axis.copy(color = Warn))
-        drawText(hl, topLeft = Offset(size.width - hl.size.width - 16.dp.toPx(), hotY + 2.dp.toPx()))
         val series = listOf(h.map { it.cpu }, h.map { it.ram }, h.map { it.gpu })
         val x = { k: Int -> size.width * k / (h.size - 1).coerceAtLeast(1) }
         series.forEachIndexed { si, vals ->
@@ -227,6 +225,11 @@ private fun LoadGraph(h: List<PcSample>, colors: List<Color>, on: List<Boolean>,
             drawPath(path, colors[si], style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
             vals[i]?.let { v -> drawCircle(p.bg, 4.5.dp.toPx(), Offset(x(i), size.height * (1 - v / 100f))); drawCircle(colors[si], 3.dp.toPx(), Offset(x(i), size.height * (1 - v / 100f))) }
         }
+        // the busy label sits at the left, past the % scale, on a backing so a line near 90% can't run through it
+        val hl = tm.measure("busy $PC_HOT%", axis.copy(color = Warn))
+        val hx = tm.measure("100%", axis).size.width + 8.dp.toPx(); val hy = hotY + 2.dp.toPx()
+        drawRoundRect(p.bg.copy(alpha = 0.85f), Offset(hx - 3.dp.toPx(), hy), Size(hl.size.width + 6.dp.toPx(), hl.size.height.toFloat()), CornerRadius(3.dp.toPx()))
+        drawText(hl, topLeft = Offset(hx, hy))
         drawLine(p.line2, Offset(x(i), 0f), Offset(x(i), size.height), 1.dp.toPx())
         val label = if (i == h.size - 1) "now" else ago(h[i].at) + " ago"
         val lay = tm.measure(label, androidx.compose.ui.text.TextStyle(fontFamily = Mono, fontSize = 11.5.sp, color = p.ink))
