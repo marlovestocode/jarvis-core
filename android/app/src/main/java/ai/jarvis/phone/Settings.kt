@@ -62,7 +62,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
     val born = remember { System.currentTimeMillis() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Panel("DEV-01", "This phone", Modifier.rise(0, born), status = if (state.linked == false) "Unreachable" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {
+            Panel("DEV-01", "This phone", Modifier.rise(0, born), status = if (state.linked == false) "PC offline" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Orb(52.dp, mood = state.mood)
                     Spacer(Modifier.width(14.dp))

@@ -227,7 +227,8 @@ fun Panel(
             .semantics(mergeDescendants = onClick != null) { if (onClick != null) { role = Role.Button; contentDescription = listOf(title, status, age).filter { it.isNotBlank() }.joinToString(", ") } },
     ) {
         Rail(code, title, status, statusColor, age, actions, compact)
-        Column(Modifier.fillMaxWidth().padding(body), content = content)
+        // the PC is offline: the reading is the last one it sent, so it goes grey (the rail keeps its colour and says "Offline")
+        Column(Modifier.fillMaxWidth().stale(LocalStale.current).padding(body), content = content)
     }
 }
 
@@ -527,7 +528,7 @@ fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val c = when (state.linked) { true -> Good; false -> Warn; null -> Sun }
                     LiveDot(c, glow = true); Spacer(Modifier.width(6.dp))
-                    val base = when (state.linked) { true -> "Linked · private"; false -> "PC unreachable"; null -> "Linking…" }
+                    val base = when (state.linked) { true -> "Linked · private"; false -> "PC offline"; null -> "Linking…" }
                     AnimatedContent(if (state.linked == false) base else sub ?: base, transitionSpec = { fadeIn(tween(200, 180)) togetherWith fadeOut(tween(180)) }, label = "lk") { s ->
                         Text(s, style = monoStyle(12f, p.mut), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -652,7 +653,7 @@ fun Drawer(visible: Boolean, state: AppState, sections: List<Pair<String, List<D
                     Text("JARVIS", style = monoStyle(14f, p.ink, FontWeight.Medium, 0.32f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LiveDot(if (state.linked == false) Warn else Good, glow = true); Spacer(Modifier.width(6.dp))
-                        Text(if (state.linked == false) "PC unreachable" else "Linked · private", style = monoStyle(12f, p.mut))
+                        Text(if (state.linked == false) "PC offline" else "Linked · private", style = monoStyle(12f, p.mut))
                     }
                 }
             }

@@ -86,12 +86,15 @@ fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> U
         if (kind == "weather") state.weather?.let { w -> WeatherAmbient(skyOf(w.cond), w.isDay, Modifier.fillMaxSize(), wind = w.wind, animate = rememberMotionOn(), strength = 0.7f) }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 14.dp)) {
             Spacer(Modifier.statusBarsPadding().height(80.dp))
-            when (kind) {
+            // the same offline strip as the tabs, in the page's flow so it never covers it; the page under it goes grey
+            OfflineBar(state, state.linked == false, Modifier.padding(bottom = 12.dp))
+            // greyed once here; the panels inside are told not to grey themselves again
+            Column(Modifier.stale(LocalStale.current)) { androidx.compose.runtime.CompositionLocalProvider(LocalStale provides false) { when (kind) {
                 "weather" -> WeatherScreen(state)
                 "pc" -> PcDetail(state)
                 "news" -> NewsDetail(state, ask)
                 else -> TextDetail(state.tiles[kind], kind, state.weather?.alerts.orEmpty().isNotEmpty())
-            }
+            } } }
             Spacer(Modifier.height(14.dp))
             Btn("Ask Jarvis for more", BtnKind.P, Modifier.fillMaxWidth(), glyph = G.Spark) { ask(DEEPER[kind] ?: "Tell me more.") }
             Spacer(Modifier.height(24.dp))
@@ -112,9 +115,11 @@ fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> U
                 // "Live" only for a reading under two minutes old; otherwise say when it was updated
                 // ticks with the clock; the PC goes stale with its own panel (PC_FRESH_MS), weather after 45 minutes
                 val age = rememberNow() - at
-                val stale = age > (if (kind == "pc") PC_FRESH_MS else 45 * 60_000L)
-                LiveDot(if (stale) Sun else Good); Spacer(Modifier.width(5.dp))
-                Text(if (age < 2 * 60_000) "Live" else if (stale && kind == "pc") "Last seen ${ago(at)} ago" else "Updated ${ago(at)} ago", style = monoStyle(11.5f, p.mut))
+                val off = state.linked == false
+                val stale = off || age > (if (kind == "pc") PC_FRESH_MS else 45 * 60_000L)
+                LiveDot(if (off) Warn else if (stale) Sun else Good); Spacer(Modifier.width(5.dp))
+                // offline: never "Live", whatever the reading's age; it is the last thing the PC sent
+                Text(if (!off && age < 2 * 60_000) "Live" else if (off || kind == "pc" && stale) "Last seen ${ago(at).let { if (it == "now") "just now" else "$it ago" }}" else "Updated ${ago(at)} ago", style = monoStyle(11.5f, p.mut))
             }
             if (kind != "weather" && kind != "news") { Spacer(Modifier.width(6.dp)); IconBtn(G.Refresh, "Refresh") { state.refreshOne(kind, TILE_NAMES[kind] ?: "Panel") } }
         }

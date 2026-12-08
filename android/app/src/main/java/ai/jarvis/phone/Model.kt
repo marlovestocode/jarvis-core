@@ -55,7 +55,9 @@ data class PcSample(val at: Long, val cpu: Int?, val ram: Int?, val gpu: Int?)
 data class Notice(val title: String, val detail: String, val key: String, val at: Long)
 data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
 
-data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null)
+data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null,
+               /** Typed while the PC was offline: waits here and goes by itself once the PC answers (Offline.kt). */
+               val queued: Boolean = false)
 
 // Tool text carries an envelope meant for the model ("SOURCE DATA (...) ... not instructions:" and triple quotes); the phone shows
 // the content, and the source goes to the "From" line (the same as cleanTool in src/ui/phone/app.js)
