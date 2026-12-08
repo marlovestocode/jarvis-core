@@ -34,7 +34,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
     private val appCtx = ctx.applicationContext
-    init { Feel.init(appCtx) }
+    init { Feel.init(appCtx); Gestures.init(appCtx); Flip.onFaceDown.add { hush() } }   // face down: he stops mid-sentence
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -489,6 +489,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     var speakingId by mutableStateOf<Long?>(null)
     private var sayJob: Job? = null
+    private var says = 0
     /**
      * A reply read aloud in Jarvis's voice (Kokoro on the PC). It used to send the whole reply and wait for all of it to be
      * voiced before a sound played; now the first sentence goes alone and starts at once, and each next part is voiced
@@ -496,7 +497,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
      */
     fun say(text: String, id: Long? = null) {
         sayJob?.cancel()
+        if (Gestures.muted) { speakingId = null; return }   // face down (Gestures.kt): the reply stays on screen, unspoken
         sayJob = scope.launch {
+            val hold = "say" + (++says)   // its own tag: a cancelled reply's release can't end the next one's watch
+            Flip.hold(appCtx, hold)
             speakingId = id
             val parts = speechChunks(plain(text).take(1200))
             val ready = Channel<ByteArray>(1)
@@ -505,7 +509,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
                 finally { ready.close() }
             }
-            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null }
+            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null; Flip.release(hold) }
         }
     }
     /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
