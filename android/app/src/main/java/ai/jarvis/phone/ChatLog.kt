@@ -127,7 +127,9 @@ object ChatLogs {
 
     /** The live chat as a saved conversation: no "…" placeholder and no retry notices (they only make sense in the moment). */
     fun fromChat(id: String, msgs: List<Msg>): Convo =
-        Convo(id, msgs.filter { it.text.isNotBlank() && it.text != "…" && it.ask == null }.map { Line(it.at, it.mine, it.text, it.notice, it.sources) })
+        // a photo question keeps its words with a camera mark; the picture itself is never saved
+        Convo(id, msgs.filter { (it.text.isNotBlank() || it.photo != null) && it.text != "…" && it.ask == null }
+            .map { Line(it.at, it.mine, if (it.photo != null) "📷 " + it.text.ifBlank { "Photo" } else it.text, it.notice, it.sources) })
 
     /** "Today", "Yesterday", or the date, for grouping the list. */
     fun dayLabel(at: Long, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {

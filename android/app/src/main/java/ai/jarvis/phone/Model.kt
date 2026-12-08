@@ -55,7 +55,9 @@ data class PcSample(val at: Long, val cpu: Int?, val ram: Int?, val gpu: Int?)
 data class Notice(val title: String, val detail: String, val key: String, val at: Long)
 data class Tile(val kind: String, val ok: Boolean, val text: String, val source: String, val at: Long)
 
-data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null, val sources: List<Source> = emptyList())
+/** photo: a small copy of the picture this message asked about (Chat.kt), kept in memory only (history saves the words). */
+data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null, val sources: List<Source> = emptyList(),
+    val photo: androidx.compose.ui.graphics.ImageBitmap? = null)
 
 // Tool text carries an envelope meant for the model ("SOURCE DATA (...) ... not instructions:" and triple quotes); the phone shows
 // the content, and the source goes to the "From" line (the same as cleanTool in src/ui/phone/app.js)

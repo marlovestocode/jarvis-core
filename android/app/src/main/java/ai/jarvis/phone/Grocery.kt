@@ -1,13 +1,7 @@
 package ai.jarvis.phone
 
 import androidx.compose.ui.focus.focusRequester
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,7 +53,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 
@@ -315,7 +308,7 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean, scanNo
     var shot by remember { mutableStateOf<File?>(null) }
     fun send(uri: Uri, temp: File?) {
         scope.launch {
-            val b64 = withContext(Dispatchers.Default) { runCatching { receiptJpeg(ctx, uri) }.getOrNull() }
+            val b64 = withContext(Dispatchers.Default) { runCatching { photoJpeg(ctx, uri) }.getOrNull() }
             temp?.delete()   // the photo never stays on the phone
             if (b64 == null) state.note = "That photo could not be opened." else state.readReceipt(b64)
         }
@@ -377,29 +370,3 @@ private fun ReceiptReview(state: AppState, d: ReceiptDraft, list: String) {
     }
 }
 
-// A photo → a JPEG of at most 1600 px on its long side and under 1.4 MB, turned upright, as base64 (the PC takes 1.5 MB at most)
-private fun receiptJpeg(ctx: Context, uri: Uri): String? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    val long = maxOf(bounds.outWidth, bounds.outHeight)
-    if (long <= 0) return null
-    var sample = 1
-    while (long / (sample * 2) >= 1600) sample *= 2
-    val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return null
-    val turn = ctx.contentResolver.openInputStream(uri)?.use {
-        when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f
-        }
-    } ?: 0f
-    val scale = minOf(1f, 1600f / maxOf(raw.width, raw.height))
-    val m = Matrix().apply { if (scale < 1f) postScale(scale, scale); if (turn != 0f) postRotate(turn) }
-    val bmp = if (scale < 1f || turn != 0f) Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true) else raw
-    var q = 85
-    var bytes: ByteArray
-    do {
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
-        bytes = out.toByteArray(); q -= 10
-    } while (bytes.size > 1_400_000 && q >= 35)
-    return if (bytes.size > 1_500_000) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
-}
