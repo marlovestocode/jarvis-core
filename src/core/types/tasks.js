@@ -28,6 +28,7 @@
  * @property {string} tool
  * @property {Record<string, any>} [args]  may hold Ref values at any depth
  * @property {Expect} [expect]
+ * @property {string} [label]   a few plain words for the phone's checklist
  */
 
 /**
@@ -37,6 +38,7 @@
  * @property {string} tool
  * @property {Record<string, any>} args
  * @property {Expect} [expect]
+ * @property {string} [label]               at most 80 characters, shown on the phone's agent checklist
  * @property {StepStatus} status
  * @property {number} attempts              tool calls made in the latest run of this step (at most 2)
  * @property {number} [calls]               tool calls ever made for this step: the journal key is taskId:stepId:calls (old files: absent)
@@ -60,6 +62,7 @@
  * @property {number} replans               at most 2
  * @property {Step[]} steps
  * @property {boolean} [tainted]            read outside text: keeps the taint in every later turn that runs it
+ * @property {boolean} [hold]               planned from the phone: does not run until the owner approves it there (runner start hold)
  */
 
 /** @typedef {{ id: string, title: string, status: TaskStatus, updated: number }} TaskSummary  store.list() */
@@ -109,8 +112,8 @@
 
 /**
  * @typedef {object} TaskRunner
- * @property {(o: { title?: string, steps: StepInput[], turn?: import('./tools').ToolTurn, sessionId?: string, signal?: AbortSignal }) => Promise<TaskRunResult>} start
- * @property {(id: string, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} resume
+ * @property {(o: { title?: string, steps: StepInput[], turn?: import('./tools').ToolTurn, sessionId?: string, signal?: AbortSignal, hold?: boolean }) => Promise<TaskRunResult>} start
+ * @property {(id: string, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal, approved?: boolean }) => Promise<TaskRunResult>} resume
  * @property {(id: string, steps: StepInput[], o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} replan
  * @property {(id?: string, o?: { turn?: import('./tools').ToolTurn }) => { ok: boolean, text: string }} status
  * @property {(r: import('./confirm').ResolvedEvent) => string | undefined} onConfirmResolved

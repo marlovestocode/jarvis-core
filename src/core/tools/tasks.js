@@ -9,6 +9,7 @@ const STEPS = {
     properties: {
       tool: { type: 'string' },
       args: { type: 'object' },
+      label: { type: 'string', description: 'a few plain words the user sees for this step on their checklist, e.g. "Check Saturday\'s weather"' },
       expect: { type: 'object', description: 'optional check on the result, exactly one of: nonEmpty:true, contains:"text" (anywhere), startsWith:"text" (result begins with it). Prefer these. matches (regex) is refused if long or risky.' },
     },
     required: ['tool'],
@@ -24,7 +25,9 @@ function createTaskTools({ runner }) {
     risk: 'safe',   // the steps themselves are checked by the tool runner
     timeoutMs: 30000,   // starts the task and returns; the run itself is not under this timer
     async run({ title, steps } = {}, ctx = {}) {
-      const res = await runner.start({ title, steps, turn: ctx.turn, signal: ctx.signal, sessionId: ctx.sessionId });
+      // planned in the owner's phone chat: saved as a checklist on the phone's agent screen and run only after he taps Approve there
+      const hold = ctx.turn?.channel === 'phone';
+      const res = await runner.start({ title, steps, turn: ctx.turn, signal: ctx.signal, sessionId: ctx.sessionId, ...(hold ? { hold: true } : {}) });
       return res.text;
     },
   };
@@ -37,6 +40,8 @@ function createTaskTools({ runner }) {
     risk: 'safe',
     timeoutMs: 30000,
     async run({ id, action, steps } = {}, ctx = {}) {
+      // from the phone chat nothing starts a run: the owner's Approve tap on the agent screen does (phone server /api/task/approve)
+      if (ctx.turn?.channel === 'phone' && (action === 'resume' || action === 'replan')) return 'From the phone, a task runs only when the owner taps Approve on its checklist in the Agent screen. Tell him that; for a failed task, plan a new one with task_run.';
       const opts = { turn: ctx.turn, signal: ctx.signal, sessionId: ctx.sessionId };
       let res;
       switch (action) {

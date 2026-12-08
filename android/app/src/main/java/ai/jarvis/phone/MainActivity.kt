@@ -209,6 +209,7 @@ fun Shell(state: AppState) {
             "do" -> { overlay = null; tab = Tab.Do }
             "list", "list+", "receipt" -> { overlay = null; tab = Tab.Do; WidgetNav.listMode = when (where) { "list+" -> "add"; "receipt" -> if (state.resident) "" else "scan"; else -> "" }; WidgetNav.list = arg.ifBlank { null } }
             "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
+            "agent" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.agent = true }
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
@@ -310,6 +311,8 @@ fun Shell(state: AppState) {
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
+                // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
+                if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },
                 DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null && !state.knowsOpen) { state.knowsOpen = false; go(Tab.You) },
                 // what Jarvis has learned about the owner (KnowsScreen): never on a resident's phone
                 if (state.resident) null else DrawerItem(G.Spark, "Jarvis knows", "MEM", tab == Tab.You && overlay == null && state.knowsOpen) { go(Tab.You); state.openKnows() },

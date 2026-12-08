@@ -27,6 +27,8 @@ const REMOTE_WRITE_ON_PURPOSE = {
   trip_cancel: "cancels the owner's own planned drive from the phone; owner-approved 2026-12-05",
   vehicle_set: "sets the owner's own car (EPA MPG and tank lookup) from the paired phone only, never Discord; owner-approved 2026-12-06",
   more_skills: 'loads a skill group for this turn only; changes no state outside the turn',
+  task_run: "agent mode, paired phone only (PHONE_ONLY): saves the plan as a held task that runs only after the owner taps Approve; its steps run under this same list. Added 2026-12-08 in the agent-mode PR, for the owner's review",
+  task_control: "agent mode, paired phone only: status, pause, cancel, replan; a held task is never started by it (runner resume refuses a tainted turn). Added 2026-12-08 for the owner's review",
 };
 // declared nothing, so toolContract fails closed to 'write' although the tool only reads (a contract gap, not an allowlist error)
 const UNDECLARED_READS = ['web_open', 'memory_list', 'self_config', 'connectivity_status'];

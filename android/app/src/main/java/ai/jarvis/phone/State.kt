@@ -1020,6 +1020,103 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // ---------- agent mode (Agent.kt): the PC's tasks as a checklist, owner only ----------
+    val agentTasks = mutableStateListOf<AgentSummary>()
+    /** The task open on the Agent pane, as the PC last described it. */
+    var agentTask by mutableStateOf<AgentTask?>(null)
+        private set
+    var agentPlanning by mutableStateOf(false)
+        private set
+    /** The task an approve, pause or cancel is waiting on (the PC and maybe the fingerprint), so the buttons wait too. */
+    var agentActing by mutableStateOf<String?>(null)
+        private set
+    /** Jarvis's own answer when he did not plan a task (one lookup was enough, or he could not), shown under the box. */
+    var agentReply by mutableStateOf<String?>(null)
+    /** What the last approve, pause or cancel did, shown on the task card. */
+    var agentNote by mutableStateOf<String?>(null)
+
+    /** The recent tasks; open: also show the one that leads (still needs something, else the newest) unless another is open. */
+    fun loadTasks(open: Boolean = false) {
+        if (resident || phase != Phase.Ready) return
+        scope.launch {
+            runCatching { api.post("/api/tasks") }.onSuccess { j ->
+                val list = AgentSummary.parse(j)
+                agentTasks.clear(); agentTasks.addAll(list)
+                val cur = agentTask?.id?.takeIf { id -> list.any { it.id == id } }
+                (cur ?: Agent.lead(list)?.id)?.let { if (open || cur != null) openTask(it, quiet = true) }
+            }.onFailure { onFail(it) }
+        }
+    }
+    fun openTask(id: String, quiet: Boolean = false) {
+        if (resident || !Agent.ID.matches(id)) return
+        if (!quiet) agentNote = null
+        scope.launch {
+            runCatching { api.post("/api/task", JSONObject().put("id", id)) }.onSuccess { j -> showTask(AgentTask.parse(j)) }
+                .onFailure { e -> if (e is ApiError && e.status == 404) { if (agentTask?.id == id) agentTask = null; agentTasks.removeAll { it.id == id } } else onFail(e) }
+        }
+    }
+    private fun showTask(t: AgentTask?) {
+        if (t == null) return
+        agentTask = t
+        val i = agentTasks.indexOfFirst { it.id == t.id }
+        val s = AgentSummary(t.id, t.title, t.status, t.hold, t.done, t.steps.size, t.updated)
+        if (i >= 0) agentTasks[i] = s else agentTasks.add(0, s)
+    }
+    /** Asks Jarvis to plan the request as a task. Nothing runs: the plan comes back held, for Approve. */
+    fun planTask(text: String) {
+        if (resident || phase != Phase.Ready || agentPlanning) return
+        agentPlanning = true; agentReply = null; agentNote = null
+        scope.launch {
+            val before = agentTasks.map { it.id }.toSet()
+            try {
+                val r = api.post("/api/task/plan", JSONObject().put("text", text), timeoutMs = 180000)
+                val reply = Sources.withoutList(r.optString("reply").trim())
+                val j = api.post("/api/tasks")
+                val list = AgentSummary.parse(j)
+                agentTasks.clear(); agentTasks.addAll(list)
+                val made = list.firstOrNull { it.id !in before }
+                if (made != null) { openTask(made.id, quiet = true); Feel.cue(Cue.Reply) }
+                else agentReply = reply.ifEmpty { r.optString("error").ifEmpty { "Jarvis didn't make a plan. Try saying it another way." } }
+            } catch (e: ApiError) {
+                // a PC without this change answers 404: say so, rather than "not found"
+                agentReply = when { unreachable(e) -> "Can't reach the PC."; e.status == 404 -> "Jarvis on your PC doesn't have agent mode yet. Update it, then try again."; else -> e.message }
+                onFail(e)
+            }
+            catch (e: Exception) { agentReply = "Can't reach the PC."; onFail(e) }
+            finally { agentPlanning = false }
+        }
+    }
+    /** Approve: runs a held plan or a paused task, or answers the task's waiting question yes. The PC asks for the fingerprint
+     *  ({ confirm, action }) whenever a step would change something, and that exact action is signed. */
+    fun approveTask(id: String) {
+        if (resident || agentActing != null) return
+        agentActing = id; agentNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/task/approve", JSONObject().put("id", id)) ?: run { agentNote = "Cancelled. Nothing ran."; return@launch }
+                agentNote = r.optString("text").ifEmpty { null }
+                if (r.optBoolean("ok", true)) Feel.cue(Cue.Check)
+                AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC. Nothing ran." else e.message; onFail(e); openTask(id, quiet = true) }
+            catch (e: Exception) { agentNote = "Can't reach the PC. Nothing ran."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+    /** Pause or cancel: stopping never acts, so no fingerprint. */
+    fun stopTask(id: String, cancel: Boolean) {
+        if (resident || agentActing != null) return
+        agentActing = id; agentNote = null
+        scope.launch {
+            try {
+                val r = api.post(if (cancel) "/api/task/cancel" else "/api/task/pause", JSONObject().put("id", id))
+                agentNote = r.optString("text").ifEmpty { null }
+                AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
+            catch (e: Exception) { agentNote = "Can't reach the PC."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+
     // the private error log (ErrorLog.kt): "Send to PC" posts the lines not sent yet, only while unlocked
     var errNote by mutableStateOf<String?>(null)
     var errSending by mutableStateOf(false)

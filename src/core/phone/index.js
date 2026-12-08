@@ -44,7 +44,7 @@ const PHOTO_Q = 'What is in this photo? Name the main things and read any import
 
 function createPhone({
   dir, chat, tools = null, alert = () => {}, notifyUnlock = () => true, log = () => {}, port = PHONE_PORT, now = Date.now,
-  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, mapTile = null, news = null, pc = null, prices = null, receipt = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
+  voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, mapTile = null, news = null, pc = null, prices = null, receipt = null, tasks = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
   personal = null, memory = null,
 }) {
   const store = createPhoneStore({ dir, now, log });
@@ -104,7 +104,7 @@ function createPhone({
   }
 
   const server = createPhoneServer({
-    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, push, inbox, errors, memory,
+    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, tasks, push, inbox, errors, memory,
     personal: personal ? { lists: p => personal.lists(p), trip: personal.trip ? p => personal.trip(p) : null, inbox: inboxOf } : { lists: () => null, trip: null, inbox: inboxOf },
     isPaused: () => !!store.get().paused,
     // a resident's panic button ends her own sessions only; it does not pause the owner's phone access
