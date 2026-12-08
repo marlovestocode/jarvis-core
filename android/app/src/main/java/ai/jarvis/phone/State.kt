@@ -114,7 +114,21 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val tiles = mutableStateMapOf<String, Tile>().apply {
         prefs.getString("pc", null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { put("pc", Tile("pc", true, it.optString("text"), "", it.optLong("at"))) }
     }
-    var linked by mutableStateOf<Boolean?>(null)
+    /** Did the last call reach the PC? null: not tried yet. false is the app's one "PC offline" state (Offline.kt). */
+    private var linkState by mutableStateOf<Boolean?>(null)
+    var linked: Boolean?
+        get() = linkState
+        set(v) { linkState = v; if (v == true) { markSeen(); flushQueue() } }
+    /** When the PC last answered, kept on the phone so "last seen" survives a restart. */
+    var seenAt by mutableStateOf(prefs.getLong("seenAt", 0L))
+        private set
+    private fun markSeen() {
+        val now = System.currentTimeMillis()
+        if (now - seenAt > 30_000) prefs.edit().putLong("seenAt", now).apply()   // not a disk write on every answer
+        seenAt = now
+    }
+    /** The offline strip's Retry: whatever waits to retry tries now, and the panels ask the PC again. */
+    fun retryNow() { wake.trySend(Unit); if (phase == Phase.Ready) refresh() }
     /** PC load samples while the app is open (time, CPU, RAM, GPU), for the PC health graph; memory only, about the last hour. */
     val pcHistory = mutableStateListOf<PcSample>()
     /** Which PC meters count as busy, with a gap: busy from PC_HOT, calm again only below PC_CALM. */
@@ -472,13 +486,45 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun hush() { sayJob?.cancel(); voice.stopPlaying(); speakingId = null }
 
     // ---------- chat ----------
+    /** Sends a message. While the PC is offline it waits in the chat instead (queued) and goes once the PC is back. */
     fun send(text: String) {
         val q = text.trim()
-        if (q.isEmpty() || thinking) return
-        add(true, q)
+        if (q.isEmpty()) return
+        if (linked == false && phase == Phase.Ready) { add(true, q, queued = true); Feel.cue(Cue.Send); wake.trySend(Unit); return }
+        if (thinking) return
+        val id = add(true, q)
         Feel.cue(Cue.Send)
         thinking = true; step = ""
-        scope.launch {
+        scope.launch { turn(id, q) }
+    }
+
+    /** Takes a waiting message back out of the chat before it is sent. */
+    fun unqueue(id: Long) { if (chat.removeAll { it.id == id && it.queued }) keep() }
+
+    private var flushing: Job? = null
+    /** The PC is back: send what was typed while it was away, one at a time and in order, each with its own reply. */
+    private fun flushQueue() {
+        if (flushing?.isActive == true || phase != Phase.Ready || chat.none { it.queued }) return
+        flushing = scope.launch {
+            // typed too long ago to send unasked: it stays, with a button to send it now
+            val now = System.currentTimeMillis()
+            for (m in chat.filter { it.queued && now - it.at > QUEUE_TTL_MS }) {
+                setQueued(m.id, false)
+                add(false, "“${m.text.take(60)}” waited over 12 hours for your PC, so I didn't send it by myself.", notice = true, ask = m.text, askLabel = "Send it now")
+            }
+            while (phase == Phase.Ready && linked == true) {
+                if (thinking) { kotlinx.coroutines.delay(400); continue }
+                val m = dueQueued(chat, System.currentTimeMillis()).firstOrNull() ?: break
+                setQueued(m.id, false)
+                thinking = true; step = ""
+                turn(m.id, m.text)
+            }
+        }
+    }
+    private fun setQueued(id: Long, on: Boolean) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(queued = on) }
+
+    /** One chat turn for message id (already shown), with thinking already set. */
+    private suspend fun turn(id: Long, q: String) {
             try {
                 var planned = false
                 val body = JSONObject().put("text", q)
@@ -495,9 +541,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 if (planned) openGlobe()
             } catch (e: Exception) {
                 onFail(e)
-                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true, ask = q)
+                // the PC went away mid-send: the message waits for it rather than failing (it goes again once the PC is back)
+                if (unreachable(e)) setQueued(id, true)
+                else add(false, (e as? ApiError)?.message ?: "Something went wrong.", notice = true, ask = q)
             } finally { thinking = false; step = "" }
-        }
     }
 
     /** The JPEG each recent photo question sent, by its message id, so Retry can send the same picture again. Memory only; the last few. */
@@ -538,8 +585,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun canRetryPhoto(id: Long) = photoSent.containsKey(id)
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList(), photo: androidx.compose.ui.graphics.ImageBitmap? = null): Long {
-        val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources, photo)); keep(); return id
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList(), photo: androidx.compose.ui.graphics.ImageBitmap? = null, queued: Boolean = false): Long {
+        val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources, photo, queued)); keep(); return id
     }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) { chat[i] = chat[i].copy(text = text); keep() } }
 

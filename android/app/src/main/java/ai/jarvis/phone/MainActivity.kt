@@ -243,8 +243,11 @@ fun Shell(state: AppState) {
         n != null && now - n.at < 4500 -> n.title to n.detail
         else -> null
     }
+    // the PC is offline: one amber strip on every tab (the chat too) in place of the notice strip; speaking still wins
+    val offBar = state.linked == false && !state.voice.talking
+    val stale = state.linked == false
     // the strip pushes the screen down while it shows, so it never covers what is under it
-    val strip by androidx.compose.animation.core.animateIntAsState(if (line != null) 54 else 0, tween(320), label = "strip")
+    val strip by androidx.compose.animation.core.animateIntAsState(if (offBar) 62 else if (line != null) 54 else 0, tween(320), label = "strip")
     // content runs from under the bar (status bar + 70) to above the dock (12 + 72 + a 38 dp breath)
     val top = topInset + 70 + strip
     val bottom = bottomInset + 122
@@ -255,7 +258,7 @@ fun Shell(state: AppState) {
             androidx.compose.runtime.CompositionLocalProvider(LocalShared provides this) {
                 AnimatedContent(overlay, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "expand") { open ->
                     androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
-                        if (open != null) Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask)
+                        if (open != null) androidx.compose.runtime.CompositionLocalProvider(LocalStale provides stale) { Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask) }
                         else Box(Modifier.fillMaxSize().nestedScroll(scrollLink)) {
                             // tabs slide the way you went, a short distance, so the change reads as direction, not travel
                             AnimatedContent(tab, transitionSpec = {
@@ -263,19 +266,21 @@ fun Shell(state: AppState) {
                                 (fadeIn(tween(300, delayMillis = 50)) + slideInHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { dir * it / 8 }) togetherWith
                                     (fadeOut(tween(280)) + slideOutHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { -dir * it / 8 })
                             }, label = "tab") { t ->
-                                when (t) {
+                                // Home and Ops show the PC's last readings: grey while it is offline (LocalStale, Panel)
+                                androidx.compose.runtime.CompositionLocalProvider(LocalStale provides (stale && t != Tab.You && t != Tab.Chat)) { when (t) {
                                     Tab.Home -> HomeScreen(state, homeList, top, bottom, open = { haptic(TAP); overlay = it }, ask = ask, go = { pick(it) }, onSection = { sub = it })
                                     Tab.Chat -> Box(Modifier.imePadding()) {
                                         androidx.compose.animation.Crossfade(state.historyOpen, label = "history") { h -> if (h) HistoryScreen(state, top, bottom) else ChatScreen(state, top, bottomInset + 102) }
                                     }
                                     Tab.Do -> DoScreen(state, top, bottom, ask)
                                     Tab.You -> SettingsScreen(state, top, bottom)
-                                }
+                                } }
                             }
                             AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
                                 onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, modifier = Modifier.align(Alignment.TopCenter))
                             val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
-                            TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
+                            OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
+                            if (!offBar) TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
                             Dock(tab, unread.keys, state.listening, onPick = pick, onMic = talk, modifier = Modifier.align(Alignment.BottomCenter), level = { state.voice.level })
                         }
                     }

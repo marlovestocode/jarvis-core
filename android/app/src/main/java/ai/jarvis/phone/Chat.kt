@@ -131,7 +131,15 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f))
                     else fadeIn(androidx.compose.animation.core.tween(320))) {
                     val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
-                    if (m.mine) MineBubble(m.text, m.photo, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClickLabel = "Copy", onLongClick = copy))
+                    if (m.mine) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        MineBubble(m.text, m.photo, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClickLabel = "Copy", onLongClick = copy), waiting = m.queued)
+                        // typed while the PC was offline: it goes by itself when the PC is back (Offline.kt), or can be taken back
+                        if (m.queued) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LiveDot(Sun, 6.dp); Spacer(Modifier.width(6.dp))
+                            Text("Waiting for your PC · sends when it's back", style = monoStyle(11.5f, p.mut))
+                            Act(G.X, "Cancel") { haptic(TAP); state.unqueue(m.id) }
+                        }
+                    }
                     else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.let { q ->
                         // a photo question asks again with the same picture while it is still in memory
                         if (q.photo != null) { if (state.canRetryPhoto(q.id)) ({ state.retryPhoto(q.id); Unit }) else null }
@@ -277,10 +285,12 @@ private val HIS = RoundedCornerShape(6.dp, 20.dp, 20.dp, 20.dp)
 private val TIME = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
 
 @Composable
-private fun MineBubble(text: String, photo: ImageBitmap?, modifier: Modifier) {
+private fun MineBubble(text: String, photo: ImageBitmap?, modifier: Modifier, waiting: Boolean = false) {
     val p = LocalPalette.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        val bubble = Modifier.widthIn(max = maxWidth * 0.82f).clip(MINE).background(androidx.compose.ui.graphics.lerp(p.s2, p.accent, 0.16f)).border(1.dp, p.accent.copy(alpha = 0.34f), MINE)
+        // a waiting message (typed while the PC was offline) is drawn quieter, with an amber edge, until it is sent
+        val bubble = Modifier.widthIn(max = maxWidth * 0.82f).graphicsLayer { alpha = if (waiting) 0.7f else 1f }.clip(MINE).background(androidx.compose.ui.graphics.lerp(p.s2, p.accent, if (waiting) 0.06f else 0.16f))
+            .border(1.dp, if (waiting) Sun.copy(alpha = 0.45f) else p.accent.copy(alpha = 0.34f), MINE)
         if (photo == null) Text(text, modifier.then(bubble).padding(horizontal = 16.dp, vertical = 12.dp), style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = p.ink))
         else Column(modifier.then(bubble).padding(6.dp), horizontalAlignment = Alignment.End) {
             // the picture as taken, no taller than it is wide by more than 4:3, in the bubble's own corners

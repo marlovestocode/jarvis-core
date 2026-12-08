@@ -85,11 +85,11 @@ fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boole
                 radar: (@Composable () -> Unit)? = null, askNotifications: () -> Unit = {},
                 alertPending: String? = null, alertNote: String? = null, onAlert: ((String, Boolean) -> Unit)? = null) {
     if (w == null && d == null) {
-        Text(if (offline) "Your PC isn't answering, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
+        Text(if (offline) "Your PC is offline, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (offline) Text("Your PC isn't answering. Showing the last known weather.", Modifier.padding(horizontal = 4.dp), style = monoStyle(12f, Sun))
+        if (offline) Text("Your PC is offline. Showing the last known weather.", Modifier.padding(horizontal = 4.dp), style = monoStyle(12f, Sun))
         if (w != null) WeatherTop(w, now)
         // the detail: as it arrives, skeletons until then; any block may be missing, and then its card is not there
         if (d == null && loading) { WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?") }

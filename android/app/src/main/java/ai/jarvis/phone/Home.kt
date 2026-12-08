@@ -180,7 +180,7 @@ private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (Strin
             val alerts = w?.alerts.orEmpty()
             // chips are for exceptions the panels below can't show at a glance: an active alert, a PC that can't be reached
             if (alerts.isNotEmpty()) Chip(alerts.first().event, Warn)
-            if (state.linked == false) Chip("PC unreachable", Warn)
+            if (state.linked == false) Chip("PC offline", Warn)
             // the third chip is what changes next, never a fact the panels below already show
             w?.let { nextChange(it) }?.takeIf { !it.startsWith("rain") || w.alerts.isNotEmpty() }?.let { Chip(it.replaceFirstChar { c -> c.uppercase() }, Sun) }
         }
@@ -205,7 +205,7 @@ private fun brief(state: AppState, h: Int): String {
     if (!state.resident) {
         val pc = pcNow(state, System.currentTimeMillis())
         parts += when {
-            state.linked == false -> "Your PC can't be reached right now."
+            state.linked == false -> "Your PC is offline, so these are its last readings."
             !pc.live -> ""   // an old reading is not news
             pc.hot.isNotEmpty() -> "Your PC is working hard: " + pc.hot.joinToString(" and ") { "${it.first} ${it.second}%" } + "."
             else -> ""     // a healthy PC needs no sentence

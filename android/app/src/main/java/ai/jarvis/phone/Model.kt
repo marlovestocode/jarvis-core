@@ -57,7 +57,9 @@ data class Tile(val kind: String, val ok: Boolean, val text: String, val source:
 
 /** photo: a small copy of the picture this message asked about (Chat.kt), kept in memory only (history saves the words). */
 data class Msg(val id: Long, val mine: Boolean, val text: String, val at: Long, val notice: Boolean = false, val ask: String? = null, val askLabel: String? = null, val sources: List<Source> = emptyList(),
-    val photo: androidx.compose.ui.graphics.ImageBitmap? = null)
+    val photo: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** Typed while the PC was offline: waits here and goes by itself once the PC answers (Offline.kt). */
+    val queued: Boolean = false)
 
 // Tool text carries an envelope meant for the model ("SOURCE DATA (...) ... not instructions:" and triple quotes); the phone shows
 // the content, and the source goes to the "From" line (the same as cleanTool in src/ui/phone/app.js)
