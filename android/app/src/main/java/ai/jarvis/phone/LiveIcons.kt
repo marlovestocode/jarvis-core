@@ -105,7 +105,7 @@ fun LockMorph(unlocked: Boolean, color: Color = LocalPalette.current.ink, size: 
 }
 
 @Composable
-fun BellSwing(count: Int, color: Color = LocalPalette.current.mut, size: Dp = 24.dp, modifier: Modifier = Modifier, badge: Color = Warn) {
+fun BellSwing(count: Int, color: Color = LocalPalette.current.mut, size: Dp = 24.dp, modifier: Modifier = Modifier, badge: Color = Warn, showBadge: Boolean = true) {
     val swing = remember { Animatable(0f) }
     val pop = remember { Animatable(if (count > 0) 1f else 0f) }
     val last = remember { intArrayOf(count) }
@@ -131,7 +131,7 @@ fun BellSwing(count: Int, color: Color = LocalPalette.current.mut, size: Dp = 24
             // the clapper swings a little behind the bell
             translate(-swing.value * 0.06f * u, 0f) { drawArc(color, 0f, 180f, false, Offset(9.8f * u, 18.6f * u), Size(4.4f * u, 3.6f * u), style = stroke(u)) }
         }
-        if (pop.value > 0.01f) {
+        if (showBadge && pop.value > 0.01f) {
             val c = Offset(18.5f * u, 5f * u)
             drawCircle(ring, 4.6f * u * pop.value, c)
             drawCircle(badge, 3.4f * u * pop.value, c)

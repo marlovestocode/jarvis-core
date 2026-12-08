@@ -162,7 +162,11 @@ private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (Strin
                 Text(SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(d), style = TextStyle(fontSize = 15.sp, color = p.mut))
             }
             if (w != null) Column(Modifier.tap(scale = 0.95f) { open("weather@hero") }.expand("weather@hero").padding(start = 8.dp, bottom = 2.dp).semantics { contentDescription = "Weather ${w.temp}°, ${w.cond}. Open forecast"; role = Role.Button }, horizontalAlignment = Alignment.End) {
-                Text("${w.temp ?: "–"}°", style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Light, color = Sun))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WxIcon(skyOf(w.cond), w.isDay, 30.dp, animate = rememberMotionOn())
+                    Spacer(Modifier.width(6.dp))
+                    Text("${w.temp ?: "–"}°", style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Light, color = Sun))
+                }
                 // condition and the next sunrise/sunset on their own lines, so the clock never gets squeezed
                 Text(w.cond.replaceFirstChar { it.uppercase() }, style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 1, softWrap = false)
                 sunNext(w, hmOf(now))?.let { Text(it, style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 1, softWrap = false) }
@@ -218,14 +222,15 @@ private fun WeatherPanel(state: AppState, now: Long, scanning: Boolean, actions:
     Panel("WX-01", "Weather", Modifier.anchor("weather").expand("weather"), status = if (w == null) "Loading" else if (stale) "Not updated" else if (now - w.at < 2 * 60_000) "Live" else "", statusColor = if (stale || w == null) Sun else Good,
         age = w?.takeIf { now - it.at >= 2 * 60_000 }?.let { ago(it.at) } ?: "", onClick = { open("weather") }, actions = actions, lit = state.tags["weather"], scanning = scanning) {
         if (w == null) { Text("Asking your PC for the forecast…", style = TextStyle(fontSize = 14.sp, color = p.mut)); return@Panel }
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text("${w.temp ?: "–"}°", style = TextStyle(fontSize = 40.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.6).sp, color = p.ink))
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.padding(bottom = 2.dp)) {
+            Column(Modifier.weight(1f).padding(bottom = 2.dp)) {
                 Text(w.cond.replaceFirstChar { it.uppercase() } + (w.feels?.takeIf { it != w.temp }?.let { ", feels $it°" } ?: ""), style = TextStyle(fontSize = 13.sp, color = p.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val night = tonightLow(w, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
                 w.today?.let { Text(if (night != null) "Tonight ${night}° · tomorrow ${w.days.getOrNull(1)?.high ?: "–"}°" else "H ${it.high ?: "–"}° · L ${it.low ?: "–"}°", style = monoStyle(13f, p.mut)) }
             }
+            WxIcon(skyOf(w.cond), w.isDay, 48.dp, animate = rememberMotionOn())
         }
         Facet(w, now)
         HourBars(w.hours.take(8).mapIndexed { i, h -> if (i == 0 && w.temp != null) h.copy(temp = w.temp) else h })
@@ -317,8 +322,9 @@ private fun PcPanel(state: AppState, scanning: Boolean, actions: List<PanelActio
         statusColor = when { state.linked == false || pc.live && pc.hot.isNotEmpty() -> Warn; !pc.live -> p.mut; else -> Good }, onClick = onClick, actions = actions, lit = state.tags["pc"], scanning = scanning) {
         if (m.isEmpty()) { Text(t?.text?.let(::plain)?.take(80) ?: "Checking…", style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 4); return@Panel }
         Row(Modifier.fillMaxWidth().graphicsLayer { alpha = if (pc.live) 1f else 0.45f }, horizontalArrangement = Arrangement.SpaceBetween) {
-            Ring("CPU", m["CPU"] ?: 0, 62.dp, if ("CPU" in state.pcHot) Warn else p.accent)
-            Ring("RAM", m["RAM"] ?: 0, 62.dp, if ("RAM" in state.pcHot) Warn else RamSeries)
+            val cpu = m["CPU"] ?: 0; val ram = m["RAM"] ?: 0
+            ArcGauge(cpu / 100f, "$cpu%", "CPU", size = 72.dp, color = p.accent, hot = "CPU" in state.pcHot, animate = rememberMotionOn())
+            ArcGauge(ram / 100f, "$ram%", "RAM", size = 72.dp, color = RamSeries, hot = "RAM" in state.pcHot, animate = rememberMotionOn())
         }
         val hist = state.pcHistory.mapNotNull { it.cpu }
         if (hist.size >= 2) AreaSpark(hist.takeLast(30), Modifier.padding(top = 12.dp).fillMaxWidth().height(34.dp))
@@ -362,7 +368,7 @@ private fun AlertsPanel(state: AppState, scanning: Boolean, actions: List<PanelA
         onClick = onClick, actions = actions, lit = state.tags["alerts"], scanning = scanning) {
         // clear: a calm check and one line, not a giant zero
         if (on) Text("${alerts.size}", style = TextStyle(fontSize = 34.sp, lineHeight = 34.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.36).sp, color = Warn))
-        else Glyph(G.Check, Good, 30.dp)
+        else DrawIn(G.Check.d, Good, 30.dp, animate = rememberMotionOn())
         Text(if (on) alerts.first().event else "No storm alerts", Modifier.padding(top = 4.dp, bottom = 12.dp), style = TextStyle(fontSize = 13.sp, color = if (on) p.ink else p.mut), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.weight(1f))
         Text(if (on) alerts.first().ends.takeIf { it.isNotBlank() }?.let { "Until ${untilText(it)}" } ?: "In effect" else "Watching ${state.weather?.place?.substringBefore(',')?.ifBlank { null } ?: "your area"}",
