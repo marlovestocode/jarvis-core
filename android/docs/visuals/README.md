@@ -23,7 +23,13 @@ Box(Modifier.fillMaxSize()) {
 
 - `skyOf(cond)` maps the forecast's condition text to one of 8 skies.
 - Changing sky crossfades over 1.4 s. `strength` (0..1) turns the whole layer down behind dense screens.
-- Wind tilts the rain and speeds the clouds. Storms flash and draw a new branching bolt about every 9 s.
+- Wind tilts the rain and speeds the clouds.
+- The thunderstorm (`Storm.kt`) grows a new forked bolt for every strike (midpoint displacement, with branches and
+  twigs). Each strike plays out like a real one: a dim leader, a blinding return stroke, re-strokes down the same channel,
+  then an afterglow. The clouds light from inside, sheet lightning flickers between strikes, a far-off glow sits on the
+  horizon, and the rain gusts and catches the flash.
+
+![storm](storm.gif)
 - `DrawScope.drawSky(sky, isDay, t)` draws one frame on any canvas, for example a widget bitmap.
 
 ## Animated weather icons (`WxIcons.kt`)
@@ -31,7 +37,8 @@ Box(Modifier.fillMaxSize()) {
 ![weather icons](icons.gif)
 
 `WxIcon(sky, isDay, size = 28.dp)`: a sun with turning rays, a crescent moon with twinkling stars, clouds with a lit top,
-and rain, drizzle, snow, fog and lightning falling out of them. They read at 16 dp in a list row and at 64 dp in a hero.
+and rain, drizzle, snow and fog falling out of them. The storm icon draws a new tapered, forked bolt on every strike,
+and its cloud lights up from inside ([storm-icon.gif](storm-icon.gif)). They read at 16 dp in a list row and at 64 dp in a hero.
 `DrawScope.drawWxStill(...)` gives a still frame for widgets.
 
 ## Live icons (`LiveIcons.kt`)

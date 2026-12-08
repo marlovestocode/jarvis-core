@@ -13,14 +13,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
@@ -43,7 +41,6 @@ fun WeatherAmbient(sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, wind
 
 /** One frame of the sky at time [t] seconds. Public so a widget or a still preview can draw a frame without Compose state. */
 fun DrawScope.drawSky(s: Sky, day: Boolean, t: Float, tilt: Float = 0.12f) {
-    val flash = if (s == Sky.Storm) lightning(t) else 0f
     // the light: a wash of colour from the top that fades out by two thirds down
     val wash = when (s) {
         Sky.Storm -> Color(0xFF3A3468) to 0.42f
@@ -60,10 +57,9 @@ fun DrawScope.drawSky(s: Sky, day: Boolean, t: Float, tilt: Float = 0.12f) {
         Sky.Fog -> { clouds(t, 2, day, tilt, 0f, dark = false); fog(t) }
         Sky.Drizzle -> { clouds(t, 4, day, tilt, 0f, dark = true); rain(t, 70, tilt, light = true) }
         Sky.Rain -> { clouds(t, 5, day, tilt, 0f, dark = true); rain(t, 150, tilt, light = false); splashes(t, 14) }
-        Sky.Storm -> { clouds(t, 6, day, tilt * 1.6f, flash, dark = true); rain(t, 210, tilt * 1.6f, light = false); splashes(t, 18); bolt(t, flash) }
+        Sky.Storm -> storm(t, day, tilt)
         Sky.Snow -> { clouds(t, 4, day, tilt, 0f, dark = false); snow(t, 90, tilt) }
     }
-    if (flash > 0f) drawRect(Color(0xFFDCE2FF).copy(alpha = flash * 0.22f))
 }
 
 // ---------- clear day: a warm bloom in the corner, slow light rays and dust in the air ----------
@@ -132,7 +128,7 @@ private fun DrawScope.night(t: Float, k: Float) {
 }
 
 // ---------- clouds: soft volumes made of overlapping radial puffs, drifting with the wind; far ones dimmer and slower ----------
-private fun DrawScope.clouds(t: Float, n: Int, day: Boolean, tilt: Float, flash: Float, dark: Boolean) {
+internal fun DrawScope.clouds(t: Float, n: Int, day: Boolean, tilt: Float, flash: Float, dark: Boolean) {
     val w = size.width; val h = size.height; val d = density
     val base = when { dark -> Color(0xFF7C86A8); day -> Vis.Cloud; else -> Color(0xFF8FA3C4) }
     for (i in 0 until n) {
@@ -156,7 +152,7 @@ private fun DrawScope.clouds(t: Float, n: Int, day: Boolean, tilt: Float, flash:
 }
 
 // ---------- rain: streaks in depth (near ones longer, brighter, faster), slanted by the wind ----------
-private fun DrawScope.rain(t: Float, n: Int, tilt: Float, light: Boolean) {
+internal fun DrawScope.rain(t: Float, n: Int, tilt: Float, light: Boolean, lit: Float = 0f) {
     val w = size.width; val h = size.height; val d = density
     val speedK = if (light) 0.45f else 1f
     for (i in 0 until n) {
@@ -166,14 +162,14 @@ private fun DrawScope.rain(t: Float, n: Int, tilt: Float, light: Boolean) {
         val y = ((hash01(i, 31) * (h + len) + t * v) % (h + len)) - len
         val x0 = hash01(i, 32) * (w + h * tilt) - h * tilt
         val x = x0 + y * tilt
-        val a = (if (light) 0.12f + 0.25f * z else 0.08f + 0.32f * z)
+        val a = (if (light) 0.12f + 0.25f * z else 0.08f + 0.32f * z) * (1f + 1.4f * lit)
         val head = Offset(x, y); val tail = Offset(x - len * tilt, y - len)
-        drawLine(Brush.linearGradient(listOf(Color.Transparent, Vis.Rain.copy(alpha = a)), tail, head), tail, head, (0.6f + 1.1f * z) * d, StrokeCap.Round)
+        drawLine(Brush.linearGradient(listOf(Color.Transparent, (if (lit > 0f) lerpColor(Vis.Rain, Color.White, lit * 0.6f) else Vis.Rain).copy(alpha = a.coerceAtMost(1f))), tail, head), tail, head, (0.6f + 1.1f * z) * d, StrokeCap.Round)
     }
 }
 
 // rings where drops land, low in the frame
-private fun DrawScope.splashes(t: Float, n: Int) {
+internal fun DrawScope.splashes(t: Float, n: Int) {
     val w = size.width; val h = size.height; val d = density
     for (i in 0 until n) {
         val period = 1.1f + 0.6f * hash01(i, 40)
@@ -183,41 +179,6 @@ private fun DrawScope.splashes(t: Float, n: Int) {
         val y = h * (0.80f + 0.18f * hash01(i * 89 + cyc, 43))
         val rx = (2f + 13f * p) * d
         drawOval(Vis.Rain.copy(alpha = (1f - p) * 0.22f), Offset(x - rx, y - rx * 0.28f), Size(rx * 2, rx * 0.56f), style = Stroke(0.9f * d))
-    }
-}
-
-// ---------- storm: the flash envelope (a double flicker then a fade), and a branching bolt ----------
-internal fun lightning(t: Float): Float {
-    val period = 9f; val cyc = floor(t / period).toInt()
-    val dt = t - cyc * period - (2f + 5f * hash01(cyc, 50))
-    return when {
-        dt < 0f -> 0f
-        dt < 0.07f -> 1f
-        dt < 0.13f -> 0.25f
-        dt < 0.22f -> 0.8f
-        else -> (0.6f * exp(-(dt - 0.22f) * 5f)).let { if (it < 0.01f) 0f else it }
-    }
-}
-
-private fun DrawScope.bolt(t: Float, flash: Float) {
-    if (flash < 0.05f) return
-    val w = size.width; val h = size.height; val d = density
-    val cyc = floor(t / 9f).toInt()
-    val main = Path(); val branch = Path()
-    var x = w * (0.18f + 0.64f * hash01(cyc, 51)); var y = h * 0.04f
-    main.moveTo(x, y)
-    val steps = 10; val end = h * (0.42f + 0.2f * hash01(cyc, 52))
-    for (s in 1..steps) {
-        x += (hash01(cyc * 31 + s, 53) - 0.5f) * w * 0.11f; y += (end - h * 0.04f) / steps
-        main.lineTo(x, y)
-        if (s == 3) branch.moveTo(x, y)
-        if (s in 4..7) branch.lineTo(x + (s - 3) * w * 0.035f * (if (hash01(cyc, 54) > 0.5f) 1 else -1), y + (s - 3) * 6 * d)
-    }
-    val a = flash.coerceAtMost(1f)
-    for ((wd, al) in listOf(14f to 0.06f, 5f to 0.2f, 1.6f to 0.95f)) {
-        val st = Stroke(wd * d, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(main, Vis.Bolt.copy(alpha = al * a), style = st)
-        drawPath(branch, Vis.Bolt.copy(alpha = al * a * 0.6f), style = Stroke(wd * d * 0.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

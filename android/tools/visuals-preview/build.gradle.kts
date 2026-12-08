@@ -7,7 +7,7 @@ plugins {
     id("org.jetbrains.compose") version "1.5.12"
 }
 val phone = "../../app/src/main/java/ai/jarvis/phone"
-val visuals = listOf("Sky.kt", "Ambient.kt", "WxIcons.kt", "LiveIcons.kt", "Charts.kt")
+val visuals = listOf("Sky.kt", "Ambient.kt", "WxIcons.kt", "LiveIcons.kt", "Charts.kt", "Storm.kt")
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)

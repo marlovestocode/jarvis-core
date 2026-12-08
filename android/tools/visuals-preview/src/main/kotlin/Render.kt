@@ -103,6 +103,11 @@ fun main(args: Array<String>) {
         scene.close()
     }
 
+    if (which == "stormicon") shot(out, "stormicon", 760, 300, 2f, (0 until 112).map { 0.001f + it * 0.05f }) {
+        Row(Modifier.fillMaxSize().background(Color(0xFF0A1119)).padding(20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            WxIcon(Sky.Storm, true, 110.dp); WxIcon(Sky.Storm, false, 56.dp); WxIcon(Sky.Storm, true, 28.dp); WxIcon(Sky.Storm, true, 18.dp)
+        }
+    }
     if (which == "storm") shot(out, "storm", 360, 640, 1.5f, (0 until 180).map { 0.001f + it * 0.05f }) {
         Box(Modifier.fillMaxSize().background(Color(0xFF05080D))) { WeatherAmbient(Sky.Storm, false, Modifier.fillMaxSize()); Column(Modifier.align(Alignment.BottomCenter)) { MockPanel() } }
     }

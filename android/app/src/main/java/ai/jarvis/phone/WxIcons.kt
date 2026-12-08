@@ -48,9 +48,9 @@ fun WxIcon(sky: Sky, isDay: Boolean = true, size: Dp = 28.dp, modifier: Modifier
 fun DrawScope.drawWx(sky: Sky, day: Boolean, t: Float, cloud: Path) {
     val u = size.minDimension / 24f
     val drift = sin(t * 0.9f) * 0.45f
-    fun cloudAt(dx: Float, dy: Float, s: Float, dark: Boolean, a: Float = 1f) = withTransform({ translate((dx + drift) * u, dy * u); scale(s * u, s * u, Offset.Zero) }) {
-        val top = if (dark) Color(0xFFC3C9E2) else Color(0xFFF3F7FF)
-        val bot = if (dark) Color(0xFF6B7598) else Color(0xFFA9BAD2)
+    fun cloudAt(dx: Float, dy: Float, s: Float, dark: Boolean, a: Float = 1f, lit: Float = 0f) = withTransform({ translate((dx + drift) * u, dy * u); scale(s * u, s * u, Offset.Zero) }) {
+        val top = lerpColor(if (dark) Color(0xFFC3C9E2) else Color(0xFFF3F7FF), Color.White, lit)
+        val bot = lerpColor(if (dark) Color(0xFF6B7598) else Color(0xFFA9BAD2), CloudLit, lit)
         drawPath(cloud, Brush.verticalGradient(listOf(top.copy(alpha = a), bot.copy(alpha = a)), 4f, 19f))
     }
     when (sky) {
@@ -67,12 +67,15 @@ fun DrawScope.drawWx(sky: Sky, day: Boolean, t: Float, cloud: Path) {
         Sky.Drizzle -> { fall(t, u, listOf(8f, 12f, 16f), dots = true, speed = 0.9f); cloudAt(0f, -4f, 0.92f, dark = false) }
         Sky.Rain -> { fall(t, u, listOf(7.5f, 11.5f, 15.5f), dots = false, speed = 1.3f); cloudAt(0f, -4f, 0.92f, dark = true) }
         Sky.Storm -> {
-            fall(t, u, listOf(7f, 17f), dots = false, speed = 1.4f)
-            cloudAt(0f, -4.5f, 0.92f, dark = true)
-            val f = boltFlash(t)
-            val bolt = Path().apply { moveTo(13.2f * u, 13f * u); lineTo(9.6f * u, 18.6f * u); lineTo(12.2f * u, 18.6f * u); lineTo(10.6f * u, 23.2f * u); lineTo(15f * u, 16.8f * u); lineTo(12.4f * u, 16.8f * u); lineTo(14f * u, 13f * u); close() }
-            drawCircle(Brush.radialGradient(listOf(Vis.Sun.copy(alpha = 0.45f * f), Color.Transparent), Offset(12f * u, 18f * u), 8f * u), 8f * u, Offset(12f * u, 18f * u))
-            drawPath(bolt, Brush.verticalGradient(listOf(Vis.Bolt, Vis.Sun), 13f * u, 23f * u), alpha = 0.78f + 0.22f * f)
+            // a new forked bolt each strike; between strikes it rests, dim and charged, so the icon always reads as a storm
+            val st = strike(t + 0.7f, 2.8f, salt = 5)
+            fall(t, u, listOf(6.5f, 17.5f), dots = false, speed = 1.5f)
+            cloudAt(-2.6f, -5.6f, 0.68f, dark = true, a = 0.8f, lit = st.env * 0.5f)
+            val from = Offset(12.6f * u, 10f * u)
+            if (st.env > 0f) drawCircle(Brush.radialGradient(listOf(CloudLit.copy(alpha = 0.7f * st.env), Color.Transparent), from, 11f * u), 11f * u, from)
+            cloudAt(0f, -4.5f, 0.92f, dark = true, lit = st.env * 0.7f)
+            val arms = forkedBolt(st.cycle, Offset(13.4f * u, 12.4f * u), Offset((9.4f + 2.2f * hash01(st.cycle, 90)) * u, 23.2f * u), depth = 3, branches = 1, rough = 0.34f)
+            drawBolt(arms, 0.6f + 0.4f * st.env, scale = 1.5f * u / (1.8f * density), halo = false)
         }
         Sky.Snow -> { flakes(t, u); cloudAt(0f, -4f, 0.92f, dark = false) }
     }
@@ -128,12 +131,6 @@ private fun DrawScope.flakes(t: Float, u: Float) = listOf(7.5f, 12f, 16.5f).forE
             drawLine(Vis.Snow.copy(alpha = a), Offset(c.x - r * cos(ang), c.y - r * sin(ang)), Offset(c.x + r * cos(ang), c.y + r * sin(ang)), 0.9f * u, StrokeCap.Round)
         }
     }
-}
-
-// the icon's own lightning: a quick double flicker every 2.6 s
-internal fun boltFlash(t: Float): Float {
-    val p = t % 2.6f
-    return when { p < 0.08f -> 1f; p < 0.16f -> 0.2f; p < 0.3f -> 0.9f; p < 0.9f -> 0.9f * (1f - (p - 0.3f) / 0.6f); else -> 0f }
 }
 
 /** A still weather icon on any Canvas (for example a widget bitmap): the same art at frame [t]. */
