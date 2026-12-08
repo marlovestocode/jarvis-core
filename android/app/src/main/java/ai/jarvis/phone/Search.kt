@@ -22,7 +22,7 @@ object Finder {
         Spot("Headlines", "Today's news", "news", "news stories articles"),
         Spot("Alerts", "Weather warnings", "alerts", "warning storm severe watch"),
         Spot("Lists", "Grocery and other lists", "do", "grocery shopping list todo ops"),
-        Spot("Reminders", "Get home, leave home, rain", "reminders", "remind reminder"),
+        Spot("Reminders", "Timers, alarms, get home, rain", "reminders", "remind reminder timer timers alarm alarms countdown"),
         Spot("Agent mode", "Multi-step tasks you approve", "agent", "agent task tasks steps checklist approve", owner = true),
         Spot("Trip globe", "Your drive on the globe", "globe", "trip drive route map travel"),
         Spot("Morning briefing", "Your day at a glance", "briefing", "briefing morning summary day"),

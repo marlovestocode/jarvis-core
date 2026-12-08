@@ -346,6 +346,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
+        TimerSync.session = api   // timers sync with their words while unlocked (TimerSync.kt)
         idleMs = r.optLong("idleMs", idleMs)
         setRole(r.optJSONObject("device"))
         phase = Phase.Ready
@@ -355,11 +356,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
         resumeChat()
+        TimerSync.soon(appCtx)
     }
 
     fun lock() {
         val t = api.token
         api.token = null
+        TimerSync.session = null
         live?.cancel()
         chatHistory.close()
         Undo.clear()   // nothing to take back once locked
@@ -379,6 +382,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         snaps.clear(); lists.clear(); listItems.clear(); priced.clear(); routines.clear(); trip = null
         weather = null; weatherDetail = null; tiles.clear(); chat.clear(); photoSent.clear()
         chatHistory.wipe(); convoId = newConvoId(); historyOpen = false
+        Timers.clear(appCtx)
         phase = Phase.Pair
     }
 
@@ -479,6 +483,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (linked == false) refresh()   // back after a gap: the screens catch up at once
                     linked = true
                     backoff.reset()
+                    TimerSync.maybe(appCtx)   // timers set on the PC (by voice at the desk) come down within about a minute
                     val items = j.optJSONArray("items")
                     for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let {
                         val text = it.optString("text")
@@ -594,7 +599,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
                 add(false, why, notice = true)
                 lastReply = why
-            } finally { thinking = false; step = ""; resend?.let { send(it) } }
+            } finally { thinking = false; step = ""; TimerSync.soon(appCtx); resend?.let { send(it) } }   // a voice turn may have set a timer on the PC
         }
     }
     fun stopTalking() = voice.stop()
@@ -654,9 +659,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun send(text: String) {
         val q = text.trim()
         if (q.isEmpty()) return
-        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt)
-        Reminders.fromChat(appCtx, q)?.let { reply ->
-            if (thinking) return
+        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt).
+        // A timer, alarm or clock-time reminder ("set a timer for 10 minutes"): made on this phone and synced with the PC (Timers.kt)
+        // (not while a turn runs: nothing is made that the chat can't show)
+        if (!thinking) (Reminders.fromChat(appCtx, q) ?: Timers.fromChat(appCtx, q))?.let { reply ->
             add(true, q); Feel.cue(Cue.Send)
             val rid = add(false, reply); Feel.cue(Cue.Reply)
             if (readAloud && linked != false) say(reply, rid)
@@ -716,7 +722,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 // the PC went away mid-send: the message waits for it rather than failing (it goes again once the PC is back)
                 if (unreachable(e)) setQueued(id, true)
                 else add(false, (e as? ApiError)?.message ?: "Something went wrong.", notice = true, ask = q)
-            } finally { thinking = false; step = "" }
+            } finally { thinking = false; step = ""; TimerSync.soon(appCtx) }   // a turn may have set or cancelled a timer on the PC
     }
 
     /** The JPEG each recent photo question sent, by its message id, so Retry can send the same picture again. Memory only; the last few. */

@@ -78,7 +78,7 @@
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
 // Timers, alarms and reminders, one set for the PC and the phone (timers/sync.js, spec docs/specs/2026-12-08-phone-timers-sync.md). The phone rings
 // its copy itself, so these only keep the two lists the same. A resident's phone gets her own timers.
-//   POST /api/timers { ops?, follow? }             (unlocked) the phone's changes first, then { timers: [{ id, kind, label, due, repeat? }], at }
+//   POST /api/timers { ops?, follow? }             (unlocked) the phone's changes first, then { timers: [{ id, kind, label, due, created, repeat? }], at }
 //   POST /api/timers/sync { deviceId, challenge, signature, ops, follow? }   the same with the widget key, for the background check: ops is the
 //                                                  JSON text of the changes and the signature ('timers') covers its SHA-256; the list has no
 //                                                  labels ({ named }), since nothing personal goes out without the fingerprint

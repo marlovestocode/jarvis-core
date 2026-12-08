@@ -67,7 +67,7 @@ function createTimerSync({ schedulerFor, atPc = () => false, now = Date.now, log
     const out = [];
     for (const t of sch.list()) {
       if (follow) { try { sch.mark(t.id, device.id); } catch { /* the list still goes out */ } }
-      out.push({ id: t.id, kind: t.kind, due: t.due, ...(t.repeat ? { repeat: t.repeat } : {}), ...(labels ? { label: t.label } : { named: !!t.label }) });
+      out.push({ id: t.id, kind: t.kind, due: t.due, created: t.created, ...(t.repeat ? { repeat: t.repeat } : {}), ...(labels ? { label: t.label } : { named: !!t.label }) });
     }
     return { timers: out, at: now() };
   }

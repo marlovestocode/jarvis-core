@@ -30,6 +30,8 @@ object WidgetNav {
     var agent by mutableStateOf(false)
     /** A reminder's notification: the Ops tab opens on Reminders. */
     var reminders by mutableStateOf(false)
+    /** A timer's notification or the alarm icon: the Ops tab opens on Timers. */
+    var timers by mutableStateOf(false)
 
     fun token(ctx: Context): String {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
