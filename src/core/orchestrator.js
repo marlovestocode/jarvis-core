@@ -894,7 +894,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const evalMs = usage?.evalMs || (firstTokenAt ? Date.now() - firstTokenAt : 0);
           const lastTokens = usage?.completionTokens || 0;
           const tps = evalMs > 0 && lastTokens ? Math.round(lastTokens / (evalMs / 1000) * 10) / 10 : null;
-          bus.emit('turn', { turnId, trace: machine.trace(), stages: pipe.trace(), provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
+          // via: which door a typed-from-away turn came through, so phone latency is not lost among PC chat (perf audit #2)
+          const via = speaker === 'household' ? 'household' : speaker === 'remote' ? (phone ? 'phone' : 'discord') : null;
+          bus.emit('turn', { turnId, trace: machine.trace(), stages: pipe.trace(), provider: p.id, source, via, firstTextMs: firstTokenAt ? firstTokenAt - t0 : null, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
           // the model answered with a question and ran no tool (a clarify skill returned earlier and is counted as 'clarify')
           if (owner && !toolRounds && asksBack(reply)) bus.emit('signal', { kind: 'ask-back', source: origin });
         }

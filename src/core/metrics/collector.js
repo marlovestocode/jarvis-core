@@ -12,6 +12,18 @@ const { KINDS: SIGNAL_KINDS } = require('./signals');
 const SAMPLE_MS = 60000;
 const MAX_OPEN_TOOLS = 200;
 
+// a turn's pipeline stages as { name: ms } (ran ones only) and the names that degraded; never a stage's reason, which can quote text
+function stageTimes(stages) {
+  if (!Array.isArray(stages) || !stages.length) return {};
+  const st = {}, deg = [];
+  for (const x of stages) {
+    if (!x || typeof x.name !== 'string' || x.status === 'skipped' || !Number.isFinite(x.ms)) continue;
+    st[x.name] = (st[x.name] || 0) + Math.round(x.ms);
+    if (x.status === 'degraded') deg.push(x.name);
+  }
+  return Object.keys(st).length ? { st, ...(deg.length && { deg }) } : {};
+}
+
 function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, sample = () => ({}), usage = () => process.memoryUsage(), sampleMs = SAMPLE_MS, flushMs, maxDays, lag = {}, log = () => {} } = {}) {
   const store = createStore({ dir, now, flushMs, maxDays, log });
   const open = new Map();   // tool call id → start time (a call that never ends is dropped when the map grows)
@@ -46,7 +58,7 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
   }
 
   if (bus) {
-    offs.push(bus.on('turn', e => add({ k: 'turn', source: e.source || null, tier: e.tier || null, model: e.model || null, think: e.think ? 1 : 0, ms: e.ms, tps: e.tps ?? undefined, promptTokens: e.promptTokens || 0, completionTokens: e.completionTokens || 0, toolRounds: e.toolRounds || 0 })));
+    offs.push(bus.on('turn', e => add({ k: 'turn', source: e.source || null, via: e.via || undefined, tier: e.tier || null, model: e.model || null, think: e.think ? 1 : 0, ms: e.ms, firstTextMs: Number.isFinite(e.firstTextMs) ? e.firstTextMs : undefined, tps: e.tps ?? undefined, promptTokens: e.promptTokens || 0, completionTokens: e.completionTokens || 0, toolRounds: e.toolRounds || 0, ...stageTimes(e.stages) })));
     let lastProvider = null;   // the provider event comes every turn: only a change of ready/not ready is a connection event
     offs.push(bus.on('provider', e => { if (e.id !== 'ollama' || lastProvider === !!e.ready) return; lastProvider = !!e.ready; add({ k: 'conn', service: 'ollama', up: !!e.ready }); }));
     offs.push(bus.on('tool', onTool));
