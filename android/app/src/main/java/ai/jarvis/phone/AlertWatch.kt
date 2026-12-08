@@ -113,6 +113,7 @@ object AlertWatch {
         LiveStatus.stop(ctx)
         Nudges.clear(ctx)
         Bell.forget(ctx)
+        Recap.clear(ctx)
     }
 
     // ---------- one check ----------
@@ -139,7 +140,9 @@ object AlertWatch {
         // face down (Gestures.kt): one reading, only when there is something to show; severe alerts sound anyway
         val quiet = can && (plan.show.any { !it.severe } || (plan.inbox ?: 0) > 0) && Gestures.faceDownNow(ctx)
         // muted from the bell (Bell.kt): that kind of alert stays out of the shade; severe ones always show
-        if (can) plan.show.filter { it.severe || !Bell.isMuted(ctx, nwsMute(it)) }.forEach { showNws(ctx, nm, it, quiet && !it.severe) }
+        val shown = plan.show.filter { it.severe || !Bell.isMuted(ctx, nwsMute(it)) }
+        if (can) shown.forEach { showNws(ctx, nm, it, quiet && !it.severe) }
+        if (can) Recap.note(ctx, Recap.Did.WeatherAlert, shown.size)
         when {
             plan.inbox == 0 -> nm.cancel(ID_INBOX)
             plan.inbox != null && can -> showInbox(ctx, nm, plan.inbox, quiet)
@@ -150,6 +153,8 @@ object AlertWatch {
         val live = LiveStatus.updateWeather(ctx, feed.hours, alerts)
         // proactive nudges (Nudges.kt): leave early for traffic, rain on the way out, the PC busy or hot; a close leave-by checks sooner
         val near = runCatching { Nudges.check(ctx, feed, foreground()) }.getOrDefault(false)
+        // the weekly recap (Recap.kt): on Sunday evening, once, a quiet notice with the week's counts
+        runCatching { Recap.check(ctx, foreground()) }
         if (plan.soon || live || near) soon(ctx)
     }
 

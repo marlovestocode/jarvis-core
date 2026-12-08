@@ -143,6 +143,7 @@ object Reminders {
         val r = Reminder(now, p.text, p.on, now)
         save(ctx, all(ctx) + r)
         arm(ctx)
+        Recap.note(ctx, Recap.Did.ReminderSet)   // the weekly recap's tally (Recap.kt)
         return r
     }
 
@@ -263,6 +264,7 @@ object Reminders {
         val ids = due.map { it.id }.toSet()
         save(ctx, all(ctx).filterNot { it.id in ids })
         arm(ctx)
+        Recap.note(ctx, Recap.Did.ReminderFired, due.size)
         if (!LeaveAlarm.allowed(ctx)) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
