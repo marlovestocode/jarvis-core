@@ -136,6 +136,7 @@ const { plan } = require('./brain/plan');
 const { instant } = require('./brain/instant');
 const { resolveSelection: resolveSelectionDefault, looksUnsure, ACT_MIN } = require('./skills/discover');
 const { speakerReason } = require('./tools/speaker');
+const { eligibility } = require('./tools/registry');
 const { createSignalDetector, asksBack } = require('./metrics/signals');
 const { runRound } = require('./tools/round');
 const { budgetFor, isDeliberateRepeat, createProgress, closeRivals, OFF } = require('./tools/progress');
@@ -614,7 +615,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         if (systemPrompt) sys = buildSys();
       };
       // what the validator rules read: plain values, taken when the draft is checked
-      const view = () => ({ source, hints, useTools, toolsCapable: !!p.capabilities?.tools, hasTools: !!tools, toolRounds, okTools, error, stopped, aborted: ac.signal.aborted, question, picked, messages: s.messages, turnStart, capText, escalate });
+      // the web tool this turn may run (the 'selfSearch' rule asks the model to use it rather than tell the user to search); null: none
+      const webTool = ['web_research', 'web_search'].find(n => { const t = tools?.get?.(n); return t && !eligibility(t, turn); }) || null;
+      const view = () => ({ source, hints, useTools, webTool, toolsCapable: !!p.capabilities?.tools, hasTools: !!tools, toolRounds, okTools, error, stopped, aborted: ac.signal.aborted, question, picked, messages: s.messages, turnStart, capText, escalate });
       machine.to('PLANNED');   // route, scope, budget and recall are fixed for the turn
 
       for (;;) {
