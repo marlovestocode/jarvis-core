@@ -7,15 +7,22 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.security.Signature
 
 enum class Phase { Pair, Locked, Ready, Paused }
+
+/** The unlock prompt was closed without a finger or PIN. */
+private class Declined : Exception()
 
 /**
  * Everything the screens show. Saved on the phone (not secret): the PC's name, this phone's device id, the look, and the last
@@ -79,10 +86,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
 
     // data
-    var weather by mutableStateOf(prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() })
+    /** Filled from the copy on disk off the main thread (see the init below), so opening the app never waits on parsing it. */
+    var weather by mutableStateOf<Weather?>(null)
     /** The Weather page's detail (/api/weather/detail): slower than /api/weather, so loaded when the page opens. Kept on disk for
      *  offline viewing, never longer than WxLimits.CACHE (24 h). detailFailed: the last load did not answer (the page says "last known"). */
-    var weatherDetail by mutableStateOf(loadDetailCache())
+    var weatherDetail by mutableStateOf<WeatherDetail?>(null)
         private set
     var detailLoading by mutableStateOf(false)
         private set
@@ -92,6 +100,17 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val savedAt = prefs.getLong("wxDetailAt", 0L)
         if (System.currentTimeMillis() - savedAt > WxLimits.CACHE) { prefs.edit().remove("wxDetail").remove("wxDetailAt").apply(); return null }
         return prefs.getString("wxDetail", null)?.let { runCatching { WeatherDetail.parse(JSONObject(it)) }.getOrNull() }
+    }
+    // the saved weather is only shown once unlocked, which takes a network round trip and a fingerprint: parse it in the
+    // background meanwhile instead of on the first frame. A fresh answer from the PC that lands first is kept.
+    init {
+        scope.launch {
+            val (w, d) = withContext(Dispatchers.Default) {
+                prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() } to loadDetailCache()
+            }
+            if (weather == null) weather = w
+            if (weatherDetail == null) weatherDetail = d
+        }
     }
     fun loadWeatherDetail() {
         if (detailLoading || phase != Phase.Ready) return
@@ -192,8 +211,16 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     private suspend fun doUnlock(authorize: suspend (Signature, String) -> Signature?) {
         val id = deviceId ?: run { phase = Phase.Pair; return }
-        val ch = api.post("/api/unlock/start", JSONObject().put("native", true)).getString("challenge")
-        val sig = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: run { if (!foreground) promptDue = true; return }
+        // the challenge and the fingerprint prompt run side by side: the prompt comes up at once instead of after a round trip to
+        // the PC. The signature is only fed the challenge after the finger, so nothing about what is signed changes. If the PC
+        // can't be reached, the failed request cancels the prompt (and the error path is the same as before).
+        val (sig, ch) = try {
+            coroutineScope {
+                val challenge = async { api.post("/api/unlock/start", JSONObject().put("native", true)).getString("challenge") }
+                val s = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: throw Declined()   // also cancels the challenge
+                s to challenge.await()
+            }
+        } catch (_: Declined) { if (!foreground) promptDue = true; return }
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")

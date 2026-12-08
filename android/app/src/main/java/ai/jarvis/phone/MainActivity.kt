@@ -87,7 +87,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
-        AlertWatch.schedule(applicationContext)   // alerts while the app is closed
+        // alerts while the app is closed: a JobScheduler call, so off the main thread and out of the first frame's way
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -138,7 +139,9 @@ class MainActivity : FragmentActivity() {
     }
 
     // the fingerprint or PIN prompt (Jarvis.kt); whichever Jarvis screen is in front owns it
-    private suspend fun authorize(sig: Signature, title: String): Signature? = fingerprint(sig, title)
+    // The prompt is what a cold start is waiting for, so its showing is the "fully drawn" mark ("Fully drawn" in logcat, and
+    // what `adb shell am start -W` and startup profiling measure against). Only the first call counts.
+    private suspend fun authorize(sig: Signature, title: String): Signature? { reportFullyDrawn(); return fingerprint(sig, title) }
     private val auth: Authorize = { sig, title -> authorize(sig, title) }
     private val app by lazy { Jarvis.state(applicationContext) }
 

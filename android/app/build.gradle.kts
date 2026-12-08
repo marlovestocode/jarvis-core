@@ -71,6 +71,9 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // installs the baseline profile (src/main/baseline-prof.txt plus the ones Compose ships) on a sideloaded APK too, so the
+    // startup path runs precompiled from the first open instead of interpreted until the phone gets round to it
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     testImplementation("junit:junit:4.13.2")
     // the real org.json for the JVM unit tests (android.jar only has stubs there); test classpath only, not in the app
     testImplementation("org.json:json:20250107")
