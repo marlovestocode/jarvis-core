@@ -2,10 +2,22 @@
 const { createFilesTools } = require('../../tools/files');
 const { own } = require('../util');
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'find my biggest files',
+  'summarize this pdf',
+  'zip the photos folder',
+  'find the file I edited yesterday',
+  'rename these files',
+  'search my documents for the word invoice',
+  'what\'s in my downloads folder',
+  'make a new folder called taxes',
+];
+
 function createGroup({ pc } = {}) {
   if (!pc || !Array.isArray(pc.roots) || !pc.roots.length) return null;
   return {
-    id: 'files',
+    id: 'files', phrasings: PHRASINGS,
     label: 'Find, read and inspect files and documents (recent, big, text inside, PDF, Word); rename, sort, copy, zip, unzip, new folders',
     triggers: [
       { re: /\bwhich (?:folders?|files?) (?:are )?(?:taking|using|eating)\b|\bmost (?:disk )?(?:space|storage)\b|\bwhat(?:'s| is) (?:taking|using) (?:up )?(?:the )?(?:space|storage|disk)\b/i, w: 3 },

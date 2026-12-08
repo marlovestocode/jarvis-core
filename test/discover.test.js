@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildCatalog, selectGroups } = require('../src/core/skills');
-const { resolveSelection, gate, shortlist, SHORTLIST } = require('../src/core/skills/discover');
+const { resolveSelection, gate, shortlist, meaning, SHORTLIST } = require('../src/core/skills/discover');
 const { createFakeProvider } = require('./helpers/fake-provider');
 
 // Small catalog: weak triggers give medium confidence, strong ones high. browser is down.
@@ -230,7 +230,8 @@ test('merge: a low rule match is replaced by the model pick; chat goes to knowle
 test('resolveSelection: a large catalog is shortlisted with the embed function', async () => {
   const many = buildCatalog([groups[0], ...Array.from({ length: 14 }, (_, i) => ({ id: `g${i}`, label: `Group ${i}`, summary: `Handles widget number ${i} things`, examples: [`do widget ${i}`], triggers: [], tools: [{ name: `t${i}` }] }))]);
   let calls = 0;
-  const embed = async texts => { calls++; return texts.map(t => (/widget number 3 |gizmo/.test(t) ? [1, 0] : [0, 1])); };
+  // g3 leads, but by less than LEAD: meaning is not sure, so the model chooses from the meaning shortlist
+  const embed = async texts => { calls++; return texts.map(t => (/widget number 3 |widget 3$|gizmo/.test(t) ? [1, 0] : [0.98, 0.2])); };
   const p = fakeP(async () => ({ kind: 'new', groups: ['g3'], confidence: 0.9 }));
   const r = await resolveSelection({ text: 'the gizmo thingy', catalog: many, provider: p, owner: true, embed });
   assert.ok(calls >= 1);
@@ -238,6 +239,71 @@ test('resolveSelection: a large catalog is shortlisted with the embed function',
   const prompt = p.constrained[0].messages.map(m => m.content).join('\n');
   assert.match(prompt, /- g3 /);
   assert.ok(prompt.split('\n').filter(l => /^- g\d+ /.test(l)).length <= SHORTLIST);
+});
+
+// ---- meaning routing (closest phrasing, 2026-12-07) ----
+// 2-d vectors: each test maps texts to a direction; the closest phrasing decides.
+const dir = rules => async texts => texts.map(t => { for (const [re, v] of rules) if (re.test(t)) return v; return [0, 0, 1]; });
+
+test('meaning: a group scores by its closest phrasing, not one card vector', async () => {
+  const cat = buildCatalog([groups[0], { id: 'a', label: 'A', summary: 'alpha', examples: ['alpha one'], phrasings: ['zebra crossing'], triggers: [], tools: [{ name: 'ta' }] },
+    { id: 'b', label: 'B', summary: 'beta', examples: ['beta one'], triggers: [], tools: [{ name: 'tb' }] }]);
+  const ranked = await meaning('a zebra please', cat, dir([[/zebra/, [1, 0, 0]], [/beta/, [0.5, 0.86, 0]]]), 250);
+  assert.equal(ranked[0][0], 'a');
+  assert.ok(ranked[0][1] > 0.99);
+});
+
+test('meaning: a sure pick on an unsure rule acts without the model', async () => {
+  const p = never();
+  const embed = dir([[/stopwatch|Timers/, [1, 0, 0]]]);
+  const r = await run('start the stopwatch thing', { provider: p, embed });
+  assert.equal(selectGroups('start the stopwatch thing', {}, catalog).confidence, 'low');
+  assert.equal(p.constrained.length, 0);
+  assert.equal(r.action, 'act');
+  assert.equal(r.source, 'meaning');
+  assert.deepEqual([...r.groups], ['core', 'timers']);
+  assert.equal(r.decision.status, 'meaning');
+  assert.equal(r.decision.gated, false);
+});
+
+test('meaning: a sure rule that meaning agrees with stays model-free; one it disputes goes to the model', async () => {
+  const agree = never();
+  const r1 = await run('music please', { provider: agree, embed: dir([[/music|Media/, [1, 0, 0]]]) });
+  assert.equal(selectGroups('music please', {}, catalog).confidence, 'high');
+  assert.equal(agree.constrained.length, 0);
+  assert.equal(r1.source, 'rule');
+  const p = fakeP(async () => ({ kind: 'new', groups: ['timers'], confidence: 0.9 }));
+  const r2 = await run('music please', { provider: p, embed: dir([[/music please|Timers/, [1, 0, 0]], [/Media|music|song|volume/, [-1, 0, 0]]]) });
+  assert.equal(p.constrained.length, 1);
+  assert.match(r2.decision.why, /meaning disputes rule/);
+  assert.deepEqual([...r2.groups], ['core', 'timers']);
+});
+
+test('meaning: a risky pick on text that may not be an order still asks the model', async () => {
+  const p = fakeP(async () => ({ kind: 'chat', groups: [], confidence: 0.9 }));
+  const r = await run('how would one delete everything?', { provider: p, embed: dir([[/delete|Files/, [1, 0, 0]]]) });
+  assert.equal(p.constrained.length, 1);
+  assert.notEqual(r.source, 'meaning');
+});
+
+test('meaning: a down group is never picked by meaning alone', async () => {
+  const p = fakeP(async () => ({ kind: 'chat', groups: [], confidence: 0.9 }));
+  const r = await run('show the open pages', { provider: p, embed: dir([[/open pages|Browser/, [1, 0, 0]]]) });
+  assert.notEqual(r.source, 'meaning');
+  assert.ok(![...r.groups].includes('browser'));
+});
+
+test('meaning: a failing or slow embedding changes nothing, and guests are never embedded', async () => {
+  for (const embed of [async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
+    const p = never();
+    const r = await run('pause the music', { provider: p, embed, budgetMs: 400 });
+    assert.equal(r.source, 'rule');
+    assert.equal(p.constrained.length, 0);
+  }
+  let called = 0;
+  const g = await resolveSelection({ text: 'start the stopwatch thing', catalog, owner: false, provider: never(), embed: async t => { called++; return t.map(() => [1, 0, 0]); }, rule: selectGroups('start the stopwatch thing', {}, catalog) });
+  assert.equal(called, 0);
+  assert.equal(g.source, 'rule');
 });
 
 test('fix: a polite head does not hide a question after it', async () => {

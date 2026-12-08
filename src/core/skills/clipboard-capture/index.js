@@ -128,10 +128,22 @@ function createClipboardTools({ host, capture = {} }) {
   return [read, write, hist, shot];
 }
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'take a screenshot',
+  'what\'s on my clipboard',
+  'copy this to the clipboard',
+  'show clipboard history',
+  'screenshot this window',
+  'clear the clipboard',
+  'save a screen capture',
+  'what did I copy earlier',
+];
+
 function createGroup({ pc, capture } = {}) {
   if (!pc) return null;
   return {
-    id: 'clipboard-capture',
+    id: 'clipboard-capture', phrasings: PHRASINGS,
     label: 'Clipboard read/write/history and screenshots',
     triggers: [
       { re: /\bwhat did i (?:copy|clip)\b|\b(?:copied|clipboard) (?:earlier|before|history|items?)\b/i, w: 3 },

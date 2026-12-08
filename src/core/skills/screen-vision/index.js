@@ -82,10 +82,22 @@ function createScreenTools({ host, vision, resize, tmpDir = os.tmpdir(), now = D
   return [look];
 }
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'what\'s on my screen',
+  'what does this error say',
+  'look at my screen and tell me what\'s wrong',
+  'read what\'s in this window',
+  'describe what you see',
+  'what is this dialog asking',
+  'help me with what\'s on screen',
+  'what does this message mean',
+];
+
 function createGroup({ pc, vision } = {}) {
   if (!pc || !vision) return null;
   return {
-    id: 'screen-vision',
+    id: 'screen-vision', phrasings: PHRASINGS,
     label: 'Look at the screen or a window and understand it',
     summary: 'Looks at the screen or one window through the local model and answers questions about it.',
     examples: ['what is on my screen', 'what does this error say'],

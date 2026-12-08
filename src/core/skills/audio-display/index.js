@@ -87,10 +87,22 @@ function createAudioDisplayTools({ host }) {
   return [audioDevices, audioOutputSet, brightnessSet, displaysList, nightLight];
 }
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'switch to my headphones',
+  'turn the brightness up',
+  'night light on',
+  'use the monitor speakers',
+  'dim the display',
+  'change the audio output',
+  'turn on the blue light filter',
+  'make the screen brighter',
+];
+
 function createGroup({ pc } = {}) {
   if (!pc) return null;
   return {
-    id: 'audio-display',
+    id: 'audio-display', phrasings: PHRASINGS,
     label: 'Sound output device, brightness, displays, night light',
     // "volume" and "mute" stay with media
     triggers: [

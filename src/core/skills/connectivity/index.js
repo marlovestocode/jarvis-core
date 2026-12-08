@@ -113,10 +113,22 @@ function createConnectivityTools({ host, confirm }) {
   return [status, wifiSet, bluetoothSet, powerPlanSet, focusAssist];
 }
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'turn bluetooth on',
+  'battery level',
+  'what wifi am I on',
+  'switch to power saver',
+  'turn off focus assist',
+  'connect to wifi',
+  'is bluetooth on',
+  'plug in or on battery',
+];
+
 function createGroup({ pc } = {}) {
   if (!pc) return null;
   return {
-    id: 'connectivity',
+    id: 'connectivity', phrasings: PHRASINGS,
     label: 'Wi-Fi, Bluetooth, battery, power plan, focus assist',
     triggers: [
       { re: /\bwi-?fi\b/i, w: 3 },
