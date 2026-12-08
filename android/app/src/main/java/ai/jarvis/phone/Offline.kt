@@ -53,7 +53,8 @@ import androidx.compose.ui.unit.dp
 /** True while the screen shows last-known data from a PC that is offline: Panel bodies and Detail pages turn grey. */
 val LocalStale = compositionLocalOf { false }
 
-private val GREY = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.12f) }) }
+// lazy: a top-level Paint would load android.graphics with this file, which the JVM unit tests of the helpers below cannot
+private val GREY by lazy { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.12f) }) } }
 
 /** Last-known data: drained of colour and dimmed a little, still easy to read. */
 fun Modifier.stale(on: Boolean): Modifier = if (!on) this else this
