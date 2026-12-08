@@ -153,5 +153,7 @@ class ChatHistory(ctx: Context, private val scope: CoroutineScope) {
     fun pin(p: Pin) = update(ChatLogs.pin(log, p))
     fun unpin(key: String) = update(ChatLogs.unpin(log, key))
     fun deleteAll() = update(ChatLog(log.owner))
+    /** Undo for delete, unpin and delete all: `before` is the log as it was (ChatLogs.restore). */
+    fun restore(before: ChatLog) = update(ChatLogs.restore(log, before))
     fun pinned(key: String) = log.pins.any { it.key == key }
 }

@@ -58,6 +58,17 @@ object ChatLogs {
 
     fun unpin(log: ChatLog, key: String) = log.copy(pins = log.pins.filter { it.key != key })
 
+    /** Undo: puts back what was in `before` and is gone now (a deleted chat, an unpinned answer, or all of them), keeping
+     *  anything newer in `now` (the chat you are in keeps saving meanwhile). A log from another pairing is never mixed in. */
+    fun restore(now: ChatLog, before: ChatLog): ChatLog {
+        if (now.owner != before.owner) return now
+        val ids = now.convos.map { it.id }.toSet()
+        val convos = (now.convos + before.convos.filter { it.id !in ids }).sortedByDescending { it.updated }.take(MAX_CONVOS)
+        // pins keep their old places: ones pinned since go first, then the old list
+        val pins = (now.pins.filter { p -> before.pins.none { it.key == p.key } } + before.pins).take(MAX_PINS)
+        return now.copy(convos = convos, pins = pins)
+    }
+
     /** Words of the query, each of which must appear (any case, any order). */
     fun terms(q: String): List<String> = q.lowercase().split(Regex("""\s+""")).map { it.trim('"', '\'', ',', '.', '?', '!') }.filter { it.isNotEmpty() }.distinct()
 

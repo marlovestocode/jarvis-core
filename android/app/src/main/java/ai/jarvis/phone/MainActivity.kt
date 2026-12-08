@@ -361,8 +361,20 @@ fun Shell(state: AppState) {
                 mute = "${a.event} alerts".takeIf { !(a.severity.equals("Extreme", true) || a.severity.equals("Severe", true)) && !Bell.isMuted(navCtx, Bell.nwsKey(a.event)) }) }
         val bellId = { nt: Note -> nt.id.removePrefix("b") }
         NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> if (k.startsWith("bell:")) { layer = null; WidgetNav.pending = k.removePrefix("bell:") } else see(if (k == "pc" && state.resident) "weather" else k) } },
-            onDismiss = { nt -> if (nt.id.startsWith("b")) Bell.dismiss(navCtx, bellId(nt)) else state.notes.removeAll { noteOf(it).id == nt.id } },
-            onClear = { state.notes.clear(); Bell.clear(navCtx) }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter),
+            onDismiss = { nt ->
+                if (nt.id.startsWith("b")) Bell.dismiss(navCtx, bellId(nt))
+                else {
+                    val gone = state.notes.filter { noteOf(it).id == nt.id }
+                    state.notes.removeAll(gone)
+                    if (gone.isNotEmpty()) Undo.offer("Dismissed ${gone.first().title}") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+                }
+            },
+            onClear = {
+                // the in-app notes come back with Undo; the bell's saved rows are cleared for good, as before
+                val gone = state.notes.toList()
+                state.notes.clear(); Bell.clear(navCtx)
+                if (gone.isNotEmpty()) Undo.offer(if (gone.size == 1) "Cleared 1 note" else "Cleared ${gone.size} notes") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+            }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter),
             onSnooze = { nt, f -> haptic(TAP); Bell.snooze(navCtx, bellId(nt), f); state.toast("Snoozed until ${WidgetFeed.clock(BellLog.until(f, System.currentTimeMillis()))}") },
             onMute = { nt ->
                 haptic(TAP)
@@ -374,6 +386,8 @@ fun Shell(state: AppState) {
         // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
         ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
         VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })
-        Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
+        // the undo bar (Undo.kt) takes the toast's place while it shows, so the two never stack
+        if (Undo.current == null) Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
+        UndoBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
     }
 }

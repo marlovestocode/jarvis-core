@@ -79,9 +79,9 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 // .thm: the design's three looks
                 val look = when { state.materialYou -> "wall"; state.disc -> "disc"; state.hue in 250f..262f -> "violet"; state.hue in 182f..198f -> "reactor"; else -> "custom" }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeChip("Reactor", Color(0xFF4FE0FF), Color(0xFF05080D), look == "reactor", Modifier.weight(1f)) { state.disc = false; state.materialYou = false; state.hue = 190f; state.saveLook() }
-                    ThemeChip("Disc", Color(0xFFF0C674), Color(0xFF0A0806), look == "disc", Modifier.weight(1f)) { state.disc = true; state.materialYou = false; state.saveLook() }
-                    ThemeChip("Violet", Color(0xFFA98BFF), Color(0xFF07060D), look == "violet", Modifier.weight(1f)) { state.disc = false; state.materialYou = false; state.hue = 256f; state.saveLook() }
+                    ThemeChip("Reactor", Color(0xFF4FE0FF), Color(0xFF05080D), look == "reactor", Modifier.weight(1f)) { state.changeLook("Look: Reactor") { state.disc = false; state.materialYou = false; state.hue = 190f } }
+                    ThemeChip("Disc", Color(0xFFF0C674), Color(0xFF0A0806), look == "disc", Modifier.weight(1f)) { state.changeLook("Look: Disc") { state.disc = true; state.materialYou = false } }
+                    ThemeChip("Violet", Color(0xFFA98BFF), Color(0xFF07060D), look == "violet", Modifier.weight(1f)) { state.changeLook("Look: Violet") { state.disc = false; state.materialYou = false; state.hue = 256f } }
                 }
                 // .sw: any accent, so a custom colour can always be picked again after trying a look
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -95,7 +95,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                         val on = !state.disc && !state.materialYou && kotlin.math.abs(state.hue - h) < 6f
                         val c = Looks.accent(h)
                         // eight equal slots across the row, each a 44 dp target with a 30 dp swatch; the chosen one gets a ring
-                        Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f, role = Role.RadioButton) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
+                        Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f, role = Role.RadioButton) { state.changeLook("Accent: ${HUE_NAMES[idx]}") { state.disc = false; state.materialYou = false; state.hue = h } }
                             .semantics { contentDescription = "${HUE_NAMES[idx]} accent"; selected = on; role = Role.RadioButton }, contentAlignment = Alignment.Center) {
                             Box(Modifier.size(36.dp).border(2.dp, if (on) c else Color.Transparent, RoundedCornerShape(50)).padding(5.dp).clip(RoundedCornerShape(50)).background(c))
                         }
@@ -108,11 +108,16 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     }
                     Text("${(state.glow * 100).roundToInt()}%", style = monoStyle(13f, p.mut))
                 }
-                Slider(value = state.glow, onValueChange = { v -> state.glow = v }, valueRange = 0f..1f, onValueChangeFinished = state::saveLook,
+                var glowFrom by remember { mutableStateOf<Float?>(null) }   // the glow before this drag, for Undo
+                Slider(value = state.glow, onValueChange = { v -> if (glowFrom == null) glowFrom = state.glow; state.glow = v }, valueRange = 0f..1f,
+                    onValueChangeFinished = {
+                        val g0 = glowFrom; glowFrom = null; state.saveLook()
+                        if (g0 != null && g0 != state.glow) Undo.offer("Glow ${(state.glow * 100).roundToInt()}%") { state.glow = g0; state.saveLook() }
+                    },
                     colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent), modifier = Modifier.fillMaxWidth(),
                     thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
-                SetRow("Wallpaper colors", "Material You picks the accent from your wallpaper", state.materialYou) { haptic(TICK); state.materialYou = it; if (it) state.disc = false; state.saveLook() }
-                SetRow("True black", "Pure black behind everything. Saves battery on this OLED screen.", state.amoled) { haptic(TICK); state.amoled = it; state.saveLook() }
+                SetRow("Wallpaper colors", "Material You picks the accent from your wallpaper", state.materialYou, undo = false) { haptic(TICK); state.changeLook(Undo.switched("Wallpaper colors", it)) { state.materialYou = it; if (it) state.disc = false } }
+                SetRow("True black", "Pure black behind everything. Saves battery on this OLED screen.", state.amoled, undo = false) { haptic(TICK); state.changeLook(Undo.switched("True black", it)) { state.amoled = it } }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -120,7 +125,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                         Text("Black ground, softer text and a low glow. Alerts keep their colours.", style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
                     }
                 }
-                Seg(Looks.Dim.values().map { it.label }, state.dim.ordinal, Modifier.padding(top = 8.dp)) { i -> state.dim = Looks.Dim.values()[i]; state.saveLook() }
+                Seg(Looks.Dim.values().map { it.label }, state.dim.ordinal, Modifier.padding(top = 8.dp)) { i -> val d = Looks.Dim.values()[i]; if (d != state.dim) state.changeLook("Night dim: ${d.label}") { state.dim = d } }
                 if (state.dim == Looks.Dim.Sunset) {
                     val today = state.weather?.days?.firstOrNull()
                     val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
@@ -238,7 +243,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 }
                 var histOff by remember { mutableStateOf(false) }
                 SetRow("Keep chat history", "Saved only on this phone, encrypted, opened with your fingerprint.",
-                    state.chatHistory.enabled && !histOff, first = state.resident) { on -> haptic(TICK); if (on) { histOff = false; state.setHistory(true) } else { histOff = true } }
+                    state.chatHistory.enabled && !histOff, first = state.resident, undo = false) { on -> haptic(TICK); if (on) { histOff = false; state.setHistory(true) } else { histOff = true } }
                 if (histOff) Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Btn("Turn off and delete every saved chat", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Trash) { haptic(REJECT); state.setHistory(false); histOff = false }
                     Text("Pinned answers go too. The chat on screen now stays until you close Jarvis.", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
@@ -307,7 +312,7 @@ private fun VoiceStyleSettings(state: AppState) {
         else "A voice installed on this phone. Works with the PC asleep.", style = sub)
     val sources = VoiceSource.values().toList()
     Seg(sources.map { it.label }, sources.indexOf(state.voiceSource), Modifier.padding(top = 6.dp)) { i ->
-        haptic(TICK); state.voiceSource = sources[i]; state.saveVoiceStyle()
+        haptic(TICK); if (sources[i] != state.voiceSource) state.changeVoice("Speaking voice: ${sources[i].label}") { state.voiceSource = sources[i] }
     }
     if (state.voiceSource == VoiceSource.Phone) {
         var voices by remember { mutableStateOf<List<PhoneVoiceOption>?>(null) }
@@ -321,7 +326,7 @@ private fun VoiceStyleSettings(state: AppState) {
             androidx.compose.material3.DropdownMenu(open, { open = false }) {
                 (listOf(PhoneVoiceOption("", "Phone default")) + list.orEmpty()).forEach { o ->
                     androidx.compose.material3.DropdownMenuItem(text = { Text(o.label) }, onClick = {
-                        haptic(TICK); open = false; state.phoneVoice = o.name.ifEmpty { null }; state.saveVoiceStyle()
+                        haptic(TICK); open = false; state.changeVoice("Phone voice: ${o.label}") { state.phoneVoice = o.name.ifEmpty { null } }
                         state.say("Good evening. This is how I'll sound.")
                     })
                 }
@@ -337,8 +342,13 @@ private fun VoiceStyleSettings(state: AppState) {
         Text(SpeechRate.label(state.speechRate), style = monoStyle(13f, p.mut))
     }
     val steps = SpeechRate.STEPS
-    Slider(value = steps.indexOf(state.speechRate).coerceAtLeast(0).toFloat(), onValueChange = { v -> state.speechRate = steps[v.roundToInt().coerceIn(0, steps.lastIndex)] },
-        valueRange = 0f..steps.lastIndex.toFloat(), steps = steps.size - 2, onValueChangeFinished = { state.saveVoiceStyle(); state.say("Good evening. This is how I'll sound.") },
+    var rateFrom by remember { mutableStateOf<Float?>(null) }   // the speed before this drag, for Undo
+    Slider(value = steps.indexOf(state.speechRate).coerceAtLeast(0).toFloat(),
+        onValueChange = { v -> if (rateFrom == null) rateFrom = state.speechRate; state.speechRate = steps[v.roundToInt().coerceIn(0, steps.lastIndex)] },
+        valueRange = 0f..steps.lastIndex.toFloat(), steps = steps.size - 2, onValueChangeFinished = {
+            val r0 = rateFrom; rateFrom = null; state.saveVoiceStyle(); state.say("Good evening. This is how I'll sound.")
+            if (r0 != null && r0 != state.speechRate) Undo.offer("Speed: ${SpeechRate.label(state.speechRate)}") { state.speechRate = r0; state.saveVoiceStyle() }
+        },
         colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Speaking speed, ${SpeechRate.label(state.speechRate)}" },
         thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
@@ -351,6 +361,20 @@ private fun VoiceStyleSettings(state: AppState) {
     } + " Typed and spoken questions.", style = sub)
     val lengths = AnswerLength.values().toList()
     Seg(lengths.map { it.label }, lengths.indexOf(state.answerLength), Modifier.padding(top = 6.dp)) { i ->
-        haptic(TICK); state.answerLength = lengths[i]; state.saveVoiceStyle()
+        haptic(TICK); if (lengths[i] != state.answerLength) state.changeVoice("Answers: ${lengths[i].label}") { state.answerLength = lengths[i] }
     }
+}
+
+// Undo (Undo.kt) for Appearance: everything it sets, put back as it was before the change
+private fun AppState.changeLook(words: String, change: () -> Unit) {
+    val hue0 = hue; val disc0 = disc; val you0 = materialYou; val glow0 = glow; val amoled0 = amoled; val dim0 = dim
+    change(); saveLook()
+    Undo.offer(words) { hue = hue0; disc = disc0; materialYou = you0; glow = glow0; amoled = amoled0; dim = dim0; saveLook() }
+}
+
+// and for the speaking voice, speed and answer length
+private fun AppState.changeVoice(words: String, change: () -> Unit) {
+    val src0 = voiceSource; val voice0 = phoneVoice; val rate0 = speechRate; val len0 = answerLength
+    change(); saveVoiceStyle()
+    Undo.offer(words) { voiceSource = src0; phoneVoice = voice0; speechRate = rate0; answerLength = len0; saveVoiceStyle() }
 }

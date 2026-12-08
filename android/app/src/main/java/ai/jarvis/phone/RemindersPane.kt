@@ -137,7 +137,7 @@ fun RemindersPane(state: AppState) {
                         Text(r.title, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink), maxLines = 2)
                         Text(r.on.words.replaceFirstChar { it.uppercase() }, style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                     }
-                    Box(Modifier.tap(kind = null) { haptic(TAP); Reminders.remove(ctx, r.id) }.minimumInteractiveComponentSize().semantics { contentDescription = "Delete reminder: ${r.title}" },
+                    Box(Modifier.tap(kind = null) { haptic(TAP); Reminders.remove(ctx, r.id); Undo.offer("Reminder deleted") { Reminders.restore(ctx, r) } }.minimumInteractiveComponentSize().semantics { contentDescription = "Delete reminder: ${r.title}" },
                         contentAlignment = Alignment.Center) { Glyph(G.Trash, p.mut, 18.dp) }
                 }
             }
@@ -155,7 +155,7 @@ fun RemindersPane(state: AppState) {
                 Btn(if (finding) "Finding you…" else if (home != null) "Move home here" else "Set home here", if (home != null) BtnKind.S else BtnKind.P, glyph = G.Pin, enabled = !finding) {
                     if (canLocate) setHome() else askFine.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
                 }
-                if (home != null) Btn("Forget", BtnKind.G) { haptic(TAP); Reminders.clearHome(ctx) }
+                if (home != null) Btn("Forget", BtnKind.G) { haptic(TAP); val was = home; Reminders.clearHome(ctx); was?.let { h -> Undo.offer("Home forgotten") { Reminders.putHome(ctx, h) } } }
             }
             val needs = list.any { it.on.place } || home != null
             if (needs && canLocate && !canPlace) {
