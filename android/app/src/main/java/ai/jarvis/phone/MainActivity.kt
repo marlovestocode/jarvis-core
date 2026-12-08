@@ -224,6 +224,8 @@ fun Shell(state: AppState) {
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
             "you" -> { overlay = null; tab = Tab.You }
+            // a settings panel by its code (SettingsMap): the tour's Show me, app search
+            "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
@@ -366,6 +368,8 @@ fun Shell(state: AppState) {
         ConnectionSheet(layer == "link", state, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
         // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
         ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
+        // what's new after an update (WhatsNew.kt): once, over the app but under the voice line
+        WhatsNewTour(state, go = { place -> WidgetNav.pending = place })
         VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })
         Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
     }

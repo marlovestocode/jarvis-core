@@ -49,33 +49,147 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.heading
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // the swatches keep clear of the status colours and the RAM blue (Looks.ACCENTS)
 private val HUES = Looks.ACCENTS.map { it.hue }
 private val HUE_NAMES = Looks.ACCENTS.map { it.name }
 
 @Composable
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
-    val p = LocalPalette.current
-    val haptic = rememberHaptics()
-    var confirm by remember { mutableStateOf(false) }
     val born = remember { System.currentTimeMillis() }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Panel("DEV-01", "This phone", Modifier.rise(0, born), status = if (state.linked == false) "PC offline" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Orb(52.dp, mood = state.mood)
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(if (state.resident) "Paired as a family phone" else "Paired with your PC", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.ink))
-                        Text("Key held in this phone's secure chip · ${state.host}", style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 2)
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val keys = remember(state.resident) { SettingsMap.layout(state.resident) }
+    // a jump (app search, the tour's Show me): scroll there and ring the panel for a moment
+    var landed by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    LaunchedEffect(SettingsMap.jump, keys) {
+        val code = SettingsMap.jump ?: return@LaunchedEffect
+        SettingsMap.jump = null
+        val i = keys.indexOf(code).takeIf { it >= 0 } ?: return@LaunchedEffect
+        delay(120)
+        runCatching { list.animateScrollToItem(i) }
+        landed = code to System.currentTimeMillis()
+    }
+    // the chip for the group in view: the last head at or above the top of the list
+    val inView by remember(keys) { derivedStateOf {
+        // at the very end the last group may never reach the top, so it counts as in view
+        val upTo = if (list.canScrollForward) list.firstVisibleItemIndex else keys.lastIndex
+        keys.take(upTo + 1).lastOrNull { it.startsWith("head:") }?.removePrefix("head:")?.let { n -> SettingsGroup.values().firstOrNull { it.name == n } }
+            ?: SettingsGroup.values().first()
+    } }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        keys.forEachIndexed { i, k ->
+            item(key = k) {
+                when {
+                    k == "chips" -> GroupChips(inView, Modifier.rise(0, born)) { g -> scope.launch { runCatching { list.animateScrollToItem(keys.indexOf("head:${g.name}")) } } }
+                    k.startsWith("head:") -> SettingsGroup.values().first { it.name == k.removePrefix("head:") }.let { g ->
+                        SectionHead(g.title, modifier = Modifier.rise(i.coerceAtMost(6), born).semantics { heading() })
                     }
+                    else -> SettingsPanelFor(k, state, Modifier.rise(i.coerceAtMost(6), born).landed(k, landed))
                 }
             }
         }
-        item {
-            Panel("APR-02", "Appearance", Modifier.rise(1, born)) {
+    }
+}
+
+// .chips on top of You: one per group, the one in view lit; a tap scrolls to that group's head
+@Composable
+private fun GroupChips(on: SettingsGroup?, modifier: Modifier, pick: (SettingsGroup) -> Unit) {
+    val p = LocalPalette.current
+    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsGroup.values().forEach { g ->
+            val lit = g == on
+            Box(Modifier.tap(kind = TICK, scale = 0.94f) { pick(g) }.heightIn(min = 44.dp).clip(RoundedCornerShape(50))
+                .background(if (lit) p.accent.copy(alpha = 0.14f) else p.s1).border(1.dp, if (lit) p.accent.copy(alpha = 0.5f) else p.line, RoundedCornerShape(50))
+                .padding(horizontal = 16.dp).semantics { contentDescription = "Go to ${g.title}"; selected = lit }, contentAlignment = Alignment.Center) {
+                Text(g.chip, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (lit) p.ink else p.mut), maxLines = 1)
+            }
+        }
+    }
+}
+
+// the panel a jump landed on: an accent ring that fades over two seconds (a still ring for a second with animations off)
+private fun Modifier.landed(code: String, landed: Pair<String, Long>?): Modifier = composed {
+    val p = LocalPalette.current
+    val motion = rememberMotionOn()
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(landed) {
+        if (landed?.first != code) return@LaunchedEffect
+        a.snapTo(1f)
+        if (motion) a.animateTo(0f, tween(2000, delayMillis = 400)) else { delay(1200); a.snapTo(0f) }
+    }
+    drawBehind {
+        if (a.value > 0f) drawRoundRect(p.accent.copy(alpha = 0.8f * a.value), Offset(-3.dp.toPx(), -3.dp.toPx()),
+            Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()), CornerRadius(23.dp.toPx()), style = Stroke(2.dp.toPx()))
+    }
+}
+
+// Heads-ups that live on their own screens, so they can be found from here
+@Composable
+private fun ElsewherePanel(mod: Modifier) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    Panel("LNK-09", "Elsewhere in the app", mod) {
+        Text("These are set where you use them.", style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+        LinkRow("Smart weather alerts", "Weather page · rain soon, severe weather, big forecast changes, clear nights", first = true) { haptic(TAP); WidgetNav.pending = "weather" }
+        LinkRow("Reminders", "Ops → Reminders · get home, leave home, when the rain stops") { haptic(TAP); WidgetNav.pending = "reminders" }
+    }
+}
+
+// You → Help: the what's-new tour again
+@Composable
+private fun HelpPanel(mod: Modifier) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    Panel("HLP-08", "Help and what's new", mod) {
+        Text("A short tour of what changed in this version. It shows once after an update; replay it any time.", style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, color = p.mut))
+        Btn("Show what's new", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); WhatsNew.replay = true }
+    }
+}
+
+// a row that opens another screen: title, where it is, a chevron
+@Composable
+private fun LinkRow(title: String, sub: String, first: Boolean = false, go: () -> Unit) {
+    val p = LocalPalette.current
+    Column {
+        if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+        Row(Modifier.fillMaxWidth().tap(kind = null, scale = 0.98f) { go() }.heightIn(min = 56.dp).padding(vertical = 8.dp)
+            .semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                Text(sub, style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+            }
+            Spacer(Modifier.width(12.dp))
+            Glyph(G.Chev, p.mut, 18.dp)
+        }
+    }
+}
+
+/** One settings panel by its code (SettingsMap.PANELS). [mod] carries the arrival animation and the jump highlight. */
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun SettingsPanelFor(code: String, state: AppState, mod: Modifier) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    when (code) {
+        "APR-02" -> {
+            Panel("APR-02", "Appearance", mod) {
                 // .thm: the design's three looks
                 val look = when { state.materialYou -> "wall"; state.disc -> "disc"; state.hue in 250f..262f -> "violet"; state.hue in 182f..198f -> "reactor"; else -> "custom" }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -130,15 +244,22 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
         }
-        item {
-            Panel("VOX-03", "Voice", Modifier.rise(2, born), status = if (state.readAloud) "Aloud" else "Quiet", statusColor = if (state.readAloud) Good else p.mut) {
+        "FEL-06" -> {
+            Panel("FEL-06", "Feel", mod, status = when { Feel.haptics && Feel.sounds -> "Touch + sound"; Feel.haptics -> "Touch"; Feel.sounds -> "Sound"; else -> "Off" },
+                statusColor = if (Feel.haptics || Feel.sounds) Good else p.mut) {
+                SetRow("Haptics", "A light touch when he listens, hears you, answers, and when you unlock or check something off.", Feel.haptics, first = true) { Feel.turnHaptics(it) }
+                SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
+            }
+        }
+        "VOX-03" -> {
+            Panel("VOX-03", "Voice", mod, status = if (state.readAloud) "Aloud" else "Quiet", statusColor = if (state.readAloud) Good else p.mut) {
                 SetRow("Read replies aloud", "Typed questions too. Spoken ones are always answered aloud.", state.readAloud, first = true) { haptic(TICK); state.readAloud = it; state.saveLook() }
                 VoiceStyleSettings(state)
             }
         }
-        item {
+        "HND-05" -> {
             val ctx = androidx.compose.ui.platform.LocalContext.current
-            Panel("HND-05", "Hands-free", Modifier.rise(2, born), status = if (state.followUp) "Follow-ups" else "One question", statusColor = if (state.followUp) Good else p.mut) {
+            Panel("HND-05", "Hands-free", mod, status = if (state.followUp) "Follow-ups" else "One question", statusColor = if (state.followUp) Good else p.mut) {
                 SetRow("Listen for a follow-up", "After he answers, the line stays lit a few seconds so you can keep talking.", state.followUp, first = true) { haptic(TICK); state.followUp = it; state.saveHandsFree() }
                 SetRow("Quiet when on silent", "On silent or vibrate, answers show as text unless headphones or the car are connected.", state.quietOnSilent) { haptic(TICK); state.quietOnSilent = it; state.saveHandsFree() }
                 Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows. The same long-press has Weather, Add grocery and Briefing.",
@@ -174,24 +295,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
         }
-        item {
-            Panel("FEL-06", "Feel", Modifier.rise(3, born), status = when { Feel.haptics && Feel.sounds -> "Touch + sound"; Feel.haptics -> "Touch"; Feel.sounds -> "Sound"; else -> "Off" },
-                statusColor = if (Feel.haptics || Feel.sounds) Good else p.mut) {
-                SetRow("Haptics", "A light touch when he listens, hears you, answers, and when you unlock or check something off.", Feel.haptics, first = true) { Feel.turnHaptics(it) }
-                SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
-            }
-        }
-        item { ErrorLogPanel(state, Modifier.rise(4, born)) }
-        item {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            androidx.compose.runtime.LaunchedEffect(Unit) { Nudges.init(ctx) }
-            Panel("NDG-07", "Nudges", Modifier.rise(3, born), status = when { !Nudges.on -> "Off"; Nudges.quiet -> "On · quiet at night"; else -> "On" },
-                statusColor = if (Nudges.on) Good else p.mut) {
-                SetRow("Speak up when it helps", "Leave early when traffic is bad, rain when you head out, your PC working hard or running hot. A few a day at most.", Nudges.on, first = true) { haptic(TICK); Nudges.turnOn(ctx, it) }
-                if (Nudges.on) SetRow("Quiet hours", "Nothing from 10 PM to 7 AM, except a leave-by less than an hour away.", Nudges.quiet) { haptic(TICK); Nudges.turnQuiet(ctx, it) }
-            }
-        }
-        item {
+        "GST-07" -> {
             // gesture shortcuts (Gestures.kt). "Display over other apps" is checked again each time the app comes back from settings.
             val ctx = androidx.compose.ui.platform.LocalContext.current
             var canOpen by remember { mutableStateOf(Gestures.canOpen(ctx)) }
@@ -201,7 +305,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             val backReady = Gestures.backTap && canOpen
-            Panel("GST-07", "Gestures", Modifier.rise(3, born), status = when {
+            Panel("GST-07", "Gestures", mod, status = when {
                     backReady && Gestures.flipMute -> "Tap + flip"; backReady -> "Back tap"; Gestures.backTap -> "Needs a permission"; Gestures.flipMute -> "Flip"; else -> "Off" },
                 statusColor = if (Gestures.backTap && !canOpen) Warn else if (backReady || Gestures.flipMute) Good else p.mut) {
                 SetRow("Flip to mute", "Turn the phone face down and he stops talking. His sounds and alert tones stay quiet until you pick it up. Severe weather still sounds.",
@@ -218,19 +322,22 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
             }
         }
-        // what Jarvis has learned about the owner (KnowsScreen.kt): opens with a fresh fingerprint; not on a resident's phone
-        if (!state.resident) item {
-            Panel("MEM-07", "Jarvis knows", Modifier.rise(3, born), status = if (state.knows != null) "Open" else "Fingerprint", statusColor = if (state.knows != null) Good else p.mut) {
-                Text("Everything he's learned about you from your chats. Fix what's wrong, or make him forget it.", style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, color = p.mut))
-                Btn("See what he knows", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); state.openKnows() }
+        "NDG-07" -> {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.runtime.LaunchedEffect(Unit) { Nudges.init(ctx) }
+            Panel("NDG-07", "Nudges", mod, status = when { !Nudges.on -> "Off"; Nudges.quiet -> "On · quiet at night"; else -> "On" },
+                statusColor = if (Nudges.on) Good else p.mut) {
+                SetRow("Speak up when it helps", "Leave early when traffic is bad, rain when you head out, your PC working hard or running hot. A few a day at most.", Nudges.on, first = true) { haptic(TICK); Nudges.turnOn(ctx, it) }
+                if (Nudges.on) SetRow("Quiet hours", "Nothing from 10 PM to 7 AM, except a leave-by less than an hour away.", Nudges.quiet) { haptic(TICK); Nudges.turnQuiet(ctx, it) }
             }
         }
-        item { PlacesPanel(Modifier.rise(3, born)) }
-        item {
+        "PLC-07" -> PlacesPanel(mod)
+        "LNK-09" -> ElsewherePanel(mod)
+        "PRV-04" -> {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
-            Panel("PRV-04", "Privacy", Modifier.rise(3, born), status = "On this phone", statusColor = Good) {
+            Panel("PRV-04", "Privacy", mod, status = "On this phone", statusColor = Good) {
                 if (!state.resident) SetRow("Start trips where I am", "Sends this phone's location to your PC only with a drive question. Off: trips start from home.", state.tripHere, first = true) { on ->
                     haptic(TICK)
                     if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -243,6 +350,26 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     Btn("Turn off and delete every saved chat", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Trash) { haptic(REJECT); state.setHistory(false); histOff = false }
                     Text("Pinned answers go too. The chat on screen now stays until you close Jarvis.", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                 }
+            }
+        }
+        "MEM-07" -> {
+            Panel("MEM-07", "Jarvis knows", mod, status = if (state.knows != null) "Open" else "Fingerprint", statusColor = if (state.knows != null) Good else p.mut) {
+                Text("Everything he's learned about you from your chats. Fix what's wrong, or make him forget it.", style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, color = p.mut))
+                Btn("See what he knows", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); state.openKnows() }
+            }
+        }
+        "LOG-07" -> ErrorLogPanel(state, mod)
+        "DEV-01" -> {
+            var confirm by remember { mutableStateOf(false) }
+            Panel("DEV-01", "This phone", mod, status = if (state.linked == false) "PC offline" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Orb(52.dp, mood = state.mood)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(if (state.resident) "Paired as a family phone" else "Paired with your PC", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.ink))
+                        Text("Key held in this phone's secure chip · ${state.host}", style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 2)
+                    }
+                }
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { Feel.cue(Cue.Lock); state.lock() }
                     Btn(if (confirm) "Tap again to unpair" else "Unpair this phone", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Power) { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }
@@ -250,6 +377,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
         }
+        "HLP-08" -> HelpPanel(mod)
     }
 }
 
