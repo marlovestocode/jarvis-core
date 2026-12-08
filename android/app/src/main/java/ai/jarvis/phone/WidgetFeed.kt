@@ -21,7 +21,11 @@ object WidgetFeed {
         val aqi: Int?, val aqiCat: String, val hours: List<Hour>, val days: List<Day>, val alerts: List<Pair<String, String>>, val waiting: Int,
         val pc: Pc?, val pcUp: Boolean, val section: String, val stories: List<Story>, val more: List<Section>, val newCount: Int,
         val prevTemp: Int?, val prevAt: Long, val at: Long, val fresh: Boolean,
+        /** Daylight at home now: the PC's own flag, else today's sunrise and sunset (picks the sun or the moon in the art). */
+        val isDay: Boolean = true,
     ) {
+        /** The kind of sky now, for the widgets' art (Sky.kt). */
+        val sky: Sky get() = skyOf(cond)
         val high get() = days.firstOrNull()?.high
         val low get() = days.firstOrNull()?.low
         /** Every section, the first one included. */
@@ -97,7 +101,16 @@ object WidgetFeed {
             newCount = (top + more.flatMap { it.stories }).distinctBy { it.title }.count { it.new },
             prevTemp = prev?.optJSONObject("weather")?.optJSONObject("current")?.int("temp"), prevAt = prev?.optLong("at") ?: 0L,
             at = j.optLong("at", now), fresh = fresh,
+            isDay = if (c.has("isDay") && !c.isNull("isDay")) c.optBoolean("isDay", true)
+                else daylight(days.firstOrNull()?.sunrise.orEmpty(), days.firstOrNull()?.sunset.orEmpty(), java.time.LocalTime.now().let { it.hour * 60 + it.minute }),
         )
+    }
+
+    /** Whether [nowMin] (minutes after midnight) falls between "07:12" and "16:41"; daytime when either is unknown. */
+    fun daylight(sunrise: String, sunset: String, nowMin: Int): Boolean {
+        fun min(hm: String) = Regex("""(\d{1,2}):(\d{2})""").find(hm)?.destructured?.let { (h, m) -> h.toInt() * 60 + m.toInt() }
+        val up = min(sunrise) ?: return true; val down = min(sunset) ?: return true
+        return nowMin in up until down
     }
 
     fun hourOf(t: String): Int? = Regex("""T(\d{2}):""").find(t)?.groupValues?.get(1)?.toIntOrNull()

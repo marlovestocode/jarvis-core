@@ -18,6 +18,22 @@ class WidgetFeedTest {
         pc, pcUp, "Top", stories, more, newCount, null, 0L, 1L, true,
     )
 
+    @Test fun daylightFromSunriseAndSunset() {
+        assertTrue(WidgetFeed.daylight("07:12", "16:41", 12 * 60))
+        assertTrue(!WidgetFeed.daylight("07:12", "16:41", 7 * 60 + 11))
+        assertTrue(WidgetFeed.daylight("07:12", "16:41", 7 * 60 + 12))
+        assertTrue(!WidgetFeed.daylight("07:12", "16:41", 16 * 60 + 41))
+        assertTrue(!WidgetFeed.daylight("2026-12-06T07:12", "2026-12-06T16:41", 22 * 60))
+        assertTrue(WidgetFeed.daylight("", "", 2 * 60))
+    }
+
+    @Test fun isDayPrefersThePcsFlag() {
+        val j = org.json.JSONObject("""{"weather":{"current":{"temp":40,"conditions":"Clear","isDay":false},"days":[{"date":"2026-12-06","sunrise":"00:00","sunset":"23:59"}]}}""")
+        val f = WidgetFeed.parse(j, null, true)
+        assertTrue(!f.isDay)
+        assertEquals(Sky.Clear, f.sky)
+    }
+
     @Test fun hourLabels() {
         assertEquals("12a", WidgetFeed.hourLabel("2026-12-06T00:00"))
         assertEquals("9a", WidgetFeed.hourLabel("2026-12-06T09:00"))

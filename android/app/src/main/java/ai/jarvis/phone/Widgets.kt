@@ -98,13 +98,23 @@ private val openApp = actionStartActivity<MainActivity>()
 private fun openTab(tab: String) = actionStartActivity<MainActivity>(actionParametersOf(
     ActionParameters.Key<String>(WidgetNav.OPEN) to tab, ActionParameters.Key<String>(WidgetNav.TOKEN) to WidgetNav.token(LocalContext.current)))
 
-/** The card every widget sits on: solid, rounded, hairline edge. */
+/** The card every widget sits on: solid, rounded, hairline edge; [art] (the weather's sky) fills it behind the content. */
 @Composable
-private fun Card(look: WidgetLook, alert: Boolean = false, tab: String? = null, content: @Composable () -> Unit) {
-    Box(
-        GlanceModifier.fillMaxSize().cornerRadius(22.dp).background(ImageProvider(if (alert) R.drawable.widget_bg_alert else look.bg))
-            .clickable(tab?.let { openTab(it) } ?: openApp).padding(horizontal = 14.dp, vertical = 12.dp),
-    ) { content() }
+private fun Card(look: WidgetLook, alert: Boolean = false, tab: String? = null, art: android.graphics.Bitmap? = null, content: @Composable () -> Unit) {
+    val base = GlanceModifier.fillMaxSize().cornerRadius(22.dp).background(ImageProvider(if (alert) R.drawable.widget_bg_alert else look.bg))
+        .clickable(tab?.let { openTab(it) } ?: openApp)
+    if (art == null) Box(base.padding(horizontal = 14.dp, vertical = 12.dp)) { content() }
+    else Box(base) {
+        Image(ImageProvider(art), null, GlanceModifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(GlanceModifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) { content() }
+    }
+}
+
+/** A weather icon (WxIcons, a still frame) for a kind of sky. */
+@Composable
+private fun Wx(sky: Sky, day: Boolean, size: Dp) {
+    val d = density(LocalContext.current)
+    Image(ImageProvider(WidgetArt.icon(sky, day, px(size, d), d)), sky.label(day), GlanceModifier.size(size))
 }
 
 /** "J  WEATHER · HOME ............ 7:40 ↻" */
@@ -169,17 +179,19 @@ class WeatherWidget : GlanceAppWidget() {
 private fun WeatherBody(look: WidgetLook, f: WidgetFeed.Feed) {
     val s = LocalSize.current; val d = density(LocalContext.current)
     val cw = s.width - PAD.dp
-    Card(look, alert = false, tab = "weather") {
+    val sky = WidgetArt.sky(f.sky, f.isDay, px(s.width, d), px(s.height, d), d, f.wind)
+    Card(look, alert = false, tab = "weather", art = sky) {
         Column(GlanceModifier.fillMaxSize()) {
             when {
                 s.width < 220.dp -> {
                     Label(look, "Weather", stamp(f), refresh = false)
-                    Row(verticalAlignment = Alignment.Bottom) {
+                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                         Text("${f.temp}°", style = ts(40.sp))
-                        Column(GlanceModifier.padding(start = 6.dp, bottom = 4.dp)) {
+                        Column(GlanceModifier.defaultWeight().padding(start = 6.dp, bottom = 4.dp)) {
                             f.feels?.let { Text("feels $it°", style = ts(10.5.sp, Muted, mono = true)) }
                             Text("H${f.high ?: "–"} L${f.low ?: "–"}", style = ts(10.5.sp, Muted, mono = true))
                         }
+                        if (s.width >= 150.dp) Wx(f.sky, f.isDay, 36.dp)
                     }
                     Text(WidgetWords.weatherShort(f), style = ts(12.sp, look.soft), maxLines = 3)
                     Spacer(GlanceModifier.defaultWeight())
@@ -189,7 +201,11 @@ private fun WeatherBody(look: WidgetLook, f: WidgetFeed.Feed) {
                     Label(look, "Weather · ${f.place.ifBlank { "home" }}", "updated ${stamp(f)}")
                     Row(GlanceModifier.fillMaxWidth().padding(top = 4.dp)) {
                         Column(GlanceModifier.width(118.dp)) {
-                            Text("${f.temp}°", style = ts(46.sp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${f.temp}°", style = ts(46.sp))
+                                Spacer(GlanceModifier.width(4.dp))
+                                Wx(f.sky, f.isDay, 34.dp)
+                            }
                             Text(f.cond, style = ts(12.5.sp), maxLines = 1)
                             Text(listOfNotNull(f.feels?.let { "feels $it°" }, "H${f.high ?: "–"} L${f.low ?: "–"}").joinToString(" · "), style = ts(10.sp, Muted, mono = true), maxLines = 2)
                         }
@@ -216,6 +232,8 @@ private fun androidx.glance.layout.ColumnScope.WeatherTall(look: WidgetLook, f: 
     val today = f.days.firstOrNull()
     Label(look, "Weather · ${f.place.ifBlank { "home" }}", "updated ${stamp(f)}")
     Row(GlanceModifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Wx(f.sky, f.isDay, 48.dp)
+        Spacer(GlanceModifier.width(6.dp))
         Text("${f.temp}°", style = ts(52.sp))
         Column(GlanceModifier.padding(start = 10.dp)) {
             Text(f.cond + (WidgetWords.rain(f.hours)?.let { if (it.start > 0) ", rain coming" else ", raining" } ?: ""), style = ts(14.sp), maxLines = 1)
@@ -240,7 +258,10 @@ private fun androidx.glance.layout.ColumnScope.WeatherTall(look: WidgetLook, f: 
         f.days.take(3).forEachIndexed { i, day ->
             if (i > 0) Spacer(GlanceModifier.width(6.dp))
             Column(GlanceModifier.defaultWeight().cornerRadius(12.dp).background(cp(look.chip)).padding(horizontal = 8.dp, vertical = 5.dp)) {
-                Text(day.label, style = ts(10.sp, Muted), maxLines = 1)
+                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(day.label, style = ts(10.sp, Muted), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+                    Wx(skyOf(day.cond), true, 18.dp)
+                }
                 Text("${day.high ?: "–"}° / ${day.low ?: "–"}°", style = ts(12.5.sp, Ink, FontWeight.Medium), maxLines = 1)
                 Text(if ((day.rain ?: 0) >= 20) "${day.rain}% rain" else day.cond.lowercase().ifBlank { "dry" }, style = ts(10.sp, if ((day.rain ?: 0) >= 20) WidgetArt.Rain else Muted), maxLines = 1)
             }
@@ -264,7 +285,9 @@ private fun AlertBody(look: WidgetLook, f: WidgetFeed.Feed) {
     val s = LocalSize.current
     Card(look, alert = a != null, tab = "weather") {
         Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Image(ImageProvider(if (a != null) R.drawable.widget_ic_alert else R.drawable.widget_ic_sun), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(if (a != null) Warn else Good)))
+            if (a != null) Image(ImageProvider(R.drawable.widget_ic_alert), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(Warn)))
+            else if (f.temp != null) Wx(f.sky, f.isDay, 26.dp)
+            else Image(ImageProvider(R.drawable.widget_ic_sun), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(cp(Good)))
             Spacer(GlanceModifier.width(10.dp))
             Column(GlanceModifier.defaultWeight()) {
                 Text(a?.first ?: "No alerts at home", style = ts(14.sp, Ink, FontWeight.Medium), maxLines = 1)
@@ -307,10 +330,10 @@ private fun PcBody(look: WidgetLook, f: WidgetFeed.Feed) {
             if (s.width < 220.dp) {
                 Text(words, style = ts(12.sp, look.soft), maxLines = 3, modifier = GlanceModifier.padding(top = 4.dp))
                 Spacer(GlanceModifier.defaultWeight())
-                if (hasNums) { val cw = s.width - PAD.dp; Chart(WidgetArt.rings(p!!, px(cw, d), px(64.dp, d), d, look.accent), cw, 64.dp, "CPU, GPU and memory") }
+                if (hasNums) { val cw = s.width - PAD.dp; Chart(WidgetArt.gauges(p!!, px(cw, d), px(70.dp, d), d, look.accent), cw, 70.dp, pcDesc(p)) }
             } else {
                 Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
-                    if (hasNums) { Chart(WidgetArt.rings(p!!, px(168.dp, d), px(72.dp, d), d, look.accent), 168.dp, 72.dp, "CPU, GPU and memory"); Spacer(GlanceModifier.width(10.dp)) }
+                    if (hasNums) { Chart(WidgetArt.gauges(p!!, px(180.dp, d), px(76.dp, d), d, look.accent), 180.dp, 76.dp, pcDesc(p)); Spacer(GlanceModifier.width(10.dp)) }
                     Column(GlanceModifier.defaultWeight()) {
                         Text(words, style = ts(12.5.sp, look.soft), maxLines = 3)
                         if (p != null) {
@@ -324,6 +347,9 @@ private fun PcBody(look: WidgetLook, f: WidgetFeed.Feed) {
         }
     }
 }
+
+private fun pcDesc(p: WidgetFeed.Pc) = listOf("CPU" to p.cpuLoad, "GPU" to p.gpuLoad, "memory" to p.ram)
+    .joinToString(", ") { (n, v) -> "$n ${v?.let { "$it%" } ?: "unknown"}" }
 
 // ---------- news ----------
 
@@ -441,11 +467,12 @@ class GlanceWidget : GlanceAppWidget() {
 }
 
 @Composable
-private fun BriefRow(look: WidgetLook, tag: String, text: String, color: Color = Ink, tagColor: Color = Muted, tab: String? = null) {
+private fun BriefRow(look: WidgetLook, tag: String, text: String, color: Color = Ink, tagColor: Color = Muted, tab: String? = null, sky: Pair<Sky, Boolean>? = null) {
     Row(GlanceModifier.fillMaxWidth().padding(top = 5.dp).let { if (tab != null) it.clickable(openTab(tab)) else it }, verticalAlignment = Alignment.CenterVertically) {
         Text(tag, style = ts(8.5.sp, tagColor, FontWeight.Medium, mono = true), maxLines = 1,
             modifier = GlanceModifier.width(62.dp).cornerRadius(9.dp).background(cp(look.chip)).padding(horizontal = 6.dp, vertical = 2.dp))
-        Text("  $text", style = ts(12.sp, color), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+        if (sky != null) { Spacer(GlanceModifier.width(6.dp)); Wx(sky.first, sky.second, 16.dp) }
+        Text(if (sky != null) " $text" else "  $text", style = ts(12.sp, color), maxLines = 1, modifier = GlanceModifier.defaultWeight())
     }
 }
 
@@ -460,7 +487,8 @@ private fun BriefBody(look: WidgetLook, f: WidgetFeed.Feed?, snap: WidgetSnapsho
             Text(WidgetWords.day(f, snap, hour, now), style = ts(if (s.height >= 300.dp) 17.sp else 15.sp, Ink, FontWeight.Normal), maxLines = if (s.height >= 300.dp) 5 else 3,
                 modifier = GlanceModifier.padding(top = 6.dp))
             if (f != null) {
-                BriefRow(look, "WEATHER", listOfNotNull("${f.temp ?: "–"}° ${f.cond.lowercase()}", WidgetWords.rainLine(f, short = true)?.trimEnd('.'), f.gusts?.takeIf { it >= 25 }?.let { "gusts $it" }).joinToString(", "), tab = "weather")
+                BriefRow(look, "WEATHER", listOfNotNull("${f.temp ?: "–"}° ${f.cond.lowercase()}", WidgetWords.rainLine(f, short = true)?.trimEnd('.'), f.gusts?.takeIf { it >= 25 }?.let { "gusts $it" }).joinToString(", "), tab = "weather",
+                    sky = f.temp?.let { f.sky to f.isDay })
                 f.alerts.firstOrNull()?.let { BriefRow(look, "ALERT", it.first + (it.second.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${WidgetFeed.clockOf(e) ?: e}" } ?: ""), Warn, Warn, "weather") }
             }
             if (s.height >= 260.dp) {
