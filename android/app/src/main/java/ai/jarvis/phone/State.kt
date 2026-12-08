@@ -1282,6 +1282,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     /** What just happened on the page ("Deleted.", a refusal in plain words); the page shows it under the title. */
     var knowsNote by mutableStateOf<String?>(null)
 
+    /** Listening to the PC on the phone (Listen.kt): a ticket from this unlocked session, so the stream can reconnect after the app locks. */
+    suspend fun listenTicket(): JSONObject = api.post("/api/music/listen/start", timeoutMs = 15000)
+
     /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). show = false: only
      *  fetches it (the search sheet searches it in place), and not again while it is already open. */
     fun openKnows(show: Boolean = true) {

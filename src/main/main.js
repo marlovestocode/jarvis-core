@@ -838,6 +838,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     memory: ctx.memory || null,
     // the PC's music for the phone's own player (2026-12-08): YouTube Music or any Windows player, controls checked by the media service
     music: require('../core/phone/music').createPhoneMusic({ ytm: ctx.ytm, media: ctx.media, lyrics: ctx.lyrics, log: ctx.log }),
+    // listening on the phone: the PC's output captured (WASAPI loopback, media/audio-tap.ps1) only while a phone listens
+    tap: require('../core/phone/listen').createAudioTap({ log: ctx.log }),
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles

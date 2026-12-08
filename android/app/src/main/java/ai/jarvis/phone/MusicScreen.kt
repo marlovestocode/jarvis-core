@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // The PC's music, phone first (PcMusic.kt): the cover big, the controls under your thumb, the lyrics following the song (tap a line
 // to jump there), what's up next, and the two switches for the lock screen. Over everything, like the recap, from the drawer, Home's
@@ -95,6 +96,7 @@ private enum class MG(val d: String, val fill: Boolean = false) {
     Note("M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"),
     Vol("M11 5 6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"),
     Muted("M11 5 6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"),
+    Phones("M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"),
 }
 
 @Composable
@@ -147,6 +149,23 @@ fun MusicScreen(state: AppState, onClose: () -> Unit) {
         runCatching { PcMusic.lyrics(ctx) }.onSuccess { lyrics = it }.onFailure { lyricsFailed = true }
     }
     val say = { msg: String -> state.toast(msg) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var quality by remember { mutableStateOf(Listen.quality(ctx)) }
+    var starting by remember { mutableStateOf(false) }
+    // listen here: a ticket from this unlocked session, then the player in the music service (it keeps playing after the app locks)
+    val listen = {
+        haptic(TAP)
+        if (Listen.on) MusicService.stopListening(ctx)
+        else if (!starting) {
+            starting = true
+            scope.launch {
+                runCatching { state.listenTicket() }
+                    .onSuccess { j -> Listen.ticket = j.getString("ticket"); Listen.ticketUntil = j.optLong("until"); MusicService.listen(ctx) }
+                    .onFailure { e -> say(if (e is ApiError && e.status == 503) e.message ?: "Your PC can't share its sound right now." else "Couldn't reach your PC to start listening.") }
+                starting = false
+            }
+        }
+    }
     val send = { action: String, value: Any? -> haptic(TAP); MusicLink.send(ctx, action, value, say) }
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
@@ -248,6 +267,30 @@ fun MusicScreen(state: AppState, onClose: () -> Unit) {
                 }
             }
 
+            item(key = "listen") {
+                val ph = Listen.phase
+                Glass(Modifier.fillMaxWidth(), onClick = listen, tint = if (ph == Listen.Phase.Playing) p.accent else null, radius = 18.dp, pad = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = if (Listen.on) "Stop listening on this phone" else "Listen on this phone"; role = Role.Button
+                        stateDescription = when (ph) { Listen.Phase.Playing -> "Playing here"; Listen.Phase.Connecting -> "Connecting"; else -> "Off" }
+                    }) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(if (Listen.on) p.accent else p.s3), contentAlignment = Alignment.Center) {
+                            MGlyph(MG.Phones, if (Listen.on) p.accInk else p.accent, 22.dp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(when (ph) { Listen.Phase.Playing -> "Playing on this phone"; Listen.Phase.Connecting -> "Connecting to your PC…"; else -> if (starting) "Starting…" else "Listen on this phone" },
+                                style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                            Text(when {
+                                ph == Listen.Phase.Playing -> "About a second behind your PC. Tap to stop; the PC keeps playing."
+                                Listen.why.isNotBlank() -> Listen.why
+                                else -> "Hear what your PC plays, on headphones or anywhere, with the app closed."
+                            }, style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = if (!Listen.on && Listen.why.isNotBlank()) Sun else p.mut))
+                        }
+                    }
+                }
+            }
+
             if (t != null) item(key = "lyrics") {
                 Panel("MUS-01", "Lyrics", status = when { lyrics?.lines?.isNotEmpty() == true -> "Synced"; lyrics == null && !lyricsFailed -> "Finding"; else -> "" }, statusColor = p.accent) {
                     val l = lyrics
@@ -283,14 +326,21 @@ fun MusicScreen(state: AppState, onClose: () -> Unit) {
                         lockScreen = it; PcMusic.setLockScreen(ctx, it)
                         if (!it) MusicService.stop(ctx) else if (MusicLink.now?.playing == true) MusicService.start(ctx)
                     }
-                    SetRow("Volume keys change the PC", "While the PC's music is on the lock screen, the phone's volume keys turn the PC up and down.", volumeKeys) {
+                    SetRow("Volume keys change the PC", "While the PC's music is on the lock screen and you're not listening here, the phone's volume keys turn the PC up and down.", volumeKeys) {
                         volumeKeys = it; PcMusic.setVolumeKeys(ctx, it)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+                    Text("Listening quality", Modifier.padding(top = 12.dp), style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                    Text("Auto streams full quality on Wi-Fi and the data saver (about a quarter of the data) on mobile data. Applies the next time it connects.",
+                        style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                    Seg(Listen.Quality.entries.map { it.label }, Listen.Quality.entries.indexOf(quality), Modifier.padding(top = 8.dp)) { i ->
+                        quality = Listen.Quality.entries[i]; Listen.setQuality(ctx, quality)
                     }
                 }
             }
 
             item(key = "foot") {
-                Text("The music plays on your PC. This phone only shows it and sends the buttons you press.",
+                Text("The music plays on your PC. Listening here streams the PC's sound over your private link, so PC sounds like Jarvis's voice come through too.",
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp).navigationBarsPadding(), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.fnt), textAlign = TextAlign.Center)
             }
         }
@@ -346,7 +396,7 @@ fun MusicStrip(modifier: Modifier = Modifier) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (n.playing) "NOW PLAYING · PC" else "PAUSED · PC", style = monoStyle(10.5f, if (n.playing) p.accent else p.fnt, FontWeight.Medium, 0.08f))
+                Text(if (Listen.phase == Listen.Phase.Playing) "PLAYING HERE · FROM PC" else if (n.playing) "NOW PLAYING · PC" else "PAUSED · PC", style = monoStyle(10.5f, if (n.playing) p.accent else p.fnt, FontWeight.Medium, 0.08f))
                 Text(t.title, style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = p.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (t.artist.isNotBlank()) Text(t.artist, style = TextStyle(fontSize = 12.5.sp, color = p.mut), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

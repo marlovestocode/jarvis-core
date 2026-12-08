@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- the PC's music as a phone player (MusicService.kt): a media session with lock-screen controls; no audio plays on the phone -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- listening to the PC on the phone (Listen.kt): keeps the CPU and Wi-Fi awake while the stream plays with the screen off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- smart reminders (Reminders.kt) and context cards (Places.kt): "when I get home" / arriving at a saved place while the app
          is closed. Places and fixes stay on the phone. -->

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
@@ -44,6 +45,9 @@ class MusicService : Service() {
             runCatching { ctx.startForegroundService(Intent(ctx, MusicService::class.java)) }
         }
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, MusicService::class.java)) }
+        /** Starts listening on the phone (Listen.kt; the ticket is already in Listen). From the app in front, like start(). */
+        fun listen(ctx: Context) { runCatching { ctx.startForegroundService(Intent(ctx, MusicService::class.java).setAction(ACT + "listen")) } }
+        fun stopListening(ctx: Context) { if (running) ctx.startService(Intent(ctx, MusicService::class.java).setAction(ACT + "stoplisten")) }
     }
 
     private lateinit var session: MediaSession
@@ -54,6 +58,11 @@ class MusicService : Service() {
     private var art: Bitmap? = null
     private var quietSince = 0L
     private val listener: (PcMusic.Now?) -> Unit = { show(it) }
+    // listening on the phone (Listen.kt): the PC's sound played here
+    private lateinit var player: Listen.Player
+    private val noisy = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { if (i?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) player.stop("Stopped when the headphones came out.") }
+    }
     private val idle = object : Runnable {
         override fun run() { checkIdle(); main.postDelayed(this, 30_000) }
     }
@@ -63,6 +72,8 @@ class MusicService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        player = Listen.Player(this) { show(MusicLink.now) }
+        registerReceiver(noisy, android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), Context.RECEIVER_NOT_EXPORTED)
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(NotificationChannel(CHANNEL, "PC music", NotificationManager.IMPORTANCE_LOW).apply {
             description = "What's playing on your PC, with its controls on the lock screen. Turn it off on the Music page."
             setShowBadge(false)
@@ -79,6 +90,7 @@ class MusicService : Service() {
                     when (action) {
                         "like" -> MusicLink.now?.let { send("like", if (it.liked) "INDIFFERENT" else "LIKE") }
                         "close" -> close()
+                        "listen" -> if (player.alive) player.stop() else if (Listen.hasTicket()) player.start()
                     }
                 }
             })
@@ -99,12 +111,16 @@ class MusicService : Service() {
             "next" -> send("next")
             "prev" -> send("prev")
             "close" -> close()
+            "listen" -> player.start()
+            "stoplisten" -> player.stop()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         running = false
+        player.stop()
+        runCatching { unregisterReceiver(noisy) }
         main.removeCallbacks(idle)
         MusicLink.listeners.remove(listener)
         MusicLink.release("service")
@@ -115,11 +131,12 @@ class MusicService : Service() {
     }
 
     // a swipe from Recents leaves the PC's music alone; the player goes with the app's task only when it was paused
-    override fun onTaskRemoved(rootIntent: Intent?) { if (MusicLink.now?.playing != true) close() }
+    override fun onTaskRemoved(rootIntent: Intent?) { if (MusicLink.now?.playing != true && !player.alive) close() }
 
     private fun send(action: String, value: Any? = null) = MusicLink.send(this, action, value)
 
     private fun close() {
+        player.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -155,6 +172,9 @@ class MusicService : Service() {
             if (n?.canSeek == true) acts = acts or PlaybackState.ACTION_SEEK_TO
             setActions(acts)
             if (n?.canLike == true) { val liked = n?.liked == true; addCustomAction(PlaybackState.CustomAction.Builder("like", if (liked) "Unlike" else "Like", if (liked) R.drawable.music_liked else R.drawable.music_like).build()) }
+            // listen here, or stop: the music keeps playing on the PC either way
+            if (player.alive) addCustomAction(PlaybackState.CustomAction.Builder("listen", "Stop listening on the phone", R.drawable.music_listening).build())
+            else if (Listen.hasTicket()) addCustomAction(PlaybackState.CustomAction.Builder("listen", "Listen on the phone", R.drawable.music_listen).build())
             addCustomAction(PlaybackState.CustomAction.Builder("close", "Close", R.drawable.music_close).build())
         }.build())
         setVolume(n)
@@ -169,7 +189,8 @@ class MusicService : Service() {
     // the phone's volume keys move the PC's volume while this is the music on screen (PcMusic.volumeKeys); off: they stay the phone's
     private fun setVolume(n: PcMusic.Now?) {
         val v = n?.volume
-        if (v == null || !PcMusic.volumeKeys(this)) {
+        // while the phone plays the sound, its volume keys are the phone's, like any music app
+        if (v == null || !PcMusic.volumeKeys(this) || player.alive) {
             if (volume != null) { session.setPlaybackToLocal(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()); volume = null }
             return
         }
@@ -199,12 +220,12 @@ class MusicService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mono)
             .setContentTitle(t?.title ?: "PC music")
-            .setContentText(listOfNotNull(t?.artist?.ifBlank { null }, "on your PC").joinToString(" · "))
+            .setContentText(listOfNotNull(t?.artist?.ifBlank { null }, when (Listen.phase) { Listen.Phase.Playing -> "playing here from your PC"; Listen.Phase.Connecting -> "connecting to your PC…"; else -> "on your PC" }).joinToString(" · "))
             .setSubText(n?.from)
             .apply { if (t != null && t.art == artFor) art?.let { setLargeIcon(it) } }
             .setContentIntent(openApp())
             .setDeleteIntent(act("close", 4415))
-            .setOngoing(playing)
+            .setOngoing(playing || player.alive)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)

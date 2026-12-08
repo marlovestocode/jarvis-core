@@ -143,12 +143,12 @@ function softPhone() {
     pairBody: challenge => ({ challenge, key: main.spki, widgetKey: widget.spki, signature: sign(main, 'pair', challenge, native.keyHash(widget.spki)), widgetSignature: sign(widget, 'pair-widget', challenge, native.keyHash(main.spki)), name: 'Galaxy' }) };
 }
 
-async function setup(music) {
+async function setup(music, tap = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-music-'));
   const store = createPhoneStore({ dir });
   const gate = createGate({ store, alert: () => {}, onAttempt: e => store.appendAttempt(e) });
   const pairing = createPairing({ store });
-  const server = createPhoneServer({ gate, pairing, chat: async x => x, port: 0, music });
+  const server = createPhoneServer({ gate, pairing, chat: async x => x, port: 0, music, tap });
   const { port } = await server.start();
   async function req(p, { body = {}, token, ip = '100.101.102.103' } = {}) {
     const h = { host: HOSTNAME, 'content-type': 'application/json', origin: ORIGIN, 'x-forwarded-for': ip, 'tailscale-user-login': OWNER };
@@ -168,7 +168,23 @@ async function setup(music) {
     assert.strictEqual(c.status, 200, c.text);
     return req('/api/music/pass', { body: { deviceId: device.id, challenge: c.json.challenge, signature: phone.sign(key, purpose, c.json.challenge) }, ip });
   }
-  return { req, pass, server, device, done: () => { server.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  async function unlock() {
+    const c = await req('/api/unlock/start', { body: { native: true } });
+    const r = await req('/api/unlock/native', { body: { deviceId: device.id, challenge: c.json.challenge, signature: phone.sign(phone.main, 'unlock', c.json.challenge) } });
+    assert.strictEqual(r.status, 200, r.text);
+    return r.json.token;
+  }
+  async function stream(token, quality) {
+    return new Promise((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port, path: '/api/music/listen', method: 'POST', headers: { host: HOSTNAME, 'content-type': 'application/json', origin: ORIGIN, 'x-forwarded-for': '100.101.102.103', 'tailscale-user-login': OWNER, authorization: `Bearer ${token}` } }, res => {
+        const c = []; res.on('data', x => { c.push(x); if (Buffer.concat(c).length >= 16 + 4096) { resolve({ status: res.statusCode, body: Buffer.concat(c) }); q.destroy(); } });
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(c) }));
+      });
+      q.on('error', e => { if (e.code !== 'ECONNRESET') reject(e); });
+      q.end(JSON.stringify({ quality }));
+    });
+  }
+  return { req, pass, unlock, stream, server, device, done: () => { server.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('music routes: the widget key gets a pass for music only; the main key, a widget signature and no token do not', async () => {
@@ -205,4 +221,103 @@ test('music routes: a newer pass replaces the old one; no music on the PC is a 4
   } finally { s.done(); }
   const none = await setup(null);
   try { assert.strictEqual((await none.req('/api/music/start')).status, 404); } finally { none.done(); }
+});
+
+// ---------- listening on the phone (listen.js) ----------
+const { EventEmitter } = require('node:events');
+const { createAudioTap, streamTo, createAdpcm, decodeBlock, BLOCK } = require('../src/core/phone/listen');
+
+function sine(frames, rate = 48000, hz = 440, amp = 12000) {
+  const b = Buffer.alloc(frames * 4);
+  for (let i = 0; i < frames; i++) { const v = Math.round(amp * Math.sin(2 * Math.PI * hz * i / rate)); b.writeInt16LE(v, i * 4); b.writeInt16LE(-v, i * 4 + 2); }
+  return b;
+}
+
+test('ADPCM: whole blocks only, a quarter of the size, and it decodes close to the original', () => {
+  const enc = createAdpcm();
+  const pcm = sine(BLOCK * 3 + 100);
+  const blocks = enc(pcm);
+  assert.strictEqual(blocks.length, 3);
+  assert.strictEqual(blocks[0].length, 8 + BLOCK);
+  const back = Buffer.concat(blocks.map(decodeBlock));
+  let sig = 0, noise = 0;
+  for (let i = 0; i < back.length; i += 2) { const a = pcm.readInt16LE(i), d = back.readInt16LE(i) - a; sig += a * a; noise += d * d; }
+  const snr = 10 * Math.log10(sig / noise);
+  assert.ok(snr > 20, `SNR ${snr.toFixed(1)} dB`);
+  // the last 100 frames wait for the next call
+  assert.strictEqual(enc(sine(BLOCK - 100)).length, 1);
+});
+
+function fakeSpawn() {
+  const kids = [];
+  const spawn = () => {
+    const k = new EventEmitter();
+    k.stdout = new EventEmitter(); k.stderr = new EventEmitter();
+    k.kill = () => { k.killed = true; k.emit('exit', null); };
+    kids.push(k);
+    return k;
+  };
+  return { spawn, kids };
+}
+
+test('audio tap: starts with the first listener, sends whole frames, stops after the last leaves', async () => {
+  const { spawn, kids } = fakeSpawn();
+  const tap = createAudioTap({ spawn, platform: 'win32', graceMs: 10 });
+  const got = []; let rate = null;
+  const off = tap.on({ format: r => { rate = r; }, data: d => got.push(d), end: () => {} });
+  assert.strictEqual(kids.length, 1);
+  kids[0].stdout.emit('data', Buffer.from('{"rate":44100,"channels":2}\n\x01\x02\x03'));
+  kids[0].stdout.emit('data', Buffer.from([4, 5, 6, 7, 8]));
+  assert.strictEqual(rate, 44100);
+  assert.deepStrictEqual([...Buffer.concat(got)], [1, 2, 3, 4, 5, 6, 7, 8]);
+  off();
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(kids[0].killed);
+  // not Windows: the listener is told at once
+  let why = '';
+  createAudioTap({ spawn, platform: 'linux' }).on({ format() {}, data() {}, end: w => { why = w; } });
+  assert.match(why, /Windows/);
+});
+
+test('stream: the head names the codec and rate; PCM passes through; ADPCM sends blocks', () => {
+  for (const quality of ['high', 'saver']) {
+    let l;
+    const tap = { on: x => { l = x; return () => {}; } };
+    const out = []; let status = 0;
+    const res = Object.assign(new EventEmitter(), { headersSent: false, writableLength: 0, writeHead: s => { status = s; res.headersSent = true; }, write: b => out.push(b), end() {} });
+    streamTo(res, tap, { quality });
+    l.format(48000);
+    l.data(sine(BLOCK));
+    assert.strictEqual(status, 200);
+    const h = out[0];
+    assert.strictEqual(h.subarray(0, 4).toString(), 'JVA1');
+    assert.strictEqual(h[4], quality === 'saver' ? 1 : 0);
+    assert.strictEqual(h.readUInt32LE(8), 48000);
+    assert.strictEqual(out[1].length, quality === 'saver' ? 8 + BLOCK : BLOCK * 4);
+  }
+});
+
+test('listen routes: a ticket only from the unlocked app; the widget pass cannot listen', async () => {
+  const s = await setup(createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia() }));
+  try {
+    const p = await s.pass();
+    assert.strictEqual((await s.req('/api/music/listen/start', { token: p.json.pass })).status, 401);
+    assert.strictEqual((await s.req('/api/music/listen', { token: p.json.pass })).status, 401);
+  } finally { s.done(); }
+});
+
+test('listen routes: the unlocked app gets a ticket, the ticket streams the PC sound; panic ends it', async () => {
+  let l = null;
+  const tap = { on: x => { l = x; setImmediate(() => { x.format(48000); x.data(sine(2048)); }); return () => { l = null; }; } };
+  const s = await setup(createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia() }), tap);
+  try {
+    const token = await s.unlock();
+    const t = await s.req('/api/music/listen/start', { token });
+    assert.strictEqual(t.status, 200, t.text);
+    const r = await s.stream(t.json.ticket, 'high');
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.subarray(0, 4).toString(), 'JVA1');
+    s.server.endMusicPasses();
+    assert.strictEqual((await s.req('/api/music/listen', { token: t.json.ticket })).status, 401);
+  } finally { s.done(); }
 });

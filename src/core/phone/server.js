@@ -86,6 +86,12 @@
 //   POST /api/music/control { action, value? }     play pause toggle next prev | seek (seconds) | volume (0..1) | mute (bool) | like (LIKE,
 //                                                  DISLIKE, INDIFFERENT) | repeat (none, list, track) | shuffle → the same answer, or { ok: false, error }
 //   POST /api/music/lyrics                         { ok, id, title, artist, lines: [{ t (ms), text }], plain } | { ok: false, reason }
+// Listening on the phone (listen.js): the PC's own sound, streamed to the phone, which plays it like a music app. Starting needs the
+// unlocked app (a session): /api/music/listen/start gives a ticket good for 12 hours from that phone's tailnet address, so the stream can
+// reconnect from the lock screen or after a dropped network without the fingerprint. Panic and unpair end tickets and streams.
+//   POST /api/music/listen/start                   { ticket, until }   (session only)
+//   POST /api/music/listen { quality }             application/octet-stream with no end: 'high' 16-bit PCM, 'saver' IMA ADPCM (listen.js)
+//                                                  Authorization: Bearer <ticket or session>; a phone's new stream ends its old one
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
 // extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
@@ -163,6 +169,7 @@ function createPhoneServer({
   errors = null,
   memory = null,
   music = null,
+  tap = null,
   tasks = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
@@ -174,6 +181,9 @@ function createPhoneServer({
   const MUSIC_PASS_MS = 30 * 60000;
   const musicPasses = new Map();   // pass → { deviceId, key (the tailnet address it was given to), until }
   const musicWaiting = new Set();   // device ids with a music wait open (one each)
+  const LISTEN_TICKET_MS = 12 * 3600000;
+  const listenTickets = new Map();   // ticket → { deviceId, key, until }
+  const listening = new Map();   // device id → stop() of its stream
   let server = null;
 
   function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -267,6 +277,17 @@ function createPhoneServer({
   function endMusicPasses(ids = null) {
     const want = ids == null ? null : new Set([...ids].map(String));
     for (const [k, v] of musicPasses) if (!want || want.has(v.deviceId)) musicPasses.delete(k);
+    for (const [k, v] of listenTickets) if (!want || want.has(v.deviceId)) listenTickets.delete(k);
+    for (const [d, stop] of [...listening]) if (!want || want.has(d)) { listening.delete(d); stop(); }
+  }
+  // the device behind a listen request: a session, or a live listen ticket from the address it was given to
+  function listenDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? listenTickets.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { listenTickets.delete(token); return null; }
+    return pairing.list().find(x => x.id === v.deviceId) || null;
   }
   // the device behind a music request: an unlocked app's session, or a live music pass from the address it was given to
   function musicDevice(token, id) {
@@ -845,6 +866,29 @@ function createPhoneServer({
         const until = Date.now() + MUSIC_PASS_MS;
         musicPasses.set(pass, { deviceId: r.device.id, key: id.key, until });
         return json(res, 200, { pass, until });
+      }
+      case '/api/music/listen/start': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        for (const [k, v] of listenTickets) if (v.deviceId === device.id) listenTickets.delete(k);   // one ticket per phone
+        const ticket = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + LISTEN_TICKET_MS;
+        listenTickets.set(ticket, { deviceId: device.id, key: id.key, until });
+        log(`phone: ${device.name} started listening to the PC`);
+        return json(res, 200, { ticket, until });
+      }
+      case '/api/music/listen': {
+        const device = listenDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        listening.get(device.id)?.();
+        const stop = require('./listen').streamTo(res, tap, { quality: body.quality === 'saver' ? 'saver' : 'high', log });
+        listening.set(device.id, stop);
+        res.on('close', () => { if (listening.get(device.id) === stop) listening.delete(device.id); });
+        return undefined;
       }
       case '/api/music': case '/api/music/control': case '/api/music/lyrics': {
         const device = musicDevice(bearer(req), id);
