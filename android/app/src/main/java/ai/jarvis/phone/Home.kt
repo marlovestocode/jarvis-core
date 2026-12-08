@@ -116,6 +116,9 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
     LaunchedEffect(section) { onSection(section) }
     // the briefing shortcut or tile: the card is in the hero, so bring the top into view
     LaunchedEffect(WidgetNav.briefing) { if (WidgetNav.briefing) list.animateScrollToItem(0) }
+    // which view of Home fits right now (Moment.kt): it only reorders the blocks and adds a card to the hero
+    val moment = rememberMoment(state, now)
+    var newsShown by remember(moment.shown) { mutableStateOf(false) }
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, onRefresh = {
         refreshing = true; listOf("weather", "pc", "alerts", "news", "lists").forEach { scanning[it] = true }
@@ -126,20 +129,28 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
     }) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp)) {
             // after a crash or freeze, the one-tap report card sits under the hero (same item, so the section indexes hold)
-            item { Column(Modifier.rise(0, born)) { Hero(state, now, open, ask); CrashCard(state, Modifier.padding(top = 12.dp)) } }
+            item { Column(Modifier.rise(0, born)) { Hero(state, now, moment, open, ask); CrashCard(state, Modifier.padding(top = 12.dp)) } }
             item { Box(Modifier.rise(1, born)) { SectionHead("Situation", if (state.resident) "2" else "3") } }
-            item { Box(Modifier.rise(2, born).padding(bottom = 12.dp)) { WeatherPanel(state, now, scanning["weather"] == true, acts("weather", "weather"), open) } }
-            item {
-                Row(Modifier.rise(3, born).fillMaxWidth().height(IntrinsicSize.Max).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!state.resident) PcPanel(state, scanning["pc"] == true, acts("pc", "PC"), Modifier.weight(1f).fillMaxHeight()) { open("pc") }
-                    AlertsPanel(state, scanning["alerts"] == true, acts("alerts", "storm alerts"), Modifier.weight(1f).fillMaxHeight()) { open("alerts") }
-                }
+            // the same blocks in every view, in the order the moment wants (keyed, so a change of view slides them)
+            Moments.situation(moment.shown).forEachIndexed { i, b ->
+                item(key = b.name) { Box(Modifier.animateItem().rise(2 + i, born)) { when (b) {
+                    Moments.Block.Weather -> Box(Modifier.padding(bottom = 12.dp)) { WeatherPanel(state, now, scanning["weather"] == true, acts("weather", "weather"), open) }
+                    else -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!state.resident) PcPanel(state, scanning["pc"] == true, acts("pc", "PC"), Modifier.weight(1f).fillMaxHeight()) { open("pc") }
+                        AlertsPanel(state, scanning["alerts"] == true, acts("alerts", "storm alerts"), Modifier.weight(1f).fillMaxHeight()) { open("alerts") }
+                    }
+                } } }
             }
             item { Box(Modifier.rise(4, born)) { SectionHead("Feeds", "2", Modifier.padding(top = 0.dp)) } }
-            item { Box(Modifier.rise(5, born).padding(bottom = 12.dp)) { NewsPanel(state, scanning["news"] == true, acts("news", "headlines"), open, ask) } }
-            item { Box(Modifier.rise(6, born).padding(bottom = 12.dp)) { ListsPanel(state, scanning["lists"] == true, acts("lists", "lists")) { open("lists") } } }
+            Moments.feeds(moment.shown).forEachIndexed { i, b ->
+                item(key = b.name) { Box(Modifier.animateItem().rise(5 + i, born).padding(bottom = 12.dp)) { when (b) {
+                    Moments.Block.News -> if (moment.shown == Moment.WindDown && !newsShown) FoldedNews(state.tiles["news"]?.text?.let(::stories).orEmpty().size) { newsShown = true }
+                        else NewsPanel(state, scanning["news"] == true, acts("news", "headlines"), open, ask)
+                    else -> ListsPanel(state, scanning["lists"] == true, acts("lists", "lists")) { open("lists") }
+                } } }
+            }
             item { Box(Modifier.rise(7, born)) { SectionHead("Quick actions") } }
-            item { Box(Modifier.rise(8, born)) { QuickActions(state, ask, go) } }
+            item { Box(Modifier.rise(8, born)) { QuickActions(state, moment.shown, ask, go) } }
         }
     }
 }
@@ -147,13 +158,17 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
 // ---------- the hero: .hero ----------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (String) -> Unit) {
+private fun Hero(state: AppState, now: Long, moment: MomentNow, open: (String) -> Unit, ask: (String) -> Unit) {
     val p = LocalPalette.current
     val d = Date(now)
     val h = SimpleDateFormat("H", Locale.getDefault()).format(d).toInt()
     val w = state.weather
     Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)) {
-        Text(when { h < 5 -> "Up late"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }, style = TextStyle(fontSize = 15.sp, color = p.mut))
+        // the greeting, and beside it the view Home is in (tap to pick another)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(when { h < 5 -> "Up late"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }, Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, color = p.mut))
+            MomentTag(moment)
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -175,8 +190,16 @@ private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (Strin
                 sunNext(w, hmOf(now))?.let { Text(it, style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 1, softWrap = false) }
             }
         }
+        // the morning view leads with the drive: leave-by with a countdown, traffic, and rain in the hour you leave
+        if (moment.shown == Moment.Morning) {
+            val drive = remember(moment.leave, w, now / 60_000) { Moments.drive(moment.leave, w, now, WidgetFeed::clock) { SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US).format(Date(it)) } }
+            if (drive != null) MomentCard(if (moment.leave?.trip == true) "Your trip" else "Your drive", G.Car, drive, moment.leave?.leaveAt, now, open, ask)
+        }
+        // winding down: tomorrow first, in place of the one-line brief (which comes back if there's nothing to say)
+        val wind = if (moment.shown == Moment.WindDown) windDownLines(state, now, h) else emptyList()
         // before noon the full morning briefing (Briefing.kt); otherwise, or once it's put away, the one-line brief
-        if (!MorningBriefing(state, now, open, ask)) BriefCard(when { h < 5 || h >= 17 -> "Tonight's brief"; h < 12 -> "This morning's brief"; else -> "This afternoon's brief" }, brief(state, h), onClick = { ask("How does my day look?") })
+        if (wind.isNotEmpty()) MomentCard(if (h < 5) "Winding down · later today" else "Winding down · tomorrow", G.Moon, wind, null, now, open, ask)
+        else if (!MorningBriefing(state, now, open, ask)) BriefCard(when { h < 5 || h >= 17 -> "Tonight's brief"; h < 12 -> "This morning's brief"; else -> "This afternoon's brief" }, brief(state, h), onClick = { ask("How does my day look?") })
         // where you are (ContextCards.kt): the card for the saved place the phone is at
         HereCardView(state, now, ask)
         if (w?.alerts.orEmpty().isNotEmpty() || state.linked == false || w?.let { nextChange(it) }?.startsWith("rain") == false) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -188,6 +211,14 @@ private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (Strin
             w?.let { nextChange(it) }?.takeIf { !it.startsWith("rain") || w.alerts.isNotEmpty() }?.let { Chip(it.replaceFirstChar { c -> c.uppercase() }, Sun) }
         }
     }
+}
+
+@Composable
+private fun windDownLines(state: AppState, now: Long, h: Int): List<MomentLine> {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rems = remember(now / 60_000) { runCatching { Reminders.all(ctx) }.getOrDefault(emptyList()).filter { it.on == Reminders.On.Leave }.map { it.title } }
+    val pc = if (state.resident) null else pcNow(state, now).takeIf { it.live }
+    return Moments.windDown(state.weather, state.trip, rems, pc?.hot.orEmpty(), now, h, WidgetFeed::clock)
 }
 
 // the brief: one or two plain sentences from what is on this screen, never invented
@@ -435,14 +466,14 @@ private fun ListsPanel(state: AppState, scanning: Boolean, actions: List<PanelAc
 
 // ---------- .qa ----------
 @Composable
-private fun QuickActions(state: AppState, ask: (String) -> Unit, go: (Tab) -> Unit) {
+private fun QuickActions(state: AppState, moment: Moment, ask: (String) -> Unit, go: (Tab) -> Unit) {
     val grocery = WidgetSnapshot.groceryList(state.lists.map { it.name })
     val toList = { mode: String -> WidgetNav.listMode = mode; WidgetNav.list = grocery; go(Tab.Do) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // each row is as tall as its tallest card, so labels sit on one baseline
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickAction(G.Spark, "How does my day look?", Modifier.weight(1f)) { ask("How does my day look?") }
-            QuickAction(G.Drop, "Will it rain this week?", Modifier.weight(1f)) { ask("Will it rain this week?") }
+            // the first two questions follow the moment (Moments.quick)
+            Moments.quick(moment, state.resident).forEach { (g, q) -> QuickAction(g, q, Modifier.weight(1f)) { ask(q) } }
         }
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickAction(G.Cart, "Add to groceries", Modifier.weight(1f)) { toList("add") }
