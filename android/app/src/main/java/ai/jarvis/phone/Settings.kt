@@ -178,6 +178,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
             }
         }
+        item { ErrorLogPanel(state, Modifier.rise(4, born)) }
         item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()

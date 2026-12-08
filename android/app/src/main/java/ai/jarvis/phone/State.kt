@@ -939,21 +939,52 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // the private error log (ErrorLog.kt): "Send to PC" posts the lines not sent yet, only while unlocked
+    var errNote by mutableStateOf<String?>(null)
+    var errSending by mutableStateOf(false)
+        private set
+    fun sendErrors() {
+        if (errSending) return
+        val list = ErrorLog.unsent()
+        if (list.isEmpty()) { errNote = "Nothing new to send."; return }
+        val upTo = list.maxOf { it.t }
+        errSending = true; errNote = null
+        scope.launch {
+            try {
+                val r = api.post("/api/errors", ErrorLog.payload())
+                ErrorLog.markSent(upTo)
+                val n = r.optInt("saved", list.size)
+                errNote = "Sent $n report${if (n == 1) "" else "s"} to your PC."
+                Feel.cue(Cue.Check)
+            } catch (e: ApiError) {
+                // not through onFail: a failed send is not itself a new line in the log
+                errNote = when {
+                    e.status == 404 -> "Your PC can't take error reports yet. Update Jarvis on the PC."
+                    e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked; "Unlock Jarvis, then send again." }
+                    unreachable(e) -> { linked = false; "Can't reach the PC. Nothing sent." }
+                    else -> e.message ?: "That didn't send."
+                }
+            } catch (e: Exception) { errNote = "Can't reach the PC. Nothing sent." }
+            finally { errSending = false }
+        }
+    }
+
     private fun onFail(e: Throwable) {
         when {
             e is ApiError && e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked }
             e is ApiError && e.status == 423 -> { phase = Phase.Paused; error = e.message }
             unreachable(e) -> linked = false
         }
+        if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e)
     }
 
     private suspend fun guard(block: suspend () -> Unit) {
         if (working) return
         working = true; error = null
         try { block() }
-        catch (e: ApiError) { if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
+        catch (e: ApiError) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
         catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) { error = "This phone's key was reset. Pair it again."; phase = Phase.Pair }
-        catch (e: Exception) { if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
+        catch (e: Exception) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
         finally { working = false }
     }
 
