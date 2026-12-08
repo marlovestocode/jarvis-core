@@ -685,6 +685,16 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         act(list, "/api/list/remove", JSONObject().put("name", list).put("item", item).put("bought", bought), quiet = true) { openList(list); loadActions() }
     }
     fun clearList(list: String) = act(list, "/api/list/clear", JSONObject().put("name", list)) { openList(list); loadActions() }
+    /** Something shared from another app (Share.kt), kept as one line on a list on the PC (commas and all), then a toast. */
+    fun saveShared(list: String, item: String) {
+        scope.launch {
+            try {
+                val r = api.post("/api/list/add", JSONObject().put("name", list).put("items", org.json.JSONArray(listOf(item))))
+                toast(when { (r.optJSONArray("dupes")?.length() ?: 0) > 0 -> "Already on your $list list"; r.optBoolean("ok") -> "Saved to your $list list"; else -> r.optString("error", "That didn't save.") })
+                loadActions()
+            } catch (e: Exception) { toast(if (e is ApiError && !unreachable(e)) e.message ?: "That didn't save." else "Can't reach the PC. Nothing saved."); onFail(e) }
+        }
+    }
 
     // ---------- grocery prices on the lists (src/core/prices on the PC) ----------
     /** Each open list's prices, store totals and the usual items not on it. */

@@ -52,6 +52,22 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Share to Jarvis (Share.kt): a link, text or photo from any app's share sheet. No screen of its own; it hands what was
+             shared to the app, which shows it once unlocked. Nothing goes to the PC until you pick what to do with it. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Jarvis"
+            android:theme="@style/Theme.Jarvis.Quick"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
         <service
             android:name=".JarvisTileService"
             android:exported="true"
