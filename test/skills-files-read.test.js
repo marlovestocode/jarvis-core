@@ -243,3 +243,18 @@ test('list_recent_files: newest first within the days window, type filter', asyn
   assert.match(pdfs.text, /new\.pdf/);
   assert.match((await run('list_recent_files', { days: 1, folder: 'Desktop' })).text, /No files/);
 });
+
+// a folder scan runs in JARVIS's main process: it must let other work (mic, UI, other turns) run while it goes
+test('folder scans pause for other work instead of holding the main thread', async () => {
+  const { roots, put } = setup();
+  for (let i = 0; i < 5; i++) put(`Documents/f${i}.txt`, 'x');
+  const { createFilesTools } = require('../src/core/tools/files');
+  const tools = createFilesTools({ roots, sliceMs: 0 });
+  for (const name of ['folder_size', 'big_files', 'list_recent_files']) {
+    const tool = tools.find(t => t.name === name);
+    const run = tool.run(name === 'folder_size' ? { folder: 'Documents' } : {}).then(() => 'tool');
+    const other = new Promise(r => setImmediate(() => r('other')));
+    assert.equal(await Promise.race([run, other]), 'other', name);
+    assert.ok((await run) === 'tool');
+  }
+});

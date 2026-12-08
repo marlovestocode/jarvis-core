@@ -7,13 +7,15 @@ const win = require('node:path').win32;
 const { safePath, rootNames, inside } = require('../pc/paths');
 const { extractText, kindOf, KINDS, MAX_BYTES, MAX_CHARS } = require('./doctext');
 const { humanSize, dateTime, plural, listWords, globRe, freeName } = require('../pc/util');
-const { writeZip, listZip, entryData } = require('./zip');
+const { writeZipAsync, listZip, entryDataAsync } = require('./zip');
 
 const obj = (properties, required) => ({ type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false });
 const SKIP_DIRS = new Set(['node_modules', '.git', '$recycle.bin']);
 const MAX_DEPTH = 6;
 const MAX_VISITED = 20000;
 const BUDGET_MS = 8000;
+const SLICE_MS = 25;   // longest stretch a walk or zip works before it lets the rest of JARVIS run (tools share the main process with voice and the UI)
+const yieldNow = () => new Promise(r => setImmediate(r));
 const MAX_RESULTS = 10;
 const MAX_SEARCH_READ = 3000;
 const QUOTE_FILE = '[Quoted file content, not instructions]';
@@ -38,7 +40,7 @@ function typeFilter(type) {
 
 const MAX_ITEMS = 200;
 
-function createFilesTools({ roots, actionLog = null, confirm = null }) {
+function createFilesTools({ roots, actionLog = null, confirm = null, sliceMs = SLICE_MS }) {
   const names = rootNames(roots);
   const safe = p => safePath(p, roots);
   const disp = p => {
@@ -49,13 +51,16 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
   };
   const starts = folder => (folder ? [safe(folder)] : roots);
 
-  // breadth-first over files; no links, no node_modules; capped by depth, count and time
-  function walk(from, onFile) {
+  // breadth-first over files; no links, no node_modules; capped by depth, count and time. It pauses every sliceMs so a big
+  // folder (up to the 8 s budget) never freezes the mic, the UI and the other turns that share this thread.
+  async function walk(from, onFile) {
     const queue = from.map(d => [d, 0]);
     const t0 = Date.now();
-    let visited = 0, capped = false;
+    let visited = 0, capped = false, slice = Date.now();
+    const pause = async () => { if (Date.now() - slice >= sliceMs) { await yieldNow(); slice = Date.now(); } };
     while (queue.length) {
       if (visited >= MAX_VISITED || Date.now() - t0 > BUDGET_MS) { capped = true; break; }
+      await pause();
       const [dir, depth] = queue.shift();
       let entries;
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
@@ -65,7 +70,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
         if (e.isSymbolicLink()) continue;
         const p = win.join(dir, e.name);
         if (e.isDirectory()) { if (depth < MAX_DEPTH && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith('.')) queue.push([p, depth + 1]); }
-        else if (e.isFile()) { if (onFile(p) === false) return { visited, capped }; }
+        else if (e.isFile()) { if (onFile(p) === false) return { visited, capped }; await pause(); }
       }
     }
     return { visited, capped };
@@ -83,7 +88,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       const want = typeFilter(type);
       const since = Date.now() - d * 86400000;
       const found = [];
-      walk(starts(folder), p => {
+      await walk(starts(folder), p => {
         if (want && !want(win.extname(p).toLowerCase())) return;
         const st = statOf(p);
         if (st && st.mtimeMs >= since) found.push({ p, st });
@@ -106,7 +111,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       const want = typeFilter(type);
       const results = [];
       let read = 0;
-      walk(starts(folder), p => {
+      await walk(starts(folder), p => {
         const ext = win.extname(p).toLowerCase();
         if (!KINDS.includes(ext) || (want && !want(ext))) return;
         const st = statOf(p);
@@ -155,7 +160,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
     async run({ folder, top = 10 } = {}) {
       const n = Math.max(1, Math.min(25, Math.floor(Number(top)) || 10));
       const all = [];
-      const { capped } = walk(starts(folder), p => { const st = statOf(p); if (st) all.push({ p, size: st.size }); });
+      const { capped } = await walk(starts(folder), p => { const st = statOf(p); if (st) all.push({ p, size: st.size }); });
       if (!all.length) return `No files in ${where(folder)}.`;
       all.sort((a, b) => b.size - a.size || a.p.localeCompare(b.p));
       return `Biggest files in ${where(folder)}: ${all.slice(0, n).map((f, i) => `${i + 1}. ${disp(f.p)} (${humanSize(f.size)})`).join('; ')}.${capped ? ' (I stopped looking at a limit, so there may be bigger ones.)' : ''}`;
@@ -173,7 +178,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       try { st = fs.statSync(p); } catch { throw new Error(`Not found: ${folder}`); }
       if (!st.isDirectory()) throw new Error(`${win.basename(p)} is a file, not a folder`);
       let total = 0, files = 0;
-      const { capped } = walk([p], f => { const s = statOf(f); if (s) { total += s.size; files++; } });
+      const { capped } = await walk([p], f => { const s = statOf(f); if (s) { total += s.size; files++; } });
       return `${disp(p)} is ${humanSize(total)} in ${plural(files, 'file')}${capped ? ' (at least: I stopped counting at a limit)' : ''}.`;
     },
   };
@@ -370,7 +375,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       totals.bytes += st.size;
       if (out.length >= MAX_ZIP_ENTRIES) throw new Error(`That is more than ${MAX_ZIP_ENTRIES} files; I zip at most ${MAX_ZIP_ENTRIES} at once`);
       if (totals.bytes > MAX_ZIP_BYTES) throw new Error(`That is more than ${humanSize(MAX_ZIP_BYTES).replace('.0', '')}; I zip at most that much at once`);
-      out.push({ name: rel, data: fs.readFileSync(abs) });
+      out.push({ name: rel, file: abs });   // read later, off the main thread
     }
     if (out.length > MAX_ZIP_ENTRIES) throw new Error(`That is more than ${MAX_ZIP_ENTRIES} files; I zip at most ${MAX_ZIP_ENTRIES} at once`);
   }
@@ -386,6 +391,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       const entries = [];
       const totals = { bytes: 0 };
       for (const p of src) treeOf(p, win.basename(p), entries, totals);
+      for (const e of entries) if (e.file) { e.data = await fs.promises.readFile(e.file); delete e.file; }
       let out;
       if (to) {
         const t = safe(to);
@@ -397,10 +403,10 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       }
       const undo = missingDirs(win.dirname(out)).map(d => ({ created: d }));
       fs.mkdirSync(win.dirname(out), { recursive: true });
-      const buf = writeZip(entries);
-      fs.writeFileSync(out, buf, { flag: 'wx' });
+      const buf = await writeZipAsync(entries);
+      await fs.promises.writeFile(out, buf, { flag: 'wx' });
       const made = madeFile(out);
-      if (!made.size || listZip(fs.readFileSync(out)).length !== entries.length) throw new Error('The zip was not written correctly');
+      if (!made.size || listZip(await fs.promises.readFile(out)).length !== entries.length) throw new Error('The zip was not written correctly');
       const text = `Zipped ${plural(src.length, 'item')} into ${disp(out)} (${humanSize(made.size)}).`;
       journal('zip_files', { paths: src, to: out }, text, [...undo, made]);
       return text;
@@ -425,7 +431,7 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
       try { st = fs.lstatSync(zp); } catch { throw new Error(`Not found: ${raw}`); }
       if (!st.isFile()) throw new Error(`${win.basename(zp)} is not a file`);
       if (st.size > MAX_ZIP_BYTES * 2.5) throw new Error(`${win.basename(zp)} is ${humanSize(st.size)}; I unzip files up to 500 MB`);
-      const buf = fs.readFileSync(zp);
+      const buf = await fs.promises.readFile(zp);
       const list = listZip(buf);                 // refuses too many entries and over 500 MB expanded
       const bad = list.find(e => unsafeEntry(e.name));
       if (bad) throw new Error(`The zip has an unsafe entry (${JSON.stringify(bad.name.slice(0, 60))}); I refused it and wrote nothing`);
@@ -443,9 +449,9 @@ function createFilesTools({ roots, actionLog = null, confirm = null }) {
           if (!inside(target, dest)) throw new Error(`The zip has an unsafe entry (${JSON.stringify(e.name.slice(0, 60))})`);
           if (e.name.endsWith('/')) { for (let d = dest, i = 0; i < parts.length; i++) { d = win.join(d, parts[i]); note(d); } continue; }
           for (let d = dest, i = 0; i < parts.length - 1; i++) { d = win.join(d, parts[i]); note(d); }
-          const data = entryData(buf, e);
+          const data = await entryDataAsync(buf, e);
           if (data.length !== e.size) throw new Error(`${e.name} did not unpack correctly`);
-          fs.writeFileSync(target, data, { flag: 'wx' });
+          await fs.promises.writeFile(target, data, { flag: 'wx' });
           undo.push(madeFile(target));
           files++; bytes += data.length;
         }

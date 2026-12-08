@@ -6,6 +6,7 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   const MAX_SPARKS = 16;
   const SPARK_LIFE = 0.9; // seconds
+  const SETTLED_MS = 100;  // idle frame interval: the breathing is slow, and the chat renders on the CPU (no GPU)
 
   function createModel() {
     let state = 'idle';
@@ -48,7 +49,10 @@
       return { color: state, state, flash, pulse, t, sparks: sparks.slice() };
     }
 
-    return { event, step, snapshot };
+    // nothing moves but the slow idle breathing: the canvas can be drawn at a low rate
+    const settled = () => state === 'idle' && !sparks.length && flash === 0 && pulse === 0;
+
+    return { event, step, snapshot, settled };
   }
 
   // Colors come from the palette CSS variables.
@@ -70,7 +74,9 @@
     const colors = readColors();
     const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
     let last = performance.now();
-    let raf = 0;
+    let raf = 0, slow = 0;
+    // next frame: at once while something moves, else after SETTLED_MS; an event wakes a slowed orb at once
+    function next() { raf = 0; if (model.settled()) slow = setTimeout(() => { slow = 0; raf = requestAnimationFrame(draw); }, SETTLED_MS); else raf = requestAnimationFrame(draw); }
 
     function draw(now) {
       const dt = Math.min(0.1, (now - last) / 1000);
@@ -107,13 +113,13 @@
         g.fillStyle = `rgba(${colors.idle}, ${1 - k})`;
         g.beginPath(); g.arc(cx + Math.cos(sp.angle) * rr, cy + Math.sin(sp.angle) * rr, 1.4, 0, Math.PI * 2); g.fill();
       }
-      raf = requestAnimationFrame(draw);
+      next();
     }
     raf = requestAnimationFrame(draw);
 
     return {
-      event: ev => model.event(ev),
-      destroy: () => cancelAnimationFrame(raf),
+      event: ev => { model.event(ev); if (slow && !model.settled()) { clearTimeout(slow); slow = 0; raf = requestAnimationFrame(draw); } },
+      destroy: () => { cancelAnimationFrame(raf); clearTimeout(slow); },
     };
   }
 
