@@ -115,8 +115,8 @@ private const val DISMISS_KEY = "briefingDismissed"
 private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 /**
- * Home's morning card. Shows before noon until put away for the day; returns false (and draws nothing) otherwise, so the
- * caller can show the one-line brief instead.
+ * Home's morning card. Shows before noon until put away for the day, and any time the briefing shortcut or tile asks for it
+ * (WidgetNav.briefing); returns false (and draws nothing) otherwise, so the caller can show the one-line brief instead.
  */
 @Composable
 fun MorningBriefing(state: AppState, now: Long, open: (String) -> Unit, ask: (String) -> Unit): Boolean {
@@ -125,23 +125,25 @@ fun MorningBriefing(state: AppState, now: Long, open: (String) -> Unit, ask: (St
     val day = today()
     var hidden by remember(day) { mutableStateOf(prefs.getString(DISMISS_KEY, null) == day) }
     val hour = java.util.Calendar.getInstance().apply { timeInMillis = now }.get(java.util.Calendar.HOUR_OF_DAY)
-    if (!briefingHours(hour) || hidden) return false
+    val asked = WidgetNav.briefing
+    if ((!briefingHours(hour) || hidden) && !asked) return false
     val fmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val lines = dailyBriefing(state.weather, state.trip, state.tiles["news"]?.text?.let(::stories).orEmpty(), state.notes, state.chat, state.linked,
         now) { fmt.format(Date(it)).lowercase() }
     var going by remember(day) { mutableStateOf(false) }
     AnimatedVisibility(!going, exit = shrinkVertically() + fadeOut()) {
-        BriefingCard(lines, state.weather, onLine = { l -> if (l.kind == BriefLine.Kind.Weather) open("weather") else ask(l.ask) },
-            onDismiss = { going = true; prefs.edit().putString(DISMISS_KEY, day).apply() })
+        BriefingCard(lines, state.weather, if (briefingHours(hour)) "MORNING BRIEFING" else "TODAY'S BRIEFING", onLine = { l -> if (l.kind == BriefLine.Kind.Weather) open("weather") else ask(l.ask) },
+            onDismiss = { going = true; if (briefingHours(hour)) prefs.edit().putString(DISMISS_KEY, day).apply() })
     }
     // once the card has folded away, the one-line brief takes its place on the next frame
-    if (going) androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(420); hidden = true }
+    // (opened from the shortcut or tile after noon, putting it away just closes it; before noon it stays away for the day)
+    if (going) androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(420); if (briefingHours(hour)) hidden = true; WidgetNav.briefing = false; going = false }
     return true
 }
 
 // the card: the BriefCard look (accent wash, a slow light sweep) with a row per part of the day
 @Composable
-private fun BriefingCard(lines: List<BriefLine>, w: Weather?, onLine: (BriefLine) -> Unit, onDismiss: () -> Unit) {
+private fun BriefingCard(lines: List<BriefLine>, w: Weather?, title: String, onLine: (BriefLine) -> Unit, onDismiss: () -> Unit) {
     val p = LocalPalette.current
     val motion = rememberMotionOn()
     val t = rememberInfiniteTransition(label = "brief-sweep")
@@ -157,7 +159,7 @@ private fun BriefingCard(lines: List<BriefLine>, w: Weather?, onLine: (BriefLine
         }
         .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("MORNING BRIEFING", Modifier.weight(1f), style = monoStyle(11f, p.accent, track = 0.12f))
+            Text(title, Modifier.weight(1f), style = monoStyle(11f, p.accent, track = 0.12f))
             // put away for today: a 48 dp target around a small ×
             Box(Modifier.size(48.dp).tap(scale = 0.85f, onClick = onDismiss).semantics { contentDescription = "Put the briefing away for today"; role = Role.Button }, contentAlignment = Alignment.Center) {
                 Glyph(G.X, p.mut, 16.dp)

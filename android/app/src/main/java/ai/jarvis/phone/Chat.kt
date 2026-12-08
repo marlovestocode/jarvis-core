@@ -95,6 +95,13 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
     LaunchedEffect(state.chat.size, state.thinking, state.listening) { val n = list.layoutInfo.totalItemsCount; if (n > 0) list.animateScrollToItem(n - 1) }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // past chats and a clean page; New chat only once there is something to clear
+            if (state.chatHistory.enabled) item(key = "tools") {
+                Row(Modifier.fillMaxWidth().offset(x = 6.dp), horizontalArrangement = Arrangement.End) {
+                    Act(G.History, "History") { haptic(TAP); state.historyOpen = true }
+                    if (state.chat.any { it.mine }) Act(G.Plus, "New chat", enabled = !state.thinking) { haptic(TAP); state.newChat() }
+                }
+            }
             if (state.chat.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Orb(96.dp)
@@ -119,8 +126,8 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     if (m.mine) MineBubble(m.text, m.photo, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
                     else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.let { q ->
                         // a photo question asks again with the same picture while it is still in memory
-                        if (q.photo != null) { if (state.canRetryPhoto(q.id)) ({ haptic(TAP); state.retryPhoto(q.id); Unit }) else null }
-                        else ({ haptic(TAP); state.send(q.text) })
+                        if (q.photo != null) { if (state.canRetryPhoto(q.id)) ({ state.retryPhoto(q.id); Unit }) else null }
+                        else ({ state.send(q.text) })
                     })
                 }
             }
@@ -161,10 +168,10 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
 @Composable
 private fun Composer(state: AppState, bottom: Int) {
     val p = LocalPalette.current
-    val haptic = rememberHaptics()
     var text by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(state.draft) { state.draft?.let { text = it; state.draft = null } }
+    val haptic = rememberHaptics()
     // a photo to ask about: the JPEG for the PC and a small copy for the box and the bubble (memory only)
     var photo by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
     var tray by remember { mutableStateOf(false) }
@@ -196,7 +203,6 @@ private fun Composer(state: AppState, bottom: Int) {
     val send = {
         val ph = photo
         if (!state.thinking && (ph != null || text.isNotBlank())) {
-            haptic(TAP)
             if (ph != null) { state.askPhoto(ph.first, ph.second, text); photo = null } else state.send(text)
             text = ""
         }
@@ -317,21 +323,28 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit, onRetry: (() 
             Rich(m.text)
             m.ask?.let { q ->
                 Spacer(Modifier.height(12.dp))
-                Btn(m.askLabel ?: "Try again", BtnKind.S, glyph = G.Spark) { haptic(TAP); state.draft = null; state.send(q) }
+                Btn(m.askLabel ?: "Try again", BtnKind.S, glyph = G.Spark) { state.draft = null; state.send(q) }
             }
         }
+        SourceCards(m.sources)
         // .acts: under the reply, quiet until pressed
         if (!m.notice) Row(Modifier.padding(top = 8.dp).offset(x = (-6).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Act(G.Copy, "Copy") { onCopy() }
             val on = state.speakingId == m.id && state.voice.talking
             Act(if (on) G.X else G.Vol, if (on) "Stop" else "Read aloud", lit = on) { haptic(TAP); if (on) state.hush() else state.say(m.text, m.id) }
+            if (state.chatHistory.enabled) {
+                val pinned = state.chatHistory.pinned(ChatLogs.pinKey(m.at, m.text))
+                Act(G.Pin, if (pinned) "Pinned" else "Pin", lit = pinned) {
+                    haptic(CONFIRM); state.togglePin(m.at, m.text, state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine }?.text.orEmpty())
+                }
+            }
             if (onRetry != null) Act(G.Refresh, "Retry", enabled = !state.thinking) { onRetry() }
         }
     }
 }
 
 @Composable
-private fun Act(g: G, text: String, lit: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Act(g: G, text: String, lit: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.tap(enabled, kind = null, scale = 0.92f, onClick = onClick).height(44.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) p.accent.copy(alpha = 0.14f) else Color.Transparent)
         .graphicsLayer { alpha = if (enabled) 1f else 0.4f }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {

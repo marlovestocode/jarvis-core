@@ -221,7 +221,7 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // the circle checks it off (bought); the rest of the row opens its prices
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !ticked) { haptic(CONFIRM); ticked = true; scope.launch { delay(420); state.checkItem(list, item) } }
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !ticked) { Feel.cue(Cue.Check); ticked = true; scope.launch { delay(420); state.checkItem(list, item) } }
                 .semantics { contentDescription = "Got $item" }, contentAlignment = Alignment.Center) {
                 CheckMorph(ticked, p.accent, 24.dp)
             }

@@ -24,6 +24,8 @@ object WidgetNav {
     var listMode: String = ""
     /** A routine a widget button named: the Do tab asks "Run it?" before anything runs. */
     var routine by mutableStateOf<String?>(null)
+    /** The briefing shortcut or tile: Home shows the briefing card now, even after noon or after it was put away today. */
+    var briefing by mutableStateOf(false)
 
     fun token(ctx: Context): String {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -170,8 +169,7 @@ class QuickVoiceActivity : FragmentActivity() {
             var follow = false
             while (!closing) {
                 stage = if (follow) Stage.FollowUp else Stage.Listening
-                val turn = state.startTalking(quick = true, speak = { !closing && aloud() }) ?: break
-                window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                val turn = state.startTalking(quick = true, speak = { !closing && aloud() }) ?: break   // plays the listen cue
                 // a follow-up gets a shorter wait: the line stays lit about 5 s, then goes
                 val call = WidgetNav.listenUntilDone(state, Endpoint(waitMs = if (follow) 5000 else 6000))
                 if (call == Endpoint.Call.Drop) { state.cancelTalking(); turn.join(); break }
@@ -183,9 +181,8 @@ class QuickVoiceActivity : FragmentActivity() {
                     stage = Stage.Speaking
                     state.awaitSpeech()
                 } else {
-                    // on silent: the answer is read, not heard. A tap of haptics says it is there; it stays long enough to read.
+                    // on silent: the answer is read, not heard. The reply cue's haptics say it is there; it stays long enough to read.
                     stage = Stage.Shown
-                    window.decorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                     delay((1800L + 45L * state.lastReply.length).coerceAtMost(9000L))
                 }
                 if (!state.followUp) { delay(2500); break }

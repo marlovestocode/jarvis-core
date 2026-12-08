@@ -123,7 +123,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             Panel("HND-05", "Hands-free", Modifier.rise(2, born), status = if (state.followUp) "Follow-ups" else "One question", statusColor = if (state.followUp) Good else p.mut) {
                 SetRow("Listen for a follow-up", "After he answers, the line stays lit a few seconds so you can keep talking.", state.followUp, first = true) { haptic(TICK); state.followUp = it; state.saveHandsFree() }
                 SetRow("Quiet when on silent", "On silent or vibrate, answers show as text unless headphones or the car are connected.", state.quietOnSilent) { haptic(TICK); state.quietOnSilent = it; state.saveHandsFree() }
-                Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows.",
+                Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows. The same long-press has Weather, Add grocery and Briefing.",
                     Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Set the side key", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Mic) {
@@ -138,7 +138,27 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                         sbm.requestAddTileService(android.content.ComponentName(ctx, JarvisTileService::class.java), "Jarvis",
                             android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.widget_mic), ctx.mainExecutor) { }
                     }
+                    // quick actions (QuickActions.kt): the phone asks about one tile at a time, so each answer asks the next
+                    if (android.os.Build.VERSION.SDK_INT >= 33) Btn("Add weather, grocery and briefing tiles", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Plus) {
+                        haptic(TAP)
+                        val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
+                        val tiles = listOf(QuickActions.WEATHER to WeatherTileService::class.java, QuickActions.GROCERY to GroceryTileService::class.java,
+                            QuickActions.BRIEFING to BriefingTileService::class.java)
+                        fun ask(i: Int) {
+                            val (a, cls) = tiles.getOrNull(i) ?: return
+                            sbm.requestAddTileService(android.content.ComponentName(ctx, cls), a.short,
+                                android.graphics.drawable.Icon.createWithResource(ctx, a.icon), ctx.mainExecutor) { ask(i + 1) }
+                        }
+                        ask(0)
+                    }
                 }
+            }
+        }
+        item {
+            Panel("FEL-06", "Feel", Modifier.rise(3, born), status = when { Feel.haptics && Feel.sounds -> "Touch + sound"; Feel.haptics -> "Touch"; Feel.sounds -> "Sound"; else -> "Off" },
+                statusColor = if (Feel.haptics || Feel.sounds) Good else p.mut) {
+                SetRow("Haptics", "A light touch when he listens, hears you, answers, and when you unlock or check something off.", Feel.haptics, first = true) { Feel.turnHaptics(it) }
+                SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
             }
         }
         item {
@@ -151,8 +171,15 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
                     else { state.tripHere = false; state.saveTripHere() }
                 }
+                var histOff by remember { mutableStateOf(false) }
+                SetRow("Keep chat history", "Saved only on this phone, encrypted, opened with your fingerprint.",
+                    state.chatHistory.enabled && !histOff, first = state.resident) { on -> haptic(TICK); if (on) { histOff = false; state.setHistory(true) } else { histOff = true } }
+                if (histOff) Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Btn("Turn off and delete every saved chat", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Trash) { haptic(REJECT); state.setHistory(false); histOff = false }
+                    Text("Pinned answers go too. The chat on screen now stays until you close Jarvis.", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
+                }
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { haptic(CONFIRM); state.lock() }
+                    Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { Feel.cue(Cue.Lock); state.lock() }
                     Btn(if (confirm) "Tap again to unpair" else "Unpair this phone", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Power) { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }
                     if (confirm) Text("Deletes this phone's keys. Also remove it on the PC (Settings → Phone).", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
                 }

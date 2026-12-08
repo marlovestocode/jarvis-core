@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,12 +20,14 @@ enum class Phase { Pair, Locked, Ready, Paused }
 
 /**
  * Everything the screens show. Saved on the phone (not secret): the PC's name, this phone's device id, the look, and the last
- * weather and PC health so the home screen fills at once. Never saved: the session token and the chat (memory only, as before).
+ * weather and PC health so the home screen fills at once. Never saved: the session token. The chat history is saved encrypted and
+ * opens only after a fingerprint or PIN (ChatVault); it can be turned off in You → Privacy.
  */
 class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
     private val appCtx = ctx.applicationContext
+    init { Feel.init(appCtx) }
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -150,6 +153,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var thinking by mutableStateOf(false)
     var step by mutableStateOf("")
     private var nextId = 1L
+    /** Past chats and pinned answers (ChatLog.kt, ChatVault.kt): open only while unlocked. */
+    val chatHistory = ChatHistory(ctx, scope)
+    /** The live chat's id in the history; a new one after "New chat" or a long break. */
+    private var convoId = newConvoId()
+    var historyOpen by mutableStateOf(false)
 
     private var live: Job? = null
     private var backgroundAt = 0L
@@ -158,7 +166,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     // reconnecting: the PC may be off or restarting when the app opens, or go away while it is open
     private val wake = Channel<Unit>(Channel.CONFLATED)   // a network change or coming to the front: retry now
     private var watcher: Job? = null
-    private var foreground = false
+    private var foreground by mutableStateOf(false)
     private var promptDue = false
     /** Bumped when the unlock prompt should come up by itself (the lock screen watches it). */
     var unlockNudge by mutableStateOf(0)
@@ -194,22 +202,26 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val id = deviceId ?: run { phase = Phase.Pair; return }
         val ch = api.post("/api/unlock/start", JSONObject().put("native", true)).getString("challenge")
         val sig = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: run { if (!foreground) promptDue = true; return }
+        chatHistory.open(id)   // inside the Keystore's two minutes after the fingerprint
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
         idleMs = r.optLong("idleMs", idleMs)
         setRole(r.optJSONObject("device"))
         phase = Phase.Ready
+        Feel.cue(Cue.Unlock)
         linked = true
         refresh()
         loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
+        resumeChat()
     }
 
     fun lock() {
         val t = api.token
         api.token = null
         live?.cancel()
+        chatHistory.close()
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
     }
@@ -222,6 +234,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
         weather = null; weatherDetail = null; tiles.clear(); chat.clear(); photoSent.clear()
+        chatHistory.wipe(); convoId = newConvoId(); historyOpen = false
         phase = Phase.Pair
     }
 
@@ -263,6 +276,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     weather = w; prefs.edit().putString("weather", j.toString()).apply()
                     if (old != null) {
                         val fresh = w.alerts.filter { a -> old.alerts.none { it.event == a.event } }
+                        if (fresh.isNotEmpty()) Feel.cue(Cue.Alert)
                         if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until ${untilText(it)}" } ?: ""))
                         else if (w.temp != null && old.temp != null && w.temp != old.temp) {
                             // only a real change is news: a refresh that found the same temperature says nothing
@@ -326,6 +340,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         // Jarvis's smart weather alerts: a notification on the Weather channel and a note, not a chat line
                         if (it.optString("kind") == "weather") {
                             WeatherAlerts.show(appCtx, it)
+                            Feel.cue(Cue.Alert)
                             tell("weather", "Alert", "Weather alert", plain(text).trim().take(120))
                             loadWeatherDetail()
                             return@let
@@ -333,8 +348,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         // the PC's own load alerts go where the phone's do (the notification centre), stamped with when they fired,
                         // since a spike may be over by the time you look; everything else is Jarvis talking, so it goes to chat
                         if (Regex("""\b(CPU|RAM|GPU|memory)\b.*\d+%.*limit""", RegexOption.IGNORE_CASE).containsMatchIn(text))
-                            tell("pcspike", "Spike", "PC hit its limit", plain(text).trim().trimEnd('.') + " · at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()).lowercase())
-                        else add(false, text, notice = true)
+                            { Feel.cue(Cue.Alert); tell("pcspike", "Spike", "PC hit its limit", plain(text).trim().trimEnd('.') + " · at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()).lowercase()) }
+                        else { Feel.cue(Cue.Reply); add(false, text, notice = true) }
                     }
                 }.onFailure { e ->
                     onFail(e)
@@ -373,11 +388,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         hush()
         dropTalk = false
         listening = true
+        Feel.cue(Cue.Listen)
         lastHeard = ""; lastReply = ""
         return scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
             if (dropTalk) { dropTalk = false; return@launch }   // cancelled on the listening screen: nothing is sent
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
+            Feel.cue(Cue.Heard)
             thinking = true; step = "Listening"
             val mine = add(true, "…")
             var planned = false
@@ -393,7 +410,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 if (silent) {
                     // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
-                    chat.removeAll { it.id == mine }
+                    chat.removeAll { it.id == mine }; keep()
                     if (!quick) toast("I didn't hear anything. Tap the mic to try again.")
                     return@launch
                 }
@@ -406,8 +423,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (speak()) say("Did I get that right?", rid)
                     return@launch
                 }
-                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                val rid = add(false, reply)
+                val sources = Sources.parse(last.optJSONArray("sources"))
+                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                val rid = add(false, reply, sources = sources)
+                Feel.cue(Cue.Reply)
                 lastReply = reply
                 if (last.optString("reply").isNotEmpty() && speak()) say(reply, rid)   // asked by voice: answered by voice
                 if (planned) openGlobe()
@@ -457,6 +476,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val q = text.trim()
         if (q.isEmpty() || thinking) return
         add(true, q)
+        Feel.cue(Cue.Send)
         thinking = true; step = ""
         scope.launch {
             try {
@@ -467,8 +487,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (line.optString("status") == "trip_plan") planned = true
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
                 }
-                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                val rid = add(false, reply)
+                val sources = Sources.parse(last.optJSONArray("sources"))
+                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                val rid = add(false, reply, sources = sources)
+                Feel.cue(Cue.Reply)
                 if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
                 if (planned) openGlobe()
             } catch (e: Exception) {
@@ -491,6 +513,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val mine = add(true, q, photo = thumb)
         photoSent[mine] = jpegB64
         while (photoSent.size > 3) photoSent.remove(photoSent.keys.first())
+        Feel.cue(Cue.Send)
         thinking = true; step = "Looking at the photo"
         scope.launch {
             try {
@@ -498,6 +521,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val r = api.post("/api/photo", JSONObject().put("image", jpegB64).put("text", q), timeoutMs = 90000)
                 val reply = r.optString("reply").ifEmpty { r.optString("error", "No answer.") }
                 val rid = add(false, reply)
+                Feel.cue(Cue.Reply)
                 if (readAloud && r.optString("reply").isNotEmpty()) say(reply, rid)
             } catch (e: Exception) {
                 onFail(e)
@@ -514,10 +538,60 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun canRetryPhoto(id: Long) = photoSent.containsKey(id)
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, photo: androidx.compose.ui.graphics.ImageBitmap? = null): Long {
-        val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, photo)); return id
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList(), photo: androidx.compose.ui.graphics.ImageBitmap? = null): Long {
+        val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources, photo)); keep(); return id
     }
-    private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
+    private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) { chat[i] = chat[i].copy(text = text); keep() } }
+
+    // ---------- chat history (owner's ask, 2026-12-08) ----------
+    private fun newConvoId() = java.util.UUID.randomUUID().toString()
+    /** Saves the live chat as it stands (nothing until you have said something in it). */
+    private fun keep() { if (chatHistory.ready) chatHistory.save(ChatLogs.fromChat(convoId, chat)) }
+
+    /** After unlock: a chat still in memory carries on; otherwise the last one comes back if it was within RESUME_MS. */
+    private fun resumeChat() {
+        if (!chatHistory.ready) return
+        if (chat.any { it.mine }) { keep(); return }
+        val last = chatHistory.log.convos.firstOrNull()?.takeIf { System.currentTimeMillis() - it.updated < ChatLogs.RESUME_MS } ?: return
+        load(last)
+    }
+
+    private fun load(c: Convo) {
+        val notices = chat.filter { !it.mine }   // anything that came in while locked stays, after the old lines
+        chat.clear()
+        c.lines.forEach { l -> chat.add(Msg(nextId++, l.mine, l.text, l.at, l.notice, sources = l.sources)) }
+        chat.addAll(notices.map { it.copy(id = nextId++) })
+        convoId = c.id
+        keep()
+    }
+
+    /** A clean chat. The PC keeps its own short memory of the talk; this only starts a new page here. */
+    fun newChat() {
+        if (thinking) return
+        hush(); chat.clear(); convoId = newConvoId(); historyOpen = false
+    }
+
+    /** Picks a saved chat back up in the Chat tab. */
+    fun continueChat(id: String) {
+        if (thinking) return
+        val c = chatHistory.log.convos.firstOrNull { it.id == id } ?: return
+        hush(); load(c); historyOpen = false
+    }
+
+    fun deleteChat(id: String) { chatHistory.delete(id); if (id == convoId) { chat.clear(); convoId = newConvoId() } }
+
+    /** Pins an answer with the question before it. at/text identify it in the live chat and in saved ones alike. */
+    fun togglePin(at: Long, answer: String, question: String, convo: String = convoId) {
+        val key = ChatLogs.pinKey(at, answer)
+        when {
+            !chatHistory.enabled -> toast("Turn on chat history in You to pin answers")
+            !chatHistory.ready -> toast("Lock and unlock Jarvis to open your history")
+            chatHistory.pinned(key) -> { chatHistory.unpin(key); toast("Unpinned") }
+            else -> { chatHistory.pin(Pin(key, at, convo, question, answer, System.currentTimeMillis())); toast("Pinned. Find it in History.") }
+        }
+    }
+
+    fun setHistory(on: Boolean) { chatHistory.setEnabled(on, deviceId?.takeIf { phase == Phase.Ready }); if (on) keep() }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
     /** The fingerprint prompt, set by the activity; a risky action signs its own text with it (server.js confirm). */
@@ -547,6 +621,22 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var tripLoaded by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
     var acting by mutableStateOf<String?>(null)
+
+    // a long task on the lock screen (LiveStatus.kt): a turn or routine still running 4 s after you leave the app
+    init {
+        scope.launch {
+            var since = 0L; var shown = false; var routine = false
+            androidx.compose.runtime.snapshotFlow { Triple(thinking || acting != null, LiveStatus.workLine(step, acting != null), foreground) }
+                .collectLatest { (busy, line, front) ->
+                    if (!busy) { if (shown || front) LiveStatus.finished(appCtx, background = shown && !front, routine = routine); shown = false; since = 0L; return@collectLatest }
+                    if (since == 0L) since = System.currentTimeMillis()
+                    routine = acting != null
+                    if (front) { if (shown) LiveStatus.clearWork(appCtx); shown = false; return@collectLatest }
+                    kotlinx.coroutines.delay((since + 4000 - System.currentTimeMillis()).coerceAtLeast(0))
+                    LiveStatus.working(appCtx, line, since); shown = true
+                }
+        }
+    }
 
     fun loadActions() {
         scope.launch {

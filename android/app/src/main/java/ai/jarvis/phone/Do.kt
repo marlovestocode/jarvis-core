@@ -202,7 +202,7 @@ private fun RoutineCard(state: AppState, r: Routine, i: Int) {
             Text(r.text.substringAfter(": ", r.text), Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 17.5.sp, color = p.mut), maxLines = 3)
             Spacer(Modifier.width(12.dp))
             // .run
-            Row(Modifier.tap(enabled = state.acting == null, kind = null) { haptic(CONFIRM); state.runRoutine(r.name) }.height(38.dp).clip(RoundedCornerShape(12.dp))
+            Row(Modifier.tap(enabled = state.acting == null, kind = null) { Feel.cue(Cue.Check); state.runRoutine(r.name) }.height(38.dp).clip(RoundedCornerShape(12.dp))
                 .background(p.accent.copy(alpha = 0.14f)).border(1.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(if (r.closes) G.Lock else G.Play, p.accent, 14.dp)
                 Spacer(Modifier.width(6.dp))
