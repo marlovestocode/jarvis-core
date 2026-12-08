@@ -66,7 +66,8 @@ fun JarvisTheme(state: AppState, content: @Composable () -> Unit) {
     val today = state.weather?.days?.firstOrNull()
     val night = Looks.dimOn(state.dim, today?.sunrise, today?.sunset, nowMin)
     val black = state.amoled || night
-    val accent = (if (disc) Color(0xFFF0C674) else dynamic?.primary ?: Looks.accent(state.hue)).let { if (night) dimmed(it) else it }
+    val accent = if (disc || dynamic != null) (if (disc) Color(0xFFF0C674) else dynamic!!.primary).let { if (night) dimmed(it) else it }
+        else Looks.accent(state.hue, dim = night)
     val soft = (if (disc) DiscSoft else dynamic?.onPrimaryContainer ?: Color.hsl(state.hue, 1f, 0.88f)).let { if (night) dimmed(it) else it }
     val surf = surfaces(accent, warm = disc, black = black)
     val bg = surf[0]
@@ -104,8 +105,8 @@ fun JarvisTheme(state: AppState, content: @Composable () -> Unit) {
 
 private fun minuteOfDay() = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
 
-/** An accent at night: a touch darker, so it doesn't glare on the black ground. */
-private fun dimmed(c: Color) = androidx.compose.ui.graphics.lerp(c, Color.Black, 0.14f)
+/** Gold or a wallpaper accent at night: a touch darker, so it doesn't glare on the black ground. */
+private fun dimmed(c: Color) = androidx.compose.ui.graphics.lerp(c, Color.Black, 0.08f)
 
 fun hueOf(c: Color): Float {
     val hsl = FloatArray(3)

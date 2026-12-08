@@ -26,10 +26,10 @@ object Looks {
     /** Hues an accent must keep clear of, and how far: the status colours by 30°, the RAM series by 15°. */
     val RESERVED: List<Pair<Float, Float>> get() = listOf(hue(Good) to 30f, hue(Warn) to 30f, hue(Sun) to 30f, hue(RamSeries) to 15f)
 
-    /** The accent at a hue; blues and violets run lighter so they read on the dark panels. */
+    /** The accent at a hue; blues and violets run lighter so they read on the dark panels. Night dim takes 6% off the lightness. */
     fun accent(h: Float, dim: Boolean = false): Color {
         val l = if (h in 230f..300f) 0.77f else 0.655f
-        return Color.hsl(h, 1f, if (dim) l * 0.86f else l)
+        return Color.hsl(h, 1f, if (dim) l * 0.94f else l)
     }
 
     /** Whether a hue keeps clear of the status colours and the RAM blue. */

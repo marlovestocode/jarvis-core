@@ -41,7 +41,7 @@ class ThemeTest {
         // night dim always runs on the black ground
         for (a in Looks.ACCENTS) for (dim in listOf(false, true)) for (black in if (dim) listOf(true) else listOf(false, true))
             for (bg in ladder((a.hue + 22f) % 360f, 0.42f, black)) {
-                val c = Looks.accent(a.hue).let { if (dim) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.14f) else it }
+                val c = Looks.accent(a.hue, dim)
                 assertTrue("${a.name} dim=$dim on $bg is ${ratio(c, bg)}", ratio(c, bg) >= 4.5f)
             }
     }
