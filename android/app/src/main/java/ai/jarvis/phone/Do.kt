@@ -61,8 +61,8 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
     LaunchedEffect(state.note) { if (state.note != null) { delay(4500); state.note = null } }
     // a widget tap that named a list: bring its card into view (the card opens itself, Grocery.kt)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    // .seg: Routines, Lists, Trip (a family phone has no routines)
-    val panes = if (state.resident) listOf("Lists", "Trip") else listOf("Routines", "Agent", "Lists", "Trip")
+    // .seg: Routines, Agent, Lists, Reminders, Trip (a family phone has no routines or agent)
+    val panes = if (state.resident) listOf("Lists", "Reminders", "Trip") else listOf("Routines", "Agent", "Lists", "Reminders", "Trip")
     var pane by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("Routines".takeIf { !state.resident } ?: "Lists") }
     LaunchedEffect(WidgetNav.list, state.lists.size) {
         if (WidgetNav.list != null || WidgetNav.listMode.isNotEmpty()) pane = "Lists"
@@ -71,6 +71,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
         runCatching { listState.animateScrollToItem(2 + i) }
     }
     LaunchedEffect(WidgetNav.agent) { if (WidgetNav.agent && !state.resident) { WidgetNav.agent = false; pane = "Agent"; runCatching { listState.animateScrollToItem(0) } } }
+    LaunchedEffect(WidgetNav.reminders) { if (WidgetNav.reminders) { WidgetNav.reminders = false; pane = "Reminders"; runCatching { listState.animateScrollToItem(0) } } }
     LaunchedEffect(WidgetNav.routine) { if (WidgetNav.routine != null) { pane = "Routines"; runCatching { listState.animateScrollToItem(0) } } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -102,6 +103,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
             item { NewList(state) }
             }
             if (pane == "Agent") item(key = "agent") { AgentPane(state) }
+            if (pane == "Reminders") item(key = "reminders") { RemindersPane(state) }
             if (pane == "Trip") item { TripCard(state) }
         }
         AnimatedVisibility(state.note != null, Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom + 6).dp), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {

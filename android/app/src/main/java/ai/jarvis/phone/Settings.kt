@@ -50,8 +50,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-private val HUES = listOf(268f, 215f, 190f, 160f, 40f, 15f, 340f, 300f)
-private val HUE_NAMES = listOf("Lavender", "Blue", "Cyan", "Mint", "Amber", "Orange", "Rose", "Pink")
+// the swatches keep clear of the status colours and the RAM blue (Looks.ACCENTS)
+private val HUES = Looks.ACCENTS.map { it.hue }
+private val HUE_NAMES = Looks.ACCENTS.map { it.name }
 
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -92,7 +93,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 HUES.indices.chunked(4).forEach { rowIdx -> Row(Modifier.fillMaxWidth()) {
                     rowIdx.forEach { idx -> val h = HUES[idx]
                         val on = !state.disc && !state.materialYou && kotlin.math.abs(state.hue - h) < 6f
-                        val c = Color.hsl(h, 1f, if (h in 230f..300f) 0.77f else 0.655f)
+                        val c = Looks.accent(h)
                         // eight equal slots across the row, each a 44 dp target with a 30 dp swatch; the chosen one gets a ring
                         Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f, role = Role.RadioButton) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
                             .semantics { contentDescription = "${HUE_NAMES[idx]} accent"; selected = on; role = Role.RadioButton }, contentAlignment = Alignment.Center) {
@@ -111,6 +112,22 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent), modifier = Modifier.fillMaxWidth(),
                     thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
                 SetRow("Wallpaper colors", "Material You picks the accent from your wallpaper", state.materialYou) { haptic(TICK); state.materialYou = it; if (it) state.disc = false; state.saveLook() }
+                SetRow("True black", "Pure black behind everything. Saves battery on this OLED screen.", state.amoled) { haptic(TICK); state.amoled = it; state.saveLook() }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Night dim", style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                        Text("Black ground, softer text and a low glow. Alerts keep their colours.", style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                    }
+                }
+                Seg(Looks.Dim.values().map { it.label }, state.dim.ordinal, Modifier.padding(top = 8.dp)) { i -> state.dim = Looks.Dim.values()[i]; state.saveLook() }
+                if (state.dim == Looks.Dim.Sunset) {
+                    val today = state.weather?.days?.firstOrNull()
+                    val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+                    val on = Looks.isNight(today?.sunrise, today?.sunset, now)
+                    Text(Looks.dimNote(on, today?.sunrise, today?.sunset) + if (today == null) " (no sky data yet, so 8 pm to 7 am)" else " · today's ${if (on) "sunrise" else "sunset"}",
+                        Modifier.padding(top = 0.dp), style = monoStyle(12f, p.mut))
+                }
             }
         }
         item {
@@ -159,6 +176,50 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 statusColor = if (Feel.haptics || Feel.sounds) Good else p.mut) {
                 SetRow("Haptics", "A light touch when he listens, hears you, answers, and when you unlock or check something off.", Feel.haptics, first = true) { Feel.turnHaptics(it) }
                 SetRow("Sounds", "Soft tones for the same moments. Never on silent or vibrate.", Feel.sounds) { Feel.turnSounds(it) }
+            }
+        }
+        item { ErrorLogPanel(state, Modifier.rise(4, born)) }
+        item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.runtime.LaunchedEffect(Unit) { Nudges.init(ctx) }
+            Panel("NDG-07", "Nudges", Modifier.rise(3, born), status = when { !Nudges.on -> "Off"; Nudges.quiet -> "On · quiet at night"; else -> "On" },
+                statusColor = if (Nudges.on) Good else p.mut) {
+                SetRow("Speak up when it helps", "Leave early when traffic is bad, rain when you head out, your PC working hard or running hot. A few a day at most.", Nudges.on, first = true) { haptic(TICK); Nudges.turnOn(ctx, it) }
+                if (Nudges.on) SetRow("Quiet hours", "Nothing from 10 PM to 7 AM, except a leave-by less than an hour away.", Nudges.quiet) { haptic(TICK); Nudges.turnQuiet(ctx, it) }
+            }
+        }
+        item {
+            // gesture shortcuts (Gestures.kt). "Display over other apps" is checked again each time the app comes back from settings.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var canOpen by remember { mutableStateOf(Gestures.canOpen(ctx)) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { canOpen = Gestures.canOpen(ctx); GestureService.sync(ctx); onPauseOrDispose { } }
+            fun allowOverlay() = runCatching {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            val backReady = Gestures.backTap && canOpen
+            Panel("GST-07", "Gestures", Modifier.rise(3, born), status = when {
+                    backReady && Gestures.flipMute -> "Tap + flip"; backReady -> "Back tap"; Gestures.backTap -> "Needs a permission"; Gestures.flipMute -> "Flip"; else -> "Off" },
+                statusColor = if (Gestures.backTap && !canOpen) Warn else if (backReady || Gestures.flipMute) Good else p.mut) {
+                SetRow("Flip to mute", "Turn the phone face down and he stops talking. His sounds and alert tones stay quiet until you pick it up. Severe weather still sounds.",
+                    Gestures.flipMute, first = true) { haptic(TICK); Gestures.turnFlip(it) }
+                SetRow("Double-tap the back", "Two quick taps on the back opens the listening line. Watches only while the screen is on, and pauses in battery saver.",
+                    Gestures.backTap) { on -> haptic(TICK); Gestures.turnBackTap(ctx, on); if (on && !canOpen) allowOverlay() }
+                if (Gestures.backTap && !canOpen) Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Android only lets Jarvis open from a tap if it may display over other apps. Nothing is drawn over your apps but the listening line.",
+                        style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                    Btn("Allow display over other apps", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { haptic(TAP); allowOverlay() }
+                }
+                if (Gestures.backTap) SetRow("Catch lighter taps", "Turn off if it opens by itself on a bumpy ride.", Gestures.lightTaps) { haptic(TICK); Gestures.turnLightTaps(it); GestureService.sync(ctx) }
+                Text("Steadiest option: Samsung's Good Lock app has RegiStar → Back-Tap action. Set it to open the Jarvis Listen shortcut; it uses the phone's own tap sensor and no extra battery.",
+                    Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+            }
+        }
+        // what Jarvis has learned about the owner (KnowsScreen.kt): opens with a fresh fingerprint; not on a resident's phone
+        if (!state.resident) item {
+            Panel("MEM-07", "Jarvis knows", Modifier.rise(3, born), status = if (state.knows != null) "Open" else "Fingerprint", statusColor = if (state.knows != null) Good else p.mut) {
+                Text("Everything he's learned about you from your chats. Fix what's wrong, or make him forget it.", style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, color = p.mut))
+                Btn("See what he knows", BtnKind.S, Modifier.fillMaxWidth().padding(top = 12.dp), glyph = G.Spark) { haptic(TAP); state.openKnows() }
             }
         }
         item {

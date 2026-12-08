@@ -28,6 +28,8 @@ object WidgetNav {
     var briefing by mutableStateOf(false)
     /** Agent mode was asked for (the drawer or a place "agent"): the Ops tab opens on its Agent pane. */
     var agent by mutableStateOf(false)
+    /** A reminder's notification: the Ops tab opens on Reminders. */
+    var reminders by mutableStateOf(false)
 
     fun token(ctx: Context): String {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

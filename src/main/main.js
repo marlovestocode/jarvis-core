@@ -833,6 +833,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       return r.json();
     },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
+    // "Jarvis knows" on the owner's phone (2026-12-08): the same memory verbs as Settings → Memory, behind a fresh fingerprint (server.js)
+    memory: ctx.memory || null,
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles

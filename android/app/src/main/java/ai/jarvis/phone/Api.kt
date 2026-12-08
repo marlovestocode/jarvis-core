@@ -7,7 +7,8 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-class ApiError(val status: Int, message: String) : Exception(message)
+/** [path]: the request that failed, for the error log (ErrorLog.kt). */
+class ApiError(val status: Int, message: String, val path: String = "") : Exception(message)
 
 // The PC's phone server over Tailscale (src/core/phone/server.js). Only https to the paired ts.net name. The session token lives
 // in memory only, like the web app's.
@@ -23,7 +24,7 @@ class Api(val host: String) {
     suspend fun post(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 30000): JSONObject =
         withContext(Dispatchers.IO) {
             val (status, json) = request("POST", path, body, timeoutMs = timeoutMs)
-            if (status !in 200..299) throw ApiError(status, json.optString("error", "Error $status"))
+            if (status !in 200..299) throw ApiError(status, json.optString("error", "Error $status"), path)
             json
         }
 
@@ -33,7 +34,7 @@ class Api(val host: String) {
         reuse(c) {
             write(c, body)
             val status = c.responseCode
-            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
+            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"), path)
             c.inputStream.use { it.readBytes() }
         }
     }
@@ -46,7 +47,7 @@ class Api(val host: String) {
             reuse(c) {
                 write(c, body)
                 val status = c.responseCode
-                if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
+                if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"), path)
                 var last = JSONObject()
                 c.inputStream.bufferedReader(Charsets.UTF_8).use { r: BufferedReader ->
                     while (true) {
