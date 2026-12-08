@@ -160,8 +160,8 @@ function createInbox({ now = Date.now, max = 30, maxAgeMs = 24 * 3600 * 1000 } =
       if (deviceId == null) items = []; else for (const i of fresh) i.seen.add(String(deviceId));
       return fresh.map(({ text, kind, at }) => ({ text, kind, at }));
     },
-    // how many items this device has not had (all of them without an id)
-    size: (deviceId = null) => live().filter(i => deviceId == null || !i.seen.has(String(deviceId))).length,
+    // how many items this device has not had (all of them without an id); kind: only items of that kind
+    size: (deviceId = null, kind = null) => live().filter(i => (deviceId == null || !i.seen.has(String(deviceId))) && (kind == null || i.kind === kind)).length,
   };
 }
 

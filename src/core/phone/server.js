@@ -38,7 +38,7 @@
 //   POST /api/unlock/native { deviceId, challenge, signature }   { token, device, idleMs }   | a bad signature is a strike
 //   POST /api/widget/start                         { challenge }
 //   POST /api/widget { deviceId, challenge, signature }   the widget key's read: weather and alert names at home, PC health numbers, headline titles (not on a resident's phone), and how many inbox
-//                                      items wait (a count, never their text). No session; nothing personal.     | a bad signature is a strike
+//                                      items wait (a count, never their text; phoneAsks: how many of them are a task waiting on the phone). No session; nothing personal.     | a bad signature is a strike
 //   POST /api/weather                  { ok, forecast, alerts, glance, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full,
 //                                      and the lines Jarvis put on the weather card (glance.js)
 //   POST /api/inbox/wait               like /api/inbox, but waits up to 25 s for something to arrive (the app's live connection)
@@ -310,6 +310,7 @@ function createPhoneServer({
       weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 12), days: (f.days || []).slice(0, 3), aqi: f.aqi || null } : null,
       alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
       waiting: inboxOf(device)?.size(device?.id) || 0,
+      phoneAsks: inboxOf(device)?.size(device?.id, 'task-phone') || 0,   // tasks waiting on this phone (a count): the app's background check notifies at once
       pc: pcNow,
       news: headlines,
       at: Date.now(),

@@ -166,10 +166,16 @@ test('the widget key reads only non-personal data and opens no session; the main
     assert.strictEqual(w.json.weather.hourly.length, 12);
     assert.deepStrictEqual(w.json.alerts, [{ event: 'Wind Advisory', severity: 'Moderate', ends: null }]);
     assert.strictEqual(w.json.waiting, 1);
+    assert.strictEqual(w.json.phoneAsks, 0);
+    s.inbox.add('Synthetic task: needs your phone', 'task-phone');
+    const w2 = await s.widget(phone, device);
+    assert.strictEqual(w2.json.waiting, 2);
+    assert.strictEqual(w2.json.phoneAsks, 1, 'how many tasks wait on the phone: a count, never the words');
+    assert.ok(!w2.text.includes('Synthetic task'));
     assert.ok(!w.text.includes('synthetic private text'));
     assert.ok(!w.text.includes('Secure loose objects'));
     assert.strictEqual(w.json.token, undefined);
-    assert.strictEqual(s.inbox.size(), 1, 'a widget read leaves the inbox alone');
+    assert.strictEqual(s.inbox.size(), 2, 'a widget read leaves the inbox alone');
     assert.strictEqual((await s.widget(phone, device, { key: phone.main })).status, 401);
     assert.strictEqual((await s.widget(phone, device, { purpose: 'unlock' })).status, 401);
   } finally { s.done(); }
