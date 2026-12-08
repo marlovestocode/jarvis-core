@@ -805,6 +805,9 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       undo: name => ctx.routines.undo(name),
     } : null,
     lists: ctx.lists || null,
+    // agent mode: tasks as a checklist on the phone. A plan from the phone chat is held until the owner taps Approve; a step "acts" unless
+    // its tool only reads (the fingerprint is asked before a plan with such a step runs); a waiting yes is answered through confirm itself
+    tasks: ctx.tasks && ctx.taskStore ? { runner: ctx.tasks, store: ctx.taskStore, confirm: ctx.confirm, acts: n => { const t = ctx.tools?.get?.(n); return !t || toolContract(t).effect !== 'read'; } } : null,
     // grocery prices on those lists (src/core/prices, kept apart from StockMan): a receipt photo is read by the main local model in memory only,
     // and its words are only a draft the owner checks before anything is saved
     prices: ctx.prices || null,

@@ -364,7 +364,10 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   /** @param {{ title?: string, steps?: unknown, turn?: ToolTurn, sessionId?: string, signal?: AbortSignal }} [o] @returns {Promise<TaskRunResult>} */
-  async function start({ title, steps, turn, sessionId, signal } = {}) {
+  // hold: the task is saved as planned and does not run until the owner approves it (a plan made in a phone chat: the phone's
+  // agent screen shows the checklist with an Approve button). resume() from a tainted turn refuses a held task, so the model
+  // cannot approve its own plan; only resume(id, { approved: true }) from the approve route, or the owner's own resume, runs it.
+  async function start({ title, steps, turn, sessionId, signal, hold = false } = {}) {
     const plan = validate(steps, turn);
     if (!plan.ok) return { ok: false, text: plan.text };
     if (signal?.aborted) return { ok: false, text: 'Not started: the turn was stopped.' };
@@ -377,10 +380,15 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       return { ok: false, text: String(err?.message || err) };
     }
     // planned in a tainted turn (outside text, or a guest or unsure voice): the task keeps the taint when the owner resumes it later
-    if (turn?.tainted) {
-      task.tainted = true;
+    if (turn?.tainted || hold) {
+      if (turn?.tainted) task.tainted = true;
+      if (hold) task.hold = true;
       const err = persist(task);
       if (err) return { ok: false, text: err, task };
+    }
+    if (hold) {
+      emit('task', { id: task.id, step: null, status: task.status });
+      return { ok: true, text: `Planned task ${task.id}: ${task.title} (${task.steps.length} steps). It is waiting on the phone for the owner to approve it; nothing has run yet.`, task };
     }
     return begin(task, { turn, signal }, `Started task ${task.id}: ${task.title}.`);
   }
@@ -409,9 +417,10 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   /** @param {string} id @param {RunOpts} [o] @returns {Promise<TaskRunResult>} */
-  async function resume(id, { turn, signal } = {}) {
+  async function resume(id, { turn, signal, approved = false } = {}) {
     const { task, refusal } = loadUnfinished(id);
     if (refusal) return { ok: false, text: refusal };
+    if (task.hold && !approved && (!turn || turn.tainted !== false)) return { ok: false, text: `Task ${id} is waiting for the owner to approve it on the phone. Only that approval starts it.` };
     if (task.status === 'failed') return { ok: false, text: `Task ${id} failed. Use task_control with action replan to fix the remaining steps, or cancel it.` };
     turn = runTurn(turn, task);
     if (turn.tainted && task.steps.some(s => !settled(s) && riskOf(s.tool) === 'confirm')) {
@@ -432,6 +441,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       const what = `${mid.tool} ${clip(JSON.stringify(mid.args ?? {}), 80)}`;
       return { ok: false, text: `${NEEDS_OK}Step ${mid.id} of task ${id} may already have run: ${what}. Run it again? Say "resume the task" to run it, or "cancel the task" to drop it.`, task };
     }
+    if (task.hold) delete task.hold;   // approved: saved by the run's first write
     return begin(task, { turn, signal }, `Resumed task ${id}: ${task.title}.`);
   }
 
@@ -446,7 +456,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     turn = runTurn(turn, task);
     const kept = task.steps.slice(0, k);
     // Kept steps are settled, so only the new ones are held to the taint rule.
-    const plan = validate([...kept.map(s => ({ tool: s.tool, args: s.args, expect: s.expect })), ...steps], {});
+    const plan = validate([...kept.map(s => ({ tool: s.tool, args: s.args, expect: s.expect, label: s.label })), ...steps], {});
     if (!plan.ok) return { ok: false, text: plan.text };
     const risky = turn.tainted ? plan.steps.slice(k).find(s => riskOf(s.tool) === 'confirm') : null;
     if (risky) return { ok: false, text: `Step ${risky.id} uses "${risky.tool}", which needs the user's OK, and this task read untrusted content. Do that action directly with the user instead.` };

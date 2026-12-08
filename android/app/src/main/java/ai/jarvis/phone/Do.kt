@@ -62,7 +62,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
     // a widget tap that named a list: bring its card into view (the card opens itself, Grocery.kt)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // .seg: Routines, Lists, Trip (a family phone has no routines)
-    val panes = if (state.resident) listOf("Lists", "Trip") else listOf("Routines", "Lists", "Trip")
+    val panes = if (state.resident) listOf("Lists", "Trip") else listOf("Routines", "Agent", "Lists", "Trip")
     var pane by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("Routines".takeIf { !state.resident } ?: "Lists") }
     LaunchedEffect(WidgetNav.list, state.lists.size) {
         if (WidgetNav.list != null || WidgetNav.listMode.isNotEmpty()) pane = "Lists"
@@ -70,6 +70,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
         if (i < 0) return@LaunchedEffect
         runCatching { listState.animateScrollToItem(2 + i) }
     }
+    LaunchedEffect(WidgetNav.agent) { if (WidgetNav.agent && !state.resident) { WidgetNav.agent = false; pane = "Agent"; runCatching { listState.animateScrollToItem(0) } } }
     LaunchedEffect(WidgetNav.routine) { if (WidgetNav.routine != null) { pane = "Routines"; runCatching { listState.animateScrollToItem(0) } } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -100,6 +101,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
             items(state.lists, key = { "l:" + it.name }) { GroceryListCard(state, it) }
             item { NewList(state) }
             }
+            if (pane == "Agent") item(key = "agent") { AgentPane(state) }
             if (pane == "Trip") item { TripCard(state) }
         }
         AnimatedVisibility(state.note != null, Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom + 6).dp), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {

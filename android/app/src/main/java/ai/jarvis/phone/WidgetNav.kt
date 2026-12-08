@@ -26,6 +26,8 @@ object WidgetNav {
     var routine by mutableStateOf<String?>(null)
     /** The briefing shortcut or tile: Home shows the briefing card now, even after noon or after it was put away today. */
     var briefing by mutableStateOf(false)
+    /** Agent mode was asked for (the drawer or a place "agent"): the Ops tab opens on its Agent pane. */
+    var agent by mutableStateOf(false)
 
     fun token(ctx: Context): String {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

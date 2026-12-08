@@ -38,6 +38,7 @@ function afterMarker(text, marker) {
 }
 
 /** @param {unknown} m */
+const MAX_LABEL = 80;
 const badMarker = m => typeof m !== 'string' || !m || m.length > MAX_MARKER;
 
 // speaker: turn.speaker of a speaker-tainted turn ('unsure' | 'guest'): the refusal says that instead of "untrusted content"
@@ -90,7 +91,9 @@ function validatePlan(steps, { resolves, riskOf, tainted, speaker } = {}) {
         if (!c.ok) return { ok: false, text: `Step ${id} expect.matches is refused (not a valid or safe regex): ${c.why}. Use expect.startsWith or expect.contains instead.` };
       }
     }
-    out.push({ id, tool: s.tool, args, expect: s.expect, status: 'pending', attempts: 0, result: null });
+    // label: the few words the phone's checklist shows for this step ("Check Saturday's weather"); optional, plain text only
+    const label = typeof s.label === 'string' ? s.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL) : '';
+    out.push({ id, tool: s.tool, args, expect: s.expect, ...(label ? { label } : {}), status: 'pending', attempts: 0, result: null });
   }
   return { ok: true, steps: out };
 }
