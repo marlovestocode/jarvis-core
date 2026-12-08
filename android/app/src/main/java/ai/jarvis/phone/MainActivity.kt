@@ -88,6 +88,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
         AlertWatch.schedule(applicationContext)   // alerts while the app is closed
+        QuickActions.publish(applicationContext)  // long-press shortcuts: weather, grocery add, briefing
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -205,6 +206,7 @@ fun Shell(state: AppState) {
             "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
+            "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED

@@ -60,6 +60,16 @@
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
+        <!-- quick actions (QuickActions.kt): tiles that open the app at weather, the grocery list or the briefing -->
+        <service android:name=".WeatherTileService" android:exported="true" android:label="Weather" android:icon="@drawable/qa_weather" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".GroceryTileService" android:exported="true" android:label="Add grocery" android:icon="@drawable/qa_grocery" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".BriefingTileService" android:exported="true" android:label="Briefing" android:icon="@drawable/qa_briefing" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <!-- a receipt photo from the camera goes to this app's cache only for the moment it is sent to the PC, then it is deleted -->
         <provider
             android:name="androidx.core.content.FileProvider"
