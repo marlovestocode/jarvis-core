@@ -47,5 +47,6 @@ test('get_time returns local ISO time, weekday and time zone', async () => {
   const text = await timeTool.run({}, {});
   assert.match(text, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}/);
   assert.match(text, /Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday/);
-  assert.ok(text.includes(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  // the zone's plain name, not the IANA id: the city in the id was read as the user's location (test/time-zone-name.test.js)
+  assert.ok(text.includes(require('../src/core/tools/time').zoneName()), text);
 });

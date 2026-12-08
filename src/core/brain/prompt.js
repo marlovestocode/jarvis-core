@@ -4,6 +4,7 @@
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const pad = n => String(n).padStart(2, '0');
 const { resolve: resolveDialect } = require('../voice/dialect');
+const { zoneName } = require('../tools/time');   // the zone's plain name, never the IANA id (a city)
 
 
 // Rules that came from real failures in the saved chats (see docs/jarvis-prompt-rules.md).
@@ -57,7 +58,7 @@ function isMathTool(name) {
 
 function nowLine(now = new Date()) {
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${WEEKDAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  return `Now: ${date} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`;
+  return `Now: ${date} (${zoneName(now)}).`;
 }
 
 // tools: the tools in scope this turn, as the tool objects themselves (their hint is the guidance line for the prompt; a bare name
