@@ -85,7 +85,7 @@ fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> U
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 14.dp)) {
             Spacer(Modifier.statusBarsPadding().height(80.dp))
             when (kind) {
-                "weather" -> WeatherScreen(state.weather)
+                "weather" -> WeatherScreen(state)
                 "pc" -> PcDetail(state)
                 "news" -> NewsDetail(state, ask)
                 else -> TextDetail(state.tiles[kind], kind, state.weather?.alerts.orEmpty().isNotEmpty())
