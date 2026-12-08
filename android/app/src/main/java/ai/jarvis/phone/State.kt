@@ -19,7 +19,8 @@ enum class Phase { Pair, Locked, Ready, Paused }
 
 /**
  * Everything the screens show. Saved on the phone (not secret): the PC's name, this phone's device id, the look, and the last
- * weather and PC health so the home screen fills at once. Never saved: the session token and the chat (memory only, as before).
+ * weather and PC health so the home screen fills at once. Never saved: the session token. The chat history is saved encrypted and
+ * opens only after a fingerprint or PIN (ChatVault); it can be turned off in You → Privacy.
  */
 class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
@@ -150,6 +151,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var thinking by mutableStateOf(false)
     var step by mutableStateOf("")
     private var nextId = 1L
+    /** Past chats and pinned answers (ChatLog.kt, ChatVault.kt): open only while unlocked. */
+    val chatHistory = ChatHistory(ctx, scope)
+    /** The live chat's id in the history; a new one after "New chat" or a long break. */
+    private var convoId = newConvoId()
+    var historyOpen by mutableStateOf(false)
 
     private var live: Job? = null
     private var backgroundAt = 0L
@@ -194,6 +200,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val id = deviceId ?: run { phase = Phase.Pair; return }
         val ch = api.post("/api/unlock/start", JSONObject().put("native", true)).getString("challenge")
         val sig = authorize(Keys.mainSigner(), "Unlock Jarvis") ?: run { if (!foreground) promptDue = true; return }
+        chatHistory.open(id)   // inside the Keystore's two minutes after the fingerprint
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
@@ -204,12 +211,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         refresh()
         loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
+        resumeChat()
     }
 
     fun lock() {
         val t = api.token
         api.token = null
         live?.cancel()
+        chatHistory.close()
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
     }
@@ -222,6 +231,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
         weather = null; weatherDetail = null; tiles.clear(); chat.clear()
+        chatHistory.wipe(); convoId = newConvoId(); historyOpen = false
         phase = Phase.Pair
     }
 
@@ -393,7 +403,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
                 if (silent) {
                     // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
-                    chat.removeAll { it.id == mine }
+                    chat.removeAll { it.id == mine }; keep()
                     if (!quick) toast("I didn't hear anything. Tap the mic to try again.")
                     return@launch
                 }
@@ -478,8 +488,58 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); return id }
-    private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); keep(); return id }
+    private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) { chat[i] = chat[i].copy(text = text); keep() } }
+
+    // ---------- chat history (owner's ask, 2026-12-08) ----------
+    private fun newConvoId() = java.util.UUID.randomUUID().toString()
+    /** Saves the live chat as it stands (nothing until you have said something in it). */
+    private fun keep() { if (chatHistory.ready) chatHistory.save(ChatLogs.fromChat(convoId, chat)) }
+
+    /** After unlock: a chat still in memory carries on; otherwise the last one comes back if it was within RESUME_MS. */
+    private fun resumeChat() {
+        if (!chatHistory.ready) return
+        if (chat.any { it.mine }) { keep(); return }
+        val last = chatHistory.log.convos.firstOrNull()?.takeIf { System.currentTimeMillis() - it.updated < ChatLogs.RESUME_MS } ?: return
+        load(last)
+    }
+
+    private fun load(c: Convo) {
+        val notices = chat.filter { !it.mine }   // anything that came in while locked stays, after the old lines
+        chat.clear()
+        c.lines.forEach { l -> chat.add(Msg(nextId++, l.mine, l.text, l.at, l.notice)) }
+        chat.addAll(notices.map { it.copy(id = nextId++) })
+        convoId = c.id
+        keep()
+    }
+
+    /** A clean chat. The PC keeps its own short memory of the talk; this only starts a new page here. */
+    fun newChat() {
+        if (thinking) return
+        hush(); chat.clear(); convoId = newConvoId(); historyOpen = false
+    }
+
+    /** Picks a saved chat back up in the Chat tab. */
+    fun continueChat(id: String) {
+        if (thinking) return
+        val c = chatHistory.log.convos.firstOrNull { it.id == id } ?: return
+        hush(); load(c); historyOpen = false
+    }
+
+    fun deleteChat(id: String) { chatHistory.delete(id); if (id == convoId) { chat.clear(); convoId = newConvoId() } }
+
+    /** Pins an answer with the question before it. at/text identify it in the live chat and in saved ones alike. */
+    fun togglePin(at: Long, answer: String, question: String, convo: String = convoId) {
+        val key = ChatLogs.pinKey(at, answer)
+        when {
+            !chatHistory.enabled -> toast("Turn on chat history in You to pin answers")
+            !chatHistory.ready -> toast("Lock and unlock Jarvis to open your history")
+            chatHistory.pinned(key) -> { chatHistory.unpin(key); toast("Unpinned") }
+            else -> { chatHistory.pin(Pin(key, at, convo, question, answer, System.currentTimeMillis())); toast("Pinned. Find it in History.") }
+        }
+    }
+
+    fun setHistory(on: Boolean) { chatHistory.setEnabled(on, deviceId?.takeIf { phase == Phase.Ready }); if (on) keep() }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
     /** The fingerprint prompt, set by the activity; a risky action signs its own text with it (server.js confirm). */
