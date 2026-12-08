@@ -87,9 +87,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
-        // alerts while the app is closed, and the long-press shortcuts (weather, grocery add, briefing): system calls, so off the
+        // alerts while the app is closed, and the long-press shortcuts (weather, grocery add, briefing) and arrivals at saved places (Places.kt): system calls, so off the
         // main thread and out of the first frame's way
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext) }
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
