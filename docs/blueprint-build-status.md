@@ -31,7 +31,7 @@ Vault: CL-0134 (G7), CL-0135 (main.js wiring).
 | Item | Status | Where |
 |---|---|---|
 | Stage extraction + pipeline runner with deadlines, parallel recall (P3/P7) | [x] | `src/core/turn/{pipeline,budget}.js`, `turn/stages/*` (9 stages); budget voice 20 s / text 60 s / remote 90 s, model load not charged; degrades warn on the bus; `turn` event carries `stages` |
-| Validator policy table | [x] | `src/core/turn/policy.js`: empty, escalate, claim, describe, gaveUp, ground (order pinned by a test) |
+| Validator policy table | [x] | `src/core/turn/policy.js`: empty, escalate, claim, describe, gaveUp, ground, cite (order pinned by a test; cite checks web_research citations, 2026-12-08) |
 | Voice statechart + injected clock | [x] | `src/core/voice/statechart.js` (11 states, 28 events, full matrix tested); controller rewritten; fake clock in voice tests |
 | Model arbiter + per-session queue / supersession (P2) | [x] | `src/core/turn/{arbiter,queue}.js`; lanes voice > text > remote > background; waits voice 20 s, text 30 s, remote 60 s then "busy, try again"; G5/G6 now pass; main.js wraps providers (CL-0138) |
 | `ToolResult` envelope with a legacy adapter | [x] | `src/core/tools/result.js`; `status` on every result (CL-0136) |
