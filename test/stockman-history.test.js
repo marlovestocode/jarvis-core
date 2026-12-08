@@ -98,6 +98,28 @@ test('re-adjustment: a daily sweep that sees stored closes change (a dividend) f
   await app.stop();
 });
 
+test('re-adjustment: the flag records when it was set, so the self-check does not call a minutes-old flag "stuck for more than a day"', async () => {
+  // seen live 2026-12-04: 28 rows flagged by the startup sweep were reported as B6 history_stuck because fetched_at still held the
+  // time of the deep fetch weeks earlier; the history step re-fetched all of them two minutes later
+  const { app, b, bars, now } = await barsApp({ bars: { DIV: series('2026-10-01', '2026-11-17', 40) } });
+  await b.deepen({ symbols: ['DIV'], from: '2026-10-01', target: TARGET });
+  now.set('2026-11-27T02:00:00Z');   // ten days after the deep fetch
+  const flaggedFrom = Date.parse('2026-11-27T02:00:00Z');
+  bars.DIV = tradingDays('2026-11-11', '2026-11-18').map(d => bar(d, 40, (40 + 0.5) * 0.99));
+  assert.equal((await b.sweep({ symbols: ['DIV'], target: '2026-11-17', range: '5d' })).readjust, 1);
+  const row = app.db.stmt("SELECT status, attempts, fetched_at AS at FROM bar_history WHERE symbol = 'DIV'").get();
+  assert.equal(row.status, 'readjust');
+  assert.ok(row.at >= flaggedFrom, `fetched_at ${new Date(row.at).toISOString()} is older than the flag`);
+  // a symbol with no history row yet gets one with the flag time, not NULL (NULL counts as stuck at once)
+  app.db.stmt("DELETE FROM bar_history WHERE symbol = 'DIV'").run();
+  bars.DIV = tradingDays('2026-11-11', '2026-11-19').map(d => bar(d, 40, (40 + 0.5) * 0.98));
+  assert.equal((await b.sweep({ symbols: ['DIV'], target: '2026-11-18', range: '5d' })).readjust, 1);
+  const fresh = app.db.stmt("SELECT status, fetched_at AS at FROM bar_history WHERE symbol = 'DIV'").get();
+  assert.equal(fresh.status, 'readjust');
+  assert.ok(fresh.at >= flaggedFrom);
+  await app.stop();
+});
+
 test('re-adjustment: identical numbers, or a fetch that returns the whole stored span, never flag', async () => {
   const { app, b, bars } = await barsApp({ bars: { SAME: series('2026-10-01', '2026-11-17', 30) } });
   await b.sweep({ symbols: ['SAME'], target: TARGET, range: '1mo' });
