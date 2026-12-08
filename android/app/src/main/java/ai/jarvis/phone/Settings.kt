@@ -294,6 +294,7 @@ private fun ThemeTile(name: String, sub: String, color: Color, face: Color, on: 
 
 // You > Voice: whose voice, how fast, how long an answer (VoiceStyle.kt). Each change is saved at once.
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun VoiceStyleSettings(state: AppState) {
     val p = LocalPalette.current
     val haptic = rememberHaptics()
