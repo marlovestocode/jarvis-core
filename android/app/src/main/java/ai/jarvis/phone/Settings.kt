@@ -226,6 +226,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             }
         }
         item { PlacesPanel(Modifier.rise(3, born)) }
+        item { BackupPanel(state, Modifier.rise(3, born)) }
         item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()

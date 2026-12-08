@@ -54,6 +54,11 @@ object Gestures {
 
     fun init(ctx: Context) {
         if (app != null) return
+        reload(ctx)
+    }
+
+    /** Reads the switches again (after a restore, Backup.kt). */
+    fun reload(ctx: Context) {
         app = ctx.applicationContext
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         backTap = p.getBoolean("backTap", false)

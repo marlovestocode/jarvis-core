@@ -106,6 +106,16 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun saveComfort(shift: Int) { comfortShift = Comfort.clampShift(shift); prefs.edit().putInt("comfortShift", comfortShift).apply() }
     fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud)
         .putBoolean("amoled", amoled).putString("dim", dim.name).apply() }
+    /** Reads the look, voice, comfort and hands-free settings again, after a restore (Backup.kt) wrote them. */
+    fun reloadSettings() {
+        hue = prefs.getFloat("hue", 190f); materialYou = prefs.getBoolean("materialYou", false); glow = prefs.getFloat("glow", 0.7f)
+        disc = prefs.getBoolean("disc", false); amoled = prefs.getBoolean("amoled", false); dim = Looks.dimOf(prefs.getString("dim", null))
+        readAloud = prefs.getBoolean("readAloud", false)
+        voiceSource = VoiceSource.of(prefs.getString("voiceSource", null)); phoneVoice = prefs.getString("phoneVoice", null)
+        speechRate = SpeechRate.snap(prefs.getFloat("speechRate", 1f)); answerLength = AnswerLength.of(prefs.getString("answerLength", null))
+        comfortShift = Comfort.clampShift(prefs.getInt("comfortShift", 0))
+        followUp = prefs.getBoolean("followUp", true); quietOnSilent = prefs.getBoolean("quietOnSilent", true)
+    }
 
     // data
     /** Filled from the copy on disk off the main thread (see the init below), so opening the app never waits on parsing it. */
