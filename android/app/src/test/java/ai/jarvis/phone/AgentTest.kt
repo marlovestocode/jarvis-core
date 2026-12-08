@@ -34,7 +34,7 @@ class AgentTest {
         val q = AgentTask.parse(JSONObject("""{"id":"zz99","title":"Close apps","status":"awaiting_confirm","steps":[{"id":"s1","tool":"close_app","status":"pending","acts":true,"asked":true}],"needs":"step","question":"Close Chrome"}"""))!!
         assertEquals("Close Chrome", q.question)
         assertEquals(5000L, Agent.pollMs(q))
-        val r = AgentTask.parse(JSONObject("""{"id":"zz99","title":"x","status":"running","steps":[{"id":"s1","tool":"get_time","status":"done","acts":false,"result":"9 AM","ok":true},{"id":"s2","tool":"get_time","status":"running"}],"needs":null}"""))!!
+        val r = AgentTask.parse(JSONObject("""{"id":"zz99","title":"x","status":"running","steps":[{"id":"s1","tool":"get_time","status":"done","acts":false,"result":"9 AM","ok":true},{"id":"s2","tool":"get_time","status":"running","acts":false}],"needs":null}"""))!!
         assertNull(r.needs)
         assertEquals(1, r.done)
         assertFalse(r.acting)
