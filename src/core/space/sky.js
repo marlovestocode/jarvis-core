@@ -139,30 +139,57 @@ function tonight(cfg, opts = {}) {
   return { ok: true, text: `Dark from ${time(win.start)} to ${time(win.end)}. Up tonight: ` + (up.length ? up.map(u => u.line).join('; ') : 'no planets in the dark sky') + '.' };
 }
 
-// Stargazing forecast: the best nights of the next week for dark-sky watching, from the cloud forecast (Open-Meteo hourly
-// cloud_cover, fetched by the tool, UTC times) and the Moon worked out here. cloud = { time: ['2026-12-05T03:00', ...], cover: [0-100] } or null.
+// Stargazing forecast: the best nights of the next week for dark-sky watching, from the weather forecast (Open-Meteo hourly, fetched by
+// the tool, UTC times) and the Moon worked out here. cloud = { time: ['2026-12-05T03:00', ...], cover: [0-100], and when present
+// low, mid, high (cloud layers %), rh (%), dewSpread (°F between air and dew point), wind (mph), pop (rain chance %) } or null.
+// The score is Jarvis's own rule of thumb (explainable parts, 0 to 100), not a measured sky quality.
+const fin = Number.isFinite;
+// one half hour of dark sky: a factor per part (1 = no harm) and the worst ones named
+function slotScore(w, moon) {
+  const f = {};
+  // low cloud hides everything, high thin cloud mostly dims: weigh the layers when the forecast has them
+  const eff = fin(w.low) ? Math.min(100, w.low + 0.7 * (w.mid || 0) + 0.4 * (w.high || 0)) : fin(w.cover) ? w.cover : null;
+  f.cloud = eff === null ? 0.5 : 1 - eff / 100;
+  f.moon = 1 - 0.7 * moon;
+  f.haze = !fin(w.rh) ? 1 : w.rh >= 90 ? 0.7 : w.rh >= 80 ? 0.85 : 1;
+  f.wind = !fin(w.wind) ? 1 : w.wind >= 30 ? 0.7 : w.wind >= 20 ? 0.85 : 1;
+  f.rain = !fin(w.pop) ? 1 : w.pop >= 50 ? 0.3 : w.pop >= 30 ? 0.7 : 1;
+  return { score: Object.values(f).reduce((a, b) => a * b, 1), f, eff, dew: fin(w.dewSpread) && w.dewSpread <= 4 };
+}
+const PART = { cloud: 'cloud', moon: 'moonlight', haze: 'damp hazy air', wind: 'wind', rain: 'chance of rain' };
+
 function stargazing(cfg, cloud, opts = {}) {
   const p = place(cfg), ms = opts.ms ?? Date.now(), tz = opts.timeZone, days = Math.min(7, opts.days || 7);
   const day = x => new Date(x).toLocaleDateString('en-US', { weekday: 'long', timeZone: tz });
   const time = x => new Date(x).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
   const hours = cloud ? cloud.time.map(t => Date.parse(t + 'Z')) : [];
+  const at = (k, i) => (Array.isArray(cloud?.[k]) && fin(cloud[k][i]) ? cloud[k][i] : null);
   const nights = [];
   for (let d = 0; d < days; d++) {
     const win = darkWindow(p, ms + d * DAY, -18); if (!win || win.end < ms) continue;   // astronomical dark: the faint stuff shows
-    let moonUp = 0, lit = 0, n = 0, cl = 0, cn = 0;
+    let moonUp = 0, lit = 0, n = 0, cl = 0, cn = 0, sum = 0, dew = 0, run = 0, bestRun = { len: 0, from: null, to: null }, from = null;
+    const low = {};
     for (let t = Math.max(win.start, ms); t < win.end; t += 30 * MIN) {
       const m = SE.sky(p, SE.jdFromMs(t)).bodies.find(b => b.id === 'moon'); n++; if (m.alt > 0) { moonUp++; lit = m.illum; }
-      const i = hours.findIndex(h => Math.abs(h - t) <= 30 * MIN); if (i >= 0 && Number.isFinite(cloud.cover[i])) { cl += cloud.cover[i]; cn++; }
+      const i = hours.findIndex(h => Math.abs(h - t) <= 30 * MIN);
+      const w = i >= 0 ? { cover: at('cover', i), low: at('low', i), mid: at('mid', i), high: at('high', i), rh: at('rh', i), dewSpread: at('dewSpread', i), wind: at('wind', i), pop: at('pop', i) } : {};
+      if (fin(w.cover)) { cl += w.cover; cn++; }
+      const s = slotScore(w, m.alt > 0 ? m.illum * Math.sqrt(Math.sin(m.alt * SE.D)) : 0);
+      sum += s.score; if (s.dew) dew++;
+      for (const [k, v] of Object.entries(s.f)) if (v <= 0.85) low[k] = (low[k] || 0) + 1;
+      if (s.score >= 0.6) { if (run === 0) from = t; run++; if (run > bestRun.len) bestRun = { len: run, from, to: t + 30 * MIN }; } else run = 0;
     }
     if (!n) continue;
     const moon = moonUp / n * lit, clouds = cn ? cl / cn : null;
-    nights.push({ start: win.start, end: win.end, moon, moonUpFrac: moonUp / n, lit, clouds, score: (clouds == null ? 0.5 : 1 - clouds / 100) * (1 - 0.7 * moon) });
+    const hurts = Object.entries(low).filter(([, c]) => c >= n / 3).sort((a, b) => b[1] - a[1]).map(([k]) => PART[k]);
+    nights.push({ start: win.start, end: win.end, moon, moonUpFrac: moonUp / n, lit, clouds, score: sum / n, hurts, dew: dew >= n / 3, window: bestRun.len >= 2 ? bestRun : null });
   }
   if (!nights.length) return { ok: false, text: 'No dark nights found in the coming week.' };
   const word = n => n.score > 0.75 ? 'excellent' : n.score > 0.5 ? 'good' : n.score > 0.25 ? 'fair' : 'poor';
-  const line = n => `${day(n.start)} ${time(n.start)} to ${time(n.end)}: ${word(n)}, ${n.clouds == null ? 'no cloud forecast' : Math.round(n.clouds) + '% cloud'}, Moon ${n.moonUpFrac < 0.05 ? 'down' : `${Math.round(n.lit * 100)}% lit, up ${Math.round(n.moonUpFrac * 100)}% of the night`}`;
+  const line = n => `${day(n.start)} ${time(n.start)} to ${time(n.end)}: ${word(n)} (${Math.round(n.score * 100)}/100), ${n.clouds == null ? 'no cloud forecast' : Math.round(n.clouds) + '% cloud'}, Moon ${n.moonUpFrac < 0.05 ? 'down' : `${Math.round(n.lit * 100)}% lit, up ${Math.round(n.moonUpFrac * 100)}% of the night`}` +
+    `${n.hurts.length ? `; held back by ${n.hurts.join(', ')}` : ''}${n.window && n.window.len * 30 * MIN < n.end - n.start - 60 * MIN ? `; clearest ${time(n.window.from)} to ${time(n.window.to)}` : ''}${n.dew ? '; dew likely on optics' : ''}`;
   const best = [...nights].sort((a, b) => b.score - a.score)[0];
-  return { ok: true, best, nights, text: `Stargazing, next ${nights.length} nights (astronomical dark; cloud from Open-Meteo${cloud ? '' : ', unavailable now'}): ` + nights.map(line).join('; ') + `. Best: ${day(best.start)}.` };
+  return { ok: true, best, nights, text: `Stargazing, next ${nights.length} nights (astronomical dark; weather from Open-Meteo${cloud ? '' : ', unavailable now'}; score is Jarvis's rule of thumb from cloud layers, Moon, humidity, wind and rain chance, not a measured sky quality): ` + nights.map(line).join('; ') + `. Best: ${day(best.start)}.` };
 }
 
 module.exports = { findTarget, describe, bestNights, tonight, stargazing, darkWindow, where };

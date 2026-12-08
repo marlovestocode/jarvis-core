@@ -18,6 +18,7 @@
     "typescript": "6.0.3"
   },
   "dependencies": {
+    "astronomy-engine": "2.1.19",
     "mathjs": "15.3.0",
     "onnxruntime-node": "1.31.1",
     "phonemizer": "1.2.1"
