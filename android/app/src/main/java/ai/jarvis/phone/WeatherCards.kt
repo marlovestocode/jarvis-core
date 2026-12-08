@@ -303,7 +303,7 @@ fun OfficialCard(o: Official?, d: Discussion?, now: Long) {
 
 // ---------- 9. tonight's sky ----------
 @Composable
-fun SkyCard(s: Sky, now: Long) {
+fun SkyCard(s: SkyDetail, now: Long) {
     if (s.sun == null && s.moon == null && s.nights.isEmpty()) return
     WxPanel("WX-09", "Tonight's sky", s.meta, WxLimits.SLOW, now) {
         JarvisTag()

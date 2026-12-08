@@ -53,7 +53,7 @@ data class TrackRecord(val meta: WxMeta, val days: Int?, val ready: Boolean, val
 data class SunTimes(val rise: Long?, val set: Long?, val dawn: Long?, val dusk: Long?)
 data class MoonInfo(val phase: String, val lit: Double?, val rise: Long?, val set: Long?)
 data class SkyNight(val date: String, val score: Double?, val word: String, val hurts: List<String>, val dew: Boolean, val bestFrom: Long?, val bestTo: Long?)
-data class Sky(val meta: WxMeta, val sun: SunTimes?, val moon: MoonInfo?, val nights: List<SkyNight>)
+data class SkyDetail(val meta: WxMeta, val sun: SunTimes?, val moon: MoonInfo?, val nights: List<SkyNight>)
 
 /** Which smart alerts the PC sends, in a fixed order with their names on the page. */
 data class AlertSwitch(val key: String, val name: String, val on: Boolean)
@@ -61,7 +61,7 @@ data class AlertSwitch(val key: String, val name: String, val on: Boolean)
 data class WeatherDetail(
     val at: Long, val place: String,
     val rain: RainNext?, val threat: Threat?, val outlook: Outlook?, val official: Official?, val discussion: Discussion?,
-    val confidence: Confidence?, val changes: Changes?, val normal: Normals?, val trackRecord: TrackRecord?, val sky: Sky?,
+    val confidence: Confidence?, val changes: Changes?, val normal: Normals?, val trackRecord: TrackRecord?, val sky: SkyDetail?,
     val alertsOn: List<AlertSwitch>?,
 ) {
     companion object {
@@ -121,7 +121,7 @@ data class WeatherDetail(
                         t.str("best"), t.str("line"))
                 },
                 sky = block("sky") { s ->
-                    Sky(meta(s, at, "Jarvis analysis"),
+                    SkyDetail(meta(s, at, "Jarvis analysis"),
                         s.obj("sun")?.let { SunTimes(it.time("rise"), it.time("set"), it.time("dawn"), it.time("dusk")) },
                         s.obj("moon")?.let { MoonInfo(it.str("phase"), it.dbl("lit"), it.time("rise"), it.time("set")) },
                         s.objs("nights").map { n ->
