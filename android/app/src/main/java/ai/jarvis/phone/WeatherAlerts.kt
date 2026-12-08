@@ -47,12 +47,13 @@ object WeatherAlerts {
         val at = item.optLong("at", now).takeIf { it > 0 } ?: now
         val title = if (severe) "Severe weather risk" else "Weather"
         val public = Notification.Builder(ctx, if (severe) CHANNEL_SEVERE else CHANNEL).setSmallIcon(R.drawable.ic_mono).setContentTitle(title).build()
-        val n = Notification.Builder(ctx, if (severe) CHANNEL_SEVERE else CHANNEL)
+        val b = Notification.Builder(ctx, if (severe) CHANNEL_SEVERE else CHANNEL)
             .setSmallIcon(R.drawable.ic_mono).setCategory(if (severe) Notification.CATEGORY_ALARM else Notification.CATEGORY_RECOMMENDATION)
             .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setWhen(at).setShowWhen(true).setAutoCancel(true).setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
-            .build()
+        // face down (Gestures.kt): it still lands in the shade, without a sound. Severe weather always sounds.
+        val n = (if (Gestures.muted && !severe) Gestures.hushed(b) else b).build()
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
         // each alert keeps its own notification: the PC already dedupes, so nothing here replaces or hides an earlier one
         nm.notify(ID_BASE + ((text + at).hashCode() and 0xfff), n)

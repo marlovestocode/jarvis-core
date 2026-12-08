@@ -93,6 +93,32 @@ test('hold-to-talk: nothing heard is a gentle error, not a turn; bad audio and n
   } finally { s.done(); }
 });
 
+test('hold-to-talk: a smart reminder goes back as words only when the phone keeps reminders itself', async () => {
+  let turns = 0;
+  const s = await setup({ voice: { transcribe: async () => 'remind me to take the trash out when I get home' }, chat: async t => { turns++; return `reply to ${t}`; } });
+  try {
+    const token = await s.login();
+    const r = await s.req('/api/voice', { token, body: { audio: tone(1), localReminders: true }, accept: 'application/x-ndjson' });
+    const out = lines(r.text);
+    assert.deepStrictEqual(out[0], { heard: 'remind me to take the trash out when I get home', local: 'reminder' });
+    assert.deepStrictEqual(out.at(-1), { reply: '', local: true });
+    assert.strictEqual(turns, 0);
+    // an older phone that doesn't ask: the PC answers as before
+    const old = await s.req('/api/voice', { token, body: { audio: tone(1) }, accept: 'application/x-ndjson' });
+    assert.match(lines(old.text).at(-1).reply, /^reply to remind me/);
+    assert.strictEqual(turns, 1);
+  } finally { s.done(); }
+});
+
+test('isPhoneReminder: an ask and a home or rain trigger', () => {
+  const { isPhoneReminder } = require('../src/core/phone/server');
+  assert.ok(isPhoneReminder('Remind me to call mom when I get home'));
+  assert.ok(isPhoneReminder('let me know when it stops raining'));
+  assert.ok(isPhoneReminder('remind me to grab the umbrella before it rains'));
+  assert.ok(!isPhoneReminder('remind me at 5 pm to call mom'));
+  assert.ok(!isPhoneReminder('is it going to rain when I get home'));
+});
+
 test('pcmOf takes 16-bit PCM from 0.3 to 30 seconds only', () => {
   assert.strictEqual(pcmOf(tone(1)).length, 16000);
   assert.strictEqual(pcmOf(Buffer.alloc(16000 * 2 * 31).toString('base64')), null);
