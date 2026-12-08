@@ -132,7 +132,7 @@ fun WeatherScreen(w: Weather?) {
                 Row { row.forEach { (k, v) -> Readout(k, v, Modifier.weight(1f)) }; if (row.size == 1) Spacer(Modifier.weight(1f)) }
             }
         }
-        Text("Open-Meteo and the National Weather Service · updated ${ago(w.at)}${if (ago(w.at) == "now") "" else " ago"}", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
+        Text("From Open-Meteo and the National Weather Service", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 

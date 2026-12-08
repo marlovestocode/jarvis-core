@@ -202,6 +202,18 @@ private fun LoadGraph(h: List<PcSample>, colors: List<Color>, on: List<Boolean>,
         detectHorizontalDragGestures { c, _ -> val k = ((c.position.x / size.width) * (h.size - 1)).roundToInt().coerceIn(0, h.size - 1); if (k != sel) { sel = k; haptic(TICK) } }
     }) {
         for (k in 0..4) { val y = size.height * k / 4f; drawLine(p.line, Offset(0f, y), Offset(size.width, y), 1f) }
+        // a scale to read the lines against (100 / 50 / 0 %), and the busy limit the rings and notices use
+        val axis = androidx.compose.ui.text.TextStyle(fontFamily = Mono, fontSize = 10.sp, color = p.mut)
+        listOf(100 to 0f, 50 to 0.5f, 0 to 1f).forEach { (v, f) ->
+            val l = tm.measure("$v%", axis)
+            val top = if (v == 100) 2.dp.toPx() else size.height * f - l.size.height - 2.dp.toPx()
+            drawText(l, topLeft = Offset(2.dp.toPx(), top))
+        }
+        val hotY = size.height * (1 - PC_HOT / 100f)
+        drawLine(Warn.copy(alpha = 0.55f), Offset(0f, hotY), Offset(size.width, hotY), 1.dp.toPx(),
+            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
+        val hl = tm.measure("busy $PC_HOT%", axis.copy(color = Warn))
+        drawText(hl, topLeft = Offset(size.width - hl.size.width - 16.dp.toPx(), hotY + 2.dp.toPx()))
         val series = listOf(h.map { it.cpu }, h.map { it.ram }, h.map { it.gpu })
         val x = { k: Int -> size.width * k / (h.size - 1).coerceAtLeast(1) }
         series.forEachIndexed { si, vals ->
@@ -275,7 +287,7 @@ private fun NewsDetail(state: AppState, ask: (String) -> Unit) {
                 else -> list.forEachIndexed { i, s ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
                     Column(Modifier.fillMaxWidth().tap(kind = TICK, scale = 0.985f) { open = if (open == i) null else i }.padding(vertical = 10.dp)) {
-                        Text((s.source + newsAge(s.published).let { if (it.isEmpty()) "" else " · $it" }).uppercase(), style = monoStyle(11f, androidx.compose.ui.graphics.lerp(p.mut, p.accent, 0.7f), track = 0.08f), maxLines = 1)
+                        Text(s.source.uppercase() + newsAge(s.published).let { if (it.isEmpty()) "" else " · " + (if (it == "now") it else "$it ago") }, style = monoStyle(11f, androidx.compose.ui.graphics.lerp(p.mut, p.accent, 0.7f), track = 0.08f), maxLines = 1)
                         Text(s.title, Modifier.padding(top = 3.dp), style = androidx.compose.ui.text.TextStyle(fontSize = if (i == 0) 18.sp else 15.sp, lineHeight = if (i == 0) 24.sp else 20.25.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, color = p.ink))
                         AnimatedVisibility(open == i, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                             Column {
