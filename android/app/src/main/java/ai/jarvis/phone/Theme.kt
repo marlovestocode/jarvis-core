@@ -8,6 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -31,13 +33,13 @@ data class Palette(
 )
 
 /** The three looks of the design: Reactor (cyan, default), Disc (gold) and Violet. The surfaces carry a trace of the accent's hue. */
-fun surfaces(accent: Color, hueOverride: Float? = null, warm: Boolean = false): List<Color> {
+fun surfaces(accent: Color, hueOverride: Float? = null, warm: Boolean = false, black: Boolean = false): List<Color> {
     val hsl = FloatArray(3)
     androidx.core.graphics.ColorUtils.colorToHSL(android.graphics.Color.rgb((accent.red * 255).toInt(), (accent.green * 255).toInt(), (accent.blue * 255).toInt()), hsl)
     val h = hueOverride ?: if (warm) 36f else (hsl[0] + 22f) % 360f
     val sat = if (warm) 0.28f else 0.42f
-    // void, s1, s2, s3
-    return listOf(Color.hsl(h, sat, 0.036f), Color.hsl(h, sat, 0.069f), Color.hsl(h, sat, 0.100f), Color.hsl(h, sat, 0.137f))
+    // void, s1, s2, s3; black = the AMOLED ladder, a true #000 ground
+    return (if (black) Looks.BLACK_LADDER else Looks.LADDER).map { Color.hsl(h, sat, it) }
 }
 val DiscGold = Color(0xFFE9C27A)
 val DiscSoft = Color(0xFFF7DFA6)
@@ -59,37 +61,51 @@ fun JarvisTheme(state: AppState, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val dynamic: ColorScheme? = if (state.materialYou && Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else null
     val disc = state.disc
-    val accent = if (disc) Color(0xFFF0C674) else dynamic?.primary ?: Color.hsl(state.hue, 1f, if (state.hue in 230f..300f) 0.77f else 0.655f)
-    val soft = if (disc) DiscSoft else dynamic?.onPrimaryContainer ?: Color.hsl(state.hue, 1f, 0.88f)
-    val surf = surfaces(accent, warm = disc)
+    // night dim: after sunset (today's sky from the weather), or always; checked once a minute
+    val nowMin by produceState(minuteOfDay()) { while (true) { kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L); value = minuteOfDay() } }
+    val today = state.weather?.days?.firstOrNull()
+    val night = Looks.dimOn(state.dim, today?.sunrise, today?.sunset, nowMin)
+    val black = state.amoled || night
+    val accent = (if (disc) Color(0xFFF0C674) else dynamic?.primary ?: Looks.accent(state.hue)).let { if (night) dimmed(it) else it }
+    val soft = (if (disc) DiscSoft else dynamic?.onPrimaryContainer ?: Color.hsl(state.hue, 1f, 0.88f)).let { if (night) dimmed(it) else it }
+    val surf = surfaces(accent, warm = disc, black = black)
     val bg = surf[0]
+    val inks = Looks.Inks(if (disc) Color(0xFFF7EFE2) else Ink, if (disc) Color(0xFFB8A88E) else Muted, if (disc) Color(0xFFA0907A) else Faint)
+        .let { if (night) Looks.dimmed(it) else it }
+    // the Material text styles keep the Reactor greys by day (as before); at night they take the dimmed inks too
+    val tInk = if (night) inks.ink else Ink; val tMut = if (night) inks.mut else Muted
     val scheme = darkColorScheme(
         primary = accent, onPrimary = Color(0xFF021118), background = bg, surface = surf[1],
-        onBackground = Ink, onSurface = Ink, surfaceVariant = surf[2], onSurfaceVariant = Muted, outline = Hairline,
+        onBackground = tInk, onSurface = tInk, surfaceVariant = surf[2], onSurfaceVariant = tMut, outline = Hairline,
     )
     val type = Typography(
-        displayLarge = TextStyle(fontSize = 76.sp, lineHeight = 72.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-3.8).sp, color = Ink),
-        displayMedium = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.2).sp, color = Ink),
-        headlineMedium = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, color = Ink),
-        titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, color = Ink),
-        titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, color = Ink),
-        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, color = Ink),
-        bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = Muted),
-        labelSmall = TextStyle(fontFamily = Mono, fontSize = 10.5.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Medium, color = Muted),
-        labelMedium = TextStyle(fontFamily = Mono, fontSize = 12.sp, letterSpacing = 0.4.sp, color = Muted),
+        displayLarge = TextStyle(fontSize = 76.sp, lineHeight = 72.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-3.8).sp, color = tInk),
+        displayMedium = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.2).sp, color = tInk),
+        headlineMedium = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, color = tInk),
+        titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, color = tInk),
+        titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, color = tInk),
+        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, color = tInk),
+        bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = tMut),
+        labelSmall = TextStyle(fontFamily = Mono, fontSize = 10.5.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Medium, color = tMut),
+        labelMedium = TextStyle(fontFamily = Mono, fontSize = 12.sp, letterSpacing = 0.4.sp, color = tMut),
     )
     val pal = Palette(
-        accent, soft, state.glow, bg, disc, if (disc) DiscSoft else Color.White, if (disc) Color(0xFFB0702A) else Color(0xFF3A6BFF), surf[2],
+        accent, soft, if (night) Looks.dimGlow(state.glow) else state.glow, bg, disc, if (disc) DiscSoft else Color.White, if (disc) Color(0xFFB0702A) else Color(0xFF3A6BFF), surf[2],
         s1 = surf[1], s2 = surf[2], s3 = surf[3],
         line = (if (disc) Color(0xFFF0C882) else accent).copy(alpha = 0.11f), line2 = (if (disc) Color(0xFFF0C882) else accent).copy(alpha = 0.24f),
-        acc2 = if (disc) Color(0xFFE0883C) else Color.hsl((hueOf(accent) + 150f) % 360f, 0.9f, 0.68f),
-        ink = if (disc) Color(0xFFF7EFE2) else Ink, mut = if (disc) Color(0xFFB8A88E) else Muted, fnt = if (disc) Color(0xFFA0907A) else Faint,
+        acc2 = if (disc) Color(0xFFE0883C) else Color.hsl(Looks.secondHue(hueOf(accent)), 0.9f, 0.68f),
+        ink = inks.ink, mut = inks.mut, fnt = inks.fnt,
         accInk = if (disc) Color(0xFF1A1205) else Color(0xFF021118),
     )
     CompositionLocalProvider(LocalPalette provides pal) {
         MaterialTheme(colorScheme = scheme, typography = type, content = content)
     }
 }
+
+private fun minuteOfDay() = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+
+/** An accent at night: a touch darker, so it doesn't glare on the black ground. */
+private fun dimmed(c: Color) = androidx.compose.ui.graphics.lerp(c, Color.Black, 0.14f)
 
 fun hueOf(c: Color): Float {
     val hsl = FloatArray(3)

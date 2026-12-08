@@ -60,6 +60,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
     /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
     var disc by mutableStateOf(prefs.getBoolean("disc", false))
+    /** True black ground (AMOLED) and the night dim (Looks.Dim), both under You > Appearance. */
+    var amoled by mutableStateOf(prefs.getBoolean("amoled", false))
+    var dim by mutableStateOf(Looks.dimOf(prefs.getString("dim", null)))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
     /** Trips start where the phone is (owner's choice, 2026-12-06): sent to the PC only with a drive question, only while this is on. */
     var tripHere by mutableStateOf(prefs.getBoolean("tripHere", false))
@@ -86,7 +89,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (loc == null || System.currentTimeMillis() - loc.time > 10 * 60_000) return null
         return JSONObject().put("lat", loc.latitude).put("lon", loc.longitude)
     }
-    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
+    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud)
+        .putBoolean("amoled", amoled).putString("dim", dim.name).apply() }
 
     // data
     /** Filled from the copy on disk off the main thread (see the init below), so opening the app never waits on parsing it. */

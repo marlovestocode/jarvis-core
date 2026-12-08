@@ -50,8 +50,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-private val HUES = listOf(268f, 215f, 190f, 160f, 40f, 15f, 340f, 300f)
-private val HUE_NAMES = listOf("Lavender", "Blue", "Cyan", "Mint", "Amber", "Orange", "Rose", "Pink")
+// the swatches keep clear of the status colours and the RAM blue (Looks.ACCENTS)
+private val HUES = Looks.ACCENTS.map { it.hue }
+private val HUE_NAMES = Looks.ACCENTS.map { it.name }
 
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -92,7 +93,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 HUES.indices.chunked(4).forEach { rowIdx -> Row(Modifier.fillMaxWidth()) {
                     rowIdx.forEach { idx -> val h = HUES[idx]
                         val on = !state.disc && !state.materialYou && kotlin.math.abs(state.hue - h) < 6f
-                        val c = Color.hsl(h, 1f, if (h in 230f..300f) 0.77f else 0.655f)
+                        val c = Looks.accent(h)
                         // eight equal slots across the row, each a 44 dp target with a 30 dp swatch; the chosen one gets a ring
                         Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f, role = Role.RadioButton) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
                             .semantics { contentDescription = "${HUE_NAMES[idx]} accent"; selected = on; role = Role.RadioButton }, contentAlignment = Alignment.Center) {
@@ -111,6 +112,22 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.s3, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent), modifier = Modifier.fillMaxWidth(),
                     thumb = { Box(Modifier.size(22.dp).clip(RoundedCornerShape(50)).background(p.accent)) })
                 SetRow("Wallpaper colors", "Material You picks the accent from your wallpaper", state.materialYou) { haptic(TICK); state.materialYou = it; if (it) state.disc = false; state.saveLook() }
+                SetRow("True black", "Pure black behind everything. Saves battery on this OLED screen.", state.amoled) { haptic(TICK); state.amoled = it; state.saveLook() }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Night dim", style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
+                        Text("Black ground, softer text and a low glow. Alerts keep their colours.", style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                    }
+                }
+                Seg(Looks.Dim.values().map { it.label }, state.dim.ordinal, Modifier.padding(top = 8.dp)) { i -> state.dim = Looks.Dim.values()[i]; state.saveLook() }
+                if (state.dim == Looks.Dim.Sunset) {
+                    val today = state.weather?.days?.firstOrNull()
+                    val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+                    val on = Looks.isNight(today?.sunrise, today?.sunset, now)
+                    Text(Looks.dimNote(on, today?.sunrise, today?.sunset) + if (today == null) " (no sky data yet, so 8 pm to 7 am)" else " · today's ${if (on) "sunrise" else "sunset"}",
+                        Modifier.padding(top = 0.dp), style = monoStyle(12f, p.mut))
+                }
             }
         }
         item {
