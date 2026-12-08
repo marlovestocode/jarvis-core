@@ -115,7 +115,8 @@ private fun WeatherTop(w: Weather, now: Long) {
             val now2 = listOfNotNull(w.wind?.let { "Wind ${w.windDir} $it ${w.unitW}".replace("  ", " ") + ((w.gusts ?: 0).takeIf { g -> g > it }?.let { g -> ", gusts $g" } ?: "") },
                 w.aqi?.let { "AQI $it" + (if (w.aqiCat.isNotBlank()) " ${w.aqiCat.lowercase()}" else "") })
             if (now2.isNotEmpty()) Text(now2.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, color = Muted))
-            Text(WxWords.ageLine(WxMeta(w.at, "Open-Meteo", false), WxLimits.FORECAST, now), Modifier.padding(top = 4.dp), style = monoStyle(10.5f, if (now - w.at > WxLimits.FORECAST) Sun else Faint))
+            // the page's header has this data's age; say so here only once it is past its limit
+            if (now - w.at > WxLimits.FORECAST) Text(WxWords.ageLine(WxMeta(w.at, "Open-Meteo", false), WxLimits.FORECAST, now), Modifier.padding(top = 4.dp), style = monoStyle(10.5f, Sun))
             outlook(w)?.let { s ->
                 Spacer(Modifier.height(12.dp))
                 Text(s, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = LocalPalette.current.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
@@ -186,8 +187,8 @@ private fun WeatherMiddle(w: Weather, normals: Normals?, now: Long) {
                 Row { row.forEach { (k, v) -> Readout(k, v, Modifier.weight(1f)) }; if (row.size == 1) Spacer(Modifier.weight(1f)) }
             }
         }
-        Text(WxWords.ageLine(WxMeta(w.at, "Open-Meteo forecast", false), WxLimits.FORECAST, now) + (normals?.let { " · normals: ${it.meta.source}" } ?: ""),
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = if (now - w.at > WxLimits.FORECAST) Sun else Faint), modifier = Modifier.padding(horizontal = 4.dp))
+        // the header above the page keeps the one ticking age for this data (Detail); the foot names the sources
+        Text("From Open-Meteo and the National Weather Service" + (normals?.let { " · normals: ${it.meta.source}" } ?: ""), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 
