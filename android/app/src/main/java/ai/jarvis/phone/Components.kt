@@ -68,7 +68,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun rememberHaptics(): (Int) -> Unit {
     val view = LocalView.current
-    return remember(view) { { kind: Int -> view.performHapticFeedback(kind) } }
+    return remember(view) { { kind: Int -> if (Feel.haptics) view.performHapticFeedback(kind) } }
 }
 const val TICK = HapticFeedbackConstants.CLOCK_TICK
 const val TAP = HapticFeedbackConstants.VIRTUAL_KEY

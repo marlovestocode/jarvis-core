@@ -60,6 +60,16 @@
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
+        <!-- quick actions (QuickActions.kt): tiles that open the app at weather, the grocery list or the briefing -->
+        <service android:name=".WeatherTileService" android:exported="true" android:label="Weather" android:icon="@drawable/qa_weather" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".GroceryTileService" android:exported="true" android:label="Add grocery" android:icon="@drawable/qa_grocery" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".BriefingTileService" android:exported="true" android:label="Briefing" android:icon="@drawable/qa_briefing" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <!-- a receipt photo from the camera goes to this app's cache only for the moment it is sent to the PC, then it is deleted -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -72,6 +82,8 @@
         <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->
         <receiver android:name=".LeaveAlarmReceiver" android:exported="false" />
+        <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
+        <receiver android:name=".LiveStatusReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_weather" />

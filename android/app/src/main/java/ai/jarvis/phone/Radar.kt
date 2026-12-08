@@ -173,7 +173,7 @@ fun RadarCard(state: AppState) {
                 RadarStatus.Loading -> "Asking your PC for the radar…"
                 RadarStatus.NeedsPc -> "The radar frames need the Jarvis update on your PC. The map is ready for them."
                 RadarStatus.NoCoverage -> "Radar covers the US only."
-                RadarStatus.Away -> "Your PC isn't answering, so there is no radar right now."
+                RadarStatus.Away -> "Your PC is offline, so there is no radar right now."
                 RadarStatus.On -> RadarMath.headline(info?.cells.orEmpty(), home) ?: if (info?.cells.isNullOrEmpty()) "No storms near you." else "No storms headed your way."
             }
             Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, color = if (st == RadarStatus.On && ("here in" in line || "over you" in line)) Sun else p.ink))

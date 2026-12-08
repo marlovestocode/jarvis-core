@@ -88,6 +88,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
         AlertWatch.schedule(applicationContext)   // alerts while the app is closed
+        QuickActions.publish(applicationContext)  // long-press shortcuts: weather, grocery add, briefing
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -174,7 +175,7 @@ fun Shell(state: AppState) {
     val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }
     val homeList = rememberLazyListState()
     // Back closes the top thing: listening first (so the mic never stays open behind you), then a sheet, a detail, a tab
-    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; else -> tab = Tab.Home } }
+    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; tab == Tab.Chat && state.historyOpen -> state.historyOpen = false; else -> tab = Tab.Home } }
     val ask = { q: String -> layer = null; overlay = null; tab = Tab.Chat; state.send(q) }
     // a widget tap: open the screen it named (WidgetNav). Shell only exists once unlocked, so this waits for the fingerprint.
     val navScope = rememberCoroutineScope()
@@ -205,6 +206,7 @@ fun Shell(state: AppState) {
             "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
+            "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -219,7 +221,7 @@ fun Shell(state: AppState) {
     LaunchedEffect(state.step) { if (state.thinking && state.step.isNotEmpty()) field.pulseCore() }
     var chatSeen by remember { androidx.compose.runtime.mutableIntStateOf(state.chat.size) }
     LaunchedEffect(state.chat.size) {
-        if (state.chat.size > chatSeen && state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); haptic(TICK); if (tab != Tab.Chat) unread[Tab.Chat] = true }
+        if (state.chat.size > chatSeen && state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); if (tab != Tab.Chat) unread[Tab.Chat] = true }
         chatSeen = state.chat.size
     }
     LaunchedEffect(tab) { unread.remove(tab); sub = null }
@@ -267,7 +269,9 @@ fun Shell(state: AppState) {
                                 // Home and Ops show the PC's last readings: grey while it is offline (LocalStale, Panel)
                                 androidx.compose.runtime.CompositionLocalProvider(LocalStale provides (stale && t != Tab.You && t != Tab.Chat)) { when (t) {
                                     Tab.Home -> HomeScreen(state, homeList, top, bottom, open = { haptic(TAP); overlay = it }, ask = ask, go = { pick(it) }, onSection = { sub = it })
-                                    Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, top, bottomInset + 102) }
+                                    Tab.Chat -> Box(Modifier.imePadding()) {
+                                        androidx.compose.animation.Crossfade(state.historyOpen, label = "history") { h -> if (h) HistoryScreen(state, top, bottom) else ChatScreen(state, top, bottomInset + 102) }
+                                    }
                                     Tab.Do -> DoScreen(state, top, bottom, ask)
                                     Tab.You -> SettingsScreen(state, top, bottom)
                                 } }
@@ -294,7 +298,8 @@ fun Shell(state: AppState) {
         Drawer(layer == "drawer", state, listOf(
             "Navigate" to listOf(
                 DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
-                DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null) { go(Tab.Chat) },
+                DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
+                DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
                 DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null) { go(Tab.You) },
             ),
@@ -307,7 +312,7 @@ fun Shell(state: AppState) {
             ),
             "Session" to listOf(
                 DrawerItem(G.Refresh, "Refresh everything", "SYNC") { layer = null; state.refreshAll() },
-                DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; state.lock() },
+                DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; Feel.cue(Cue.Lock); state.lock() },
             ),
         ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
         val notes = state.notes.map(::noteOf) + state.weather?.alerts.orEmpty().map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false) }

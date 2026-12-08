@@ -103,6 +103,17 @@ test('pair, unlock with the passkey, chat; closing the session locks it', async 
   } finally { s.done(); }
 });
 
+test('a turn that searched the web sends its sources with the reply; only http(s) ones', async () => {
+  const s = await setup({ chat: async () => ({ reply: 'It opened in 1937. [1]', sources: [{ n: 1, title: 'Golden Gate', site: 'en.wikipedia.org', url: 'https://en.wikipedia.org/wiki/GG' }, { title: 'bad', site: 'x', url: 'javascript:alert(1)' }, null] }) });
+  try {
+    const pk = createSoftPasskey();
+    await s.pair(pk);
+    const u = await s.unlock(pk);
+    const c = await s.req('/api/chat', { method: 'POST', body: { text: 'when did the golden gate open' }, token: u.json.token });
+    assert.deepStrictEqual(c.json, { reply: 'It opened in 1937. [1]', sources: [{ n: 1, title: 'Golden Gate', site: 'en.wikipedia.org', url: 'https://en.wikipedia.org/wiki/GG' }] });
+  } finally { s.done(); }
+});
+
 test('chat needs a live session: none, idle too long, or from another tailnet address', async () => {
   const s = await setup();
   try {

@@ -76,7 +76,7 @@ fun PairScreen(state: AppState, authorize: Authorize) {
     val haptic = rememberHaptics()
     var host by remember { mutableStateOf(state.host) }
     var code by remember { mutableStateOf("") }
-    val go = { scope.launch { state.pair(host, code, authorize); haptic(if (state.error == null) CONFIRM else REJECT) }; Unit }
+    val go = { scope.launch { state.pair(host, code, authorize); if (state.error != null) haptic(REJECT) }; Unit }   // success plays State's unlock cue
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(48.dp))
         Orb(132.dp)
@@ -114,8 +114,7 @@ fun ErrorLine(error: String?) {
 @Composable
 fun LockScreen(state: AppState, authorize: Authorize) {
     val scope = rememberCoroutineScope()
-    val haptic = rememberHaptics()
-    val go = { scope.launch { state.unlock(authorize); if (state.phase == Phase.Ready) haptic(CONFIRM) }; Unit }
+    val go = { scope.launch { state.unlock(authorize) }; Unit }   // State plays the unlock cue
     LaunchedEffect(state.unlockNudge) { go() }   // the prompt comes up by itself on opening, and again once a down PC is back
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Spacer(Modifier.weight(1f))
