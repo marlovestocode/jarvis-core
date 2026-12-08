@@ -12,6 +12,7 @@ const { checkArgs } = require('./args');
 
 const { speakerReason } = require('./speaker');
 const { firstSentence } = require('./constrain');
+const { isHomePlace } = require('../knowledge/location');
 const { ledgerGate, ledgerRecord, ledgerTimeout } = require('./ledger');
 const { toolContract } = require('../skills/toolcards');
 const { toResult } = require('./result');
@@ -68,6 +69,28 @@ const HOUSEHOLD_TOOLS = new Map([
 ]);
 // remote tools the Discord bridge may not run: only the paired phone, on a turn that has read nothing from outside (phoneClean)
 const PHONE_ONLY = new Set(['vehicle_set']);
+// An unsure voice gets the remote list minus what reads the owner's memory and chats: remote is the owner's authenticated chat, unsure may be a stranger.
+const UNSURE_DENY = new Set(['recall_chats', 'memory_about', 'memory_list']);
+// Weather-style tools take a place and fall back to the owner's home without one: a non-owner voice must name another place.
+// Household (the resident on her own paired phone) is exempt: she lives in the same home, and her Home weather tiles run without a place.
+const PLACE_REFUSAL = {
+  guest: { ok: false, denied: true, text: "Error: name the place. For a guest I never use my owner's home." },
+  unsure: { ok: false, denied: true, text: "Error: name the place. I'm not sure it's you, so name the place." },
+};
+const placeRefusal = (tool, args, homeCity, speaker = 'guest') => {
+  if (GUEST_TOOLS.get(tool.name) !== 'place') return null;
+  const v = args && typeof args === 'object' ? args.place : undefined;
+  let city = null;
+  try { city = homeCity ? homeCity() : null; } catch { city = null; }
+  return typeof v === 'string' && v.trim() && !isHomePlace(v, city) ? null : (PLACE_REFUSAL[speaker] || PLACE_REFUSAL.guest);
+};
+// an unsure voice must also name a team: without one sports_scores reads the owner's followed teams
+const teamRefusal = (tool, args) => {
+  if (GUEST_TOOLS.get(tool.name) !== 'team') return null;
+  const v = args && typeof args === 'object' ? args.team : undefined;
+  return typeof v === 'string' && v.trim() ? null : { ok: false, denied: true, text: "Error: name the team. I'm not sure it's you, so I won't use the owner's teams." };
+};
+const unsureOk = tool => REMOTE_TOOLS.has(tool.name) && !PHONE_ONLY.has(tool.name) && !UNSURE_DENY.has(tool.name);
 const phoneClean = (tool, turn) => PHONE_ONLY.has(tool.name) && turn?.speaker === 'remote' && turn.channel === 'phone' && turn.readOutside === false;
 const PERSONAL_TOOLS = new Set([
   'list_show', 'list_add', 'list_remove', 'list_clear', 'list_add_usual', 'list_price', 'price_check', 'price_record',
@@ -75,7 +98,9 @@ const PERSONAL_TOOLS = new Set([
   'vehicle_set', 'vehicle_show', 'place_save', 'place_list', 'place_forget', 'trip_plan', 'trip_history', 'trip_status', 'trip_show', 'trip_cancel', 'commute_time',
 ]);
 // null = the tool may run for this turn; otherwise the refusal
-function guestRefusal(tool, args, ctx) {
+function guestRefusal(tool, args, ctx, homeCity) {
+  // 'unsure' (voice not confidently matched): default-deny on the remote list; it is never the phone, so PHONE_ONLY tools stay out
+  if (ctx.turn?.speaker === 'unsure') return unsureOk(tool) ? (placeRefusal(tool, args, homeCity, 'unsure') || teamRefusal(tool, args)) : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   if (ctx.turn?.speaker === 'remote') return REMOTE_TOOLS.has(tool.name) && (!PHONE_ONLY.has(tool.name) || ctx.turn.channel === 'phone') ? null : { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
   if (ctx.turn?.speaker === 'household') {
     if (!HOUSEHOLD_TOOLS.has(tool.name)) return { ok: false, denied: true, text: `Error: ${speakerReason(ctx.turn)}` };
@@ -89,7 +114,7 @@ function guestRefusal(tool, args, ctx) {
   const need = GUEST_TOOLS.get(tool.name);
   const v = need && args && typeof args === 'object' ? args[need] : undefined;
   if (need && !(typeof v === 'string' && v.trim())) return { ok: false, denied: true, text: `Error: name the ${need}. For a guest I never use my owner's ${need === 'place' ? 'home' : 'teams'}.` };
-  return null;
+  return placeRefusal(tool, args, homeCity);
 }
 
 // Why discovery should not offer a tool this turn, or null. ADVISORY: it hides tools the model could not run anyway;
@@ -97,6 +122,7 @@ function guestRefusal(tool, args, ctx) {
 function eligibility(tool, turn = {}) {
   if (turn.speaker === 'guest' && !GUEST_TOOLS.has(tool.name)) return 'guest';
   if (turn.speaker === 'remote' && (!REMOTE_TOOLS.has(tool.name) || (PHONE_ONLY.has(tool.name) && turn.channel !== 'phone'))) return 'remote';
+  if (turn.speaker === 'unsure' && !unsureOk(tool)) return 'unsure';
   if (turn.speaker === 'household' && !HOUSEHOLD_TOOLS.has(tool.name)) return 'household';
   if (turn.tainted && (tool.risk === 'confirm' || (tool.needsClean === true && !phoneClean(tool, turn)))) return 'tainted';
   return null;
@@ -117,7 +143,8 @@ function callAbort(turnSignal) {
 const mayHaveRun = tool => { const c = toolContract(tool); return c.effect !== 'read' && !c.idempotent; };
 
 // personal(person) → Map of tool name → that person's own copy of a PERSONAL_TOOLS tool (her lists, timers, trips), or null
-function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex = null, personal = null } = {}) {
+// Production runners must pass homeCity (() => configured home city); without it only the HOME words are caught for non-owner place checks.
+function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex = null, personal = null, homeCity = null } = {}) {
   const byName = new Map(tools.map(t => [t.name, t]));
   const names = [...byName.keys()];
   for (const t of tools) for (const a of t.aliases || []) if (!byName.has(a)) byName.set(a, t);
@@ -154,7 +181,7 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
 
   async function exec(tool, name, args, ctx) {
     // a guest turn runs only the allowlisted tools (GUEST_TOOLS)
-    const guest = guestRefusal(tool, args, ctx);
+    const guest = guestRefusal(tool, args, ctx, homeCity);
     if (guest) return guest;
     // a household turn's personal tools run on that person's own data, or not at all (fail closed: never the owner's)
     if (ctx.turn?.speaker === 'household' && PERSONAL_TOOLS.has(tool.name)) {
@@ -184,10 +211,10 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
         }, tool.timeoutMs || timeoutMs);
       });
       const text = String(await Promise.race([Promise.resolve().then(() => tool.run(args || {}, { ...ctx, signal: call.ac.signal })), timeout]));
-      ledgerRecord(g, ctx, name, args, text, flag.untrusted);
+      ledgerRecord(g, ctx, tool.name, args, text, flag.untrusted);
       return note(tool, { ok: true, text, ...flag });
     } catch (err) {
-      ledgerTimeout(g, ctx, name, args, err);
+      ledgerTimeout(g, ctx, tool.name, args, err);
       const unknown = fired && mayHaveRun(tool);
       const msg = unknown ? `Error: tool ${name} timed out and may already have run: the outcome is unknown, not a clean failure.` : `Error: ${err?.message || err}`;
       return note(tool, { ok: false, text: msg, ...(err?.timedOut && { timedOut: true }), ...(unknown && { unknown: true }), ...flag });
@@ -300,7 +327,7 @@ function createToolRunner(tools, { timeoutMs = 10000, groups = null, toolIndex =
       const c = { ...ctx, skills: { ...view, load, loaded: () => [...loaded], find } };
       if (!inScope(tool)) {
         // refuse before loading anything: auto-load never gets around risk, taint or the guest allowlist
-        const guest = guestRefusal(tool, args, c);
+        const guest = guestRefusal(tool, args, c, homeCity);
         if (guest) return guest;
         if (tainted(tool, c)) return taintedText(c);
         const gid = catalog.groupOf(tool.name);

@@ -67,8 +67,13 @@ function selfChecks(ctx, { fetch = globalThis.fetch } = {}) {
     engine('stt'), engine('tts'), engine('wake'),
     { id: 'microphone', run: () => (ctx.micOk ? 'no fault reported' : bad('unavailable')) },
     { id: 'voice recognition', run: () => {
-      if (!ctx.speaker.available()) return off('the speaker model is not installed');
-      if (!ctx.speaker.enrolled()) return off('no voice enrolled');
+      if (!ctx.speaker.enrolled()) return off(ctx.speaker.available() ? 'no voice enrolled' : 'the speaker model is not installed');
+      if (!ctx.speaker.available()) {
+        const n = ctx.speaker.count(), people = ctx.speaker.voices?.().length || 1;
+        if (!cfg().speakerGate) return `voice enrolled (${n} samples), gate off, speaker model missing`;
+        const effect = cfg().speakerMode === 'block' && people > 1 ? 'voice wakes are ignored' : people > 1 ? 'voices are treated as guests' : 'unknown voices get limited tools';
+        return bad(`voice enrolled (${n} samples), gate on (${cfg().speakerMode} mode), speaker model missing: ${effect} until it is installed`);
+      }
       const scores = (ctx.speaker.recent?.() || []).slice(-3).map(x => x.score).filter(x => typeof x === 'number');
       if (!cfg().speakerGate) return `voice enrolled (${ctx.speaker.count()} samples), gate off`;
       return `voice enrolled (${ctx.speaker.count()} samples), gate on (${cfg().speakerMode} mode)${scores.length ? `, last scores ${scores.map(x => x.toFixed(2)).join(', ')}` : ''}`;

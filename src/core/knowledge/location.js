@@ -14,6 +14,12 @@ const STATES = {
 };
 const HOME = /^(?:|here|home|my area|my location|local|nearby|outside|current location)$/i;
 
+// the one test for "the owner's home": the HOME words or the configured city name (registry.js reuses it to keep guests off the owner's home)
+const isHomePlace = (text, city) => {
+  const q = String(text ?? '').trim().replace(/[.?!]+$/, '');
+  return HOME.test(q) || (city != null && q.toLowerCase() === String(city).toLowerCase());
+};
+
 function home(config) {
   const l = config.location;
   return { name: l.city, lat: l.lat, lon: l.lon, country: l.country || 'US', admin1: '', home: true };
@@ -23,7 +29,7 @@ const toPlace = r => ({ name: label(r), lat: r.latitude, lon: r.longitude, count
 
 async function resolvePlace(fetcher, text, config) {
   const q = String(text || '').trim().replace(/[.?!]+$/, '');
-  if (HOME.test(q) || q.toLowerCase() === String(config.location.city).toLowerCase()) return home(config);
+  if (isHomePlace(q, config.location.city)) return home(config);
   const list = await searchPlaces(fetcher, q);
   if (list.length) return pick(list, q);
   return fuzzy(fetcher, q);
@@ -96,4 +102,4 @@ async function searchPlaces(fetcher, text) {
   return list;
 }
 
-module.exports = { resolvePlace, searchPlaces, toPlace, STATES };
+module.exports = { isHomePlace, resolvePlace, searchPlaces, toPlace, STATES };

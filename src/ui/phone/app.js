@@ -49,7 +49,7 @@
     const text = await r.text();
     let j = null;
     try { j = JSON.parse(text); } catch { /* the gate answers plain text */ }
-    if (r.status === 401 && auth) { lock('Locked after being idle.'); throw new Error('locked'); }
+    if (r.status === 401 && auth) { lock('Locked after being idle.', { auto: true }); throw new Error('locked'); }
     if (r.status === 423) { paused(); throw new Error('locked'); }
     if (!r.ok) throw new Error(j?.error || text.slice(0, 200) || `HTTP ${r.status}`);
     return j;
@@ -173,8 +173,9 @@
     paused();
   }
 
-  function lock(reason) {
-    if (token) { const t = token; token = null; fetch('/api/lock', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: '{}', keepalive: true }).catch(() => {}); }
+  function lock(reason, { auto = false } = {}) {
+    // auto: the idle/hidden timer, not the user: the session ends but a running answer is not cancelled (the server aborts the turn only on a manual lock)
+    if (token) { const t = token; token = null; fetch('/api/lock', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: auto ? '{"auto":true}' : '{}', keepalive: true }).catch(() => {}); }
     if (!look.keep) clearLog();
     show('v-lock');
     $('lock-sub').textContent = reason || 'Locked. Your fingerprint or PIN opens it.';
@@ -190,7 +191,7 @@
     if (document.visibilityState === 'hidden' && rec.on) { rec.cancel = true; recStop(); }
     if (document.visibilityState === 'hidden' && token) {
       const s = Number(look.autolock);
-      if (s === 0) lock(); else lockTimer = setTimeout(() => lock(), s * 1000);
+      if (s === 0) lock(undefined, { auto: true }); else lockTimer = setTimeout(() => lock(undefined, { auto: true }), s * 1000);
     }
   });
 
@@ -364,7 +365,7 @@
       r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson', Authorization: `Bearer ${token}` }, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
     } catch { setConn(false); throw new Error('Cannot reach the PC. Is it on, with Jarvis and Tailscale running?'); }
     setConn(true);
-    if (r.status === 401) { lock('Locked after being idle.'); throw new Error('locked'); }
+    if (r.status === 401) { lock('Locked after being idle.', { auto: true }); throw new Error('locked'); }
     if (r.status === 423) { paused(); throw new Error('locked'); }
     if (!r.ok || !r.body) { const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* text */ } throw new Error(j?.error || `HTTP ${r.status}`); }
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -1516,7 +1517,7 @@ From ${d.source}` : ''}`,
       a.on = true;
       clearTimeout(a.idleT);
       closeSheets();
-      if (token && look.ambLock) lock('Locked for the ambient display.');
+      if (token && look.ambLock) lock('Locked for the ambient display.', { auto: true });
       else { stopTiles(); globe?.pause(); }
       $('ambient').hidden = false;
       document.body.classList.add('ambient-on');

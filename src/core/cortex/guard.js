@@ -5,7 +5,29 @@ class CortexError extends Error {
 }
 
 // Never keep secrets: passwords, keys, card-like numbers. The one copy (the old memory store's was removed in wave 1).
-const SECRET = /\b(?:password|passcode|passphrase|pin\s*(?:code|number)?|api[\s_-]?key|secret|token|cvv|ssn|social security)\b|\b(?:\d[ -]?){13,19}\b/i;
+// Word-level secrets, token shapes (sk-, ghp_, xox, AKIA), SSN and IBAN shapes, and account/routing numbers. "pin" only as a pin phrase,
+// never inside "pinterest" or "spinning"; "token" stays a bare word as before.
+const SECRET_RE = new RegExp([
+  String.raw`\b(?:password|passwd|passcode|passphrase|api[\s_-]?key|secret|token|cvv|ssn|social security)\b`,
+  String.raw`\bpwd\s*(?:is|:|=)`,
+  String.raw`\bpin(?:\s*(?:code|number)|\s+(?:is|was)\b|\s*[:=])`,
+  String.raw`\bwi-?fi\s+(?:key|password|pass)\b`,
+  String.raw`\b(?:seed|recovery)\s+phrase|\brecovery\s+words\b`,
+  String.raw`\brecovery\s+(?:code|key)s?\b`,
+  String.raw`\bprivate\s+key\b`,
+  String.raw`\b(?:2fa|two[\s-]factor|backup|authenticator)\s+codes?\b`,
+  String.raw`\bsk-[A-Za-z0-9_-]{16,}`,
+  String.raw`\bgh[pousr]_[A-Za-z0-9]{20,}`,
+  String.raw`\bxox[bpas]-[A-Za-z0-9-]{8,}`,
+  String.raw`\bAKIA[0-9A-Z]{16}\b`,
+  String.raw`\b\d{3}-\d{2}-\d{4}\b`,
+  String.raw`\b(?:account|routing)\s+(?:number\b|no\.(?=\s*\d))`,
+  String.raw`\b(?:\d[ -]?){13,19}\b`,
+].join('|'), 'i');
+// IBAN: case-sensitive (country letters uppercase), glued form of 15-34 chars, so "UA12" or "BT21" in a sentence never matches
+const IBAN = /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/;
+// exported as one thing with .test(), since the memory store and importer share it (a single RegExp cannot be half case-sensitive)
+const SECRET = { test: t => SECRET_RE.test(t) || IBAN.test(t) };
 
 // Per-kind text caps (plan D10). The keys are the closed set of node kinds (plan D9).
 const CAPS = { fact: 300, entity: 120, chat: 1200, knowledge: 2000, reminder: 200, track: 300, artist: 300, playlist: 300, file: 600, folder: 600 };

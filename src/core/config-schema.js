@@ -32,6 +32,7 @@ function constraints({ HHMM, MODEL_NAME }) {
     'trips.breakEveryMin': { minimum: 60, maximum: 240 },
     'trips.leaveBufferMin': { minimum: 0, maximum: 30 },
     'trips.mergeWithinMin': { minimum: 0, maximum: 120 },
+    'ollama.numCtx': { minimum: 0, maximum: 131072, minimumUnlessZero: 2048, integer: true },   // 0 = automatic; merge() resets anything else to 0
     'cortex.embedModel': { pattern: MODEL_NAME },
   };
 }
@@ -57,6 +58,8 @@ function createConfigSchema(DEFAULTS, nested, rx) {
       const name = prefix + k;
       if (typeof p.minimum === 'number' && typeof v === 'number' && v < p.minimum) out.push({ path: name, problem: `is below ${p.minimum}` });
       else if (typeof p.maximum === 'number' && typeof v === 'number' && v > p.maximum) out.push({ path: name, problem: `is above ${p.maximum}` });
+      else if (p.integer && typeof v === 'number' && !Number.isInteger(v)) out.push({ path: name, problem: 'should be a whole number' });
+      else if (p.minimumUnlessZero && typeof v === 'number' && v !== 0 && v < p.minimumUnlessZero) out.push({ path: name, problem: `is below ${p.minimumUnlessZero}` });
       else if (p.pattern && typeof v === 'string' && !p.pattern.test(v)) out.push({ path: name, problem: 'has the wrong form' });
     }
     return out;

@@ -45,6 +45,9 @@ function createExtractor({ complete, memory, chats, isUntrusted = () => false, i
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (m.role !== 'user') continue;
+      // a visitor's or unsure voice's line (any speaker mark) and the reply that answers it are not the owner's facts: skipped whole, so Oslo-said-by-a-guest is never "where the user lives".
+      // 'remote' lines (the owner over Discord/phone) are skipped too: no memory writes from remote, even though the owner is authenticated
+      if (m.speaker) continue;
       // this user message's turn: assistant text only when no outside-text tool ran in it
       let j = i + 1;
       while (j < msgs.length && msgs[j].role !== 'user') j++;

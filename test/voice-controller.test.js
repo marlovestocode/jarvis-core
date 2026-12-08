@@ -789,6 +789,8 @@ function verdictSetup({ texts, verdicts, cfg = {}, confirm = false, enrolled = t
       if (v === 'defer') return new Promise(res => { release = x => res({ ok: x === 'owner', score: 0.3, verdict: x, threshold: 0.45 }); });
       if (v === 'strict-error') return { ok: false, score: null, verdict: 'unsure', reason: 'error: model gone' };
       if (v === null) return { ok: true, score: null, verdict: null, reason: 'too short' };
+      if (v === 'lenient-owner') return { ok: true, score: 0.5, verdict: 'unsure', threshold: 0.45 };   // what speaker.js gives a confident owner match on lenient audio
+      if (v === 'lenient-unknown') return { ok: false, score: 0.2, verdict: 'unsure', threshold: 0.45 };
       return { ok: v === 'owner', score: 0.3, verdict: v, threshold: 0.45 };
     },
   };
@@ -927,6 +929,32 @@ test('verdict: interrupt audio is lenient and not learned; a lenient yes never c
   talk(y.vc);
   await tick(60);
   assert.equal(y.sends.length, 1, 'the spoken yes over the speech did not run');
+});
+
+async function bargeIn(verdicts, texts, confirm = false) {
+  const s = verdictSetup({ texts, verdicts, speaking: true, confirm });
+  feedAll(s.vc, utt());
+  for (let i = 0; i < 40 && !s.vc.speaking; i++) await tick(5);
+  assert.equal(s.vc.speaking, true);
+  talk(s.vc);
+  await tick(60);
+  return s;
+}
+
+test('verdict: an owner barge-in the model matches leniently (ok, unsure) is the owner for that turn', async () => {
+  const s = await bargeIn(['owner', 'lenient-owner'], ['Jarvis, what time is it?', 'Jarvis, pause the music']);
+  assert.deepEqual(speakers(s), ['owner', 'owner']);
+  assert.equal(s.calls[1].lenient, true);
+});
+
+test('verdict: a barge-in from an unknown voice (ok:false) stays unsure', async () => {
+  const s = await bargeIn(['owner', 'lenient-unknown'], ['Jarvis, what time is it?', 'Jarvis, pause the music']);
+  assert.deepEqual(speakers(s), ['owner', 'unsure']);
+});
+
+test('verdict: a spoken yes after a lenient owner match still cannot confirm', async () => {
+  const s = await bargeIn(['owner', 'lenient-owner'], ['Jarvis, what time is it?', 'Jarvis, yes'], true);
+  assert.equal(s.sends.length, 1, 'the spoken yes over the speech did not run');
 });
 
 const cap = () => [...noise(300), ...tone(600), ...noise(900)];

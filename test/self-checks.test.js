@@ -110,6 +110,12 @@ test('selfChecks: cortex check ok / off / problem', async () => {
 test('selfChecks: voice recognition line names the mode and the last scores', async () => {
   const r = await run(fakeCtx({ speaker: { available: () => true, enrolled: () => true, count: () => 3, recent: () => [{ t: 1, score: 0.71, verdict: 'owner' }, { t: 2, score: 0.22, verdict: 'guest' }] } }));
   assert.equal(r['voice recognition'].detail, 'voice enrolled (3 samples), gate on (guest mode), last scores 0.71, 0.22');
+  const m = await run(fakeCtx({ speaker: { available: () => false, enrolled: () => true, count: () => 3 } }));
+  assert.equal(m['voice recognition'].state, 'fail');
+  assert.match(m['voice recognition'].detail, /gate on .*unknown voices get limited tools until it is installed/);
+  const two = { available: () => false, enrolled: () => true, count: () => 4, voices: () => [{}, {}] };
+  assert.match((await run(fakeCtx({ speaker: two, config: { ...DEFAULTS, provider: 'ollama', speakerMode: 'block' } })))['voice recognition'].detail, /voice wakes are ignored until it is installed/);
+  assert.match((await run(fakeCtx({ speaker: two, config: { ...DEFAULTS, provider: 'ollama', speakerMode: 'guest' } })))['voice recognition'].detail, /voices are treated as guests until it is installed/);
   const b = await run(fakeCtx({ config: { ...DEFAULTS, provider: 'ollama', speakerMode: 'block', speakerGate: false } }));
   assert.equal(b['voice recognition'].detail, 'voice enrolled (3 samples), gate off');
 });

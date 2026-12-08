@@ -11,10 +11,11 @@ const REPLY_SHARE = 0.1;        // of the window, kept free for the model's answ
 const REPLY_CHARS = 4000;
 const FAIL_LIMIT = 2;           // a tool (or tool action) that failed this many times in one turn is not run again that turn
 const ASK_ANSWER_WORDS = 6;     // an answer to JARVIS's own question is at most this long to be read together with the question
+const ASK_TTL_MS = 120000;     // an answer to JARVIS's question comes within this long; hours later "what's the weather" is a new request
 const ASK_DROPPED = /\b(?:never ?mind|forget it|cancel|nothing|no thanks?|stop)\b/i;
 const { NO_RETRY } = require('./tools/recover');   // errors a second try cannot fix
 const NOT_MODEL = /not running|is busy|must be local|not allowed/i;   // errors that are not the model's fault (daemon down or busy, config): no modelfail
-const CANCEL = /^s*(?:never ?mind|forget it|cancel(?: that| it)?)s*[.!]?s*$/i;   // said while a turn that has not acted yet runs: stop it, answer nothing (gated-reply spec §5)
+const CANCEL = /^\s*(?:never ?mind|forget it|cancel(?: that| it)?)\s*[.!]?\s*$/i;   // said while a turn that has not acted yet runs: stop it, answer nothing (gated-reply spec §5)
 const EXTERNAL_FREE = new Set(['find_tools', 'more_skills']);   // loading tools is not an action
 const BUDGET_ERROR = 'Turn timed out';   // the turn's time budget ran out (turn/budget.js)
 const GROUPS_TTL_MS = 15 * 60 * 1000;   // how long the last turn's skill areas count for follow-ups
@@ -23,21 +24,47 @@ const LAST_GROUPS_MAX = 64;     // sessions whose last skill groups are remember
 function busyError() { return new Error('BUSY'); }
 
 // Newest messages whose content fits in contextMax tokens (chars/4 estimate).
-// The newest message is always sent, even when it alone is too big.
-function fitWindow(messages, contextMax, reserveChars = 0, stampChars = 0) {
-  if (!contextMax) return messages;
+// turnFrom: the index of this turn's request (default: the newest message). The turn is sent before any older history: a small window
+// once sent round 2 as [system, tool], without the request or the call the result answers (audit T1). Over budget, older history goes
+// first, then this turn's older tool results shrink to the reminder size (oldest first), then its oldest rounds go whole (a call with its
+// results), and only then do the newest round's results shrink. The request and the newest round are always sent, even when too big.
+function fitWindow(messages, contextMax, reserveChars = 0, stampChars = 0, turnFrom = messages.length - 1) {
+  if (!contextMax || !messages.length) return messages;
   const budget = contextMax * CHARS_PER_TOKEN - reserveChars;
+  // content, plus the template tokens around every message and any tool-call JSON the model sees
+  const size = m => String(m.content || '').length + (m.at ? stampChars : 0) + MSG_OVERHEAD_CHARS + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0);
+  const from = Math.max(0, turnFrom);
+  const turn = messages.slice(from);
+  let used = turn.reduce((n, m) => n + size(m), 0);
+  const trimmed = used > budget;   // the turn alone is too big: no older history is sent at all
+  const shrink = (lo, hi) => {
+    for (let i = lo; i < hi && used > budget; i++) {
+      if (turn[i].role !== 'tool') continue;
+      const m = { ...turn[i], content: capText(turn[i].content, TOOL_CHARS_OLD) };
+      used += size(m) - size(turn[i]);
+      turn[i] = m;
+    }
+  };
+  let newest = turn.length;   // where the newest round starts: its message and the tool results after it
+  while (newest > 1 && turn[newest - 1].role === 'tool') newest--;
+  if (newest > 1) newest--;
+  shrink(1, newest);   // older results first: the newest results are what the model is about to read
+  while (used > budget) {
+    let end = 2;   // the oldest round after the request: its message and the tool results that answer it
+    while (end < turn.length && turn[end].role === 'tool') end++;
+    if (end >= turn.length) break;   // only the newest round is left
+    for (const m of turn.splice(1, end - 1)) used -= size(m);
+  }
+  shrink(1, turn.length);   // last step: still too big with only the newest round left
   const out = [];
-  let used = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    // content, plus the template tokens around every message and any tool-call JSON the model sees
-    const len = String(messages[i].content || '').length + (messages[i].at ? stampChars : 0) + MSG_OVERHEAD_CHARS + (messages[i].toolCalls ? JSON.stringify(messages[i].toolCalls).length : 0);
-    if (out.length && used + len > budget) break;
+  for (let i = from - 1; i >= 0 && !trimmed; i--) {
+    const len = size(messages[i]);
+    if (used + len > budget) break;
     out.unshift(messages[i]);
     used += len;
   }
-  while (out.length > 1 && out[0].role === 'tool') out.shift(); // no orphan tool results
-  return out;
+  while (out.length && out[0].role === 'tool') out.shift(); // no orphan tool results
+  return [...out, ...turn];
 }
 
 // How much of the chat the model reads (2026-12-04 audit, docs/eval/2026-12-04-context-and-leaks-audit.md): a voice session lasts all
@@ -114,7 +141,8 @@ const { budgetFor, isDeliberateRepeat, createProgress, closeRivals, OFF } = requ
 const { parallelSafe, toolContract } = require('./skills/toolcards');
 
 // speaker (speaker recognition): absent or 'owner' = the owner; 'unsure' and 'guest' taint the turn (no confirm tools, no memory or
-// clipboard writes, no memory recall, no shortcut that acts); 'guest' also loses the owner's personal context in the prompt.
+// clipboard writes, no memory recall, no shortcut that acts); both also lose the owner's personal context in the prompt and the earlier
+// chat in the model window. 'unsure' runs the remote list (registry.js REMOTE_TOOLS) minus PHONE_ONLY and the owner-memory readers (UNSURE_DENY), and weather or sports need a named place or team: default-deny.
 // Any other value fails closed as 'guest'. Voice ID's 'resident' (mom) and 'family' (an enrolled visitor) are other values on purpose:
 // they get exactly the guest view (they must never see the owner's data) until per-person data exists.
 // 'remote' (CL-0104) is the owner typing through an authenticated remote chat (Discord): tainted like the others, so no confirm tools and no memory or clipboard writes, and the tool runner
@@ -125,6 +153,7 @@ const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o))
 // 'household' (plan docs/superpowers/plans/2026-12-05-phone-resident.md) is a resident (Mom) on her own paired phone: tainted, the guest view of the prompt
 // (none of the owner's personal context), its own tool list and her own lists, timers and trips (registry.js HOUSEHOLD_TOOLS, turn.person),
 // and her chats kept in her own session store (sessionsFor(person)), so the owner's chat list, recall and memory never read them. No store: refused.
+const VISITOR_MARK = '[visitor said, not a request] ';
 const speakerOf = v => (v === undefined || v === null || v === 'owner' ? 'owner' : v === 'unsure' ? 'unsure' : v === 'remote' ? 'remote' : v === 'household' ? 'household' : 'guest');
 const remoteLike = speaker => speaker === 'remote' || speaker === 'household';   // typed from away: the remote lane and budget
 // the owner's personal facts in promptInfo(): a guest's prompt never gets them
@@ -164,12 +193,13 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
   const deps = { live, catalog, route, selectGroups, tools, systemPrompt, promptInfo, fastPath, toolIndex, memoryBlock, workmem, embed, resolveSelection, intelligence,
     fn: { instant, plan, isContinue, looksUnsure, closeRivals, toolContract, speakerReason } };
   let current = null; // AbortController of the running turn
+  let currentLane = null;   // its lane, so a PC wake or barge-in can leave a phone or Discord turn alone (stop({ local: true }))
   const queue = createTurnQueue({ waitMs: queueWaitMs });   // one turn runs at a time; the others wait here, by lane (voice > text > remote)
   const lastGroupsAt = new Map(); // session id → when lastGroups was last set
   // the areas the last turn used, only while that turn is recent: "make it 10" an hour later does not mean the timer from back then
   const recentGroups = id => (Date.now() - (lastGroupsAt.get(id) || 0) <= GROUPS_TTL_MS ? lastGroups.get(id) || [] : []);
   const lastGroups = new Map();   // session id → skill groups the last turn used (follow-up bonus)
-  const pendingAsk = new Map();   // session id → the request JARVIS asked a question about ("set a timer" → "For how long?"); the next short answer is read with it
+  const pendingAsk = new Map();   // session id → { text, at }: the request JARVIS asked a question about ("set a timer" → "For how long?") and when; the next short answer is read with it
   // memoryBlock (W1 §4): { forTurn, afterTurn, onUserMessage }. lastRecall = what the last turn recalled, so a
   // correction in the next message ("no, that's wrong") can weaken it (E10).
   let lastRecall = null;
@@ -287,12 +317,17 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       if (lane === 'remote') return { reply: BUSY_REPLY, stopped: false, sessionId: sessionId || null, busy: true };
       throw busyError();
     }
+    // opts.signal: the caller (the phone server on panic, lock or unpair) ends this turn; one that ended while it waited never starts
+    const outer = opts.signal;
+    if (outer?.aborted) { slot.release(); return { reply: '', stopped: true, sessionId: sessionId || null }; }
     const ac = new AbortController();
-    current = ac;
+    current = ac; currentLane = lane;
+    const onOuter = () => ac.abort('stop');
+    outer?.addEventListener('abort', onOuter, { once: true });
     let s;
-    try { s = (sessionId ? store.load(sessionId) : null) || store.create(); } catch (err) { if (current === ac) current = null; slot.release(); throw err; }
+    try { s = (sessionId ? store.load(sessionId) : null) || store.create(); } catch (err) { outer?.removeEventListener('abort', onOuter); if (current === ac) { current = null; currentLane = null; } slot.release(); throw err; }
     const turnId = `${s.id}:${s.messages.length}`;
-    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe, person, store })); } finally { slot.release(); }
+    try { return await bus.withCorr(turnId, () => runTurn(s, ac, turnId, text, { ...opts, globe, person, store })); } finally { outer?.removeEventListener('abort', onOuter); slot.release(); }
   }
 
   async function runTurn(s, ac, turnId, text, { source = 'text', speaker: speakerIn, globe, person = null, store = sessions, channel = null, here: hereIn = null } = {}) {
@@ -327,8 +362,10 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       s.messages.push(owner ? { role: 'user', content: String(text), at: Date.now() } : { role: 'user', content: String(text), at: Date.now(), speaker });
       const turnStart = s.messages.length - 1;   // tool results before this message are old
       // what the turn says when the budget ran out: what the tools did confirm, never the internal wording
+      // a tainted turn quotes no result: this text is released and spoken, and a result may be page, file or web text
       const outOfTime = () => {
-        const got = s.messages.slice(turnStart).filter(m => m.role === 'tool' && !/^error/i.test(String(m.content))).slice(-2).map(m => capText(String(m.content), 300));
+        // a soft failure ("Could not find that window") or a ledger "Already done" confirms nothing this turn did
+        const got = turn.tainted ? [] : s.messages.slice(turnStart).filter(m => m.role === 'tool' && !/^(?:error|already done \()/i.test(String(m.content)) && !softFail(m.content)).slice(-2).map(m => capText(String(m.content), 300));
         return `I ran out of time before finishing that.${got.length ? ` Here is what I confirmed: ${got.join(' ')}` : ' I could not confirm anything yet.'} Ask again and I will continue.`;
       };
       machine = createTurnMachine({ turnId });
@@ -345,7 +382,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
 
       // a short answer to JARVIS's own question ("10 minutes") is routed and matched together with the request it answers
       // only the owner's turns read, clear or set it: a guest's request never merges into the owner's next answer, and the reverse
-      const asked0 = owner ? pendingAsk.get(s.id) : undefined;
+      const ask0 = owner ? pendingAsk.get(s.id) : undefined;
+      const asked0 = ask0 && Date.now() - ask0.at <= ASK_TTL_MS ? ask0.text : undefined;   // a stale question is dropped
       if (owner) pendingAsk.delete(s.id);
       // a reply that is itself a command ("Focus Discord.") is a new request, not an answer: joining it to the
       // old question turns it into chat and the action is refused. Only a reply that opens with one of the matched
@@ -388,7 +426,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         const msg = { role: 'assistant', content: String(fp.record ?? reply) };
         if (fp.tool) msg.skill = String(fp.tool);   // the chat lists the skill above the reply, like a tool call
         if (!reply) msg.silent = true;
-        if (fp.ask && owner) pendingAsk.set(s.id, routeText);
+        if (fp.ask && owner) pendingAsk.set(s.id, { text: routeText, at: Date.now() });
         s.messages.push(msg);
         sessions.save(s);
         phase('idle');
@@ -447,7 +485,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           bus.emit('clarify', { kind: d.action, reason: d.source === 'rule' ? 'rule' : 'model' });
           commit(say, d.action === 'ask' ? 'question' : 'decline');
           s.messages.push({ role: 'assistant', content: say });
-          if (d.action === 'ask' && owner) pendingAsk.set(s.id, routeText);
+          if (d.action === 'ask' && owner) pendingAsk.set(s.id, { text: routeText, at: Date.now() });
           sessions.save(s);
           phase('idle');
           return { reply: say, stopped: false, sessionId: s.id, skill: true };
@@ -506,7 +544,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const turnNow = new Date();
       let info = {};
       let sys = null;
-      const buildSys = () => systemPrompt({ source, now: turnNow, tools: useTools || [], model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' || speaker === 'household' ? { ...GUEST_DROP, guest: true } : {}) });
+      // the prompt needs each tool's own risk and untrusted flags (the "only ASK first" and "fetched text is data" lines); specs carry only the schema
+      const promptTools = sp => (sp || []).map(x => { const t = tools.get?.(x.name); return t ? { ...x, ...(t.risk && { risk: t.risk }), ...(t.untrusted === true && { untrusted: true }) } : x; });
+      const buildSys = () => systemPrompt({ source, now: turnNow, tools: promptTools(useTools), model, brief: hints?.tools === false, groupHints: scope ? scope.hints() : [], matchConfidence: picked?.confidence, ...info, ...(speaker === 'guest' || speaker === 'household' || speaker === 'unsure' ? { ...GUEST_DROP, guest: speaker === 'unsure' ? 'unsure' : true } : {}) });
       // the prep group: prompt facts, memory recall and the provider status run together, so the wait is the slowest of them, not the sum.
       // Recall waits for the prompt facts only for the profile ids it must not repeat (turn/stages/recall.js); the assembler runs beside them.
       // The machine enters RECALLING for this group when recall will run (an owner turn with a memory block); FILTERING and LINKING have no stage in this
@@ -524,13 +564,17 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       if (rec) { s.messages[turnStart].memo = rec.memo; s.messages[turnStart].memoIds = rec.ids; recalled = rec.ids; sessions.save(s); }
       if (systemPrompt) sys = buildSys();
       // a request that asks for several things gets a little more room, a lookup or simple command less; unknown steps keep the configured cap
-      const bud = intelligence.budget !== false ? budgetFor({ steps: hints?.steps ?? 2, simple: picked?.confidence === 'high', maxToolRounds, contextMax: st.contextMax || 0 }) : { rounds: maxToolRounds + (hints?.steps >= 3 ? 2 : 0), tokenCap: Infinity };
+      // the window of the model that serves this turn (main, fast or fallback), not the main model's: Ollama runs each at its own num_ctx
+      // contextFor can throw (a non-local host): the turn must still reach chat(), which reports that error with its message
+      const ctxMax = () => { let n = 0; try { n = model && p.contextFor ? p.contextFor(model) : 0; } catch { /* st.contextMax or none */ } return n || st.contextMax; };
+      const bud = intelligence.budget !== false ? budgetFor({ steps: hints?.steps ?? 2, simple: picked?.confidence === 'high', maxToolRounds, contextMax: ctxMax() || 0 }) : { rounds: maxToolRounds + (hints?.steps >= 3 ? 2 : 0), tokenCap: Infinity };
       const roundCap = bud.rounds;
       const t0 = Date.now();
       let firstTokenAt = 0;
 
       let reply = '';
       let error;
+      let partial = false;   // reply is the turn's own honest out-of-time/out-of-steps text (never a model draft): a failed turn still releases it
       let stopped = false;
       let superseded = false;   // a follow-up took this turn's place: nothing is said, nothing saved for the assistant, the turn ends SUPERSEDED
       const wasSuperseded = () => ac.signal.aborted && ac.signal.reason === 'superseded';
@@ -540,6 +584,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       let nudge = noMatchNudge;        // set when the model answered nothing: one more try with this added (and, first round, when no tool matched)
       const seenCalls = new Set();   // name+args of every call this turn
       let okTools = 0;   // tools that ran, did not fail and can back an action claim (lookups cannot)
+      let readTools = 0;   // read-only lookups that ran and did not fail: they back a state read ("it is paused"), never an action
       // tainted: text from outside (pages, files) came in this turn, or the speaker is not known to be the owner (turn.speaker says which)
       // readOutside: a tool result from outside (page, file, web) came in this turn (tainted also covers who is speaking)
       const turn = owner ? { source, tainted: false } : speaker === 'household' ? { source, tainted: true, speaker, person } : { source, tainted: true, speaker, ...(phone ? { channel: 'phone', readOutside: false, ...(here ? { here } : {}) } : {}) };
@@ -593,13 +638,16 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         // the rest reads the recent turns only. Proactive alerts were never part of the conversation: only the ones said since the user
         // last spoke stay (the user may be answering one); one said during this turn would split a tool call from its result.
         const recent = intelligence.history !== false;
-        const base = speaker === 'guest' ? turnStart : recent ? historyStart(s.messages, turnStart) : 0;
+        const base = speaker === 'guest' || speaker === 'unsure' ? turnStart : recent ? historyStart(s.messages, turnStart) : 0;
         let lastUser = -1;
         for (let k = turnStart - 1; k >= 0; k--) if (s.messages[k].role === 'user' && !s.messages[k].proactive) { lastUser = k; break; }
         const shown = [];
         for (let k = base; k < s.messages.length; k++) if (!(recent && s.messages[k].proactive && (k < lastUser || k > turnStart))) shown.push(k);
         let window = fitWindow(shown.map(k => { const m = s.messages[k]; return (m.role === 'tool' ? { ...m, content: capText(m.content, k < turnStart ? TOOL_CHARS_OLD : m.name === 'lookup_knowledge' ? TOOL_CHARS_LOOKUP : TOOL_CHARS_NOW) }
-          : m.role === 'user' && (m.memo || m.wm) && speaker !== 'guest' && k === turnStart ? (recent ? withBlocks(m) : { ...m, content: [m.content, m.memo, m.wm].filter(Boolean).join('\n\n') }) : m); }), st.contextMax, (sys ? sys.length : 0) + toolChars + Math.min(REPLY_CHARS, Math.floor((st.contextMax || 0) * CHARS_PER_TOKEN * REPLY_SHARE)), stamp ? stamp(turnNow).length + 2 : 0).map(m => {
+          : m.role === 'user' && (m.memo || m.wm) && owner && k === turnStart ? (recent ? withBlocks(m) : { ...m, content: [m.content, m.memo, m.wm].filter(Boolean).join('\n\n') })
+          // an owner turn sees an earlier visitor/unsure/household line as quoted data, not a request to follow (copy only; the stored message is unchanged).
+          // JSON-quoted so a multi-line guest message cannot fake a new line. 'remote' is the authenticated owner: never wrapped.
+          : m.role === 'user' && owner && m.speaker && m.speaker !== 'remote' && k < turnStart ? { ...m, content: VISITOR_MARK + JSON.stringify(String(m.content ?? '')) } : m); }), ctxMax(), (sys ? sys.length : 0) + toolChars + Math.min(REPLY_CHARS, Math.floor((ctxMax() || 0) * CHARS_PER_TOKEN * REPLY_SHARE)), stamp ? stamp(turnNow).length + 2 : 0, shown.indexOf(turnStart)).map(m => {
           const o = forProvider(m);
           if (stamp && m.role === 'user' && m.at) o.content = `${o.content}\n\n${stamp(new Date(m.at))}`;   // its own send time, the same text every turn
           return o;
@@ -626,7 +674,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
             continue;
           }
           if (ac.signal.aborted && ac.signal.reason === 'timeout') error = 'Model timed out';
-          else if (budget.expired) { error = BUDGET_ERROR; reply = outOfTime(); }
+          else if (budget.expired) { error = BUDGET_ERROR; reply = outOfTime(); partial = true; }
           else if (wasSuperseded()) { stopped = true; superseded = true; reply = ''; }
           else if (ac.signal.aborted) stopped = true;
           else error = err?.message || String(err);
@@ -672,8 +720,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           error = 'Too many tool rounds';
           // an honest partial instead of silence: what the tools did confirm this turn, never the internal budget wording
           if (!String(reply || '').trim()) {
-            const got = s.messages.slice(turnStart).filter(m => m.role === 'tool' && !/^error/i.test(String(m.content))).slice(-2).map(m => capText(String(m.content), 300));
+            const got = turn.tainted ? [] : s.messages.slice(turnStart).filter(m => m.role === 'tool' && !/^(?:error|already done \()/i.test(String(m.content)) && !softFail(m.content)).slice(-2).map(m => capText(String(m.content), 300));
             reply = `I ran out of steps before finishing that.${got.length ? ` Here is what I confirmed: ${got.join(' ')}` : ' I could not confirm anything yet.'} Ask again and I will continue.`;
+            partial = true;
           }
           s.messages.push({ role: 'assistant', content: reply, error });
           break;
@@ -727,14 +776,19 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           bus.emit('tool', { id: call.id, name: call.name, phase: 'end', ok: res.ok, soft: res.ok && (softFail(res.text) || res.verified === false) || undefined, badArgs: res.badArgs || undefined, skipped: skipped || undefined });
           if (res.untrusted) { turn.tainted = true; turn.readOutside = true; }
           if (res.ok && String(res.text).startsWith(NEEDS_OK)) question = String(res.text).slice(NEEDS_OK.length);
-          else if (res.ok && !/^error/i.test(String(res.text)) && !softFail(res.text) && res.verified !== false && !res.untrusted && !res.groupLoad && call.name !== 'more_skills') okTools++;   // loading a skill is not an action
+          // loading a skill or finding tools is not an action; a lookup (effect 'read', e.g. get_time) cannot back "I paused the music"; an unknown tool counts as a write.
+          // A read-contract tool declared untrusted: false on purpose (radio_stop, globe_focus, sky_lab, the globe drawing tools) moves a view and answers with
+          // its own fixed confirmation, so it backs "Stopped the radio." like a write; plain lookups leave untrusted unset.
+          else if (res.ok && !/^error/i.test(String(res.text)) && !softFail(res.text) && res.verified !== false && !res.untrusted && !res.groupLoad && !EXTERNAL_FREE.has(call.name)) {
+            if ((contractOf(call.name)?.effect ?? 'write') === 'read' && tools.get?.(call.name)?.untrusted !== false) readTools++; else okTools++;
+          }
           s.messages.push({ role: 'tool', content: capText(res.text, 6000), toolCallId: call.id, name: call.name, label });
           // what the owner's tools touched, for "that file" later; a question to the user, a skill load and a lookup of tools are not results
           if (workmem && owner && !preset && !res.skipped && !res.ledger && !res.badArgs && !res.groupLoad && res.text !== 'Error: aborted' && !String(res.text).startsWith(NEEDS_OK) && call.name !== 'more_skills' && call.name !== 'find_tools') {
             warner.soft('workmem', 'Working memory could not record a result', () => workmem.record(s.id, { tool: call.name, args: call.args, text: String(res.text ?? ''), ok: res.ok, untrusted: !!res.untrusted }, { speaker }));
           }
           if (learnTool && owner && res.ok && !res.untrusted && !softFail(res.text) && !String(res.text).startsWith(NEEDS_OK)) warner.soft('learn', 'Tool ranking could not learn from this turn', () => learnTool(routeText, call.name));
-          directs.push(res.ok && !res.ledger && !res.untrusted && !turn.tainted && !String(res.text).startsWith(NEEDS_OK) && !softFail(res.text) ? ((scope || tools).direct?.(call.name, res.text) ?? null) : null);
+          directs.push(res.ok && res.verified !== false && !res.ledger && !res.untrusted && !turn.tainted && !String(res.text).startsWith(NEEDS_OK) && !softFail(res.text) ? ((scope || tools).direct?.(call.name, res.text) ?? null) : null);
         }   // no break on abort: every started call gets its end event and tool message (runRound answers the rest 'aborted')
         // a round that only loaded skill groups taught the model the tool names; like find_tools, it is not work against the cap
         if (results.length && results.every(r => r.groupLoad)) metaRounds++;
@@ -743,6 +797,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           if (budget.expired) {   // out of time, not stopped by the user: say so plainly (what the tools confirmed so far), with an error like the round cap
             error = BUDGET_ERROR;
             reply = outOfTime();
+            partial = true;
             s.messages.push({ role: 'assistant', content: reply, error });
           } else if (wasSuperseded()) { stopped = true; superseded = true; reply = ''; }
           else { stopped = true; reply = ''; }
@@ -805,16 +860,19 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       if (question && !asked) { try { onQuestionLost(); } catch { /* best effort */ } }
       const last = s.messages.at(-1);
       // the model said it DID something but no tool confirmed it: say so instead of leaving a false claim
-      if (!error && !stopped && last?.role === 'assistant' && unbackedClaim(reply, okTools)) {
+      if (!error && !stopped && last?.role === 'assistant' && unbackedClaim(reply, okTools, readTools)) {
         // nothing has been shown or spoken yet: the claim is taken out before the reply is released, on voice and text alike
-        reply = stripClaims(reply);
+        reply = stripClaims(reply, readTools);
         last.content = reply;
         bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed' });
       }
       if (last?.role === 'assistant' && lookups.size) last.lookups = [...lookups.values()];
       sessions.save(s);
-      // Emission: the only point a model-composed reply reaches the user, after every check above passed. A stopped or failed turn emits nothing.
-      if (error) machine.to('FAILED');
+      // Emission: the only point a model-composed reply reaches the user, after every check above passed. A stopped or failed turn emits nothing,
+      // except a failed turn's own honest partial (out of time or steps): without it voice said only a generic failure. The machine cannot
+      // emit and then fail, so that turn's trace shows DONE with out.error set; the 'error' phase also marks it failed.
+      if (error && partial) commit(reply, 'answer');
+      else if (error) machine.to('FAILED');
       else if (superseded) machine.to('SUPERSEDED');
       else if (stopped) machine.to('STOPPED');
       else commit(reply, question ? 'confirm' : 'answer');
@@ -825,7 +883,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         const used = usage && Number.isFinite(usage.promptTokens)
           ? usage.promptTokens + (usage.completionTokens || 0)
           : Math.ceil((sentChars + reply.length) / CHARS_PER_TOKEN);
-        if (!stopped) bus.emit('context', { used, max: st.contextMax || null });
+        if (!stopped) bus.emit('context', { used, max: ctxMax() || null });
         if (!stopped) {
           const ms = Date.now() - t0;
           const evalMs = usage?.evalMs || (firstTokenAt ? Date.now() - firstTokenAt : 0);
@@ -850,7 +908,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         try { flight.s.messages.push(...flight.queue); sessions.save(flight.s); } catch (err) { bus.emit('log', { level: 'warn', text: `appended message lost: ${err.message}` }); }
       }
       flight = null;
-      if (current === ac) current = null;
+      if (current === ac) { current = null; currentLane = null; }
     }
   }
 
@@ -861,7 +919,9 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     return true;
   }
 
-  function stop() {
+  // stop({ local: true }): the PC's own wake, hotkey or barge-in ends a voice or text turn only; a running phone or Discord turn is someone else's
+  function stop({ local = false } = {}) {
+    if (local && currentLane === 'remote') return;
     if (current && !current.signal.aborted) current.abort('stop');
   }
 
@@ -870,6 +930,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
     append,
     stop,
     announce,
+    get busyLocal() { return current !== null && currentLane !== 'remote'; },   // a running turn the PC user owns (not a phone or Discord one)
     get busy() { return queue.active !== null || queue.pending > 0; },
     getLastGroups: sessionId => {
       if (sessionId !== undefined) return [...(lastGroups.get(sessionId) || [])];

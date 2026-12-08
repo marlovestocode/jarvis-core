@@ -272,7 +272,7 @@ test('a model that trickles tokens forever is ended by the turn budget with a cl
   assert.deepEqual([last.role, last.error, /ran out of time/.test(last.content)], ['assistant', 'Turn timed out', true]);
   const ph = of(events, 'turn.phase').map(e => e.phase);
   assert.deepEqual(ph.slice(-2), ['error', 'idle']);
-  assert.equal(of(events, 'token').length, 0, 'the gate released nothing: an out-of-time turn is a failed turn');
+  assert.deepEqual(of(events, 'token').map(e => e.text), [res.reply], 'the gate released the honest partial (wave 1 task 2): voice speaks it instead of a generic failure');
 }));
 
 test('the per-chunk timeout is kept: silence still ends the turn as "Model timed out" inside a longer budget', () => onFakeTime(async () => {
@@ -364,3 +364,20 @@ test('the wait for the first chunk is still bounded: by the per-chunk timeout (t
   const res = await drive(orc.send(s.id, 'hello', { source: 'voice' }));
   assert.equal(res.error, 'Model timed out');
 }));
+
+test('the system prompt sees each tool\'s own risk and untrusted flags, not only its schema', async () => {
+  const seen = [];
+  const tools = createToolRunner([
+    { name: 'get_time', description: 't', params: {}, async run() { return 'NOON'; } },
+    { name: 'read_clip', description: 'c', params: {}, untrusted: true, risk: 'safe', hint: 'read_clip: HINT', async run() { return 'x'; } },
+    { name: 'wipe_it', description: 'w', params: {}, risk: 'confirm', async run() { return 'y'; } },
+  ]);
+  const { orc, s } = setup(createFakeProvider([say('ok')]), { tools, orc: { ...TOOLS_ON, systemPrompt: ctx => { seen.push(ctx.tools); return 'SYS'; } } });
+  await orc.send(s.id, 'hi');
+  const byName = Object.fromEntries(seen[0].map(t => [t.name, t]));
+  assert.equal(byName.read_clip.untrusted, true);
+  assert.equal(byName.wipe_it.risk, 'confirm');
+  assert.equal(byName.get_time.untrusted, undefined);
+  assert.equal(byName.read_clip.hint, undefined, 'per-tool hints stay out (owner choice: flags only)');
+  assert.deepEqual(Object.keys(byName.get_time).sort(), ['description', 'name', 'params'], 'a plain tool passes as its spec');
+});

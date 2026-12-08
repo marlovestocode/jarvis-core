@@ -243,7 +243,7 @@ These rules are enforced in code, not only in the prompt.
 | **Ask before acting** | Risky tools need your own "yes". A confirmation carries an id and a fingerprint, so a stale "yes" cannot approve a different action. |
 | **No invented actions** | The claim guard corrects "I've opened…" when no tool did it this turn, in the reply and in the saved chat. |
 | **Undo** | File moves, renames, playlist edits and routines are journaled; effects survive a restart in `actions.log`. A timed-out write reports "unknown outcome" instead of a false failure. |
-| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
+| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). An unsure voice (not confidently matched, or the speaker model is missing with one person enrolled) gets the remote list with no chat history or personal context; an owner interrupting JARVIS is still treated as the owner. Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
 | **No secrets** | Memory refuses anything that looks like a password, key or card number. Tokens live in environment variables, never in config or logs. |
 | **Budgets** | Every long-lived part reports its memory; the watcher trims caches under pressure. |
 
@@ -344,6 +344,7 @@ Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change i
 | Key | Default | Meaning |
 |---|---|---|
 | `ollama.model` / `ollama.fastModel` | `jarvis-worker:latest` / `''` | main model and the small-talk model |
+| `ollama.numCtx` | `0` | context window sent to Ollama, 2048-131072; 0 = the Modelfile's num_ctx, else 8192 |
 | `ollama.auto` · `ollama.keepAlive` | `true` · `30m` | route each turn and decide on thinking; how long models stay in VRAM |
 | `engines` | `whisper` / `kokoro` / `whisper` | speech-to-text, voice, wake word engines |
 | `wakeEnabled` · `wakeInterrupt` | `false` · `now` | wake word; "Jarvis" while speaking cuts in now or after the sentence |

@@ -13,9 +13,15 @@ const CODE_TTL_MS = 5 * 60000;
 // What to say when a brain turn gave no reply. A turn that failed (Ollama down, timeout) says so, so the owner is not left with a line that looks like a personality.
 function brainFallback(r) {
   const err = String(r?.error ?? '').trim();
-  if (!err) return 'I have nothing to say to that.';
+  if (!err) return r?.stopped ? 'Stopped. Ask me again.' : 'I have nothing to say to that.';
   if (/ollama is not running/i.test(err)) return 'My language model is offline (Ollama is not running). Commands like `status`, `research`, `pause` and `help` still work.';
   return `I could not answer that: ${err.slice(0, 160)}`;
+}
+
+// What a finished brain turn says to the remote person: a stopped turn never sends its partial draft (it was not checked), only the stopped line.
+function turnReply(r) {
+  if (r?.stopped) return brainFallback({ stopped: true });
+  return r?.reply || brainFallback(r);
 }
 
 function createRemoteChat({ brain, status, research, pause, resume, now = Date.now, code = () => String(1000 + Math.floor(Math.random() * 9000)) } = {}) {
@@ -47,4 +53,4 @@ function createRemoteChat({ brain, status, research, pause, resume, now = Date.n
   return { handle, HELP };
 }
 
-module.exports = { createRemoteChat, brainFallback, CODE_TTL_MS };
+module.exports = { createRemoteChat, brainFallback, turnReply, CODE_TTL_MS };

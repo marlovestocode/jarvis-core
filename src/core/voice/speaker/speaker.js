@@ -9,7 +9,7 @@
 //     threshold AND ahead of every other person by speakerMargin) gives that person's role as the verdict; never a guess upward.
 //     verdict owner | resident | family | unsure | guest | null (audio too short). With two or more people enrolled an unsure voice is a
 //     guest (it could be anyone's), except a lenient confident owner match (the owner interrupting JARVIS).
-//     not enrolled / model missing / error → owner, ok:true (no gate); strict: only a non-lenient owner passes.
+//     not enrolled → owner, ok:true (no gate); enrolled but model missing / error → unsure, ok:false (limited tools); strict: only a non-lenient owner passes.
 //     a confident utterance is learned as a print of the person it matched (bounded per person, never replacing an enrolled print).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -147,15 +147,22 @@ function createSpeaker({ ort, modelPath, profileFile, getConfig = () => ({}), ex
     try { save(); } catch (err) { log('speaker save failed: ' + err.message); }
   }
 
+  let warned = false;
+  // model down: with 2+ people enrolled an unknown voice could be anyone's (guest, as when the model cannot tell people apart); one person: unsure
+  const downVerdict = () => (people().length > 1 ? 'guest' : 'unsure');
+  const warnDown = () => { if (!warned) { warned = true; log('speaker model unavailable: unknown voices get limited tools'); } };
+
   // lenient: slightly lower bars, for audio with JARVIS's own voice mixed in (interrupts while it speaks)
   async function verify(pcm, rate = RATE, { lenient = false, strict = false, learn: learnOpt = true } = {}) {
-    if (!enrolled() || !available()) return { ok: true, score: null, verdict: 'owner', reason: 'no gate' };
+    if (!enrolled()) return { ok: true, score: null, verdict: 'owner', reason: 'no gate' };
+    // voices are enrolled but the model is missing: an unknown voice must not pass as the owner. 'error:' keeps a strict (spoken yes) check failing closed
+    if (!available()) { warnDown(); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: speaker model unavailable' }; }
     const cfg = getConfig() || {};
     const shift = lenient ? 0.1 : 0;
     const threshold = r3(num(cfg.speakerThreshold, 0.45) - shift);
     const guestBelow = Math.min(r3(num(cfg.speakerGuestBelow, 0.30) - shift), threshold);
     let e;
-    try { e = await embed(pcm, rate); } catch (err) { return { ok: !strict, score: null, verdict: strict ? 'unsure' : 'owner', reason: 'error: ' + err.message }; }   // a broken model never locks the user out, but strict (a spoken yes) fails closed
+    try { e = await embed(pcm, rate); } catch (err) { warnDown(); return { ok: false, score: null, verdict: downVerdict(), reason: 'error: ' + err.message }; }   // a broken model is never the owner: 'unsure' (limited tools), or 'guest' with several people enrolled
     if (!e) return { ok: !strict, score: null, verdict: null, reason: 'too short' };
     const margin = num(cfg.speakerMargin, 0.10);
     // each person's score: the mean of their top 3 cosines

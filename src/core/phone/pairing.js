@@ -263,7 +263,7 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
     return publicDevice(device);
   }
 
-  const endSession = token => sessions.delete(token);
+  const endSession = token => { const s = sessions.get(token); sessions.delete(token); return s ? s.deviceId : null; };   // the device it belonged to (valid or expired), so a lock can end that phone's turn
   // a resident's panic button: only that person's sessions end
   const endPerson = person => { let n = 0; for (const [tok, s] of sessions) { const d = store.get().devices.find(x => x.id === s.deviceId); if (d && personOfDevice(d) === person) { sessions.delete(tok); n++; } } return n; };
   // panic lock and unpair-all: every open phone session ends now

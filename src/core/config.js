@@ -18,6 +18,7 @@ const DEFAULTS = Object.freeze({
     auto: true,                         // route per turn and decide thinking per question
     think: false,                       // thinking when auto is off
     keepAlive: '30m',                   // keep models in VRAM between questions
+    numCtx: 0,                          // context window sent to Ollama (2048-131072); 0 = the model's Modelfile num_ctx, else 8192
   }),
   startAtLogin: true,
   engines: Object.freeze({ stt: 'whisper', tts: 'kokoro', wake: 'whisper' }), // tts falls back Kokoro -> Piper -> Windows speech
@@ -175,6 +176,7 @@ function merge(raw) {
         else if (typeof d === 'number') out[key][k] = typeof sv === 'number' && Number.isFinite(sv) ? sv : d;
         else out[key][k] = typeof sv === typeof d ? sv : d;
       }
+      if (key === 'ollama' && !(Number.isInteger(out[key].numCtx) && out[key].numCtx >= 2048 && out[key].numCtx <= 131072)) out[key].numCtx = 0;   // out of range = automatic
       if (key === 'proactive') {
         for (const k of ['quietStart', 'quietEnd']) if (!HHMM.test(out[key][k])) out[key][k] = def[k];
         out[key].minGapSec = Math.round(Math.max(3, Math.min(120, out[key].minGapSec)));

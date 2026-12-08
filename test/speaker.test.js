@@ -67,7 +67,7 @@ test('speaker: enroll needs two clips of real speech; same voice passes, another
   assert.equal(fs.existsSync(file), false);
 });
 
-test('speaker: lenient lowers the bar by 0.1; too-short audio and model errors never lock the user out', async () => {
+test('speaker: lenient lowers the bar by 0.1; too-short audio is not judged; a model error is unsure (limited tools), never the owner', async () => {
   const voice = { dir: 5 };
   const sp = createSpeaker({ ort: fakeOrt(voice), modelPath: 'm', profileFile: tmpFile(), exists: () => true, getConfig: () => ({ speakerThreshold: 0.45 }) });
   await sp.enroll([{ pcm: secs(2), rate: 16000 }, { pcm: secs(2), rate: 16000 }]);
@@ -77,7 +77,7 @@ test('speaker: lenient lowers the bar by 0.1; too-short audio and model errors n
   assert.equal((await sp.verify(new Int16Array(2000), 16000)).ok, true);
   voice.fail = true;
   const broken = await sp.verify(secs(2), 16000);
-  assert.equal(broken.ok, true); assert.match(broken.reason, /boom/);
+  assert.equal(broken.ok, false); assert.equal(broken.verdict, 'unsure'); assert.match(broken.reason, /boom/);
 });
 
 test('enroll: speechClips drops quiet frames and cuts ~3 s clips; enrollVoice records, restores the mic and enrolls', async () => {

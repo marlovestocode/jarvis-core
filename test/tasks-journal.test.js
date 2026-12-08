@@ -166,18 +166,19 @@ test('step keys: two steps with the same call are two calls, not a duplicate; re
   } finally { rm(r.dir); }
 });
 
+// the tool is on the remote list on purpose: an unsure turn is default-deny, so a tool outside it would never reach the journal
 test('step keys: a guest or unsure turn is journaled too, by key only', async () => {
-  const r = rig({ toolOver: { timeoutMs: 1000 } });
+  const r = rig({ toolOver: { timeoutMs: 1000, name: 'set_reminder' } });
   try {
     r.counter.slow = false;
     const ctx = { turn: { tainted: false, speaker: 'unsure' }, ledger: r.ledger, sessionId: 'task:k1', turnId: 'k1', stepKey: 'k1:s1:1' };
-    await r.registry.run('send', { to: 'a' }, ctx);
-    const again = await r.registry.run('send', { to: 'a' }, ctx);
+    await r.registry.run('set_reminder', { to: 'a' }, ctx);
+    const again = await r.registry.run('set_reminder', { to: 'a' }, ctx);
     assert.equal(again.ledger, 'done');
     assert.equal(r.counter.n, 1);
     // a chat call from that speaker still skips the ledger
     const chat = { turn: { tainted: false, speaker: 'unsure' }, ledger: r.ledger, sessionId: 'task:k1' };
-    await r.registry.run('send', { to: 'a' }, chat);
+    await r.registry.run('set_reminder', { to: 'a' }, chat);
     assert.equal(r.counter.n, 2);
   } finally { rm(r.dir); }
 });
