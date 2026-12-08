@@ -63,6 +63,57 @@ function parseResearch(text) {
   return sources.length ? { sources, passages } : null;
 }
 
+// The sources a phone reply shows as cards under the answer (Android Chat.kt, Sources.kt): read back from this turn's own web_research and web_search
+// results, never from the reply. A research pack's sources that the reply cites by [n] (all of them when it cites none); a search's results whose site
+// the reply names (the first three when it names none). Only http(s) addresses; at most six, no repeats.
+const RESEARCH_SOURCE = /^\[(\d{1,2})\]\s*(.*?)\s+\(([^(),\s]+),[^()]*\)\s+(https?:\/\/\S+)\s*$/;
+const SEARCH_HEAD = /^(\d{1,2})\. (.*) \(([^()\s]+)\)$/;
+function sourcesOf(toolTexts = [], reply = '', max = 6) {
+  const said = String(reply || '');
+  const cited = new Set([...said.matchAll(/\[(\d{1,2})\]/g)].map(m => Number(m[1])));
+  const packs = [], found = [];
+  for (const t of toolTexts) {
+    const text = String(t || '');
+    if (text.startsWith('SOURCE DATA (web research:')) {
+      const list = [];
+      let inSources = false;
+      for (const line of text.split('\n')) {
+        if (line === 'Sources:') { inSources = true; continue; }
+        if (!inSources) continue;
+        if (!line.trim() || line === 'Passages:') break;
+        const m = RESEARCH_SOURCE.exec(line);
+        if (m) list.push({ n: Number(m[1]), title: m[2] || m[3], site: m[3], url: m[4] });
+      }
+      if (list.length) packs.push(list);
+    } else if (text.startsWith('SOURCE DATA (web search:')) {
+      const lines = text.split('\n'), list = [];
+      for (let i = 0; i < lines.length; i++) {
+        const m = SEARCH_HEAD.exec(lines[i]);
+        if (!m) continue;
+        const u = /^\s+(https?:\/\/\S+)\s*$/.exec(lines[i + 2] || '');
+        if (u) list.push({ title: m[2], site: m[3], url: u[1] });
+      }
+      const named = list.filter(s => said.toLowerCase().includes(s.site.toLowerCase().replace(/^www\./, '')));
+      found.push(...(named.length ? named : list.slice(0, 3)));
+    }
+  }
+  // with one pack the [n] numbers are its own; with several they are not, so every source of each pack is kept
+  for (const list of packs) {
+    const keep = packs.length === 1 && list.some(s => cited.has(s.n)) ? list.filter(s => cited.has(s.n)) : list;
+    found.unshift(...keep);
+  }
+  const out = [], seen = new Set();
+  for (const s of found) {
+    let u;
+    try { u = new URL(s.url); } catch { continue; }
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || seen.has(u.href)) continue;
+    seen.add(u.href);
+    out.push({ ...(s.n ? { n: s.n } : {}), title: String(s.title).replace(/\s+/g, ' ').trim().slice(0, 140), site: u.hostname.replace(/^www\./, ''), url: u.href.slice(0, 600) });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 function createWebTools({ web, research = null }) {
   const search = {
     name: 'web_search',
@@ -114,4 +165,4 @@ function createWebTools({ web, research = null }) {
   return [deep, search, open];
 }
 
-module.exports = { createWebTools, focusText, wrap, formatResearch, parseResearch };
+module.exports = { createWebTools, focusText, wrap, formatResearch, parseResearch, sourcesOf };

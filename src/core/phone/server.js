@@ -12,6 +12,7 @@
 //   POST /api/chat { text }            { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
 //                                      With Accept: application/x-ndjson: one JSON line per step ({ status: tool name, label }), then { reply }.
 //                                      Only the finished reply is ever sent: it is released by the turn's claim guard, never token by token.
+//                                      { reply, sources: [{ n?, title, site, url }] } when the turn searched the web: the pages it read, cards under the answer.
 //   POST /api/tile { kind }            { kind, ok, text, at } a home tile (tiles.js: a fixed table of read-only tools)
 //   POST /api/panic                    the phone's own lock-down button: every session ends and phone access pauses until the owner resumes it;
 //                                      the running turns end with it (owner: all phones' turns, a resident: her own phones'; abortTurns)
@@ -180,6 +181,10 @@ function createPhoneServer({
   // ...and only with a message about a drive: any other message's turn never gets it (the app checks too)
   const TRIP_WORDS = /\b(?:trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(?:ing)? to|from here)\b/i;
 
+  // the web pages a turn read, shown as cards under the answer: http(s) only, short fields, at most six
+  const sourcesOf = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.url === 'string' && /^https?:\/\/[^\s@/]+(?:\/\S*)?$/.test(x.url)).slice(0, 6)
+    .map(x => ({ ...(Number.isInteger(x.n) && x.n > 0 && x.n < 100 ? { n: x.n } : {}), title: String(x.title || x.site || '').slice(0, 140), site: String(x.site || '').slice(0, 80), url: x.url.slice(0, 600) }));
+
   async function runTurn(req, res, device, getText, extra = {}) {
     if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
     busy.add(device.id);
@@ -203,6 +208,7 @@ function createPhoneServer({
       const gone = new Promise(resolve => ac.signal.addEventListener('abort', () => resolve(null), { once: true }));
       const reply = await Promise.race([chat(text, device, onStatus, { ...extra, here: extra.here && TRIP_WORDS.test(text) ? extra.here : null }, ac.signal), gone]);
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });
+      if (reply && typeof reply === 'object') { const sources = sourcesOf(reply.sources); return finish({ reply: typeof reply.reply === 'string' ? reply.reply : '', ...(sources.length ? { sources } : {}) }); }
       return finish({ reply: typeof reply === 'string' ? reply : '' });
     } catch (err) {
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });
