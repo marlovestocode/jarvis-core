@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
@@ -321,6 +322,6 @@ private fun RadarFull(tiles: RadarTiles, player: RadarPlayer, info: RadarInfo?, 
 
 @Composable
 private fun RoundIcon(g: G, label: String, onClick: () -> Unit) {
-    Box(Modifier.tap(onClick = onClick).size(40.dp).clip(CircleShape).background(Color(0xCC0F1824)).border(1.dp, Hairline, CircleShape)
+    Box(Modifier.tap(onClick = onClick).minimumInteractiveComponentSize().size(40.dp).clip(CircleShape).background(Color(0xCC0F1824)).border(1.dp, Hairline, CircleShape)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { Glyph(g, Ink, 18.dp) }
 }

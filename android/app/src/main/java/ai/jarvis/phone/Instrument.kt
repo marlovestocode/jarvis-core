@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -251,11 +253,11 @@ private fun Rail(code: String, title: String, status: String, statusColor: Color
                 if (age.isNotEmpty() && age != "now") { Spacer(Modifier.width(6.dp)); Text(age, style = monoStyle(11.5f, p.mut), maxLines = 1) }
                 kebab()
             }
-            Text(title, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.semantics { heading() }, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    } else Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 14.dp, top = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    } else Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 14.dp, top = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         head(); Spacer(Modifier.width(8.dp))
-        Text(title, Modifier.weight(1f), style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink, letterSpacing = (-0.07).sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink, letterSpacing = (-0.07).sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         live()
         if (age.isNotEmpty() && age != "now") { Spacer(Modifier.width(8.dp)); Text(age, style = monoStyle(11.5f, p.mut), maxLines = 1) }
         kebab()
@@ -396,7 +398,7 @@ fun Switch(on: Boolean, label: String, onChange: (Boolean) -> Unit) {
     val x by animateFloatAsState(if (on) 1f else 0f, spring(0.55f, Spring.StiffnessMedium), label = "sw")
     val track by animateColorAsState(if (on) lerp(p.s3, p.accent, 0.3f) else p.s3, tween(300), label = "swt")
     val edge by animateColorAsState(if (on) p.accent.copy(alpha = 0.6f) else p.line2, tween(300), label = "swe")
-    Box(Modifier.tap(kind = TICK, scale = 0.94f) { onChange(!on) }.size(50.dp, 30.dp).clip(RoundedCornerShape(15.dp)).background(track).border(1.dp, edge, RoundedCornerShape(15.dp))
+    Box(Modifier.tap(kind = TICK, scale = 0.94f, role = Role.Switch) { onChange(!on) }.minimumInteractiveComponentSize().size(50.dp, 30.dp).clip(RoundedCornerShape(15.dp)).background(track).border(1.dp, edge, RoundedCornerShape(15.dp))
         .semantics { role = Role.Switch; contentDescription = label; toggleableState = androidx.compose.ui.state.ToggleableState(on) }) {
         Box(Modifier.offset(3.dp + 20.dp * x, 3.dp).size(22.dp).drawBehind {
             if (x > 0.5f) drawCircle(Brush.radialGradient(listOf(p.accent.copy(alpha = 0.5f), Color.Transparent), center, size.minDimension), size.minDimension)
@@ -433,7 +435,7 @@ fun Seg(options: List<String>, selected: Int, modifier: Modifier = Modifier, onP
             Row(Modifier.fillMaxSize()) {
                 options.forEachIndexed { i, o ->
                     val ink by animateColorAsState(if (i == selected) p.ink else p.mut, tween(250), label = "segi")
-                    Box(Modifier.weight(1f).fillMaxHeight().tap(kind = TICK, scale = 0.96f) { onPick(i) }.semantics { role = Role.Tab; this.selected = i == selected }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).fillMaxHeight().tap(kind = TICK, scale = 0.96f, role = Role.Tab) { onPick(i) }.semantics { role = Role.Tab; this.selected = i == selected }, contentAlignment = Alignment.Center) {
                         Text(o, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ink))
                     }
                 }
@@ -466,7 +468,7 @@ fun UnderlineTabs(options: List<String>, selected: Int, modifier: Modifier = Mod
         }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             options.forEachIndexed { i, o ->
                 val ink by animateColorAsState(if (i == selected) p.ink else p.mut, tween(200), label = "nt")
-                Box(Modifier.onGloballyPositioned { spots[i] = it.boundsInParent() }.tap(kind = TICK, scale = 0.95f) { onPick(i) }.height(44.dp).padding(horizontal = 12.dp)
+                Box(Modifier.onGloballyPositioned { spots[i] = it.boundsInParent() }.tap(kind = TICK, scale = 0.95f, role = Role.Tab) { onPick(i) }.heightIn(min = 44.dp).padding(horizontal = 12.dp)
                     .semantics { role = Role.Tab; this.selected = i == selected }, contentAlignment = Alignment.Center) {
                     Text(o, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ink), maxLines = 1)
                 }
@@ -596,7 +598,7 @@ private fun RowScope.DockTab(t: Tab, g: G, tab: Tab, dot: Boolean, onPick: (Tab)
     val ink by animateColorAsState(if (on) p.ink else p.mut, tween(250), label = "ti")
     val ic by animateColorAsState(if (on) p.accent else p.mut, tween(250), label = "tc")
     val shape = RoundedCornerShape(16.dp)
-    Box(Modifier.weight(1f).tap(kind = null, scale = 0.95f) { onPick(t) }.height(54.dp).clip(shape).background(bg).border(1.dp, edge, shape)
+    Box(Modifier.weight(1f).tap(kind = null, scale = 0.95f, role = Role.Tab) { onPick(t) }.height(54.dp).clip(shape).background(bg).border(1.dp, edge, shape)
         .drawWithContent { drawContent(); drawLine(Color.White.copy(alpha = 0.04f), Offset(16.dp.toPx(), 1f), Offset(size.width - 16.dp.toPx(), 1f), 1f) }
         .semantics { role = Role.Tab; selected = on; contentDescription = t.title + if (dot) ", new" else "" }, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

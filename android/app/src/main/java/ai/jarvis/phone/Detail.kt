@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -164,9 +165,9 @@ private fun PcDetail(state: AppState) {
             // .lg: tap a series to hide it
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 names.forEachIndexed { i, k ->
-                    Row(Modifier.tap(kind = TICK, scale = 0.94f) { on = on.toMutableList().also { it[i] = !it[i] } }.graphicsLayer { alpha = if (on[i]) 1f else 0.4f }
+                    Row(Modifier.tap(kind = TICK, scale = 0.94f, role = androidx.compose.ui.semantics.Role.Switch) { on = on.toMutableList().also { it[i] = !it[i] } }.graphicsLayer { alpha = if (on[i]) 1f else 0.4f }
                         .height(44.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp)
-                        .semantics { role = androidx.compose.ui.semantics.Role.Switch; selected = on[i]; contentDescription = "$k series" },
+                        .semantics { role = androidx.compose.ui.semantics.Role.Switch; toggleableState = androidx.compose.ui.state.ToggleableState(on[i]); contentDescription = "$k series" },
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(12.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(colors[i]))
                         Spacer(Modifier.width(6.dp))

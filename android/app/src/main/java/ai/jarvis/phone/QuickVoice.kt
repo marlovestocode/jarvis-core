@@ -277,7 +277,7 @@ private fun QuickLine(state: AppState, stage: QuickVoiceActivity.Stage, problem:
                     if (body.isNotBlank()) Text(body, Modifier.padding(top = 3.dp), maxLines = 4, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = if (heardStyle) p.mut else p.ink, fontStyle = if (heardStyle) FontStyle.Italic else FontStyle.Normal))
                 }
-                Box(Modifier.tap(scale = 0.88f, onClick = onClose).size(40.dp).semantics { contentDescription = "Close"; role = Role.Button }, contentAlignment = Alignment.Center) { Glyph(G.X, p.mut, 14.dp) }
+                Box(Modifier.tap(scale = 0.88f, onClick = onClose).size(48.dp).semantics { contentDescription = "Close"; role = Role.Button }, contentAlignment = Alignment.Center) { Glyph(G.X, p.mut, 14.dp) }
             }
         }
         Spacer(Modifier.height(6.dp))

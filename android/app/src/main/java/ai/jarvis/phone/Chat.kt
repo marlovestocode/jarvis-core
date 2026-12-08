@@ -78,6 +78,14 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
     val clip = LocalClipboardManager.current
     val haptic = rememberHaptics()
     val openedAt = remember { state.chat.lastOrNull()?.id ?: -1L }
+    // TalkBack hears the reply when it lands (unless Jarvis is already reading it aloud): the list scrolls, but nothing
+    // else tells a screen reader that a new message arrived.
+    val view = androidx.compose.ui.platform.LocalView.current
+    var wasThinking by remember { mutableStateOf(state.thinking) }
+    LaunchedEffect(state.thinking) {
+        if (wasThinking && !state.thinking && !state.readAloud) state.chat.lastOrNull()?.takeIf { !it.mine }?.let { @Suppress("DEPRECATION") view.announceForAccessibility("Jarvis: ${it.text}") }
+        wasThinking = state.thinking
+    }
     LaunchedEffect(state.chat.size, state.thinking, state.listening) { val n = list.layoutInfo.totalItemsCount; if (n > 0) list.animateScrollToItem(n - 1) }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -102,7 +110,7 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f))
                     else fadeIn(androidx.compose.animation.core.tween(320))) {
                     val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
-                    if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
+                    if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClickLabel = "Copy", onLongClick = copy))
                     else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.text?.let { q -> { haptic(TAP); state.send(q) } })
                 }
             }
@@ -153,7 +161,7 @@ private fun Composer(state: AppState, bottom: Int) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         androidx.compose.animation.AnimatedVisibility(text.isEmpty() && !state.thinking) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (s in SUGGEST) Box(Modifier.tap(scale = 0.95f) { state.send(s) }.height(44.dp).clip(RoundedCornerShape(12.dp)).background(p.s1).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
+                for (s in SUGGEST) Box(Modifier.tap(scale = 0.95f) { state.send(s) }.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(p.s1).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center) { Text(s, style = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp, color = p.ink), maxLines = 1) }
             }
         }
@@ -233,7 +241,7 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit, onRetry: (() 
 @Composable
 private fun Act(g: G, text: String, lit: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Row(Modifier.tap(enabled, kind = null, scale = 0.92f, onClick = onClick).height(44.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) p.accent.copy(alpha = 0.14f) else Color.Transparent)
+    Row(Modifier.tap(enabled, kind = null, scale = 0.92f, onClick = onClick).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) p.accent.copy(alpha = 0.14f) else Color.Transparent)
         .graphicsLayer { alpha = if (enabled) 1f else 0.4f }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Glyph(g, if (lit) p.accent else p.mut, 15.dp)
         Spacer(Modifier.width(6.dp))

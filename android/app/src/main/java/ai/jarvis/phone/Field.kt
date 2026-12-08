@@ -52,7 +52,9 @@ class Field {
     val anchors = HashMap<String, Rect>()
 
     private val pending = ArrayList<FloatArray>()
-    fun poke(x: Float, y: Float, amp: Float, rad: Float = 1.6f) = synchronized(pending) { pending.add(floatArrayOf(x, y, amp, rad)) }
+    /** True when system animations are off: the field holds still, and pokes and the unlock reveal do nothing. */
+    internal var still = false
+    fun poke(x: Float, y: Float, amp: Float, rad: Float = 1.6f) { if (!still) synchronized(pending) { pending.add(floatArrayOf(x, y, amp, rad)) } }
     /** A card's data changed: a pulse from its middle. */
     fun pulse(key: String) { anchors[key]?.let { poke(it.center.x, it.center.y, 1.6f, 2.2f) } }
     /** A tool step or a reply: a pulse from the mark. */
@@ -60,7 +62,7 @@ class Field {
     fun scrolled(dy: Float) { scrollV += dy }
     fun sweep(dir: Int) { sweepDir = dir; sweepX = if (dir > 0) 0f else w }
     /** Unlock: the field spreads out from the mark while one big wave rolls out with it. */
-    fun open() { reveal = 0f; revealing = true; pulseCore(2.6f) }
+    fun open() { if (still) return; reveal = 0f; revealing = true; pulseCore(2.6f) }
 
     internal var w = 0f; internal var h = 0f; internal var sp = 1f
     internal var cols = 0; internal var rows = 0
@@ -139,8 +141,11 @@ fun Backdrop(field: Field? = null, content: @Composable BoxScope.() -> Unit) {
     val p = LocalPalette.current
     val f = field ?: remember { Field() }
     val density = LocalDensity.current
-    LaunchedEffect(f) {
+    val motion = rememberMotionOn()
+    f.still = !motion
+    LaunchedEffect(f, motion) {
         val t0 = withFrameNanos { it }; var last = t0
+        if (!motion) { f.frame.intValue++; return@LaunchedEffect }
         // the field runs at 60 Hz whatever the screen's rate: half the work on a 120 Hz phone, and the UI keeps its full rate
         while (true) withFrameNanos { now -> if (now - last >= 15_500_000L) { f.tick((now - t0) / 1e9f, ((now - last) / 1e9f).coerceAtMost(0.05f)); last = now } }
     }
