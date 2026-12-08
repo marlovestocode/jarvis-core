@@ -72,6 +72,7 @@
 /** @typedef {{ topic: string, [k: string]: unknown }} StockmanEvent  StockMan to jarvis (stockman/jarvis/link.js) */
 /** @typedef {{ op: 'plan' | 'update' | 'clear' | 'show' | 'fly', rev: number }} TripEvent  trip service (trips/service.js); the envelope id is the plan id; never a place or an address */
 /** @typedef {{ rev: number }} CommuteEvent  trip service: the commute changed, GET /ai/commute has it */
+/** @typedef {{ kind: 'correction' | 'repeat' | 'stop' | 'guard-rewrite' | 'ask-back' }} SignalEvent  a count-only failure signal (metrics/signals.js); never text */
 
 /**
  * Event type to payload (without the envelope). A type missing here is not on the bus today.
@@ -112,6 +113,7 @@
  *   'stockman': StockmanEvent,
  *   'trip': TripEvent,
  *   'commute': CommuteEvent,
+ *   'signal': SignalEvent,
  * }} BusEventMap
  */
 

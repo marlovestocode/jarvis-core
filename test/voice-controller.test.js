@@ -451,6 +451,8 @@ for (const said of ['Jarvis stop', "Jarvis, that's enough.", 'Jarvis, shut up', 
     assert.equal(states(s.events).at(-1), 'idle');
     await tick(100);
     assert.deepEqual(s.orc.sends, ['what is the weather']);
+    // one count-only failure signal (metrics/signals.js), carrying no words
+    assert.deepEqual(s.events.filter(e => e.type === 'signal').map(({ kind, source, text }) => ({ kind, source, text })), [{ kind: 'stop', source: 'voice', text: undefined }]);
   });
 }
 

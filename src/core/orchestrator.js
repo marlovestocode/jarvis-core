@@ -136,6 +136,7 @@ const { plan } = require('./brain/plan');
 const { instant } = require('./brain/instant');
 const { resolveSelection: resolveSelectionDefault, looksUnsure, ACT_MIN } = require('./skills/discover');
 const { speakerReason } = require('./tools/speaker');
+const { createSignalDetector, asksBack } = require('./metrics/signals');
 const { runRound } = require('./tools/round');
 const { budgetFor, isDeliberateRepeat, createProgress, closeRivals, OFF } = require('./tools/progress');
 const { parallelSafe, toolContract } = require('./skills/toolcards');
@@ -187,6 +188,7 @@ function toolLabel(name, args) {
 function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeoutMs = 60000, maxToolRounds = 5, turnBudgetMs = {}, statusTtlMs = STATUS_TTL_MS, queueWaitMs = {}, systemPrompt, stamp, route, selectGroups, promptInfo = () => ({}), fastPath, rankTools = null, learnTool = null, onQuestionLost = () => {}, memoryBlock = null, context: assembler = null, live = null, catalog = null, resolveSelection = resolveSelectionDefault, embed = null, toolIndex = null, intelligence = {}, ledger = null, workmem = null, viewState = null, sessionsFor = null }) {
   if (intelligence === false) intelligence = OFF;   // the old loop, exactly
   else if (!intelligence) intelligence = {};
+  const signals = createSignalDetector();   // count-only failure signals (metrics/signals.js): token sets of the last 2 owner turns, never text
   const warner = createWarner({ bus });   // one per orchestrator: a stage that degrades every turn warns once in a while, not every turn
   const status = createStatusStage({ ttlMs: statusTtlMs });
   // what the stages read (they import nothing from skills/ or brain/: the typed turn/** code stays free of their untyped imports)
@@ -378,6 +380,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         warner.soft('memory', 'Memory could not read the new message', () => memoryBlock.onUserMessage({ text: String(text), lastIds: lastRecall?.sessionId === s.id ? lastRecall.ids : [] }));   // memory must not break a turn
         lastRecall = null;
       }
+      // before 'thinking', so the metrics stamp a correction or repeat with the turn it is about; the bus event carries no text
+      if (owner) for (const kind of signals.observe(text)) bus.emit('signal', { kind, source: origin });
       phase('thinking');
 
       // a short answer to JARVIS's own question ("10 minutes") is routed and matched together with the request it answers
@@ -865,6 +869,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
         reply = stripClaims(reply, readTools);
         last.content = reply;
         bus.emit('log', { level: 'warn', text: 'Reply claimed an action no tool confirmed' });
+        if (owner) bus.emit('signal', { kind: 'guard-rewrite', source: origin });
       }
       if (last?.role === 'assistant' && lookups.size) last.lookups = [...lookups.values()];
       sessions.save(s);
@@ -890,6 +895,8 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const lastTokens = usage?.completionTokens || 0;
           const tps = evalMs > 0 && lastTokens ? Math.round(lastTokens / (evalMs / 1000) * 10) / 10 : null;
           bus.emit('turn', { turnId, trace: machine.trace(), stages: pipe.trace(), provider: p.id, source, model, tier: hints?.tier || null, think: !!hints?.think, promptTokens, completionTokens, ms, tps, toolRounds });
+          // the model answered with a question and ran no tool (a clarify skill returned earlier and is counted as 'clarify')
+          if (owner && !toolRounds && asksBack(reply)) bus.emit('signal', { kind: 'ask-back', source: origin });
         }
         phase('idle');
       }

@@ -309,6 +309,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     bus.emit('wake', { text: said });
     if (STOP_WORDS.test(rest)) {                                    // "Jarvis, stop": now, mid-word
       bus.emit('log', { level: 'info', text: 'Stopped by voice: "' + said + '"' });
+      bus.emit('signal', { kind: 'stop', source: 'voice' });   // a count for metrics/signals.js; no words
       doCancel(PLAY);
       return 'Idle';
     }
