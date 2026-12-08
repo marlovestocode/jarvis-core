@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- AlertWatch: the background alert check keeps its schedule after the phone restarts -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -40,6 +42,8 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_paths" />
         </provider>
+        <!-- alerts while the app is closed (AlertWatch.kt): a periodic check with the widget key -->
+        <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->
         <receiver android:name=".LeaveAlarmReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">

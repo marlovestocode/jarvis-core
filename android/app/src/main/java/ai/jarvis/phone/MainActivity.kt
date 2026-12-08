@@ -87,6 +87,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
+        AlertWatch.schedule(applicationContext)   // alerts while the app is closed
         enableEdgeToEdge()
         setContent {
             val scope = rememberCoroutineScope()
