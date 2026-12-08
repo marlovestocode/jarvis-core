@@ -76,6 +76,15 @@
 //   POST /api/task/approve { id, challenge?, signature? }   needs 'plan' or 'resume': runs it; needs 'step': answers the waiting question yes
 //   POST /api/task/pause { id }   /api/task/cancel { id }   stop it (no fingerprint: stopping never acts)
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
+// Timers, alarms and reminders, one set for the PC and the phone (timers/sync.js, spec docs/specs/2026-12-08-phone-timers-sync.md). The phone rings
+// its copy itself, so these only keep the two lists the same. A resident's phone gets her own timers.
+//   POST /api/timers { ops?, follow? }             (unlocked) the phone's changes first, then { timers: [{ id, kind, label, due, repeat? }], at }
+//   POST /api/timers/sync { deviceId, challenge, signature, ops, follow? }   the same with the widget key, for the background check: ops is the
+//                                                  JSON text of the changes and the signature ('timers') covers its SHA-256; the list has no
+//                                                  labels ({ named }), since nothing personal goes out without the fingerprint
+//   POST /api/timers/ring { deviceId, challenge, signature, id, due }   as the phone's alarm goes off: { ring: 'phone' | 'pc' } ('pc': you are
+//                                                  at the PC and Jarvis said it there, so the phone stays quiet). Signed 'timers-ring' over "id:due".
+//   Both widget-key routes take their challenge from /api/widget/start.
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
 // extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
@@ -96,6 +105,8 @@ const os = require('node:os');
 const { REFUSAL } = require('./gate');
 const { NEEDS_OK } = require('../brain/guard');
 const { rpOf } = require('./pairing');
+const { b64u, sha256 } = require('./webauthn');
+const sha256u = text => b64u(sha256(Buffer.from(text, 'utf8')));
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47820;
@@ -153,6 +164,7 @@ function createPhoneServer({
   errors = null,
   memory = null,
   tasks = null,
+  timers = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -593,6 +605,30 @@ function createPhoneServer({
         const r = pairing.checkWidget(id, body, rp);
         if (!r.ok) { gate.strike(id, `widget read refused: ${r.why}`); return json(res, 401, { error: r.why }); }
         return json(res, 200, await widgetData(r.device));
+      }
+      case '/api/timers': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        if (body.ops !== undefined) timers.apply(device, body.ops);
+        return json(res, 200, timers.view(device, { labels: true, follow: body.follow !== false }));
+      }
+      case '/api/timers/sync': {
+        if (typeof body.ops !== 'string' || body.ops.length > 12000) return json(res, 400, { error: 'bad ops' });
+        const r = pairing.checkWidget(id, body, rp, 'timers', sha256u(body.ops));
+        if (!r.ok) { gate.strike(id, `timer sync refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        let ops;
+        try { ops = JSON.parse(body.ops); } catch { return json(res, 400, { error: 'bad ops' }); }
+        timers.apply(r.device, ops);
+        return json(res, 200, timers.view(r.device, { labels: false, follow: body.follow !== false }));
+      }
+      case '/api/timers/ring': {
+        const tid = String(body.id ?? '').slice(0, 40), due = Number(body.due);
+        const r = pairing.checkWidget(id, body, rp, 'timers-ring', `${tid}:${body.due}`);
+        if (!r.ok) { gate.strike(id, `timer ring refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 200, { ring: 'phone' });
+        return json(res, 200, { ring: timers.ask(r.device, { id: tid, due }) });
       }
       case '/api/weather': {
         const device = pairing.session(bearer(req), id);

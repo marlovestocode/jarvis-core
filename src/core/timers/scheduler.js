@@ -12,8 +12,12 @@ function createScheduler({ store, bus, now = Date.now, setTimer = setTimeout, cl
   let handle = null;
   let running = false;
 
+  const watchers = new Set();   // sync.js: told after every change, so a waiting phone hears of it
+  const changed = () => { for (const fn of watchers) { try { fn(); } catch { /* a watcher's own problem */ } } };
+
+  // phones: the phones that had it (sync.js), for who rings it
   function emit(t, missed) {
-    bus.emit('timer', { id: t.id, label: t.label, kind: t.kind, due: t.due, missed });
+    bus.emit('timer', { id: t.id, label: t.label, kind: t.kind, due: t.due, missed, ...(t.phones?.length ? { phones: t.phones } : {}) });
   }
 
   // fire everything due; missed = it came due while the app was not running
@@ -25,10 +29,12 @@ function createScheduler({ store, bus, now = Date.now, setTimer = setTimeout, cl
       // a repeating one is put back for its next occurrence, counted from now: a PC that was off fires it once, not once per missed day
       if (t.repeat) {
         const due = nextDue(t.repeat, now());
-        if (due) { try { store.add({ kind: t.kind, label: t.label, due, created: now(), repeat: t.repeat }); } catch (err) { log(`repeat of ${t.id} could not be saved: ${err.message}`); } }
+        // the same id (and the phones that have it), so a phone that rang it too keeps the same one
+        if (due) { try { store.add({ id: t.id, kind: t.kind, label: t.label, due, created: now(), repeat: t.repeat, phones: t.phones }); } catch (err) { log(`repeat of ${t.id} could not be saved: ${err.message}`); } }
       }
       n++;
     }
+    if (n) changed();
     return n;
   }
 
@@ -48,9 +54,25 @@ function createScheduler({ store, bus, now = Date.now, setTimer = setTimeout, cl
     return { fired, armed: store.list().length };
   }
 
-  function add({ kind, label = '', due, repeat }) {
-    const t = store.add({ kind, label: String(label || '').trim(), due, created: now(), ...(repeat ? { repeat } : {}) });
+  // id: a phone's own id for a timer it made (sync.js); otherwise the store makes one
+  function add({ id, kind, label = '', due, repeat, phones }) {
+    const t = store.add({ ...(id ? { id } : {}), kind, label: String(label || '').trim(), due, created: now(), ...(repeat ? { repeat } : {}), ...(phones ? { phones } : {}) });
     arm();
+    changed();
+    return t;
+  }
+
+  // a phone rang it already (sync.js 'done'): it leaves quietly, nothing on the bus. A repeating one moves to its next time.
+  function done(id) {
+    const t = store.get(id);
+    if (!t) return null;
+    store.remove(id);
+    if (t.repeat) {
+      const due = nextDue(t.repeat, Math.max(now(), t.due));
+      if (due) { try { store.add({ id: t.id, kind: t.kind, label: t.label, due, created: now(), repeat: t.repeat, phones: t.phones }); } catch (err) { log(`repeat of ${t.id} could not be saved: ${err.message}`); } }
+    }
+    arm();
+    changed();
     return t;
   }
 
@@ -67,6 +89,7 @@ function createScheduler({ store, bus, now = Date.now, setTimer = setTimeout, cl
     }
     for (const t of hit) store.remove(t.id);
     arm();
+    if (hit.length) changed();
     return hit;
   }
 
@@ -75,7 +98,8 @@ function createScheduler({ store, bus, now = Date.now, setTimer = setTimeout, cl
     if (handle !== null) { clearTimer(handle); handle = null; }
   }
 
-  return { start, add, cancel, list: () => store.list().sort((a, b) => a.due - b.due), stop };
+  return { start, add, cancel, done, mark: (id, phone) => store.mark?.(id, phone) === true, get: id => store.get(id),
+    onChange: fn => { watchers.add(fn); return () => watchers.delete(fn); }, list: () => store.list().sort((a, b) => a.due - b.due), stop };
 }
 
 module.exports = { createScheduler };
