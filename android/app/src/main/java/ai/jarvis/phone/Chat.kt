@@ -67,6 +67,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private val SUGGEST = listOf("How does my day look?", "Will it rain this week?", "How is my PC doing?", "Any reminders today?")
 
@@ -102,8 +116,12 @@ fun ChatScreen(state: AppState, top: Int, bottom: Int) {
                     androidx.compose.animation.scaleIn(spring(0.8f, Spring.StiffnessMediumLow), initialScale = 0.95f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f))
                     else fadeIn(androidx.compose.animation.core.tween(320))) {
                     val copy = { clip.setText(AnnotatedString(m.text)); haptic(CONFIRM) }
-                    if (m.mine) MineBubble(m.text, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
-                    else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.text?.let { q -> { haptic(TAP); state.send(q) } })
+                    if (m.mine) MineBubble(m.text, m.photo, Modifier.combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = {}, onLongClick = copy))
+                    else ReplyCard(state, m, onCopy = copy, onRetry = state.chat.takeWhile { it.id != m.id }.lastOrNull { it.mine && it.text != "…" }?.let { q ->
+                        // a photo question asks again with the same picture while it is still in memory
+                        if (q.photo != null) { if (state.canRetryPhoto(q.id)) ({ haptic(TAP); state.retryPhoto(q.id); Unit }) else null }
+                        else ({ haptic(TAP); state.send(q.text) })
+                    })
                 }
             }
             if (state.listening) item(key = "listening") {
@@ -147,26 +165,88 @@ private fun Composer(state: AppState, bottom: Int) {
     var text by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(state.draft) { state.draft?.let { text = it; state.draft = null } }
-    val send = { if (text.isNotBlank() && !state.thinking) { haptic(TAP); state.send(text); text = "" } }
+    // a photo to ask about: the JPEG for the PC and a small copy for the box and the bubble (memory only)
+    var photo by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
+    var tray by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shot by remember { mutableStateOf<File?>(null) }
+    fun take(uri: Uri, temp: File?) {
+        opening = true
+        scope.launch {
+            val got = withContext(Dispatchers.Default) { runCatching { photoJpeg(ctx, uri)?.let { it to photoThumb(ctx, uri) } }.getOrNull() }
+            temp?.delete()   // the camera's file never stays on the phone
+            opening = false
+            if (got == null) state.note = "That photo could not be opened." else photo = got
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot; shot = null
+        if (ok && f != null) take(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f), f) else f?.delete()
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) take(uri, null) }
+    val snap = {
+        tray = false; haptic(TAP)
+        val f = File(File(ctx.cacheDir, "receipts").apply { mkdirs() }, "chat-photo.jpg").apply { delete() }
+        shot = f
+        camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
+    }
+    val pick = { tray = false; haptic(TAP); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val send = {
+        val ph = photo
+        if (!state.thinking && (ph != null || text.isNotBlank())) {
+            haptic(TAP)
+            if (ph != null) { state.askPhoto(ph.first, ph.second, text); photo = null } else state.send(text)
+            text = ""
+        }
+    }
     // .composer: suggestions over the box, on a fade so messages dissolve under it instead of colliding with it
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to p.bg, 1f to p.bg)).padding(bottom = bottom.dp, top = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        androidx.compose.animation.AnimatedVisibility(text.isEmpty() && !state.thinking) {
+        // the photo button's two ways in, where the suggestions sit
+        androidx.compose.animation.AnimatedVisibility(tray && !state.thinking) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PhotoWay(G.Camera, "Take a photo", Modifier.weight(1f), snap)
+                PhotoWay(G.Image, "Choose a photo", Modifier.weight(1f), pick)
+            }
+        }
+        photo?.let { ph ->
+            Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    ph.second?.let { Image(it, "The photo to ask about", Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
+                        ?: Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(p.s2))
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(if (text.isBlank()) "Ask about it, or just send and Jarvis says what it sees." else "Jarvis will look at the photo and answer.",
+                    Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut))
+                Box(Modifier.tap(kind = null, scale = 0.88f) { haptic(TICK); photo = null }.size(44.dp).semantics { contentDescription = "Remove the photo" }, contentAlignment = Alignment.Center) {
+                    Glyph(G.X, p.mut, 16.dp)
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(text.isEmpty() && !state.thinking && !tray && photo == null) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (s in SUGGEST) Box(Modifier.tap(scale = 0.95f) { state.send(s) }.height(44.dp).clip(RoundedCornerShape(12.dp)).background(p.s1).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center) { Text(s, style = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp, color = p.ink), maxLines = 1) }
             }
         }
         Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.s2).border(1.dp, if (focused) p.accent.copy(alpha = 0.55f) else p.line2, RoundedCornerShape(20.dp))
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val canPhoto = !state.thinking && !opening
+            Box(Modifier.tap(enabled = canPhoto, kind = null, scale = 0.88f) { haptic(TAP); tray = !tray }.size(44.dp).graphicsLayer { alpha = if (canPhoto) 1f else 0.4f }
+                .semantics { contentDescription = if (photo != null) "Change the photo" else "Ask about a photo" }, contentAlignment = Alignment.Center) {
+                Glyph(G.Camera, if (tray || photo != null) p.accent else p.mut, 20.dp)
+            }
+            Spacer(Modifier.width(4.dp))
             Box(Modifier.weight(1f).heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text("Message Jarvis", style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = p.fnt))
+                if (text.isEmpty()) Text(if (opening) "Opening the photo…" else if (photo != null) "Ask about this photo" else "Message Jarvis", style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = p.fnt))
                 BasicTextField(text, { text = it.take(2000) }, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 22.sp, color = p.ink), cursorBrush = SolidColor(p.accent), maxLines = 6,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                     modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.padding(vertical = 9.dp))
             }
             Spacer(Modifier.size(8.dp))
-            val ready = text.isNotBlank() && !state.thinking
+            val ready = (text.isNotBlank() || photo != null) && !state.thinking && !opening
             Box(Modifier.tap(enabled = ready, kind = null, scale = 0.88f) { send() }.size(44.dp).graphicsLayer { alpha = if (ready) 1f else 0.35f }.clip(RoundedCornerShape(14.dp)).background(p.accent)
                 .semantics { contentDescription = "Send" }, contentAlignment = Alignment.Center) {
                 Glyph(G.Up, p.accInk, 20.dp, stroke = 2.2f)
@@ -183,11 +263,31 @@ private val HIS = RoundedCornerShape(6.dp, 20.dp, 20.dp, 20.dp)
 private val TIME = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
 
 @Composable
-private fun MineBubble(text: String, modifier: Modifier) {
+private fun MineBubble(text: String, photo: ImageBitmap?, modifier: Modifier) {
     val p = LocalPalette.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Text(text, modifier.widthIn(max = maxWidth * 0.82f).clip(MINE).background(androidx.compose.ui.graphics.lerp(p.s2, p.accent, 0.16f)).border(1.dp, p.accent.copy(alpha = 0.34f), MINE)
-            .padding(horizontal = 16.dp, vertical = 12.dp), style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = p.ink))
+        val bubble = Modifier.widthIn(max = maxWidth * 0.82f).clip(MINE).background(androidx.compose.ui.graphics.lerp(p.s2, p.accent, 0.16f)).border(1.dp, p.accent.copy(alpha = 0.34f), MINE)
+        if (photo == null) Text(text, modifier.then(bubble).padding(horizontal = 16.dp, vertical = 12.dp), style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = p.ink))
+        else Column(modifier.then(bubble).padding(6.dp), horizontalAlignment = Alignment.End) {
+            // the picture as taken, no taller than it is wide by more than 4:3, in the bubble's own corners
+            val ratio = (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(0.75f, 2f)
+            Image(photo, if (text.isBlank()) "Your photo" else "Your photo: $text", Modifier.width(220.dp).height(220.dp / ratio).clip(RoundedCornerShape(16.dp, 16.dp, if (text.isBlank()) 4.dp else 12.dp, 16.dp)),
+                contentScale = ContentScale.Crop)
+            if (text.isNotBlank()) Text(text, Modifier.widthIn(max = 220.dp).padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+                style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = p.ink))
+        }
+    }
+}
+
+// one of the photo button's two ways in: the camera, or the photo picker
+@Composable
+private fun PhotoWay(g: G, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(modifier.tap(kind = null, scale = 0.95f, onClick = onClick).height(44.dp).clip(RoundedCornerShape(12.dp)).background(p.s1).border(1.dp, p.line2, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Glyph(g, p.accent, 16.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp, color = p.ink), maxLines = 1)
     }
 }
 

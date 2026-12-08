@@ -221,7 +221,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         prefs.edit().remove("device").remove("weather").remove("wxDetail").remove("wxDetailAt").remove("pc").remove("resident").apply()
         WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
-        weather = null; weatherDetail = null; tiles.clear(); chat.clear()
+        weather = null; weatherDetail = null; tiles.clear(); chat.clear(); photoSent.clear()
         phase = Phase.Pair
     }
 
@@ -478,7 +478,45 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); return id }
+    /** The JPEG each recent photo question sent, by its message id, so Retry can send the same picture again. Memory only; the last few. */
+    private val photoSent = LinkedHashMap<Long, String>()
+
+    /**
+     * A photo and an optional question to the PC (POST /api/photo): the main local model looks at it in memory and answers.
+     * jpegB64 comes from photoJpeg (Photo.kt), thumb from photoThumb. Share to Jarvis can call this too.
+     */
+    fun askPhoto(jpegB64: String, thumb: androidx.compose.ui.graphics.ImageBitmap?, question: String) {
+        if (thinking) return
+        val q = question.trim().take(500)
+        val mine = add(true, q, photo = thumb)
+        photoSent[mine] = jpegB64
+        while (photoSent.size > 3) photoSent.remove(photoSent.keys.first())
+        thinking = true; step = "Looking at the photo"
+        scope.launch {
+            try {
+                // the PC gives the model 40 s; a cold model load can add more
+                val r = api.post("/api/photo", JSONObject().put("image", jpegB64).put("text", q), timeoutMs = 90000)
+                val reply = r.optString("reply").ifEmpty { r.optString("error", "No answer.") }
+                val rid = add(false, reply)
+                if (readAloud && r.optString("reply").isNotEmpty()) say(reply, rid)
+            } catch (e: Exception) {
+                onFail(e)
+                add(false, if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now.", notice = true)
+            } finally { thinking = false; step = "" }
+        }
+    }
+    /** Ask about the photo of message [id] again, if its picture is still in memory. */
+    fun retryPhoto(id: Long): Boolean {
+        val m = chat.firstOrNull { it.id == id } ?: return false
+        val jpeg = photoSent[id] ?: return false
+        askPhoto(jpeg, m.photo, m.text)
+        return true
+    }
+    fun canRetryPhoto(id: Long) = photoSent.containsKey(id)
+
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, photo: androidx.compose.ui.graphics.ImageBitmap? = null): Long {
+        val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, photo)); return id
+    }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) chat[i] = chat[i].copy(text = text) }
 
     // ---------- actions (owner-approved 2026-12-05): routines, lists, the trip ----------
