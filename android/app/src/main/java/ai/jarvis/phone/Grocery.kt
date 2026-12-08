@@ -189,7 +189,7 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
                 // the items, each with its best price
                 Spacer(Modifier.height(10.dp))
                 val items = state.listItems[l.name]
-                if (items == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium)
+                if (items == null) SkelRows("the ${l.name} list")
                 else if (items.isEmpty()) Text("Empty. Tap a usual item above, or say \"add my usual\".", style = MaterialTheme.typography.bodyMedium)
                 for (it in items.orEmpty()) ItemRow(state, l.name, it, pr?.items?.get(it))
 
@@ -250,7 +250,7 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
             val h = state.history[item]
             Column(Modifier.padding(start = 44.dp, bottom = 8.dp)) {
                 when {
-                    h == null -> Text("Loading…", style = MaterialTheme.typography.labelMedium)
+                    h == null -> SkelLines("$item's prices", listOf(0.7f, 0.55f), 10.dp)
                     h.buys.isEmpty() && h.regional == null -> Text("No price yet. Scan a receipt that has it, or tell Jarvis what it cost.", style = MaterialTheme.typography.labelMedium)
                     else -> {
                         for ((store, v, date) in h.buys.take(8)) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {

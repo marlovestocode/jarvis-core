@@ -397,10 +397,5 @@ fun SmartAlertsCard(on: List<AlertSwitch>, notificationsAllowed: Boolean, askNot
 // ---------- while the detail loads ----------
 @Composable
 fun WxSkeleton(title: String) {
-    val p = LocalPalette.current
-    val a by androidx.compose.animation.core.rememberInfiniteTransition(label = "sk").animateFloat(0.05f, 0.12f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
-    Panel("WX", title, Modifier.fillMaxWidth(), status = "Loading", statusColor = Sun) {
-        listOf(0.8f, 0.55f, 0.65f).forEach { f -> Box(Modifier.padding(vertical = 5.dp).fillMaxWidth(f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(p.ink.copy(alpha = a))) }
-    }
+    Panel("WX", title, Modifier.fillMaxWidth(), status = "Loading", statusColor = Sun) { SkelLines(title.lowercase(), listOf(0.8f, 0.55f, 0.65f)) }
 }

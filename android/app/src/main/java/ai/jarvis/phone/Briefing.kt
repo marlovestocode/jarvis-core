@@ -168,7 +168,7 @@ private fun BriefingCard(lines: List<BriefLine>, w: Weather?, title: String, onL
             }
         }
         if (lines.isEmpty()) {
-            Text("Getting this morning's picture from your PC…", Modifier.padding(end = 10.dp, bottom = 8.dp), style = TextStyle(fontSize = 15.sp, color = p.mut))
+            SkelLines("this morning's briefing", listOf(0.85f, 0.6f, 0.75f, 0.5f), 13.dp, Modifier.padding(end = 10.dp, bottom = 8.dp))
             return@Column
         }
         lines.forEachIndexed { i, l ->

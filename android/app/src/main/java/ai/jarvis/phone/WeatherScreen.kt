@@ -87,7 +87,12 @@ fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boole
                 alertPending: String? = null, alertNote: String? = null, onAlert: ((String, Boolean) -> Unit)? = null,
                 comfortShift: Int = 0, onComfort: ((Int) -> Unit)? = null) {
     if (w == null && d == null) {
-        Text(if (offline) "Your PC is offline, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
+        if (offline) Text("Your PC is offline, and there is no saved weather yet.", style = MaterialTheme.typography.bodyMedium)
+        else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // the page's own shape while the first forecast comes: now, then the cards
+            Panel("WX", "Now", Modifier.fillMaxWidth(), status = "Loading", statusColor = Sun) { SkelReading("the weather") }
+            WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?")
+        }
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

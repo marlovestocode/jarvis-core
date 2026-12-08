@@ -133,6 +133,27 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             if (weatherDetail == null) weatherDetail = d
         }
     }
+    /** The last answer of each panel (Loading.kt), so nothing opens on a skeleton when it has been seen before. */
+    private val snaps = SnapStore(appCtx)
+    private suspend fun loadSnaps() {
+        class Saved(val tiles: Map<String, Tile>, val lists: List<ListInfo>?, val routines: List<Routine>?, val trip: TripInfo?, val items: Map<String, Pair<List<String>, PricedList?>>)
+        val s = withContext(Dispatchers.Default) {
+            runCatching {
+                val tiles = listOf("alerts", "news", "lists").mapNotNull { k -> snaps.get("tile:$k", SnapAge.DAY)?.let { (j, _) -> k to Tile(k, true, j.optString("text"), j.optString("source"), j.optLong("at")) } }.toMap()
+                val items = snaps.keys("list:").mapNotNull { n -> snaps.get("list:$n", SnapAge.WEEK)?.let { (j, _) -> n to (j.optJSONArray("items").strings() to PricedList.parse(j)) } }.toMap()
+                Saved(tiles, snaps.get("lists", SnapAge.WEEK)?.first?.let { ListInfo.parse(it) }, if (resident) null else snaps.get("routines", SnapAge.WEEK)?.first?.let { Routine.parse(it) },
+                    snaps.get("trip", SnapAge.DAY)?.first?.let { TripInfo.parse(it) }, items)
+            }.getOrNull()
+        } ?: return
+        // a fresh answer from the PC that landed first is kept
+        s.tiles.forEach { (k, t) -> if (tiles[k] == null) tiles[k] = t }
+        if (lists.isEmpty()) s.lists?.let { lists.addAll(it) }
+        if (routines.isEmpty()) s.routines?.let { routines.addAll(it) }
+        if (trip == null) trip = s.trip
+        s.items.forEach { (n, v) -> if (listItems[n] == null) { listItems[n] = v.first; v.second?.let { if (priced[n] == null) priced[n] = it } } }
+    }
+    /** One News section's last answer, shown while the PC is asked again (empty section: the first one). */
+    fun newsSaved(section: String): JSONObject? = snaps.get("news:$section", SnapAge.DAY)?.first
     fun loadWeatherDetail() {
         if (detailLoading || phase != Phase.Ready) return
         detailLoading = true
@@ -293,6 +314,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         prefs.edit().remove("device").remove("weather").remove("wxDetail").remove("wxDetailAt").remove("pc").remove("resident").apply()
         WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
+        snaps.clear(); lists.clear(); listItems.clear(); priced.clear(); routines.clear(); trip = null
         weather = null; weatherDetail = null; tiles.clear(); chat.clear(); photoSent.clear()
         chatHistory.wipe(); convoId = newConvoId(); historyOpen = false
         phase = Phase.Pair
@@ -374,6 +396,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     "lists" -> tell("lists", "Changed", "Lists changed", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
                     "alerts" -> if (weather == null) tell("alerts", "New", "Alerts updated", plain(t.text).take(70))
                 }
+                if (kind != "pc" && t.ok) snaps.put("tile:$kind", JSONObject().put("text", t.text).put("source", t.source).put("at", t.at))
                 if (kind == "pc" && t.ok) {
                     prefs.edit().putString("pc", JSONObject().put("text", t.text).put("at", t.at).toString()).apply()
                     val m = meters(t.text).toMap()
@@ -560,7 +583,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         voiced > 0 || parts.isEmpty()
     }
     /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
-    private fun openGlobe() { scope.launch { runCatching { api.post("/api/trip") }.onSuccess { trip = TripInfo.parse(it); tripLoaded = true } }; GlobeNav.open = true }
+    private fun openGlobe() { scope.launch { runCatching { api.post("/api/trip") }.onSuccess { trip = TripInfo.parse(it); tripLoaded = true; snaps.put("trip", it) } }; GlobeNav.open = true }
     fun hush() { sayJob?.cancel(); voice.stopPlaying(); speakingId = null }
 
     // ---------- chat ----------
@@ -817,7 +840,12 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         return api.post("/api/trip")
     }
     /** One News section (empty: the first), from the PC: { sections, section, items }. */
-    suspend fun news(section: String): JSONObject = api.post("/api/news", JSONObject().put("section", section))
+    suspend fun news(section: String): JSONObject = api.post("/api/news", JSONObject().put("section", section)).also { j ->
+        if (!j.has("error") && (j.optJSONArray("items")?.length() ?: 0) > 0) {
+            snaps.put("news:$section", j)
+            j.optString("section").takeIf { it.isNotEmpty() && it != section }?.let { snaps.put("news:$it", j) }
+        }
+    }
     /** A road or traffic map tile (PNG) from the PC's tile cache. */
     suspend fun mapTile(layer: String, z: Int, x: Int, y: Int): ByteArray = api.postBytes("/api/map", JSONObject().put("layer", layer).put("z", z).put("x", x).put("y", y))
     /** The Weather page's radar (RadarArt.kt): frame times, storm cells and home. Home comes from the globe's pin when the answer has none. */
@@ -850,11 +878,16 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun loadActions() {
         scope.launch {
             if (resident) routines.clear()
-            else runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)) }.onFailure { onFail(it) }
-            runCatching { api.post("/api/lists") }.onSuccess { j -> lists.clear(); lists.addAll(ListInfo.parse(j)) }.onFailure { onFail(it) }
-            runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true }.onFailure { onFail(it) }
+            else runCatching { api.post("/api/routines") }.onSuccess { j -> routines.clear(); routines.addAll(Routine.parse(j)); snaps.put("routines", j) }.onFailure { onFail(it) }
+            runCatching { api.post("/api/lists") }.onSuccess { j ->
+                lists.clear(); lists.addAll(ListInfo.parse(j)); snaps.put("lists", j)
+                // a list that is gone on the PC goes from the phone too
+                val names = lists.map { it.name }.toSet()
+                snaps.keys("list:").filter { it !in names }.forEach { snaps.remove("list:$it"); listItems.remove(it); priced.remove(it) }
+            }.onFailure { onFail(it) }
+            runCatching { api.post("/api/trip") }.onSuccess { j -> trip = TripInfo.parse(j); tripLoaded = true; snaps.put("trip", j) }.onFailure { onFail(it) }
             val g = WidgetSnapshot.groceryList(lists.map { it.name })
-            if (g != null && listItems[g] == null) openList(g) else saveWidgetSnapshot()
+            if (g != null && g !in listsFresh) openList(g) else saveWidgetSnapshot()
         }
     }
     /** The personal widgets' snapshot (owner's choice A, 2026-12-06): saved only from what this unlocked session read. */
@@ -872,10 +905,12 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         val tripW = p?.leaveAt?.let { at -> WidgetSnapshot.Trip(p.dest, at, p.arriveAt, p.travelMin, p.delayMin, p.stops.size, p.advice ?: p.warnings.firstOrNull() ?: "") }
         scope.launch { runCatching { WidgetSnapshot.save(appCtx, grocery, leave, actions, tripW); updateAllWidgets(appCtx) } }
     }
+    /** Lists read from the PC since the app opened (the rest of listItems may be the saved copy). */
+    private val listsFresh = mutableSetOf<String>()
     fun openList(name: String) {
         scope.launch {
             runCatching { api.post("/api/list", JSONObject().put("name", name)) }
-                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it }; saveWidgetSnapshot() }
+                .onSuccess { j -> listItems[name] = j.optJSONArray("items").strings(); PricedList.parse(j)?.let { priced[name] = it }; listsFresh.add(name); snaps.put("list:$name", j); saveWidgetSnapshot() }
                 .onFailure { onFail(it) }
         }
     }
@@ -1288,6 +1323,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (phase == Phase.Locked) { error = "Can't reach the PC. Trying again…"; waitForPc() }
         else error = "Can't reach the PC. Check that Tailscale is on."
     }
+
+    // last: every list and map it fills is made by now
+    init { scope.launch { loadSnaps() } }
 }
 
 /** A tool step in plain words: "news_headlines · “homelessness”" → "Checking the news · “homelessness”". */

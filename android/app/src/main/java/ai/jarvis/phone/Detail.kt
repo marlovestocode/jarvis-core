@@ -141,7 +141,7 @@ private fun TextDetail(t: Tile?, kind: String = "", alertsOn: Boolean = false) {
     val p = LocalPalette.current
     Panel(CODES[kind] ?: "TXT", if (kind == "alerts") (if (alertsOn) "In effect" else "Storm alerts") else if (kind == "lists") "All lists" else "Detail", Modifier.fillMaxWidth(),
         status = if (t == null) "Loading" else "Synced", statusColor = if (t == null) Sun else Good, age = t?.let { ago(it.at) } ?: "") {
-        if (t == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut)) else { Rich(t.text); PanelFoot(if (t.source.isNotEmpty()) "from ${t.source}" else "from your PC", "updated ${ago(t.at)}") }
+        if (t == null) SkelLines(if (kind == "alerts") "storm alerts" else if (kind == "lists") "your lists" else "the details", listOf(0.9f, 0.7f, 0.8f, 0.5f)) else { Rich(t.text); PanelFoot(if (t.source.isNotEmpty()) "from ${t.source}" else "from your PC", "updated ${ago(t.at)}") }
     }
 }
 
@@ -160,7 +160,7 @@ private fun PcDetail(state: AppState) {
         val m = t?.let { meters(it.text) }.orEmpty().toMap()
         Panel("NOW", "Load now", Modifier.fillMaxWidth(), status = if (state.linked == false) "Offline" else if (t != null && System.currentTimeMillis() - t.at > PC_FRESH_MS) "Last seen" else if (state.pcHot.isNotEmpty()) "Busy" else "OK",
             statusColor = if (state.linked == false || state.pcHot.isNotEmpty()) Warn else Good, age = t?.let { ago(it.at) } ?: "") {
-            if (m.isEmpty()) Text(t?.text ?: "Loading…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
+            if (m.isEmpty()) { if (t == null) SkelGauges("the PC's load", 3, 78.dp) else Text(t.text, style = MaterialTheme.typography.bodyMedium.copy(color = p.mut)) }
             else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { names.forEachIndexed { i, k -> m[k]?.let { v -> Ring(k, v, 78.dp, if (k in state.pcHot) Warn else colors[i]) } } }
         }
         val h = state.pcHistory
@@ -272,18 +272,24 @@ private fun NewsDetail(state: AppState, ask: (String) -> Unit) {
     var failed by remember { mutableStateOf<String?>(null) }
     var old by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Int?>(null) }
+    fun take(j: org.json.JSONObject) {
+        val secs = j.optJSONArray("sections")
+        if (secs != null) sections = (0 until secs.length()).map { secs.optString(it) }
+        val a = j.optJSONArray("items")
+        items = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+            NewsStory(it.optString("title"), it.optString("source"), if (it.isNull("link")) null else it.optString("link"), if (it.isNull("published")) null else it.optString("published"), it.optString("summary"))
+        }
+    }
     LaunchedEffect(section) {
-        items = null; open = null
+        open = null
+        // the stories saved from last time show at once (greyed if the PC is offline); the PC's answer replaces them
+        val saved = state.newsSaved(section)
+        if (saved != null) take(saved) else items = null
         runCatching { state.news(section) }.onSuccess { j ->
-            val secs = j.optJSONArray("sections")
-            sections = if (secs == null) emptyList() else (0 until secs.length()).map { secs.optString(it) }
             if (section.isEmpty()) section = j.optString("section")
             failed = if (j.has("error")) j.optString("error") else null
-            val a = j.optJSONArray("items")
-            items = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
-                NewsStory(it.optString("title"), it.optString("source"), if (it.isNull("link")) null else it.optString("link"), if (it.isNull("published")) null else it.optString("published"), it.optString("summary"))
-            }
-        }.onFailure { e -> if (e is ApiError && e.status == 404) old = true else { failed = "News is not available right now."; items = emptyList() } }
+            if (saved == null || !j.has("error")) take(j)
+        }.onFailure { e -> if (e is ApiError && e.status == 404) old = true else { failed = "News is not available right now."; if (saved == null) items = emptyList() } }
     }
     if (old) { OldNews(state, ask); return }
     Column {
@@ -293,7 +299,7 @@ private fun NewsDetail(state: AppState, ask: (String) -> Unit) {
         Panel("NWS-04", what, Modifier.fillMaxWidth().padding(top = 8.dp), status = when { list == null -> "Loading"; list.isEmpty() -> "Empty"; else -> "${list.size} stories" },
             statusColor = if (list.isNullOrEmpty()) Sun else p.accent) {
             when {
-                list == null -> Text("Loading $what…", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
+                list == null -> SkelStories(what, 5)
                 list.isEmpty() -> Text(failed ?: "No stories in this section right now.", style = MaterialTheme.typography.bodyMedium.copy(color = p.mut))
                 else -> list.forEachIndexed { i, s ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))

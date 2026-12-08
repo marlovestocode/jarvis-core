@@ -227,7 +227,7 @@ private fun WeatherPanel(state: AppState, now: Long, scanning: Boolean, actions:
     val stale = w != null && now - w.at > 45 * 60_000
     Panel("WX-01", "Weather", Modifier.anchor("weather").expand("weather"), status = if (w == null) "Loading" else if (stale) "Not updated" else if (now - w.at < 2 * 60_000) "Live" else "", statusColor = if (stale || w == null) Sun else Good,
         age = w?.takeIf { now - it.at >= 2 * 60_000 }?.let { ago(it.at) } ?: "", onClick = { open("weather") }, actions = actions, lit = state.tags["weather"], scanning = scanning) {
-        if (w == null) { Text("Asking your PC for the forecast…", style = TextStyle(fontSize = 14.sp, color = p.mut)); return@Panel }
+        if (w == null) { SkelReading("the weather"); return@Panel }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text("${w.temp ?: "–"}°", style = TextStyle(fontSize = 40.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.6).sp, color = p.ink))
             Spacer(Modifier.width(12.dp))
@@ -326,7 +326,7 @@ private fun PcPanel(state: AppState, scanning: Boolean, actions: List<PanelActio
     val m = pc.m.toMap()
     Panel("SYS-02", "Workshop PC", modifier.anchor("pc").expand("pc"), compact = true, age = t?.let { ago(it.at) } ?: "", status = when { state.linked == false -> "Offline"; m.isEmpty() -> "…"; !pc.live -> "Last seen"; pc.hot.isNotEmpty() -> "Busy"; else -> "OK" },
         statusColor = when { state.linked == false || pc.live && pc.hot.isNotEmpty() -> Warn; !pc.live -> p.mut; else -> Good }, onClick = onClick, actions = actions, lit = state.tags["pc"], scanning = scanning) {
-        if (m.isEmpty()) { Text(t?.text?.let(::plain)?.take(80) ?: "Checking…", style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 4); return@Panel }
+        if (m.isEmpty()) { if (t == null) SkelGauges("the PC's load") else Text(plain(t.text).take(80), style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 4); return@Panel }
         Row(Modifier.fillMaxWidth().graphicsLayer { alpha = if (pc.live) 1f else 0.45f }, horizontalArrangement = Arrangement.SpaceBetween) {
             val cpu = m["CPU"] ?: 0; val ram = m["RAM"] ?: 0
             ArcGauge(cpu / 100f, "$cpu%", "CPU", size = 72.dp, color = p.accent, hot = "CPU" in state.pcHot, animate = rememberMotionOn())
@@ -390,7 +390,7 @@ private fun NewsPanel(state: AppState, scanning: Boolean, actions: List<PanelAct
     val top = t?.text?.let(::stories).orEmpty()
     Panel("NWS-04", "Headlines", Modifier.anchor("news").expand("news"), status = if (top.isEmpty()) "…" else "", statusColor = p.accent, age = t?.let { ago(it.at) } ?: "",
         onClick = { open("news") }, actions = actions, lit = state.tags["news"], scanning = scanning) {
-        if (top.isEmpty()) Text(t?.text?.let(::plain) ?: "Gathering headlines…", style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = p.ink), maxLines = 5, overflow = TextOverflow.Ellipsis)
+        if (top.isEmpty()) { if (t == null) SkelStories("headlines") else Text(plain(t.text), style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = p.ink), maxLines = 5, overflow = TextOverflow.Ellipsis) }
         top.take(3).forEachIndexed { i, s ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             Column(Modifier.fillMaxWidth().tap(scale = 0.98f) { ask("Tell me more about \"${s.title}\" (${s.source})") }.padding(top = if (i == 0) 0.dp else 10.dp, bottom = 10.dp)
@@ -427,7 +427,7 @@ private fun ListsPanel(state: AppState, scanning: Boolean, actions: List<PanelAc
                 Text(l.name.replaceFirstChar { it.uppercase() }, Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, color = p.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${l.count} item${if (l.count == 1) "" else "s"}", style = monoStyle(12.5f, p.mut))
             }
-        } else if (lines.isEmpty()) { Text(if (t == null) "Loading your lists…" else "Nothing on your lists.", style = TextStyle(fontSize = 14.sp, color = p.mut)); return@Panel }
+        } else if (lines.isEmpty()) { if (t == null) SkelRows("your lists") else Text("Nothing on your lists.", style = TextStyle(fontSize = 14.sp, color = p.mut)); return@Panel }
         else Text(lines.take(3).joinToString(" · "), style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, color = p.ink), maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (state.lists.size > 4) PanelFoot("+${state.lists.size - 4} more list${if (state.lists.size == 5) "" else "s"}", "Open ›")
     }
