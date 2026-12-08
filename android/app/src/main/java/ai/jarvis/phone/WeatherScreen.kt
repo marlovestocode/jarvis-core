@@ -69,14 +69,19 @@ fun WeatherScreen(state: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var allowed by remember { mutableStateOf(LeaveAlarm.allowed(ctx)) }
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { allowed = it }
-    WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed) {
-        ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-    }
+    // a change's answer stays on the card a few seconds
+    androidx.compose.runtime.LaunchedEffect(state.alertNote) { if (state.alertNote != null) { kotlinx.coroutines.delay(5000); state.alertNote = null } }
+    WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed,
+        askNotifications = { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+        alertPending = state.alertPending, alertNote = state.alertNote,
+        // owner only: a resident's phone gets no alertsOn from the PC, and never the switches
+        onAlert = if (state.resident) null else state::setAlert)
 }
 
 /** The page itself, from plain data (the previews and fixture checks call this). offline: the PC did not answer this time. */
 @Composable
-fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true, askNotifications: () -> Unit = {}) {
+fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true, askNotifications: () -> Unit = {},
+                alertPending: String? = null, alertNote: String? = null, onAlert: ((String, Boolean) -> Unit)? = null) {
     if (w == null && d == null) {
         Text(if (offline) "Your PC isn't answering, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
         return
@@ -94,7 +99,7 @@ fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boole
             QualityCard(d.confidence, d.trackRecord, d.changes, now, w?.unitT ?: "°F", w?.unitW ?: "mph")
             OfficialCard(d.official, d.discussion, now)
             d.sky?.let { SkyCard(it, now) }
-            d.alertsOn?.let { SmartAlertsCard(it, notificationsAllowed, askNotifications) }
+            d.alertsOn?.let { SmartAlertsCard(it, notificationsAllowed, askNotifications, alertPending, alertNote, if (offline) null else onAlert) }
         }
         val nws = (w?.alerts?.isNotEmpty() == true) || d?.official != null || d?.discussion != null || d?.outlook?.worthShowing == true
         Text("Weather data by Open-Meteo.com (CC BY 4.0)" + (if (nws) " · NWS / NOAA SPC" else ""), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
