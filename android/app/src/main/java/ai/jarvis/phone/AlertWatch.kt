@@ -112,6 +112,7 @@ object AlertWatch {
         p.edit().clear().apply()
         LiveStatus.stop(ctx)
         Nudges.clear(ctx)
+        Bell.forget(ctx)
     }
 
     // ---------- one check ----------
@@ -122,6 +123,8 @@ object AlertWatch {
         // smart reminders (Reminders.kt): where the phone is against home, on the phone only; then the home weather below
         Reminders.arm(ctx)
         runCatching { Reminders.checkPlace(ctx) }
+        // snoozed notifications (Bell.kt): one whose alarm was lost goes off now, the rest are set again
+        runCatching { Bell.rearm(ctx) }
         val feed = WidgetFeed.get(ctx, force = true) ?: return
         if (!feed.fresh) return   // the PC didn't answer: keep what is showing, an old read can't say an alert ended
         Reminders.checkWeather(ctx, feed)
@@ -135,7 +138,8 @@ object AlertWatch {
         plan.clear.forEach { nm.cancel(nwsId(it)) }
         // face down (Gestures.kt): one reading, only when there is something to show; severe alerts sound anyway
         val quiet = can && (plan.show.any { !it.severe } || (plan.inbox ?: 0) > 0) && Gestures.faceDownNow(ctx)
-        if (can) plan.show.forEach { showNws(ctx, nm, it, quiet && !it.severe) }
+        // muted from the bell (Bell.kt): that kind of alert stays out of the shade; severe ones always show
+        if (can) plan.show.filter { it.severe || !Bell.isMuted(ctx, nwsMute(it)) }.forEach { showNws(ctx, nm, it, quiet && !it.severe) }
         when {
             plan.inbox == 0 -> nm.cancel(ID_INBOX)
             plan.inbox != null && can -> showInbox(ctx, nm, plan.inbox, quiet)
@@ -156,6 +160,7 @@ object AlertWatch {
     }
 
     private fun nwsId(key: String) = ID_NWS + (key.hashCode() and 0x3ff)
+    private fun nwsMute(a: Nws) = Bell.nwsKey(a.event)
 
     private fun open(ctx: Context, place: String?, code: Int): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -172,7 +177,11 @@ object AlertWatch {
             .setCategory(if (a.severe) Notification.CATEGORY_ALARM else Notification.CATEGORY_RECOMMENDATION)
             .setContentTitle(a.event).setContentText(text).setShowWhen(true).setAutoCancel(true)
             .setContentIntent(open(ctx, "weather", 13)).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
+        val sent = Sent("nws" + a.key.hashCode(), BellSource.Nws, a.event, text, System.currentTimeMillis(), "weather",
+            if (a.severe) null else nwsMute(a), "${a.event} alerts", nwsId(a.key))
+        if (!a.severe) Bell.actions(ctx, b, sent)
         nm.notify(nwsId(a.key), (if (quiet) Gestures.hushed(b) else b).build())
+        Bell.record(ctx, sent)
     }
 
     private fun showInbox(ctx: Context, nm: NotificationManager, n: Int, quiet: Boolean) {

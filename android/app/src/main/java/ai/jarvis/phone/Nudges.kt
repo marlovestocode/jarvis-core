@@ -151,7 +151,8 @@ object Nudges {
         val leave = snap?.leave
         val soon = leave != null && leave.leaveAt - now in 0..(40 * MIN)
         if (!on || !LeaveAlarm.allowed(ctx)) return soon
-        val wanted = decide(now, samples, pc, feed.fresh && feed.pcUp, feed.hours, leave, snap?.at)
+        // a kind muted from the bell (Bell.kt) is never wanted, so it takes up none of the day's six
+        val wanted = decide(now, samples, pc, feed.fresh && feed.pcUp, feed.hours, leave, snap?.at).filterNot { Bell.isMuted(ctx, muteKey(it.kind)) }
         if (wanted.isEmpty()) return soon
         val day = java.time.LocalDate.now().toString()
         val today = if (p.getString("day", "") == day) p.getInt("today", 0) else 0
@@ -188,6 +189,13 @@ object Nudges {
         })
     }
 
+    /** The kind a nudge is for "don't tell me this again" (Bell.kt), and that kind in words for the Muted list. */
+    fun muteKey(k: Kind) = "nudge:" + k.name.lowercase()
+    fun muteLabel(k: Kind) = when (k) {
+        Kind.Leave -> "Leave early for traffic"; Kind.Rain -> "Rain on your way out"; Kind.Busy -> "PC working hard"
+        Kind.Hot -> "PC running hot"; Kind.Disk -> "PC disk nearly full"
+    }
+
     private fun show(ctx: Context, nm: NotificationManager, n: Nudge) {
         val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(WidgetNav.OPEN, n.kind.place).putExtra(WidgetNav.TOKEN, WidgetNav.token(ctx))
@@ -200,6 +208,9 @@ object Nudges {
             .setShowWhen(true).setAutoCancel(true).setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
         if (n.kind == Kind.Leave || n.kind == Kind.Rain) WidgetSnapshot.load(ctx)?.leave?.let { b.setTimeoutAfter((it.leaveAt + 10 * MIN - System.currentTimeMillis()).coerceAtLeast(MIN)) }
+        val sent = Sent("nudge:${n.key}", BellSource.Nudge, n.title, n.text, System.currentTimeMillis(), n.kind.place, muteKey(n.kind), muteLabel(n.kind), ID + n.kind.ordinal)
+        Bell.actions(ctx, b, sent)
         nm.notify(ID + n.kind.ordinal, b.build())
+        Bell.record(ctx, sent)
     }
 }

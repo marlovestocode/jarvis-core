@@ -161,6 +161,16 @@ class MainActivity : FragmentActivity() {
 enum class Tab(val title: String) { Home("Home"), Chat("Chat"), Do("Ops"), You("You") }
 
 // a Notice from the PC, dressed for the notification centre: its card's glyph and tone
+/** A notification Jarvis sent (Bell.kt), as a row in the bell: tap opens where it pointed, with snooze and mute. */
+private fun noteOf(s: Sent): Note {
+    val (g, c) = when (s.source) {
+        BellSource.Weather -> G.Cloud to Sun; BellSource.Nws -> G.Alert to Warn; BellSource.Nudge -> G.Spark to Color(0xFF4FE0FF)
+        BellSource.Reminder -> G.Clock to Good; BellSource.Place -> G.Pin to Color(0xFF7C9CFF)
+    }
+    return Note("b" + s.id, c, g, s.title, s.text, ago(s.shownAt).let { if (it == "now") "now" else "$it ago" }, s.open?.let { "bell:$it" },
+        snooze = true, mute = s.muteLabel.ifBlank { null }?.takeIf { s.mute != null })
+}
+
 private fun noteOf(n: Notice): Note {
     val (g, c) = when (n.key) { "weather" -> G.Cloud to Sun; "pc" -> G.Cpu to Color(0xFF4FE0FF); "news" -> G.News to Color(0xFF7C9CFF); "alerts" -> G.Alert to Warn; "lists" -> G.List to Good; else -> G.Spark to Muted }
     return Note("n${n.at}${n.key}", c, g, n.title, n.detail, ago(n.at).let { if (it == "now") "now" else "$it ago" }, n.key)
@@ -233,7 +243,12 @@ fun Shell(state: AppState) {
         chatSeen = state.chat.size
     }
     LaunchedEffect(tab) { unread.remove(tab); sub = null }
-    LaunchedEffect(layer) { if (layer == "nc") { state.notesSeen = System.currentTimeMillis(); state.weather?.alerts?.forEach { a -> (a.event + a.ends).let { if (it !in state.alertsSeen) state.alertsSeen.add(it) } } } }
+    // what Jarvis put in the shade (Bell.kt), read again when a check adds one or the bell opens
+    val bellVer = Bell.version
+    val sent = remember(bellVer, layer) { BellLog.visible(Bell.log(navCtx), System.currentTimeMillis()) }
+    val bellSeen = remember(bellVer, layer) { Bell.seen(navCtx) }
+    val mutedKinds = remember(bellVer) { Bell.muted(navCtx).toList() }
+    LaunchedEffect(layer) { if (layer == "nc") { state.notesSeen = System.currentTimeMillis(); Bell.markSeen(navCtx); state.weather?.alerts?.forEach { a -> (a.event + a.ends).let { if (it !in state.alertsSeen) state.alertsSeen.add(it) } } } }
     LaunchedEffect(Unit) {
         var seen = System.currentTimeMillis()
         snapshotFlow { state.tags.toMap() }.collect { m -> m.forEach { (k, v) -> if (v.second > seen) field.pulse(k) }; seen = System.currentTimeMillis() }
@@ -286,7 +301,7 @@ fun Shell(state: AppState) {
                                     }
                                 } }
                             }
-                            AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
+                            AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + sent.count { it.shownAt > bellSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
                                 onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, modifier = Modifier.align(Alignment.TopCenter))
                             val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
                             OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
@@ -329,9 +344,24 @@ fun Shell(state: AppState) {
                 DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; Feel.cue(Cue.Lock); state.lock() },
             ),
         ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
-        val notes = state.notes.map(::noteOf) + state.weather?.alerts.orEmpty().map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false) }
-        NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> see(if (k == "pc" && state.resident) "weather" else k) } },
-            onDismiss = { nt -> state.notes.removeAll { noteOf(it).id == nt.id } }, onClear = { state.notes.clear() }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
+        // the bell: what changed while the app was open and what Jarvis sent to the shade, newest first, then live storm alerts.
+        // A storm alert that is live shows once, as its live row, which can mute its kind unless it is severe.
+        val active = state.weather?.alerts.orEmpty()
+        val sentRows = sent.filterNot { s -> s.source == BellSource.Nws && active.any { it.event == s.title } }
+        val notes = (state.notes.map { it.at to noteOf(it) } + sentRows.map { it.shownAt to noteOf(it) }).sortedByDescending { it.first }.map { it.second } +
+            active.map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false,
+                mute = "${a.event} alerts".takeIf { !(a.severity.equals("Extreme", true) || a.severity.equals("Severe", true)) && !Bell.isMuted(navCtx, Bell.nwsKey(a.event)) }) }
+        val bellId = { nt: Note -> nt.id.removePrefix("b") }
+        NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> if (k.startsWith("bell:")) { layer = null; WidgetNav.pending = k.removePrefix("bell:") } else see(if (k == "pc" && state.resident) "weather" else k) } },
+            onDismiss = { nt -> if (nt.id.startsWith("b")) Bell.dismiss(navCtx, bellId(nt)) else state.notes.removeAll { noteOf(it).id == nt.id } },
+            onClear = { state.notes.clear(); Bell.clear(navCtx) }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter),
+            onSnooze = { nt, f -> haptic(TAP); Bell.snooze(navCtx, bellId(nt), f); state.toast("Snoozed until ${WidgetFeed.clock(BellLog.until(f, System.currentTimeMillis()))}") },
+            onMute = { nt ->
+                haptic(TAP)
+                val label = if (nt.id.startsWith("a")) nt.mute?.also { Bell.muteKey(navCtx, Bell.nwsKey(nt.title), it) } else Bell.mute(navCtx, bellId(nt))
+                if (label != null) state.toast("Muted: $label. Turn it back on under Muted.")
+            },
+            muted = mutedKinds, onUnmute = { k -> haptic(TAP); Bell.unmute(navCtx, k) })
         // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
         ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
         VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })

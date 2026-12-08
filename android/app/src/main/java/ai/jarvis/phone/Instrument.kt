@@ -703,10 +703,13 @@ private fun Modifier.slideIn(i: Int): Modifier = composed {
 }
 
 // ---------- .nc: the notification centre, dropping from the top ----------
-data class Note(val id: String, val tone: Color, val glyph: G, val title: String, val body: String, val time: String, val key: String?, val dismissible: Boolean = true)
+// [snooze] and [mute]: a notification Jarvis sent (Bell.kt) can come back later, or its kind can be muted ([mute] is that kind in words)
+data class Note(val id: String, val tone: Color, val glyph: G, val title: String, val body: String, val time: String, val key: String?, val dismissible: Boolean = true,
+    val snooze: Boolean = false, val mute: String? = null)
 
 @Composable
-fun NotificationCenter(visible: Boolean, notes: List<Note>, onOpen: (Note) -> Unit, onDismiss: (Note) -> Unit, onClear: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun NotificationCenter(visible: Boolean, notes: List<Note>, onOpen: (Note) -> Unit, onDismiss: (Note) -> Unit, onClear: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier,
+    onSnooze: (Note, SnoozeFor) -> Unit = { _, _ -> }, onMute: (Note) -> Unit = {}, muted: List<Pair<String, String>> = emptyList(), onUnmute: (String) -> Unit = {}) {
     val p = LocalPalette.current
     AnimatedVisibility(visible, modifier, enter = slideInVertically(tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.9f, 0.1f, 1f))) { -it },
         exit = slideOutVertically(tween(420)) { -it }) {
@@ -721,7 +724,8 @@ fun NotificationCenter(visible: Boolean, notes: List<Note>, onOpen: (Note) -> Un
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (notes.isEmpty()) Text("All caught up.", Modifier.fillMaxWidth().padding(20.dp), style = TextStyle(fontSize = 15.sp, color = p.mut, textAlign = TextAlign.Center))
-                    notes.forEachIndexed { i, n -> androidx.compose.runtime.key(n.id) { NoteRow(n, i, { onOpen(n) }, { onDismiss(n) }) } }
+                    notes.forEachIndexed { i, n -> androidx.compose.runtime.key(n.id) { NoteRow(n, i, { onOpen(n) }, { onDismiss(n) }, { f -> onSnooze(n, f) }, { onMute(n) }) } }
+                    if (muted.isNotEmpty()) MutedList(muted, onUnmute)
                 }
                 Box(Modifier.tap(scale = 0.9f, onClick = onClose).align(Alignment.CenterHorizontally).padding(top = 2.dp).size(120.dp, 44.dp).semantics { contentDescription = "Close notifications"; role = Role.Button },
                     contentAlignment = Alignment.BottomCenter) { Box(Modifier.size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(p.line2)) }
@@ -731,7 +735,7 @@ fun NotificationCenter(visible: Boolean, notes: List<Note>, onOpen: (Note) -> Un
 }
 
 @Composable
-private fun NoteRow(n: Note, i: Int, onOpen: () -> Unit, onDismiss: () -> Unit) {
+private fun NoteRow(n: Note, i: Int, onOpen: () -> Unit, onDismiss: () -> Unit, onSnooze: (SnoozeFor) -> Unit = {}, onMute: () -> Unit = {}) {
     val p = LocalPalette.current
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) { delay(120L + 45L * i.coerceAtMost(8)); a.animateTo(1f, tween(500, easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) }
@@ -747,12 +751,49 @@ private fun NoteRow(n: Note, i: Int, onOpen: () -> Unit, onDismiss: () -> Unit) 
                 Text(" · ${n.time}", style = monoStyle(11.5f, p.mut), maxLines = 1)
             }
             if (n.body.isNotEmpty()) Text(n.body, Modifier.padding(top = 2.dp), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (n.snooze || n.mute != null) NoteActions(n, onSnooze, onMute)
         }
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (n.dismissible) Box(Modifier.offset(10.dp, (-10).dp).tap(scale = 0.88f, onClick = onDismiss).size(44.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = "Dismiss ${n.title}"; role = Role.Button },
                 contentAlignment = Alignment.Center) { Glyph(G.X, p.mut, 16.dp) }
             else Text("ACTIVE", Modifier.padding(top = 2.dp, bottom = 8.dp).clip(RoundedCornerShape(6.dp)).background(n.tone.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp), style = monoStyle(10.5f, n.tone, FontWeight.Medium, 0.1f))
+        }
+    }
+}
+
+// Snooze and "don't tell me this again" under a notification Jarvis sent. Snooze opens its three times in place of the two.
+@Composable
+private fun NoteActions(n: Note, onSnooze: (SnoozeFor) -> Unit, onMute: () -> Unit) {
+    val p = LocalPalette.current
+    var picking by remember(n.id) { mutableStateOf(false) }
+    @Composable fun act(label: String, color: Color, desc: String, onClick: () -> Unit) =
+        Text(label, Modifier.tap(scale = 0.94f, onClick = onClick).minimumInteractiveComponentSize().semantics { contentDescription = desc }
+            .clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.1f)).padding(horizontal = 10.dp, vertical = 5.dp),
+            style = TextStyle(fontSize = 12.5f.sp, fontWeight = FontWeight.Medium, color = color), maxLines = 1)
+    Row(Modifier.padding(top = 2.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (picking) {
+            SnoozeFor.values().forEach { f -> act(f.label, p.accent, "Snooze ${n.title} for ${f.label}") { picking = false; onSnooze(f) } }
+            act("Cancel", p.mut, "Don't snooze") { picking = false }
+        } else {
+            if (n.snooze) act("Snooze", p.accent, "Snooze ${n.title}") { picking = true }
+            if (n.mute != null) act("Don't tell me this again", p.mut, "Stop: ${n.mute}", onMute)
+        }
+    }
+}
+
+// What was muted from the bell, each with a way to turn it back on.
+@Composable
+private fun MutedList(muted: List<Pair<String, String>>, onUnmute: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = 4.dp, end = 4.dp)) {
+        Text("MUTED", Modifier.padding(bottom = 4.dp).semantics { heading() }, style = monoStyle(11f, p.mut, FontWeight.Medium, 0.12f))
+        muted.forEach { (key, label) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = TextStyle(fontSize = 13.sp, color = p.ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Turn back on", Modifier.tap(scale = 0.94f) { onUnmute(key) }.minimumInteractiveComponentSize().semantics { contentDescription = "Turn back on: $label" }
+                    .padding(horizontal = 8.dp, vertical = 4.dp), style = TextStyle(fontSize = 12.5f.sp, fontWeight = FontWeight.Medium, color = p.accent))
+            }
         }
     }
 }
