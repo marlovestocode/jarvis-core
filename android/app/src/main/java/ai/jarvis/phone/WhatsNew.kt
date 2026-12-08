@@ -70,12 +70,15 @@ object WhatsNew {
     const val RELEASE = 1
     private const val KEY = "whatsNewSeen"
     /** At most this many cards at once, so a phone that missed several releases still gets a short tour. */
-    const val MAX = 7
+    const val MAX = 8
 
     val PAGES = listOf(
         TourPage(1, G.Sliders, "Settings, sorted",
             "You is now in five groups: look and feel, voice and controls, heads-ups, privacy, and this phone. The chips on top jump straight to one.",
             "settings:APR-02"),
+        TourPage(1, G.Home, "Home fits the moment",
+            "Your drive in the morning, the PC at your desk, a wind-down at night. The bell keeps every alert with snooze and mute, and the link sheet says why the PC is offline.",
+            null),
         TourPage(1, G.Mic, "Call him without opening the app",
             "Hold the side key, use the quick-settings tile, or long-press the icon. A line of light listens, stays lit for a follow-up, and the side key can read what's on screen.",
             "settings:HND-05"),
