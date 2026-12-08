@@ -111,6 +111,7 @@ object AlertWatch {
         nm?.cancel(ID_INBOX)
         p.edit().clear().apply()
         LiveStatus.stop(ctx)
+        Nudges.clear(ctx)
     }
 
     // ---------- one check ----------
@@ -141,7 +142,9 @@ object AlertWatch {
         p.edit().putStringSet("seen", if (can) alerts.map { it.key }.toSet() else seen - plan.clear).putInt("waiting", feed.waiting).apply()
         // the lock-screen live update (LiveStatus.kt): rain arriving or a storm ETA; while it is up the checks come every ~5 minutes
         val live = LiveStatus.updateWeather(ctx, feed.hours, alerts)
-        if (plan.soon || live) soon(ctx)
+        // proactive nudges (Nudges.kt): leave early for traffic, rain on the way out, the PC busy or hot; a close leave-by checks sooner
+        val near = runCatching { Nudges.check(ctx, feed, foreground()) }.getOrDefault(false)
+        if (plan.soon || live || near) soon(ctx)
     }
 
     private fun foreground(): Boolean {

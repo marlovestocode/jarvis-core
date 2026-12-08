@@ -180,6 +180,15 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
         }
         item { ErrorLogPanel(state, Modifier.rise(4, born)) }
         item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.runtime.LaunchedEffect(Unit) { Nudges.init(ctx) }
+            Panel("NDG-07", "Nudges", Modifier.rise(3, born), status = when { !Nudges.on -> "Off"; Nudges.quiet -> "On · quiet at night"; else -> "On" },
+                statusColor = if (Nudges.on) Good else p.mut) {
+                SetRow("Speak up when it helps", "Leave early when traffic is bad, rain when you head out, your PC working hard or running hot. A few a day at most.", Nudges.on, first = true) { haptic(TICK); Nudges.turnOn(ctx, it) }
+                if (Nudges.on) SetRow("Quiet hours", "Nothing from 10 PM to 7 AM, except a leave-by less than an hour away.", Nudges.quiet) { haptic(TICK); Nudges.turnQuiet(ctx, it) }
+            }
+        }
+        item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
