@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -165,7 +166,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     // reconnecting: the PC may be off or restarting when the app opens, or go away while it is open
     private val wake = Channel<Unit>(Channel.CONFLATED)   // a network change or coming to the front: retry now
     private var watcher: Job? = null
-    private var foreground = false
+    private var foreground by mutableStateOf(false)
     private var promptDue = false
     /** Bumped when the unlock prompt should come up by itself (the lock screen watches it). */
     var unlockNudge by mutableStateOf(0)
@@ -580,6 +581,22 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var tripLoaded by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
     var acting by mutableStateOf<String?>(null)
+
+    // a long task on the lock screen (LiveStatus.kt): a turn or routine still running 4 s after you leave the app
+    init {
+        scope.launch {
+            var since = 0L; var shown = false; var routine = false
+            androidx.compose.runtime.snapshotFlow { Triple(thinking || acting != null, LiveStatus.workLine(step, acting != null), foreground) }
+                .collectLatest { (busy, line, front) ->
+                    if (!busy) { if (shown || front) LiveStatus.finished(appCtx, background = shown && !front, routine = routine); shown = false; since = 0L; return@collectLatest }
+                    if (since == 0L) since = System.currentTimeMillis()
+                    routine = acting != null
+                    if (front) { if (shown) LiveStatus.clearWork(appCtx); shown = false; return@collectLatest }
+                    kotlinx.coroutines.delay((since + 4000 - System.currentTimeMillis()).coerceAtLeast(0))
+                    LiveStatus.working(appCtx, line, since); shown = true
+                }
+        }
+    }
 
     fun loadActions() {
         scope.launch {
