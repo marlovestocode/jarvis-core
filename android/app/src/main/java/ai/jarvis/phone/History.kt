@@ -64,6 +64,8 @@ fun HistoryScreen(state: AppState, top: Int, bottom: Int) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var jump by remember { mutableStateOf(-1) }
     BackHandler(open != null) { open = null }
+    // a chat picked in the search sheet: open it at the line that matched
+    LaunchedEffect(SearchNav.chat) { SearchNav.chat?.let { (id, line) -> jump = line; open = id; SearchNav.chat = null } }
     AnimatedContent(open, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "hist") { id ->
         val c = id?.let { i -> state.chatHistory.log.convos.firstOrNull { it.id == i } }
         if (c != null) Transcript(state, c, jump, top, bottom, onBack = { open = null })

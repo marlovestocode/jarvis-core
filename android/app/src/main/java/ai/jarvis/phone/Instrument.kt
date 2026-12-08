@@ -524,7 +524,7 @@ fun QuickAction(g: G, text: String, modifier: Modifier = Modifier, onClick: () -
 
 // ---------- .appbar: menu, the mark with JARVIS and the link line, notifications ----------
 @Composable
-fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell: () -> Unit, onLink: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell: () -> Unit, onLink: () -> Unit = {}, modifier: Modifier = Modifier, onSearch: (() -> Unit)? = null) {
     val p = LocalPalette.current
     Row(modifier.fillMaxWidth().background(Brush.verticalGradient(0f to p.bg, 0.9f to p.bg, 1f to p.bg.copy(alpha = 0f)))
         .statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -545,6 +545,8 @@ fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell
                 }
             }
         }
+        // one search across the app (SearchScreen)
+        if (onSearch != null) { IconBtn(G.Search, "Search", onClick = onSearch); Spacer(Modifier.width(8.dp)) }
         // the bell swings when a new notification arrives; the count stays on IconBtn's own badge
         IconBtn(G.Bell, "Notifications", badge, icon = { BellSwing(badge, p.mut, 20.dp, showBadge = false) }, onClick = onBell)
     }
