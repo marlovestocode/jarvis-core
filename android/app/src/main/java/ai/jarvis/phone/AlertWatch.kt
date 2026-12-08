@@ -118,8 +118,12 @@ object AlertWatch {
     suspend fun check(ctx: Context) {
         val app = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
         if (app.getString("device", null) == null || !Keys.exists()) { stop(ctx); return }
+        // smart reminders (Reminders.kt): where the phone is against home, on the phone only; then the home weather below
+        Reminders.arm(ctx)
+        runCatching { Reminders.checkPlace(ctx) }
         val feed = WidgetFeed.get(ctx, force = true) ?: return
         if (!feed.fresh) return   // the PC didn't answer: keep what is showing, an old read can't say an alert ended
+        Reminders.checkWeather(ctx, feed)
         val raw = ctx.getSharedPreferences("jarvis.widget", Context.MODE_PRIVATE).getString("raw", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = p.getStringSet("seen", emptySet())!!.toSet()

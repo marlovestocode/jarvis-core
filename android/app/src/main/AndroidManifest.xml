@@ -12,6 +12,8 @@
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- smart reminders (Reminders.kt): "when I get home" / "when I leave" while the app is closed. Home stays on the phone. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <application
         android:allowBackup="false"
@@ -98,6 +100,8 @@
         <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->
         <receiver android:name=".LeaveAlarmReceiver" android:exported="false" />
+        <!-- the proximity alert on home for smart reminders (Reminders.kt) -->
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
         <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
         <receiver android:name=".LiveStatusReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">

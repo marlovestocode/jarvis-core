@@ -88,8 +88,8 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
         // alerts while the app is closed, and the long-press shortcuts (weather, grocery add, briefing): system calls, so off the
-        // main thread and out of the first frame's way
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext) }
+        // main thread and out of the first frame's way. Reminders.arm: the home proximity alert, which Android drops on a restart
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -210,6 +210,7 @@ fun Shell(state: AppState) {
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
