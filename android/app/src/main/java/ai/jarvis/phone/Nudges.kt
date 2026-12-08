@@ -161,6 +161,7 @@ object Nudges {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return soon
         channel(nm)
         go.forEach { show(ctx, nm, it) }
+        Recap.note(ctx, Recap.Did.Nudge, go.size)   // the weekly recap's tally (Recap.kt)
         val keptSent = (sent + go.associate { it.key to now }).filterValues { now - it < 2 * 24 * HOUR }
         p.edit().putString("sent", keptSent.entries.joinToString(";") { "${it.key}=${it.value}" })
             .putString("day", day).putInt("today", today + go.count { !it.urgent }).putLong("lastAny", now).apply()

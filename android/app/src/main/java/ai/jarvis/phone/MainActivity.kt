@@ -200,6 +200,7 @@ fun Shell(state: AppState) {
         val place = WidgetNav.pending ?: return@LaunchedEffect
         WidgetNav.pending = null
         GlobeNav.open = false
+        RecapNav.open = false
         layer = null
         val (where, arg) = WidgetNav.split(place)
         when (where) {
@@ -215,6 +216,7 @@ fun Shell(state: AppState) {
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
             "you" -> { overlay = null; tab = Tab.You }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
+            "recap" -> { overlay = null; RecapNav.open = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -301,6 +303,10 @@ fun Shell(state: AppState) {
         androidx.compose.animation.AnimatedVisibility(GlobeNav.open, enter = fadeIn(tween(350)), exit = fadeOut(tween(250))) {
             TripGlobeScreen(state, onClose = { GlobeNav.open = false })
         }
+        // the weekly recap (RecapScreen): from the drawer or the Sunday notification
+        androidx.compose.animation.AnimatedVisibility(RecapNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            RecapScreen(state, onClose = { RecapNav.open = false })
+        }
         Scrim(layer != null) { layer = null }
         val go = { t: Tab -> layer = null; overlay = null; pick(t) }
         val see = { k: String -> layer = null; overlay = k }
@@ -310,6 +316,7 @@ fun Shell(state: AppState) {
                 DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
+                DrawerItem(G.Clock, "Your week", "WEEK", RecapNav.open) { layer = null; RecapNav.open = true },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
                 // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
                 if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },
