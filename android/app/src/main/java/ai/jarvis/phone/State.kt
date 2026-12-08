@@ -278,6 +278,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     /** The live chat's id in the history; a new one after "New chat" or a long break. */
     private var convoId = newConvoId()
     var historyOpen by mutableStateOf(false)
+    /** What you searched for lately (SearchScreen), newest first. Kept in memory only and gone when Jarvis locks. */
+    var recentSearches by mutableStateOf(listOf<String>())
 
     private var live: Job? = null
     private var backgroundAt = 0L
@@ -351,6 +353,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         live?.cancel()
         chatHistory.close()
         closeKnows()
+        recentSearches = emptyList(); SearchNav.open = false; SearchNav.chat = null
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
     }
@@ -1268,10 +1271,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     /** What just happened on the page ("Deleted.", a refusal in plain words); the page shows it under the title. */
     var knowsNote by mutableStateOf<String?>(null)
 
-    /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). */
-    fun openKnows() {
-        knowsOpen = true
-        if (resident || phase != Phase.Ready || knowsBusy) return
+    /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). show = false: only
+     *  fetches it (the search sheet searches it in place), and not again while it is already open. */
+    fun openKnows(show: Boolean = true) {
+        if (show) knowsOpen = true
+        if (resident || phase != Phase.Ready || knowsBusy || (!show && knows != null)) return
         knowsBusy = true; knowsNote = null
         scope.launch {
             try {

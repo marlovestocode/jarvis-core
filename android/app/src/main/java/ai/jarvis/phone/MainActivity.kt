@@ -227,6 +227,11 @@ fun Shell(state: AppState) {
             // a settings panel by its code (SettingsMap): the tour's Show me, app search
             "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
+            // from the search sheet (Search.kt): a saved chat at a line, Jarvis knows, or the sheet itself (settings use "settings")
+            "history" -> { overlay = null; tab = Tab.Chat; state.historyOpen = true
+                val id = arg.substringBeforeLast(':', arg); if (id.isNotBlank()) SearchNav.chat = id to (arg.substringAfterLast(':', "").toIntOrNull() ?: -1) }
+            "knows" -> { overlay = null; tab = Tab.You; if (!state.resident) state.openKnows() }
+            "search" -> { SearchNav.open = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -304,7 +309,8 @@ fun Shell(state: AppState) {
                                 } }
                             }
                             AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + sent.count { it.shownAt > bellSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
-                                onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, onLink = { haptic(TAP); layer = "link" }, modifier = Modifier.align(Alignment.TopCenter))
+                                onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, onLink = { haptic(TAP); layer = "link" }, modifier = Modifier.align(Alignment.TopCenter),
+                                onSearch = { haptic(TAP); SearchNav.open = true })
                             val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
                             OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp), onOpen = { haptic(TAP); layer = "link" })
                             if (!offBar) TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
@@ -318,12 +324,17 @@ fun Shell(state: AppState) {
         androidx.compose.animation.AnimatedVisibility(GlobeNav.open, enter = fadeIn(tween(350)), exit = fadeOut(tween(250))) {
             TripGlobeScreen(state, onClose = { GlobeNav.open = false })
         }
+        // one search across the app: over the tabs and cards, under the drawer, the share sheet and the voice line
+        androidx.compose.animation.AnimatedVisibility(SearchNav.open, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
+            SearchScreen(state, onClose = { SearchNav.open = false }, onGo = { place -> SearchNav.open = false; WidgetNav.pending = place })
+        }
         Scrim(layer != null) { layer = null }
         val go = { t: Tab -> layer = null; overlay = null; pick(t) }
         val see = { k: String -> layer = null; overlay = k }
         val ver = remember { runCatching { navCtx.packageManager.getPackageInfo(navCtx.packageName, 0).versionName }.getOrNull() ?: "" }
         Drawer(layer == "drawer", state, listOf(
             "Navigate" to listOfNotNull(
+                DrawerItem(G.Search, "Search", "FIND", SearchNav.open) { layer = null; SearchNav.open = true },
                 DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
