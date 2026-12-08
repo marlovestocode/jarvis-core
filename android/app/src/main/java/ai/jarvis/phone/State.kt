@@ -440,9 +440,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             val mine = add(true, "…")
             var planned = false
             var silent = false
+            var resend: String? = null
             try {
                 // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
+                    .put("localReminders", true)   // "remind me ... when I get home" comes back as words only; the phone keeps it
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) { replace(mine, h); lastHeard = h }; step = "Thinking" }
@@ -453,6 +455,17 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
                     chat.removeAll { it.id == mine }; keep()
                     if (!quick) toast("I didn't hear anything. Tap the mic to try again.")
+                    return@launch
+                }
+                if (last.optBoolean("local")) {
+                    // the PC heard a smart reminder and ran nothing: it is made here, on the phone (Reminders.kt)
+                    val heard = lastHeard
+                    val reply = Reminders.fromChat(appCtx, heard)
+                    if (reply == null) { chat.removeAll { it.id == mine }; keep(); resend = heard; return@launch }   // not one after all: ask the PC as typed
+                    val rid = add(false, reply)
+                    Feel.cue(Cue.Reply)
+                    lastReply = reply
+                    if (speak()) say(reply, rid)
                     return@launch
                 }
                 if (last.optBoolean("unsure")) {
@@ -476,7 +489,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
                 add(false, why, notice = true)
                 lastReply = why
-            } finally { thinking = false; step = "" }
+            } finally { thinking = false; step = ""; resend?.let { send(it) } }
         }
     }
     fun stopTalking() = voice.stop()
@@ -521,6 +534,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun send(text: String) {
         val q = text.trim()
         if (q.isEmpty()) return
+        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt)
+        Reminders.fromChat(appCtx, q)?.let { reply ->
+            if (thinking) return
+            add(true, q); Feel.cue(Cue.Send)
+            val rid = add(false, reply); Feel.cue(Cue.Reply)
+            if (readAloud && linked != false) say(reply, rid)
+            return
+        }
         if (linked == false && phase == Phase.Ready) { add(true, q, queued = true); Feel.cue(Cue.Send); wake.trySend(Unit); return }
         if (thinking) return
         val id = add(true, q)

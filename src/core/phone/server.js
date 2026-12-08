@@ -202,6 +202,7 @@ function createPhoneServer({
       const text = await getText(put);
       // null: getText already answered (Whisper was unsure; the phone asks the owner to check what it heard)
       if (text === null) return finish({ reply: '', unsure: true });
+      if (text === LOCAL) return finish({ reply: '', local: true });   // the phone handles it (a smart reminder)
       if (!text) return finish({ reply: '', heard: '', error: "I didn't catch that. Try again." });
       // the signal goes into the chat call (the orchestrator stops the turn); the race answers at once even if the chat does not look at it
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });   // ended while the words were still being heard
@@ -557,6 +558,9 @@ function createPhoneServer({
           const heard = String(r?.text || '').trim().slice(0, TEXT_MAX);
           // a guess Whisper is unsure of is not acted on: the phone shows it to fix or send ("playing a script to Dallas")
           if (heard && r.unsure) { line({ heard, unsure: true }); return null; }
+          // a smart reminder ("remind me to ... when I get home", "let me know when it stops raining"): the phone keeps it on
+          // the phone (Reminders.kt), so only the words go back and nothing runs here. Only when the phone says it can.
+          if (heard && body.localReminders === true && isPhoneReminder(heard)) { line({ heard, local: 'reminder' }); return LOCAL; }
           line({ heard });
           return heard;
         }, { here: hereOf(body.here) });
@@ -694,4 +698,11 @@ function wavBytes(pcm, rate) {
   return Buffer.concat([h, data]);
 }
 
-module.exports = { pcmOf, jpegOf, wavBytes, VOICE_RATE, VOICE_SEC, createPhoneServer, DEFAULT_PORT, HOST, STATIC, SECURITY_HEADERS, TEXT_MAX, PAUSED };
+// A smart reminder the phone keeps itself (android Reminders.kt parse): an ask and a trigger about home or rain. The phone checks
+// the words again and sends them back as a typed message if it can't make one, so loose here costs only a round trip.
+const LOCAL = Symbol('local');
+const REMINDER_ASK = /\b(?:remind me|ping me|notify me|let me know)\b/i;
+const REMINDER_ON = /\b(?:when|once|as soon as|after|before|if)\b.{0,40}\b(?:home|house|my place|leave|leaving|head out|rain\w*|dry)\b/i;
+function isPhoneReminder(text) { return REMINDER_ASK.test(text) && REMINDER_ON.test(text); }
+
+module.exports = { isPhoneReminder, pcmOf, jpegOf, wavBytes, VOICE_RATE, VOICE_SEC, createPhoneServer, DEFAULT_PORT, HOST, STATIC, SECURITY_HEADERS, TEXT_MAX, PAUSED };
