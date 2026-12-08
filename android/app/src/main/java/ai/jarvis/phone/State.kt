@@ -34,7 +34,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
     private val appCtx = ctx.applicationContext
-    init { Feel.init(appCtx) }
+    init { Feel.init(appCtx); Gestures.init(appCtx); Flip.onFaceDown.add { hush() } }   // face down: he stops mid-sentence
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
         private set
@@ -60,6 +60,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
     /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
     var disc by mutableStateOf(prefs.getBoolean("disc", false))
+    /** True black ground (AMOLED) and the night dim (Looks.Dim), both under You > Appearance. */
+    var amoled by mutableStateOf(prefs.getBoolean("amoled", false))
+    var dim by mutableStateOf(Looks.dimOf(prefs.getString("dim", null)))
     var readAloud by mutableStateOf(prefs.getBoolean("readAloud", false))
     /** Trips start where the phone is (owner's choice, 2026-12-06): sent to the PC only with a drive question, only while this is on. */
     var tripHere by mutableStateOf(prefs.getBoolean("tripHere", false))
@@ -86,7 +89,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (loc == null || System.currentTimeMillis() - loc.time > 10 * 60_000) return null
         return JSONObject().put("lat", loc.latitude).put("lon", loc.longitude)
     }
-    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud).apply() }
+    /** The comfort forecast's personal shift in °F (negative: runs cold), from the Weather page's Comfort card. */
+    var comfortShift by mutableStateOf(Comfort.clampShift(prefs.getInt("comfortShift", 0)))
+    fun saveComfort(shift: Int) { comfortShift = Comfort.clampShift(shift); prefs.edit().putInt("comfortShift", comfortShift).apply() }
+    fun saveLook() { prefs.edit().putFloat("hue", hue).putBoolean("materialYou", materialYou).putFloat("glow", glow).putBoolean("disc", disc).putBoolean("readAloud", readAloud)
+        .putBoolean("amoled", amoled).putString("dim", dim.name).apply() }
 
     // data
     /** Filled from the copy on disk off the main thread (see the init below), so opening the app never waits on parsing it. */
@@ -263,6 +270,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         api.token = null
         live?.cancel()
         chatHistory.close()
+        closeKnows()
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
     }
@@ -440,9 +448,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             val mine = add(true, "…")
             var planned = false
             var silent = false
+            var resend: String? = null
             try {
                 // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
+                    .put("localReminders", true)   // "remind me ... when I get home" comes back as words only; the phone keeps it
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
                     if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) { replace(mine, h); lastHeard = h }; step = "Thinking" }
@@ -453,6 +463,17 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
                     chat.removeAll { it.id == mine }; keep()
                     if (!quick) toast("I didn't hear anything. Tap the mic to try again.")
+                    return@launch
+                }
+                if (last.optBoolean("local")) {
+                    // the PC heard a smart reminder and ran nothing: it is made here, on the phone (Reminders.kt)
+                    val heard = lastHeard
+                    val reply = Reminders.fromChat(appCtx, heard)
+                    if (reply == null) { chat.removeAll { it.id == mine }; keep(); resend = heard; return@launch }   // not one after all: ask the PC as typed
+                    val rid = add(false, reply)
+                    Feel.cue(Cue.Reply)
+                    lastReply = reply
+                    if (speak()) say(reply, rid)
                     return@launch
                 }
                 if (last.optBoolean("unsure")) {
@@ -476,7 +497,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
                 add(false, why, notice = true)
                 lastReply = why
-            } finally { thinking = false; step = "" }
+            } finally { thinking = false; step = ""; resend?.let { send(it) } }
         }
     }
     fun stopTalking() = voice.stop()
@@ -489,6 +510,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     var speakingId by mutableStateOf<Long?>(null)
     private var sayJob: Job? = null
+    private var says = 0
     /**
      * A reply read aloud in Jarvis's voice (Kokoro on the PC). It used to send the whole reply and wait for all of it to be
      * voiced before a sound played; now the first sentence goes alone and starts at once, and each next part is voiced
@@ -496,7 +518,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
      */
     fun say(text: String, id: Long? = null) {
         sayJob?.cancel()
+        if (Gestures.muted) { speakingId = null; return }   // face down (Gestures.kt): the reply stays on screen, unspoken
         sayJob = scope.launch {
+            val hold = "say" + (++says)   // its own tag: a cancelled reply's release can't end the next one's watch
+            Flip.hold(appCtx, hold)
             speakingId = id
             val parts = speechChunks(plain(text).take(1200))
             val ready = Channel<ByteArray>(1)
@@ -505,7 +530,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) onFail(e) }
                 finally { ready.close() }
             }
-            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null }
+            try { voice.playAll(ready) } finally { fetch.cancel(); if (speakingId == id) speakingId = null; Flip.release(hold) }
         }
     }
     /** Jarvis just planned a drive: refresh the trip and fly the globe to it. */
@@ -517,6 +542,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun send(text: String) {
         val q = text.trim()
         if (q.isEmpty()) return
+        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt)
+        Reminders.fromChat(appCtx, q)?.let { reply ->
+            if (thinking) return
+            add(true, q); Feel.cue(Cue.Send)
+            val rid = add(false, reply); Feel.cue(Cue.Reply)
+            if (readAloud && linked != false) say(reply, rid)
+            return
+        }
         if (linked == false && phase == Phase.Ready) { add(true, q, queued = true); Feel.cue(Cue.Send); wake.trySend(Unit); return }
         if (thinking) return
         val id = add(true, q)
@@ -603,6 +636,50 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             } finally { thinking = false; step = "" }
         }
     }
+    /**
+     * A question about what was on screen when the line was summoned (ScreenRead.kt). The screen's text goes with it to
+     * /api/chat; a screen that is mostly a picture goes as its screenshot to /api/photo. The chat shows only the short ask
+     * ("Summarize my screen (Messages)"), never the screen's text. For the line: lastHeard is the ask, lastReply the answer.
+     * Returns the turn, or null while another is running.
+     */
+    fun askScreen(screen: Screen, kind: ScreenAsk, question: String, speak: () -> Boolean): Job? {
+        if (thinking || listening) return null
+        hush()
+        val shown = screenShown(kind, screen.app, question)
+        val photo = screen.useShot
+        lastHeard = shown; lastReply = ""
+        add(true, shown, photo = if (photo) screen.thumb() else null)
+        Feel.cue(Cue.Send)
+        thinking = true; step = if (photo) "Looking at the screen" else "Reading the screen"
+        return scope.launch {
+            try {
+                var sources = emptyList<Source>()
+                val reply = if (photo) {
+                    val jpeg = withContext(Dispatchers.Default) { screen.jpeg() }
+                    if (jpeg == null) "I couldn't read the screen." else {
+                        val r = api.post("/api/photo", JSONObject().put("image", jpeg).put("text", screenPhotoQuestion(kind, question)), timeoutMs = 90000)
+                        r.optString("reply").ifEmpty { r.optString("error", "No answer.") }
+                    }
+                } else {
+                    val last = api.stream("/api/chat", JSONObject().put("text", screenPrompt(kind, screen.app, screen.text, question))) { line ->
+                        line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
+                    }
+                    sources = Sources.parse(last.optJSONArray("sources"))
+                    last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                }
+                val rid = add(false, reply, sources = sources)
+                Feel.cue(Cue.Reply)
+                lastReply = reply
+                if (reply.isNotBlank() && speak()) say(reply, rid)
+            } catch (e: Exception) {
+                onFail(e)
+                val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
+                add(false, why, notice = true)
+                lastReply = why
+            } finally { thinking = false; step = "" }
+        }
+    }
+
     /** Ask about the photo of message [id] again, if its picture is still in memory. */
     fun retryPhoto(id: Long): Boolean {
         val m = chat.firstOrNull { it.id == id } ?: return false
@@ -611,6 +688,38 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         return true
     }
     fun canRetryPhoto(id: Long) = photoSent.containsKey(id)
+
+    /**
+     * Live camera (Look.kt): one frame and a question to the PC (POST /api/photo, the same look as a photo question).
+     * shown is the question as you asked it, for the chat; prompt is what goes to the PC (LookLabels.prompt). Both lines
+     * go into the chat with the frame, so a look is not lost when the camera closes. Returns null while another turn runs.
+     */
+    suspend fun lookAsk(jpegB64: String, thumb: androidx.compose.ui.graphics.ImageBitmap?, shown: String, prompt: String): LookReply? {
+        if (thinking) return null
+        add(true, shown.trim().ifEmpty { "What is this?" }.take(500), photo = thumb)
+        Feel.cue(Cue.Send)
+        thinking = true; step = "Looking"
+        try {
+            val r = api.post("/api/photo", JSONObject().put("image", jpegB64).put("text", prompt.take(LookLabels.MAX_TEXT)), timeoutMs = 90000)
+            val raw = r.optString("reply")
+            if (raw.isBlank()) {
+                val why = r.optString("error", "No answer.")
+                add(false, why, notice = true)
+                return LookReply(why, emptyList(), failed = true)
+            }
+            val got = LookLabels.parse(raw)
+            val rid = add(false, got.text)
+            Feel.cue(Cue.Reply)
+            return got.copy(id = rid)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFail(e)
+            val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
+            add(false, why, notice = true)
+            return LookReply(why, emptyList(), failed = true)
+        } finally { thinking = false; step = "" }
+    }
 
     private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList(), photo: androidx.compose.ui.graphics.ImageBitmap? = null, queued: Boolean = false): Long {
         val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources, photo, queued)); keep(); return id
@@ -911,21 +1020,240 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // ---------- agent mode (Agent.kt): the PC's tasks as a checklist, owner only ----------
+    val agentTasks = mutableStateListOf<AgentSummary>()
+    /** The task open on the Agent pane, as the PC last described it. */
+    var agentTask by mutableStateOf<AgentTask?>(null)
+        private set
+    var agentPlanning by mutableStateOf(false)
+        private set
+    /** The task an approve, pause or cancel is waiting on (the PC and maybe the fingerprint), so the buttons wait too. */
+    var agentActing by mutableStateOf<String?>(null)
+        private set
+    /** Jarvis's own answer when he did not plan a task (one lookup was enough, or he could not), shown under the box. */
+    var agentReply by mutableStateOf<String?>(null)
+    /** What the last approve, pause or cancel did, shown on the task card. */
+    var agentNote by mutableStateOf<String?>(null)
+
+    /** The recent tasks; open: also show the one that leads (still needs something, else the newest) unless another is open. */
+    fun loadTasks(open: Boolean = false) {
+        if (resident || phase != Phase.Ready) return
+        scope.launch {
+            runCatching { api.post("/api/tasks") }.onSuccess { j ->
+                val list = AgentSummary.parse(j)
+                agentTasks.clear(); agentTasks.addAll(list)
+                val cur = agentTask?.id?.takeIf { id -> list.any { it.id == id } }
+                (cur ?: Agent.lead(list)?.id)?.let { if (open || cur != null) openTask(it, quiet = true) }
+            }.onFailure { onFail(it) }
+        }
+    }
+    fun openTask(id: String, quiet: Boolean = false) {
+        if (resident || !Agent.ID.matches(id)) return
+        if (!quiet) agentNote = null
+        scope.launch {
+            runCatching { api.post("/api/task", JSONObject().put("id", id)) }.onSuccess { j -> showTask(AgentTask.parse(j)) }
+                .onFailure { e -> if (e is ApiError && e.status == 404) { if (agentTask?.id == id) agentTask = null; agentTasks.removeAll { it.id == id } } else onFail(e) }
+        }
+    }
+    private fun showTask(t: AgentTask?) {
+        if (t == null) return
+        agentTask = t
+        val i = agentTasks.indexOfFirst { it.id == t.id }
+        val s = AgentSummary(t.id, t.title, t.status, t.hold, t.done, t.steps.size, t.updated)
+        if (i >= 0) agentTasks[i] = s else agentTasks.add(0, s)
+    }
+    /** Asks Jarvis to plan the request as a task. Nothing runs: the plan comes back held, for Approve. */
+    fun planTask(text: String) {
+        if (resident || phase != Phase.Ready || agentPlanning) return
+        agentPlanning = true; agentReply = null; agentNote = null
+        scope.launch {
+            val before = agentTasks.map { it.id }.toSet()
+            try {
+                val r = api.post("/api/task/plan", JSONObject().put("text", text), timeoutMs = 180000)
+                val reply = Sources.withoutList(r.optString("reply").trim())
+                val j = api.post("/api/tasks")
+                val list = AgentSummary.parse(j)
+                agentTasks.clear(); agentTasks.addAll(list)
+                val made = list.firstOrNull { it.id !in before }
+                if (made != null) { openTask(made.id, quiet = true); Feel.cue(Cue.Reply) }
+                else agentReply = reply.ifEmpty { r.optString("error").ifEmpty { "Jarvis didn't make a plan. Try saying it another way." } }
+            } catch (e: ApiError) {
+                // a PC without this change answers 404: say so, rather than "not found"
+                agentReply = when { unreachable(e) -> "Can't reach the PC."; e.status == 404 -> "Jarvis on your PC doesn't have agent mode yet. Update it, then try again."; else -> e.message }
+                onFail(e)
+            }
+            catch (e: Exception) { agentReply = "Can't reach the PC."; onFail(e) }
+            finally { agentPlanning = false }
+        }
+    }
+    /** Approve: runs a held plan or a paused task, or answers the task's waiting question yes. The PC asks for the fingerprint
+     *  ({ confirm, action }) whenever a step would change something, and that exact action is signed. */
+    fun approveTask(id: String) {
+        if (resident || agentActing != null) return
+        agentActing = id; agentNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/task/approve", JSONObject().put("id", id)) ?: run { agentNote = "Cancelled. Nothing ran."; return@launch }
+                agentNote = r.optString("text").ifEmpty { null }
+                if (r.optBoolean("ok", true)) Feel.cue(Cue.Check)
+                AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC. Nothing ran." else e.message; onFail(e); openTask(id, quiet = true) }
+            catch (e: Exception) { agentNote = "Can't reach the PC. Nothing ran."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+    /** Pause or cancel: stopping never acts, so no fingerprint. */
+    fun stopTask(id: String, cancel: Boolean) {
+        if (resident || agentActing != null) return
+        agentActing = id; agentNote = null
+        scope.launch {
+            try {
+                val r = api.post(if (cancel) "/api/task/cancel" else "/api/task/pause", JSONObject().put("id", id))
+                agentNote = r.optString("text").ifEmpty { null }
+                AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
+            catch (e: Exception) { agentNote = "Can't reach the PC."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+
+    // the private error log (ErrorLog.kt): "Send to PC" posts the lines not sent yet, only while unlocked
+    var errNote by mutableStateOf<String?>(null)
+    var errSending by mutableStateOf(false)
+        private set
+    fun sendErrors() {
+        if (errSending) return
+        val list = ErrorLog.unsent()
+        if (list.isEmpty()) { errNote = "Nothing new to send."; return }
+        val upTo = list.maxOf { it.t }
+        errSending = true; errNote = null
+        scope.launch {
+            try {
+                val r = api.post("/api/errors", ErrorLog.payload())
+                ErrorLog.markSent(upTo)
+                val n = r.optInt("saved", list.size)
+                errNote = "Sent $n report${if (n == 1) "" else "s"} to your PC."
+                Feel.cue(Cue.Check)
+            } catch (e: ApiError) {
+                // not through onFail: a failed send is not itself a new line in the log
+                errNote = when {
+                    e.status == 404 -> "Your PC can't take error reports yet. Update Jarvis on the PC."
+                    e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked; "Unlock Jarvis, then send again." }
+                    unreachable(e) -> { linked = false; "Can't reach the PC. Nothing sent." }
+                    else -> e.message ?: "That didn't send."
+                }
+            } catch (e: Exception) { errNote = "Can't reach the PC. Nothing sent." }
+            finally { errSending = false }
+        }
+    }
+
+    // ---------- "Jarvis knows" (owner only, Knows.kt) ----------
+    /** The page is showing (on the You tab). */
+    var knowsOpen by mutableStateOf(false)
+    /** What the PC sent after the fingerprint; null: not opened since the last unlock. Kept in memory only, never on disk. */
+    var knows by mutableStateOf<Knows?>(null)
+        private set
+    var knowsBusy by mutableStateOf(false)
+        private set
+    /** What just happened on the page ("Deleted.", a refusal in plain words); the page shows it under the title. */
+    var knowsNote by mutableStateOf<String?>(null)
+
+    /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). */
+    fun openKnows() {
+        knowsOpen = true
+        if (resident || phase != Phase.Ready || knowsBusy) return
+        knowsBusy = true; knowsNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/memory", JSONObject()) ?: run { knowsNote = "Cancelled. It opens with your fingerprint."; return@launch }
+                knows = Knows.parse(r)
+            } catch (e: Exception) { knowsNote = knowsError(e); onFail(e) }
+            finally { knowsBusy = false }
+        }
+    }
+
+    /** Fetches the list again while the page is open (no fingerprint): after a change, or Pull to refresh. */
+    private suspend fun reloadKnows() {
+        runCatching { api.post("/api/memory") }
+            .onSuccess { r -> knows = if (r.has("confirm")) null else Knows.parse(r) }
+            .onFailure { e -> if (e is ApiError && e.status == 403) { knows = null; knowsNote = knowsError(e) } else onFail(e) }
+    }
+
+    /** One change on the PC. The list changes at once (local), then the PC's answer replaces it; a refusal puts it back. */
+    private fun knowsChange(path: String, body: JSONObject, done: String, local: (Knows) -> Knows) {
+        val before = knows ?: return
+        if (knowsBusy) return
+        knowsBusy = true; knowsNote = null
+        knows = local(before)
+        scope.launch {
+            try {
+                val r = api.post(path, body)
+                if (!r.optBoolean("ok", false)) { knows = before; knowsNote = r.optString("error").ifEmpty { "That didn't work." } }
+                else knowsNote = if (r.optBoolean("duplicate")) "He already knew that." else done
+                reloadKnows()
+            } catch (e: Exception) {
+                knows = if (e is ApiError && e.status == 403) null else before
+                knowsNote = knowsError(e); onFail(e)
+            } finally { knowsBusy = false }
+        }
+    }
+
+    fun forgetKnown(k: Known) = knowsChange("/api/memory/forget", JSONObject().put("id", k.id), "Forgotten.") { it.without(k.id) }
+    fun editKnown(k: Known, text: String) {
+        val t = text.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty() || t == k.text) return
+        knowsChange("/api/memory/edit", JSONObject().put("id", k.id).put("text", t), "Saved.") { it.edited(k.id, text = t) }
+    }
+    fun setAlways(k: Known, always: Boolean) {
+        val tier = if (always) "profile" else "note"
+        if (tier == k.tier) return
+        knowsChange("/api/memory/edit", JSONObject().put("id", k.id).put("tier", tier), if (always) "He'll keep that in mind every time." else "He'll bring that up when it fits.") { it.edited(k.id, tier = tier) }
+    }
+    fun keepGuess(k: Known, text: String? = null) {
+        val body = JSONObject().put("id", k.id)
+        val t = text?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != k.text }
+        if (t != null) body.put("text", t)
+        knowsChange("/api/memory/approve", body, "Kept.") { it.copy(pending = it.pending.filterNot { p -> p.id == k.id }, items = listOf(k.copy(text = t ?: k.text, from = "you")) + it.items) }
+    }
+    fun dropGuess(k: Known) = knowsChange("/api/memory/reject", JSONObject().put("id", k.id), "Dropped. He won't guess that again.") { it.without(k.id) }
+    fun teach(text: String) {
+        val t = text.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty()) return
+        knowsChange("/api/memory/add", JSONObject().put("text", t.take(Knows.MAX_LEN)), "Got it.") { it }
+    }
+    fun refreshKnows() {
+        if (knows == null || knowsBusy) return
+        knowsBusy = true
+        scope.launch { try { reloadKnows() } finally { knowsBusy = false } }
+    }
+    /** Locking closes it: the next look needs the fingerprint again (the PC forgets the open page with the session too). */
+    private fun closeKnows() { knows = null; knowsOpen = false; knowsNote = null }
+
+    private fun knowsError(e: Throwable): String = when {
+        e is ApiError && e.status == 403 -> e.message ?: "Open Jarvis knows again with your fingerprint."
+        e is ApiError && e.status == 404 -> "The PC can't show this yet. Update Jarvis on the PC."
+        e is ApiError && e.status == 503 -> e.message ?: "Memory is not available on the PC."
+        unreachable(e) -> "Can't reach the PC. Nothing changed."
+        e is ApiError -> e.message ?: "That didn't work."
+        else -> "Can't reach the PC. Nothing changed."
+    }
+
     private fun onFail(e: Throwable) {
         when {
-            e is ApiError && e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked }
+            e is ApiError && e.status == 401 -> { api.token = null; closeKnows(); if (phase == Phase.Ready) phase = Phase.Locked }
             e is ApiError && e.status == 423 -> { phase = Phase.Paused; error = e.message }
             unreachable(e) -> linked = false
         }
+        if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e)
     }
 
     private suspend fun guard(block: suspend () -> Unit) {
         if (working) return
         working = true; error = null
         try { block() }
-        catch (e: ApiError) { if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
+        catch (e: ApiError) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
         catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) { error = "This phone's key was reset. Pair it again."; phase = Phase.Pair }
-        catch (e: Exception) { if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
+        catch (e: Exception) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
         finally { working = false }
     }
 

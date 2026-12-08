@@ -111,6 +111,7 @@ object AlertWatch {
         nm?.cancel(ID_INBOX)
         p.edit().clear().apply()
         LiveStatus.stop(ctx)
+        Nudges.clear(ctx)
     }
 
     // ---------- one check ----------
@@ -118,8 +119,12 @@ object AlertWatch {
     suspend fun check(ctx: Context) {
         val app = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
         if (app.getString("device", null) == null || !Keys.exists()) { stop(ctx); return }
+        // smart reminders (Reminders.kt): where the phone is against home, on the phone only; then the home weather below
+        Reminders.arm(ctx)
+        runCatching { Reminders.checkPlace(ctx) }
         val feed = WidgetFeed.get(ctx, force = true) ?: return
         if (!feed.fresh) return   // the PC didn't answer: keep what is showing, an old read can't say an alert ended
+        Reminders.checkWeather(ctx, feed)
         val raw = ctx.getSharedPreferences("jarvis.widget", Context.MODE_PRIVATE).getString("raw", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = p.getStringSet("seen", emptySet())!!.toSet()
@@ -128,16 +133,20 @@ object AlertWatch {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val can = LeaveAlarm.allowed(ctx)
         plan.clear.forEach { nm.cancel(nwsId(it)) }
-        if (can) plan.show.forEach { showNws(ctx, nm, it) }
+        // face down (Gestures.kt): one reading, only when there is something to show; severe alerts sound anyway
+        val quiet = can && (plan.show.any { !it.severe } || (plan.inbox ?: 0) > 0) && Gestures.faceDownNow(ctx)
+        if (can) plan.show.forEach { showNws(ctx, nm, it, quiet && !it.severe) }
         when {
             plan.inbox == 0 -> nm.cancel(ID_INBOX)
-            plan.inbox != null && can -> showInbox(ctx, nm, plan.inbox)
+            plan.inbox != null && can -> showInbox(ctx, nm, plan.inbox, quiet)
         }
         // without the permission nothing is marked seen, so allowing notifications later still shows what is up
         p.edit().putStringSet("seen", if (can) alerts.map { it.key }.toSet() else seen - plan.clear).putInt("waiting", feed.waiting).apply()
         // the lock-screen live update (LiveStatus.kt): rain arriving or a storm ETA; while it is up the checks come every ~5 minutes
         val live = LiveStatus.updateWeather(ctx, feed.hours, alerts)
-        if (plan.soon || live) soon(ctx)
+        // proactive nudges (Nudges.kt): leave early for traffic, rain on the way out, the PC busy or hot; a close leave-by checks sooner
+        val near = runCatching { Nudges.check(ctx, feed, foreground()) }.getOrDefault(false)
+        if (plan.soon || live || near) soon(ctx)
     }
 
     private fun foreground(): Boolean {
@@ -154,25 +163,27 @@ object AlertWatch {
         return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun showNws(ctx: Context, nm: NotificationManager, a: Nws) {
+    private fun showNws(ctx: Context, nm: NotificationManager, a: Nws, quiet: Boolean) {
         WeatherAlerts.channels(ctx)
         val ch = if (a.severe) WeatherAlerts.CHANNEL_SEVERE else WeatherAlerts.CHANNEL
         val text = until(a.ends).ifEmpty { "Active now at home" }
         val public = Notification.Builder(ctx, ch).setSmallIcon(R.drawable.ic_mono).setContentTitle("Weather alert").build()
-        nm.notify(nwsId(a.key), Notification.Builder(ctx, ch).setSmallIcon(R.drawable.ic_mono)
+        val b = Notification.Builder(ctx, ch).setSmallIcon(R.drawable.ic_mono)
             .setCategory(if (a.severe) Notification.CATEGORY_ALARM else Notification.CATEGORY_RECOMMENDATION)
             .setContentTitle(a.event).setContentText(text).setShowWhen(true).setAutoCancel(true)
-            .setContentIntent(open(ctx, "weather", 13)).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
+            .setContentIntent(open(ctx, "weather", 13)).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
+        nm.notify(nwsId(a.key), (if (quiet) Gestures.hushed(b) else b).build())
     }
 
-    private fun showInbox(ctx: Context, nm: NotificationManager, n: Int) {
+    private fun showInbox(ctx: Context, nm: NotificationManager, n: Int, quiet: Boolean) {
         nm.createNotificationChannel(NotificationChannel(CHANNEL_INBOX, "From Jarvis", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Jarvis has something waiting: reminders, alerts and replies. The words show once the app is unlocked."
         })
         // no words from the PC here: only the count, so nothing personal shows on the lock screen
-        nm.notify(ID_INBOX, Notification.Builder(ctx, CHANNEL_INBOX).setSmallIcon(R.drawable.ic_mono)
+        val b = Notification.Builder(ctx, CHANNEL_INBOX).setSmallIcon(R.drawable.ic_mono)
             .setCategory(Notification.CATEGORY_REMINDER).setContentTitle("Jarvis").setContentText(inboxText(n)).setNumber(n)
-            .setShowWhen(true).setAutoCancel(true).setContentIntent(open(ctx, null, 14)).setVisibility(Notification.VISIBILITY_PUBLIC).build())
+            .setShowWhen(true).setAutoCancel(true).setContentIntent(open(ctx, null, 14)).setVisibility(Notification.VISIBILITY_PUBLIC)
+        nm.notify(ID_INBOX, (if (quiet) Gestures.hushed(b) else b).build())
     }
 }
 

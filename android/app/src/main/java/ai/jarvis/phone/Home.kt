@@ -125,7 +125,8 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
         androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter).padding(top = top.dp), containerColor = p.s2, color = p.accent)
     }) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp)) {
-            item { Box(Modifier.rise(0, born)) { Hero(state, now, open, ask) } }
+            // after a crash or freeze, the one-tap report card sits under the hero (same item, so the section indexes hold)
+            item { Column(Modifier.rise(0, born)) { Hero(state, now, open, ask); CrashCard(state, Modifier.padding(top = 12.dp)) } }
             item { Box(Modifier.rise(1, born)) { SectionHead("Situation", if (state.resident) "2" else "3") } }
             item { Box(Modifier.rise(2, born).padding(bottom = 12.dp)) { WeatherPanel(state, now, scanning["weather"] == true, acts("weather", "weather"), open) } }
             item {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jarvis as the digital assistant app (ScreenRead.kt). No hotword: supportsAssist only, so he opens on the side key. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="ai.jarvis.phone.JarvisSessionService"
+    android:recognitionService="ai.jarvis.phone.JarvisRecognizer"
+    android:supportsAssist="true" />

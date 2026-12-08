@@ -73,7 +73,7 @@ fun isFlag(n: Notice) = n.key == "pcspike" || n.key == "alerts" || (n.key == "we
  */
 fun dailyBriefing(
     w: Weather?, trip: TripInfo?, news: List<Story>, flags: List<Notice>, notices: List<Msg>, linked: Boolean?, now: Long,
-    clock: (Long) -> String,
+    clock: (Long) -> String, comfortShift: Int? = null,
 ): List<BriefLine> = buildList {
     if (w != null) {
         val a = w.alerts.firstOrNull()
@@ -88,7 +88,9 @@ fun dailyBriefing(
             w.hours.size > 1 -> "No rain expected"
             else -> null
         }
-        if (head.isNotBlank() || next != null) add(BriefLine(BriefLine.Kind.Weather, "Weather", listOfNotNull(head.ifBlank { null }, next), "How does the weather look today?"))
+        // Jarvis's comfort estimate ("hoodie weather by 6 pm"), tuned to the person's shift (Comfort.kt)
+        val feel = comfortShift?.let { Comfort.forecast(w, it)?.headline }
+        if (head.isNotBlank() || next != null) add(BriefLine(BriefLine.Kind.Weather, "Weather", listOfNotNull(head.ifBlank { null }, next, feel), "How does the weather look today?"))
     }
     // the calendar: the PC's next event with a place (/api/trip commute), and a planned drive that leaves today
     val cal = buildList {
@@ -129,7 +131,7 @@ fun MorningBriefing(state: AppState, now: Long, open: (String) -> Unit, ask: (St
     if ((!briefingHours(hour) || hidden) && !asked) return false
     val fmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val lines = dailyBriefing(state.weather, state.trip, state.tiles["news"]?.text?.let(::stories).orEmpty(), state.notes, state.chat, state.linked,
-        now) { fmt.format(Date(it)).lowercase() }
+        now, { fmt.format(Date(it)).lowercase() }, comfortShift = state.comfortShift)
     var going by remember(day) { mutableStateOf(false) }
     AnimatedVisibility(!going, exit = shrinkVertically() + fadeOut()) {
         BriefingCard(lines, state.weather, if (briefingHours(hour)) "MORNING BRIEFING" else "TODAY'S BRIEFING", onLine = { l -> if (l.kind == BriefLine.Kind.Weather) open("weather") else ask(l.ask) },

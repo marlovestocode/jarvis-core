@@ -805,6 +805,9 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       undo: name => ctx.routines.undo(name),
     } : null,
     lists: ctx.lists || null,
+    // agent mode: tasks as a checklist on the phone. A plan from the phone chat is held until the owner taps Approve; a step "acts" unless
+    // its tool only reads (the fingerprint is asked before a plan with such a step runs); a waiting yes is answered through confirm itself
+    tasks: ctx.tasks && ctx.taskStore ? { runner: ctx.tasks, store: ctx.taskStore, confirm: ctx.confirm, acts: n => { const t = ctx.tools?.get?.(n); return !t || toolContract(t).effect !== 'read'; } } : null,
     // grocery prices on those lists (src/core/prices, kept apart from StockMan): a receipt photo is read by the main local model in memory only,
     // and its words are only a draft the owner checks before anything is saved
     prices: ctx.prices || null,
@@ -830,6 +833,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       return r.json();
     },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
+    // "Jarvis knows" on the owner's phone (2026-12-08): the same memory verbs as Settings → Memory, behind a fresh fingerprint (server.js)
+    memory: ctx.memory || null,
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles

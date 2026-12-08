@@ -7,16 +7,30 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Look (Look.kt): the live camera, asked for the first time it opens -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- AlertWatch: the background alert check keeps its schedule after the phone restarts -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- context cards (Places.kt): arriving at a saved place while the app is closed. Optional ("Allow all the time");
-         fixes are matched on the phone and never sent anywhere -->
+    <!-- gesture shortcuts (Gestures.kt): a double tap on the back opens the hands-free line. The watch is a foreground service
+         (accelerometer only, screen on only), and Android lets a background app open a screen only with "Display over other apps". -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- smart reminders (Reminders.kt) and context cards (Places.kt): arrivals while the app is closed, matched on the phone only. Optional ("Allow all the time") -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- screen reading (ScreenRead.kt): the app's name for the line ("ON SCREEN · MESSAGES"), and the speech recognizer
+         that voice typing is passed on to while Jarvis is the digital assistant app -->
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
 
     <application
+        android:name=".JarvisApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupContent="false"
@@ -55,6 +69,32 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Look (Look.kt): talk to Jarvis through the live camera. Opened from the chat's camera button. -->
+        <activity
+            android:name=".LookActivity"
+            android:exported="false"
+            android:label="Look"
+            android:theme="@style/Theme.Jarvis"
+            android:screenOrientation="portrait"
+            android:configChanges="screenSize|screenLayout|keyboardHidden|uiMode|density" />
+        <!-- screen reading (ScreenRead.kt): as the digital assistant app, the side key opens the line with what was on screen.
+             Android hands it over only on that summon; nothing is read otherwise. -->
+        <service
+            android:name=".JarvisAssistService"
+            android:exported="true"
+            android:label="Jarvis"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+        </service>
+        <service
+            android:name=".JarvisSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- an assistant must name a speech recognizer; this one hands voice typing on to Google's (or the phone's other one) -->
+        <service android:name=".JarvisRecognizer" android:exported="true" android:label="Jarvis">
+            <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
+        </service>
         <!-- Share to Jarvis (Share.kt): a link, text or photo from any app's share sheet. No screen of its own; it hands what was
              shared to the app, which shows it once unlocked. Nothing goes to the PC until you pick what to do with it. -->
         <activity
@@ -97,6 +137,17 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_paths" />
         </provider>
+        <!-- back tap (Gestures.kt): reads the accelerometer while the screen is on, opens QuickVoiceActivity on a double tap -->
+        <service android:name=".GestureService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Double-tap the back of the phone to open the voice assistant; accelerometer only, while the screen is on" />
+        </service>
+        <receiver android:name=".GestureBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- alerts while the app is closed (AlertWatch.kt): a periodic check with the widget key -->
         <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->
@@ -108,6 +159,8 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- the proximity alert on home for smart reminders (Reminders.kt) -->
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
         <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
         <receiver android:name=".LiveStatusReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">

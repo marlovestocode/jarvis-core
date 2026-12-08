@@ -130,3 +130,24 @@ test('cancel and resume reach a failed task that active() does not report', asyn
     assert.equal(r.calls.find(c => c[0] === action)[1], 't7');
   }
 });
+
+test('task_run from the phone chat holds the plan for Approve; elsewhere it runs', async () => {
+  const r = stubRunner();
+  const [run] = createTaskTools({ runner: r });
+  assert.ok(run.params.properties.steps.items.properties.label);
+  const steps = [{ tool: 'get_time' }];
+  await run.run({ title: 'T', steps }, { turn: { speaker: 'remote', channel: 'phone', tainted: true } });
+  assert.equal(r.calls[0][1].hold, true);
+  await run.run({ title: 'T', steps }, { turn: { speaker: 'remote', tainted: true } });   // Discord: no channel, no hold (and task_run is PHONE_ONLY there)
+  assert.equal(r.calls[1][1].hold, undefined);
+});
+
+test('task_control from the phone chat never resumes or replans: only the Approve tap runs a task', async () => {
+  const r = stubRunner();
+  const [, ctl] = createTaskTools({ runner: r });
+  const turn = { speaker: 'remote', channel: 'phone', tainted: true };
+  for (const action of ['resume', 'replan']) assert.match(await ctl.run({ action, id: 't1', steps: [{ tool: 'x' }] }, { turn }), /Approve/);
+  assert.equal(r.calls.length, 0);
+  await ctl.run({ action: 'cancel', id: 't1' }, { turn });
+  assert.equal(r.calls[0][0], 'cancel');
+});

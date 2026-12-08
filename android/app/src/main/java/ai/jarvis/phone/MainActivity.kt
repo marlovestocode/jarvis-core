@@ -87,9 +87,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
-        // alerts while the app is closed, and the long-press shortcuts (weather, grocery add, briefing) and arrivals at saved places (Places.kt): system calls, so off the
-        // main thread and out of the first frame's way
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); PlaceWatch.sync(applicationContext) }
+        // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing) and the back-tap watch
+        // (Gestures.kt, if on): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
+        // proximity alert, which Android drops on a restart; PlaceWatch: arrivals at saved places (Places.kt)
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -146,7 +147,8 @@ class MainActivity : FragmentActivity() {
     private val auth: Authorize = { sig, title -> authorize(sig, title) }
     private val app by lazy { Jarvis.state(applicationContext) }
 
-    override fun onResume() { super.onResume(); app.authorize = auth }
+    override fun onResume() { super.onResume(); app.authorize = auth; Flip.hold(this, "app") }
+    override fun onPause() { Flip.release("app"); super.onPause() }
 
     override fun onDestroy() {
         if (app.authorize === auth) app.authorize = null
@@ -178,7 +180,7 @@ fun Shell(state: AppState) {
     val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }
     val homeList = rememberLazyListState()
     // Back closes the top thing: listening first (so the mic never stays open behind you), then a sheet, a detail, a tab
-    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; tab == Tab.Chat && state.historyOpen -> state.historyOpen = false; else -> tab = Tab.Home } }
+    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; tab == Tab.Chat && state.historyOpen -> state.historyOpen = false; tab == Tab.You && state.knowsOpen -> state.knowsOpen = false; else -> tab = Tab.Home } }
     val ask = { q: String -> layer = null; overlay = null; tab = Tab.Chat; state.send(q) }
     // a widget tap: open the screen it named (WidgetNav). Shell only exists once unlocked, so this waits for the fingerprint.
     val navScope = rememberCoroutineScope()
@@ -207,9 +209,12 @@ fun Shell(state: AppState) {
             "do" -> { overlay = null; tab = Tab.Do }
             "list", "list+", "receipt" -> { overlay = null; tab = Tab.Do; WidgetNav.listMode = when (where) { "list+" -> "add"; "receipt" -> if (state.resident) "" else "scan"; else -> "" }; WidgetNav.list = arg.ifBlank { null } }
             "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
+            "agent" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.agent = true }
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "you" -> { overlay = null; tab = Tab.You }
+            "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -276,7 +281,9 @@ fun Shell(state: AppState) {
                                         androidx.compose.animation.Crossfade(state.historyOpen, label = "history") { h -> if (h) HistoryScreen(state, top, bottom) else ChatScreen(state, top, bottomInset + 102) }
                                     }
                                     Tab.Do -> DoScreen(state, top, bottom, ask)
-                                    Tab.You -> SettingsScreen(state, top, bottom)
+                                    Tab.You -> Box(Modifier.imePadding()) {
+                                        androidx.compose.animation.Crossfade(state.knowsOpen, label = "knows") { k -> if (k) KnowsScreen(state, top, bottom) else SettingsScreen(state, top, bottom) }
+                                    }
                                 } }
                             }
                             AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
@@ -299,12 +306,16 @@ fun Shell(state: AppState) {
         val see = { k: String -> layer = null; overlay = k }
         val ver = remember { runCatching { navCtx.packageManager.getPackageInfo(navCtx.packageName, 0).versionName }.getOrNull() ?: "" }
         Drawer(layer == "drawer", state, listOf(
-            "Navigate" to listOf(
+            "Navigate" to listOfNotNull(
                 DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
-                DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null) { go(Tab.You) },
+                // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
+                if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },
+                DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null && !state.knowsOpen) { state.knowsOpen = false; go(Tab.You) },
+                // what Jarvis has learned about the owner (KnowsScreen): never on a resident's phone
+                if (state.resident) null else DrawerItem(G.Spark, "Jarvis knows", "MEM", tab == Tab.You && overlay == null && state.knowsOpen) { go(Tab.You); state.openKnows() },
             ),
             "Systems" to listOfNotNull(
                 DrawerItem(G.Cloud, "Weather", "WX", overlay == "weather") { see("weather") },

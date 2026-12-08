@@ -53,6 +53,7 @@ async function setup() {
     pc: async () => ({ cpu: { load: 42, temp: 60 }, gpu: null, mem: { pct: 50 } }),
     news: async () => ({ sections: ['Top'], section: 'Top', items: [{ title: 'OWNERHEADLINE', source: 'x' }] }),
     personal: { lists: p => people.for(p).lists, trip: async () => ({ plan: null, commute: null }) },
+    memory: { active: () => [{ id: 1, text: 'OWNERFACT', tier: 'profile' }], pending: () => [], stats: () => ({ active: 1 }), remove: () => ({ ok: true }), add: () => ({ ok: true }) },
   });
   await phone.start();
   const { port } = phone.address();
@@ -155,7 +156,7 @@ test('her phone is refused the owner\'s things: routines, prices, the PC and Jar
   try {
     const { owner, mom } = await s.both();
     const as = (p, body = {}) => s.req(p, { body, token: mom.token, ...s.momWho });
-    for (const p of ['/api/routines', '/api/routine/run', '/api/list/usual', '/api/price', '/api/receipt/save']) assert.equal((await as(p, { name: 'focus', item: 'x' })).status, 403, p);
+    for (const p of ['/api/routines', '/api/routine/run', '/api/list/usual', '/api/price', '/api/receipt/save', '/api/memory', '/api/memory/forget', '/api/memory/add']) assert.equal((await as(p, { name: 'focus', item: 'x' })).status, 403, p);
     for (const kind of ['pc', 'jarvis']) assert.equal((await as('/api/tile', { kind })).status, 403, kind);
     const t = await as('/api/tile', { kind: 'lists' });
     assert.equal(t.status, 200);

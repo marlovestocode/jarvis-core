@@ -466,3 +466,208 @@ test('news screen: sections and headlines from the PC; locked without a session;
     assert.deepStrictEqual(asked, ['World', 'boom']);
   } finally { s.done(); }
 });
+
+// ---- agent mode: held tasks as a checklist, approved from the phone (synthetic tools only)
+const { createTaskStore } = require('../src/core/tasks/store');
+const { createTaskRunner } = require('../src/core/tasks/runner');
+const { createConfirm } = require('../src/core/pc/confirm');
+function agentDeps() {
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-tasks-'));
+  const calls = [];
+  let confirm = null;
+  const store = createTaskStore({ dir: tdir });
+  const tools = {
+    resolves: n => ['look', 'add', 'zap'].includes(n),
+    async run(name, args, ctx) {
+      calls.push({ name, args, turn: ctx?.turn });
+      if (name === 'zap') return { ok: true, text: confirm.propose({ tool: 'zap', summary: 'Zap the thing', args, run: async () => { calls.push({ name: 'zap-ran' }); return 'Zapped.'; } }) };
+      return { ok: true, text: `${name} ok` };
+    },
+  };
+  const runner = createTaskRunner({ store, tools, confirmPending: () => confirm.pending(), onCancel: () => confirm.clear(), detach: false, strict: false });
+  confirm = createConfirm({ onResolved: r => runner.onConfirmResolved(r) });
+  const tasks = { runner, store, confirm, acts: n => n !== 'look' };
+  return { tasks, runner, store, calls, confirm, phoneTurn: { source: 'text', tainted: true, speaker: 'remote', channel: 'phone', readOutside: false }, rm: () => fs.rmSync(tdir, { recursive: true, force: true }) };
+}
+
+test('agent mode: a held plan never runs from a tainted turn, only after approval', async () => {
+  const d = agentDeps();
+  try {
+    const r = await d.runner.start({ title: 'Plan Saturday', steps: [{ tool: 'look', label: 'Check the weather' }, { tool: 'add' }], turn: d.phoneTurn, hold: true });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(d.calls.length, 0);
+    const t = d.store.get(r.task.id);
+    assert.strictEqual(t.status, 'planned');
+    assert.strictEqual(t.hold, true);
+    assert.strictEqual(t.steps[0].label, 'Check the weather');
+    // the model on the phone cannot approve its own plan
+    assert.strictEqual((await d.runner.resume(t.id, { turn: { ...d.phoneTurn } })).ok, false);
+    assert.strictEqual(d.calls.length, 0);
+    const go = await d.runner.resume(t.id, { turn: { ...d.phoneTurn }, approved: true });
+    assert.strictEqual(go.ok, true, go.text);
+    assert.deepStrictEqual(d.calls.map(c => c.name), ['look', 'add']);
+    assert.strictEqual(d.calls[0].turn.speaker, 'remote');   // the steps still run under the phone's tool list
+    assert.strictEqual(d.store.get(t.id).hold, undefined);
+  } finally { d.rm(); }
+});
+
+test('agent mode: the phone sees the checklist, approves a read-only plan on a tap and an acting one with the fingerprint', async () => {
+  const d = agentDeps();
+  const s = await setup({ tasks: d.tasks });
+  try {
+    assert.strictEqual((await s.req('/api/tasks')).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const read = (await d.runner.start({ title: 'Look up', steps: [{ tool: 'look', label: 'Look it up' }], turn: d.phoneTurn, hold: true })).task;
+    const list = await s.req('/api/tasks', { token });
+    assert.deepStrictEqual(list.json.tasks.map(t => [t.id, t.status, t.hold]), [[read.id, 'planned', true]]);
+    const v = await s.req('/api/task', { body: { id: read.id }, token });
+    assert.strictEqual(v.json.needs, 'plan');
+    assert.deepStrictEqual(v.json.steps.map(x => [x.label, x.acts, x.status]), [['Look it up', false, 'pending']]);
+    const a = await s.req('/api/task/approve', { body: { id: read.id }, token });
+    assert.strictEqual(a.json.ok, true, a.text);
+    assert.strictEqual(a.json.task.status, 'done');
+    assert.strictEqual(a.json.task.steps[0].result, 'look ok');
+    // a plan with a step that acts: the PC asks for the fingerprint over that exact plan first
+    const act = (await d.runner.start({ title: 'Shop', steps: [{ tool: 'look' }, { tool: 'add', args: { item: 'milk' } }], turn: d.phoneTurn, hold: true })).task;
+    const ask = await s.req('/api/task/approve', { body: { id: act.id }, token });
+    assert.ok(ask.json.confirm && ask.json.action.startsWith(`task:${act.id}:run:`), ask.text);
+    assert.strictEqual(d.store.get(act.id).status, 'planned');
+    const wrong = await signedConfirm(s, phone, token, `task:${act.id}:run:0000`);
+    assert.strictEqual((await s.req('/api/task/approve', { body: { id: act.id, ...wrong }, token })).status, 401);
+    const c = await signedConfirm(s, phone, token, ask.json.action);
+    const ran = await s.req('/api/task/approve', { body: { id: act.id, ...c }, token });
+    assert.strictEqual(ran.json.task.status, 'done', ran.text);
+    assert.deepStrictEqual(d.calls.map(x => x.name), ['look', 'look', 'add']);
+    // nothing left to approve
+    assert.strictEqual((await s.req('/api/task/approve', { body: { id: act.id }, token })).status, 409);
+    assert.strictEqual((await s.req('/api/task', { body: { id: 'NOPE!' }, token })).status, 404);
+  } finally { s.done(); d.rm(); }
+});
+
+test('agent mode: a waiting yes is answered only with the fingerprint for that question; cancel drops it', async () => {
+  const d = agentDeps();
+  const s = await setup({ tasks: d.tasks });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const owner = { source: 'text', tainted: false };   // a task the owner started at the PC
+    const t = (await d.runner.start({ title: 'Zap it', steps: [{ tool: 'look' }, { tool: 'zap', args: { what: 'x' } }], turn: owner })).task;
+    assert.strictEqual(d.store.get(t.id).status, 'awaiting_confirm');
+    const v = await s.req('/api/task', { body: { id: t.id }, token });
+    assert.strictEqual(v.json.needs, 'step');
+    assert.strictEqual(v.json.question, 'Zap the thing');
+    const ask = await s.req('/api/task/approve', { body: { id: t.id }, token });
+    assert.ok(ask.json.action.startsWith(`task:${t.id}:s2:`), ask.text);
+    assert.ok(!d.calls.some(x => x.name === 'zap-ran'));
+    const c = await signedConfirm(s, phone, token, ask.json.action);
+    const yes = await s.req('/api/task/approve', { body: { id: t.id, ...c }, token });
+    assert.strictEqual(yes.json.ok, true, yes.text);
+    assert.ok(d.calls.some(x => x.name === 'zap-ran'));
+    assert.strictEqual(yes.json.task.status, 'done');
+    // cancel: a held plan is dropped without running
+    const h = (await d.runner.start({ title: 'Later', steps: [{ tool: 'add' }], turn: d.phoneTurn, hold: true })).task;
+    const x = await s.req('/api/task/cancel', { body: { id: h.id }, token });
+    assert.strictEqual(x.json.task.status, 'cancelled');
+    assert.strictEqual(x.json.task.needs, null);
+  } finally { s.done(); d.rm(); }
+});
+
+// "Jarvis knows" (2026-12-08): the owner's memory on the phone, on the real fact store, behind a fresh fingerprint
+function realMemory() {
+  const { open } = require('../src/core/cortex');
+  const { createMemory } = require('../src/core/memory/facts');
+  let t = 1_700_000_000_000;
+  return createMemory({ cortex: open({ now: () => (t += 1000) }), now: () => t });
+}
+
+test('jarvis knows: locked without a session; opening needs a fresh fingerprint for memory:open', async () => {
+  const memory = realMemory();
+  memory.add('I prefer Fahrenheit');
+  const s = await setup({ memory });
+  try {
+    assert.strictEqual((await s.req('/api/memory')).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    // nothing is shown, and nothing changes, before the fingerprint
+    const ask = await s.req('/api/memory', { token });
+    assert.deepStrictEqual(ask.json, { confirm: 'Show what Jarvis knows about you', action: 'memory:open' });
+    const id = memory.active()[0].id;
+    const early = await s.req('/api/memory/forget', { body: { id }, token });
+    assert.strictEqual(early.status, 403);
+    assert.strictEqual(early.json.reopen, true);
+    assert.strictEqual(memory.count(), 1);
+    // a signature for another action is refused
+    let c = await signedConfirm(s, phone, token, 'clear:Todo');
+    assert.strictEqual((await s.req('/api/memory', { body: c, token })).status, 401);
+    c = await signedConfirm(s, phone, token, 'memory:open');
+    const open = await s.req('/api/memory', { body: c, token });
+    assert.strictEqual(open.status, 200, open.text);
+    assert.deepStrictEqual(open.json.items.map(i => [i.text, i.tier, i.from]), [['I prefer Fahrenheit', 'profile', 'you']]);
+    assert.deepStrictEqual(open.json.pending, []);
+    assert.strictEqual(open.json.stats.active, 1);
+    // once open, it reads again without another fingerprint
+    assert.strictEqual((await s.req('/api/memory', { token })).json.items.length, 1);
+  } finally { s.done(); }
+});
+
+test('jarvis knows: add, edit, move between always and sometimes, delete, and review a guess from a chat', async () => {
+  const memory = realMemory();
+  const guess = memory.propose({ text: 'Has a dog named Rex', sessionId: 'abc-123' }).id;
+  const s = await setup({ memory });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const c = await signedConfirm(s, phone, token, 'memory:open');
+    const first = (await s.req('/api/memory', { body: c, token })).json;
+    assert.deepStrictEqual(first.pending.map(i => [i.id, i.text, i.from]), [[guess, 'Has a dog named Rex', 'chat']]);
+    const as = (p, body) => s.req(p, { body, token });
+    assert.deepStrictEqual((await as('/api/memory/add', { text: 'Works night shifts' })).json, { ok: true });
+    assert.deepStrictEqual((await as('/api/memory/add', { text: 'works night shifts' })).json, { ok: true, duplicate: true });
+    // the fact store's own checks, in plain words
+    assert.match((await as('/api/memory/add', { text: 'My password is hunter2 and my card 4111 1111 1111 1111' })).json.error, /password/);
+    assert.match((await as('/api/memory/add', { text: 'My favorite color is' })).json.error, /cut off/);
+    const id = memory.active().find(i => i.text === 'Works night shifts').id;
+    assert.deepStrictEqual((await as('/api/memory/edit', { id, text: 'Works night shifts at the hospital' })).json, { ok: true });
+    assert.deepStrictEqual((await as('/api/memory/edit', { id, tier: 'note' })).json, { ok: true });
+    const fixed = memory.active().find(i => i.id === id);
+    assert.strictEqual(fixed.text, 'Works night shifts at the hospital');
+    assert.strictEqual(fixed.tier, 'note');
+    assert.strictEqual((await as('/api/memory/edit', { id })).status, 400);
+    assert.strictEqual((await as('/api/memory/forget', { id: 'x' })).status, 400);
+    // the guess: kept as fixed
+    assert.deepStrictEqual((await as('/api/memory/approve', { id: guess, text: 'Has a beagle named Rex' })).json, { ok: true });
+    assert.deepStrictEqual(memory.pending(), []);
+    assert.ok(memory.active().some(i => i.text === 'Has a beagle named Rex'));
+    // deleted for good; a second delete says it is gone
+    assert.deepStrictEqual((await as('/api/memory/forget', { id })).json, { ok: true });
+    assert.match((await as('/api/memory/forget', { id })).json.error, /already gone/);
+    assert.strictEqual(memory.active().some(i => i.id === id), false);
+    // a rejected guess is not proposed again
+    const g2 = memory.propose({ text: 'Lives in Ohio', sessionId: 'abc-124' }).id;
+    assert.deepStrictEqual((await as('/api/memory/reject', { id: g2 })).json, { ok: true });
+    assert.strictEqual(memory.propose({ text: 'Lives in Ohio' }).skipped, 'rejected');
+  } finally { s.done(); }
+});
+
+test('jarvis knows: a new unlock needs the fingerprint again; no memory on the PC is a plain 503', async () => {
+  const memory = realMemory();
+  const s = await setup({ memory });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    let token = (await s.unlock(phone, device)).json.token;
+    const c = await signedConfirm(s, phone, token, 'memory:open');
+    assert.strictEqual((await s.req('/api/memory', { body: c, token })).status, 200);
+    await s.req('/api/lock', { token });
+    token = (await s.unlock(phone, device)).json.token;
+    assert.strictEqual((await s.req('/api/memory', { token })).json.action, 'memory:open');
+    assert.strictEqual((await s.req('/api/memory/add', { body: { text: 'Likes tea' }, token })).status, 403);
+  } finally { s.done(); }
+  const n = await setup();
+  try {
+    const phone = softPhone();
+    const token = (await n.unlock(phone, await n.pair(phone))).json.token;
+    assert.strictEqual((await n.req('/api/memory', { token })).status, 503);
+  } finally { n.done(); }
+});
