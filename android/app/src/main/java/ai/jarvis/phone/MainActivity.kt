@@ -331,10 +331,21 @@ fun Shell(state: AppState) {
         ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
         val notes = state.notes.map(::noteOf) + state.weather?.alerts.orEmpty().map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false) }
         NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> see(if (k == "pc" && state.resident) "weather" else k) } },
-            onDismiss = { nt -> state.notes.removeAll { noteOf(it).id == nt.id } }, onClear = { state.notes.clear() }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
+            onDismiss = { nt ->
+                val gone = state.notes.filter { noteOf(it).id == nt.id }
+                state.notes.removeAll(gone)
+                if (gone.isNotEmpty()) Undo.offer("Dismissed ${gone.first().title}") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+            },
+            onClear = {
+                val gone = state.notes.toList()
+                state.notes.clear()
+                if (gone.isNotEmpty()) Undo.offer(if (gone.size == 1) "Cleared 1 note" else "Cleared ${gone.size} notes") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+            }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
         // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
         ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
         VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })
-        Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
+        // the undo bar (Undo.kt) takes the toast's place while it shows, so the two never stack
+        if (Undo.current == null) Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
+        UndoBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
     }
 }

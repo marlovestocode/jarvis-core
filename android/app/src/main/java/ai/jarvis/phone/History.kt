@@ -123,7 +123,7 @@ private fun HistoryList(state: AppState, top: Int, bottom: Int, onOpen: (String,
             item(key = "pinsLabel") { Label("Pinned") }
             items(log.pins, key = { "pin" + it.key }) { pin ->
                 PinCard(pin, onCopy = { clip.setText(AnnotatedString(pin.answer)); haptic(CONFIRM); state.toast("Copied") },
-                    onUnpin = { haptic(TAP); state.chatHistory.unpin(pin.key) },
+                    onUnpin = { haptic(TAP); val before = log; state.chatHistory.unpin(pin.key); Undo.offer("Answer unpinned") { state.chatHistory.restore(before) } },
                     onAsk = pin.question.takeIf { it.isNotBlank() }?.let { qq -> { haptic(TAP); state.historyOpen = false; state.send(qq) } })
             }
         }
@@ -134,9 +134,12 @@ private fun HistoryList(state: AppState, top: Int, bottom: Int, onOpen: (String,
         item(key = "wipe") {
             Column(Modifier.padding(top = 12.dp)) {
                 Btn(if (wipe) "Tap again to delete every chat" else "Delete all chats", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Trash) {
-                    if (wipe) { haptic(REJECT); state.chatHistory.deleteAll(); state.newChat(); wipe = false } else { wipe = true }
+                    if (wipe) {
+                        haptic(REJECT); val before = log; state.chatHistory.deleteAll(); state.newChat(); wipe = false
+                        Undo.offer("Deleted every saved chat") { state.chatHistory.restore(before) }
+                    } else { wipe = true }
                 }
-                Text(if (wipe) "Pinned answers go too. This can't be undone." else "Saved only on this phone, encrypted, and opened with your fingerprint.",
+                Text(if (wipe) "Pinned answers go too. You get a few seconds to undo it." else "Saved only on this phone, encrypted, and opened with your fingerprint.",
                     Modifier.padding(top = 8.dp, start = 4.dp), style = TextStyle(fontSize = 12.5.sp, color = p.fnt))
             }
         }
@@ -244,7 +247,6 @@ private fun Transcript(state: AppState, c: Convo, jump: Int, top: Int, bottom: I
     val haptic = rememberHaptics()
     val clip = LocalClipboardManager.current
     val list = rememberLazyListState()
-    var del by remember { mutableStateOf(false) }
     LaunchedEffect(c.id) { if (jump >= 0) list.scrollToItem(jump + 1) }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "head") {
@@ -259,8 +261,10 @@ private fun Transcript(state: AppState, c: Convo, jump: Int, top: Int, bottom: I
                 }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Continue this chat", BtnKind.P, Modifier.weight(1f), glyph = G.Chat, enabled = !state.thinking) { haptic(CONFIRM); state.continueChat(c.id) }
-                    Btn(if (del) "Delete?" else "Delete", BtnKind.D, glyph = G.Trash) {
-                        if (del) { haptic(REJECT); state.deleteChat(c.id); onBack() } else { del = true }
+                    // one tap: the undo bar brings it back
+                    Btn("Delete", BtnKind.D, glyph = G.Trash) {
+                        haptic(REJECT); val before = state.chatHistory.log; state.deleteChat(c.id); onBack()
+                        Undo.offer("Chat deleted") { state.chatHistory.restore(before) }
                     }
                 }
             }

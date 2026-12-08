@@ -415,7 +415,7 @@ fun Switch(on: Boolean, label: String, onChange: (Boolean) -> Unit) {
 
 // ---------- .set: a row of settings with a switch ----------
 @Composable
-fun SetRow(title: String, sub: String, on: Boolean, first: Boolean = false, onChange: (Boolean) -> Unit) {
+fun SetRow(title: String, sub: String, on: Boolean, first: Boolean = false, undo: Boolean = true, onChange: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Column {
         if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
@@ -425,7 +425,8 @@ fun SetRow(title: String, sub: String, on: Boolean, first: Boolean = false, onCh
                 Text(sub, style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
             }
             Spacer(Modifier.width(12.dp))
-            Switch(on, title, onChange)
+            // every switch can be flipped back from the undo bar (Undo.kt); undo = false when the caller offers its own
+            Switch(on, title) { v -> onChange(v); if (undo) Undo.offer(Undo.switched(title, v)) { onChange(!v) } }
         }
     }
 }

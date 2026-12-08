@@ -148,6 +148,10 @@ object Reminders {
 
     fun remove(ctx: Context, id: Long) { save(ctx, all(ctx).filterNot { it.id == id }); arm(ctx) }
 
+    /** Undo of a delete: the same reminder back (same id, so it is never doubled). */
+    fun restore(ctx: Context, r: Reminder) { save(ctx, putBack(all(ctx), r)); arm(ctx) }
+    fun putBack(list: List<Reminder>, r: Reminder): List<Reminder> = if (list.any { it.id == r.id }) list else (list + r).sortedBy { it.at }
+
     /** Makes one from what was said, and the words to say back; null when it isn't a reminder this phone keeps. */
     fun fromChat(ctx: Context, said: String): String? {
         val p = parse(said) ?: return null
@@ -171,6 +175,13 @@ object Reminders {
         arm(ctx)
         listeners.forEach { it() }
         return true
+    }
+
+    /** Undo of Forget: home back where it was (in or out is learned again on the next check). */
+    fun putHome(ctx: Context, home: Pair<Double, Double>) {
+        prefs(ctx).edit().putString("homeLat", home.first.toString()).putString("homeLon", home.second.toString()).apply()
+        arm(ctx)
+        listeners.forEach { it() }
     }
 
     fun clearHome(ctx: Context) {

@@ -281,6 +281,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         api.token = null
         live?.cancel()
         chatHistory.close()
+        Undo.clear()   // nothing to take back once locked
         closeKnows()
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
@@ -795,7 +796,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         when {
             !chatHistory.enabled -> toast("Turn on chat history in You to pin answers")
             !chatHistory.ready -> toast("Lock and unlock Jarvis to open your history")
-            chatHistory.pinned(key) -> { chatHistory.unpin(key); toast("Unpinned") }
+            chatHistory.pinned(key) -> { val before = chatHistory.log; chatHistory.unpin(key); Undo.offer("Answer unpinned") { chatHistory.restore(before) } }
             else -> { chatHistory.pin(Pin(key, at, convo, question, answer, System.currentTimeMillis())); toast("Pinned. Find it in History.") }
         }
     }
