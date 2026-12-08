@@ -172,7 +172,8 @@ private fun Hero(state: AppState, now: Long, open: (String) -> Unit, ask: (Strin
                 sunNext(w, hmOf(now))?.let { Text(it, style = TextStyle(fontSize = 13.sp, color = p.mut), maxLines = 1, softWrap = false) }
             }
         }
-        BriefCard(when { h < 5 || h >= 17 -> "Tonight's brief"; h < 12 -> "This morning's brief"; else -> "This afternoon's brief" }, brief(state, h), onClick = { ask("How does my day look?") })
+        // before noon the full morning briefing (Briefing.kt); otherwise, or once it's put away, the one-line brief
+        if (!MorningBriefing(state, now, open, ask)) BriefCard(when { h < 5 || h >= 17 -> "Tonight's brief"; h < 12 -> "This morning's brief"; else -> "This afternoon's brief" }, brief(state, h), onClick = { ask("How does my day look?") })
         if (w?.alerts.orEmpty().isNotEmpty() || state.linked == false || w?.let { nextChange(it) }?.startsWith("rain") == false) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val alerts = w?.alerts.orEmpty()
             // chips are for exceptions the panels below can't show at a glance: an active alert, a PC that can't be reached
