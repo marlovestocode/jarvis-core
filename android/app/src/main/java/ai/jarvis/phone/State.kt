@@ -612,6 +612,38 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
     fun canRetryPhoto(id: Long) = photoSent.containsKey(id)
 
+    /**
+     * Live camera (Look.kt): one frame and a question to the PC (POST /api/photo, the same look as a photo question).
+     * shown is the question as you asked it, for the chat; prompt is what goes to the PC (LookLabels.prompt). Both lines
+     * go into the chat with the frame, so a look is not lost when the camera closes. Returns null while another turn runs.
+     */
+    suspend fun lookAsk(jpegB64: String, thumb: androidx.compose.ui.graphics.ImageBitmap?, shown: String, prompt: String): LookReply? {
+        if (thinking) return null
+        add(true, shown.trim().ifEmpty { "What is this?" }.take(500), photo = thumb)
+        Feel.cue(Cue.Send)
+        thinking = true; step = "Looking"
+        try {
+            val r = api.post("/api/photo", JSONObject().put("image", jpegB64).put("text", prompt.take(LookLabels.MAX_TEXT)), timeoutMs = 90000)
+            val raw = r.optString("reply")
+            if (raw.isBlank()) {
+                val why = r.optString("error", "No answer.")
+                add(false, why, notice = true)
+                return LookReply(why, emptyList(), failed = true)
+            }
+            val got = LookLabels.parse(raw)
+            val rid = add(false, got.text)
+            Feel.cue(Cue.Reply)
+            return got.copy(id = rid)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFail(e)
+            val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
+            add(false, why, notice = true)
+            return LookReply(why, emptyList(), failed = true)
+        } finally { thinking = false; step = "" }
+    }
+
     private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList(), photo: androidx.compose.ui.graphics.ImageBitmap? = null, queued: Boolean = false): Long {
         val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources, photo, queued)); keep(); return id
     }
