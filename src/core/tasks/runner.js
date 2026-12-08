@@ -363,7 +363,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return t ? `Task ${t.id} "${t.title}" is waiting for your answer. Answer it or cancel that task first.` : null;
   }
 
-  /** @param {{ title?: string, steps?: unknown, turn?: ToolTurn, sessionId?: string, signal?: AbortSignal }} [o] @returns {Promise<TaskRunResult>} */
+  /** @param {{ title?: string, steps?: unknown, turn?: ToolTurn, sessionId?: string, signal?: AbortSignal, hold?: boolean }} [o] @returns {Promise<TaskRunResult>} */
   // hold: the task is saved as planned and does not run until the owner approves it (a plan made in a phone chat: the phone's
   // agent screen shows the checklist with an Approve button). resume() from a tainted turn refuses a held task, so the model
   // cannot approve its own plan; only resume(id, { approved: true }) from the approve route, or the owner's own resume, runs it.
@@ -416,7 +416,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     return busy ? { refusal: busy, task } : { task };
   }
 
-  /** @param {string} id @param {RunOpts} [o] @returns {Promise<TaskRunResult>} */
+  /** @param {string} id @param {RunOpts & { approved?: boolean }} [o] @returns {Promise<TaskRunResult>} */
   async function resume(id, { turn, signal, approved = false } = {}) {
     const { task, refusal } = loadUnfinished(id);
     if (refusal) return { ok: false, text: refusal };
