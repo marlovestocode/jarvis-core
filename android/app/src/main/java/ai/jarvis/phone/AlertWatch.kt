@@ -110,6 +110,7 @@ object AlertWatch {
         p.getStringSet("seen", emptySet())!!.forEach { nm?.cancel(nwsId(it)) }
         nm?.cancel(ID_INBOX)
         p.edit().clear().apply()
+        LiveStatus.stop(ctx)
     }
 
     // ---------- one check ----------
@@ -134,7 +135,9 @@ object AlertWatch {
         }
         // without the permission nothing is marked seen, so allowing notifications later still shows what is up
         p.edit().putStringSet("seen", if (can) alerts.map { it.key }.toSet() else seen - plan.clear).putInt("waiting", feed.waiting).apply()
-        if (plan.soon) soon(ctx)
+        // the lock-screen live update (LiveStatus.kt): rain arriving or a storm ETA; while it is up the checks come every ~5 minutes
+        val live = LiveStatus.updateWeather(ctx, feed.hours, alerts)
+        if (plan.soon || live) soon(ctx)
     }
 
     private fun foreground(): Boolean {
