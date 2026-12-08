@@ -49,3 +49,18 @@ private fun upright(ctx: Context, uri: Uri, max: Int): Bitmap? {
     val m = Matrix().apply { if (scale < 1f) postScale(scale, scale); if (turn != 0f) postRotate(turn) }
     return if (scale < 1f || turn != 0f) Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true) else raw
 }
+
+/** A frame already in memory (the live camera, Look.kt) → base64 JPEG for the PC, at most [max] px on its long side. Off the main thread. */
+fun bitmapJpeg(src: Bitmap, max: Int = 1280): String? {
+    val scale = minOf(1f, max.toFloat() / maxOf(src.width, src.height).coerceAtLeast(1))
+    val bmp = if (scale < 1f) Bitmap.createScaledBitmap(src, (src.width * scale).toInt().coerceAtLeast(1), (src.height * scale).toInt().coerceAtLeast(1), true) else src
+    var q = 82
+    var bytes: ByteArray
+    do {
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
+        bytes = out.toByteArray(); q -= 10
+    } while (bytes.size > 1_400_000 && q >= 35)
+    if (bmp !== src) bmp.recycle()
+    return if (bytes.size > 1_500_000) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
+}

@@ -197,14 +197,7 @@ class QuickVoiceActivity : FragmentActivity() {
         }
     }
 
-    /** Spoken unless the phone is on silent or vibrate with nothing private to play through (headphones, earbuds, the car). */
-    private fun aloud(): Boolean {
-        if (!state.quietOnSilent) return true
-        val am = getSystemService(AudioManager::class.java)
-        val private = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET)
-        return am.ringerMode == AudioManager.RINGER_MODE_NORMAL || am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in private }
-    }
+    private fun aloud(): Boolean = speakAloud(this, state)
 
     // music or a video underneath goes quieter while the line is up, and comes back after
     private fun duck() {
@@ -244,6 +237,15 @@ class QuickVoiceActivity : FragmentActivity() {
         if (!isFinishing) finish()
         @Suppress("DEPRECATION") overridePendingTransition(0, android.R.anim.fade_out)
     }
+}
+
+/** Spoken unless the phone is on silent or vibrate with nothing private to play through (headphones, earbuds, the car). Hands-free and the live camera. */
+fun speakAloud(ctx: android.content.Context, state: AppState): Boolean {
+    if (!state.quietOnSilent) return true
+    val am = ctx.getSystemService(AudioManager::class.java)
+    val private = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET)
+    return am.ringerMode == AudioManager.RINGER_MODE_NORMAL || am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in private }
 }
 
 /** The line and its caption. */

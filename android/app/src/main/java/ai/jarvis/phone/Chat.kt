@@ -228,9 +228,13 @@ private fun Composer(state: AppState, bottom: Int) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // the photo button's two ways in, where the suggestions sit
         androidx.compose.animation.AnimatedVisibility(tray && !state.thinking) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PhotoWay(G.Camera, "Take a photo", Modifier.weight(1f), snap)
-                PhotoWay(G.Image, "Choose a photo", Modifier.weight(1f), pick)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Look (Look.kt): point the camera and talk, instead of one photo
+                PhotoWay(G.Scan, "Talk through the live camera", Modifier.fillMaxWidth()) { tray = false; haptic(TAP); LookActivity.open(ctx) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PhotoWay(G.Camera, "Take a photo", Modifier.weight(1f), snap)
+                    PhotoWay(G.Image, "Choose a photo", Modifier.weight(1f), pick)
+                }
             }
         }
         photo?.let { ph ->
