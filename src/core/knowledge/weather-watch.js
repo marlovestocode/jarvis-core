@@ -4,6 +4,7 @@ const { getModelSeries, consensus } = require('./weather-models');
 const { getAlerts } = require('./weather');
 const { assessThreat } = require('./weather-threat');
 const { getRadarCells } = require('./radar');
+const { getOutlook, formatOutlook } = require('./weather-spc');
 
 const OBS_TTL = 20 * 60000;
 const SEV = { Extreme: 'extreme', Severe: 'severe' };
@@ -45,10 +46,12 @@ async function assessHome(fetcher, place, { tracker = null, now = Date.now, rada
   let radar = null;   // US only; a radar service that is down or has nothing just leaves the forecast threat
   if (!place.country || place.country === 'US') { try { radar = await getRadarCells(fetcher, place, now(), { size: radarSize, halfKm: radarHalfKm }); } catch { /* optional */ } }
   const threat = assessThreat({ hours, alerts, pressureTrend, radar });
+  let outlook = null;   // the official SPC outlook (US only) is shown beside the threat; it does not change the level, which drives the monitor and HUD
+  if (!place.country || place.country === 'US') { try { outlook = await getOutlook(fetcher, place); } catch { /* optional */ } }
   const polys = [];
   for (const a of alerts) for (const ring of a.rings || []) if (SEV[a.severity] && polys.length < 8) polys.push({ sev: SEV[a.severity], ring });
   return {
-    place: place.name, threat, polys, models: names.length, weights, ageMs: series.ageMs, stale: series.stale,
+    place: place.name, threat, polys, models: names.length, weights, ageMs: series.ageMs, stale: series.stale, outlook,
     alerts: alerts.filter(a => SEV[a.severity]).map(a => ({ event: a.event, severity: a.severity })),
   };
 }
@@ -62,6 +65,10 @@ function threatPhrase(t) {
 }
 
 function formatThreat(r) {
+  const spc = r.outlook ? `\n${formatOutlook(r.outlook)}` : '';
+  return threatLine(r) + spc;
+}
+function threatLine(r) {
   const t = r.threat;
   if (t.level === 'none') return `No weather threat for ${r.place || 'home'}: ${r.models} forecast model${r.models === 1 ? '' : 's'} checked${t.reasons.length ? `. Note: ${t.reasons.join('; ')}` : ''}.`;
   const eta = t.etaHours === null ? '' : t.etaHours < 1 ? ' within the hour' : ` in about ${Math.round(t.etaHours)} hour${Math.round(t.etaHours) === 1 ? '' : 's'}`;
