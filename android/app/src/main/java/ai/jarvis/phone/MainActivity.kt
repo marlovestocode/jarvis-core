@@ -175,7 +175,7 @@ fun Shell(state: AppState) {
     val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }
     val homeList = rememberLazyListState()
     // Back closes the top thing: listening first (so the mic never stays open behind you), then a sheet, a detail, a tab
-    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; else -> tab = Tab.Home } }
+    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; tab == Tab.Chat && state.historyOpen -> state.historyOpen = false; else -> tab = Tab.Home } }
     val ask = { q: String -> layer = null; overlay = null; tab = Tab.Chat; state.send(q) }
     // a widget tap: open the screen it named (WidgetNav). Shell only exists once unlocked, so this waits for the fingerprint.
     val navScope = rememberCoroutineScope()
@@ -265,7 +265,9 @@ fun Shell(state: AppState) {
                             }, label = "tab") { t ->
                                 when (t) {
                                     Tab.Home -> HomeScreen(state, homeList, top, bottom, open = { haptic(TAP); overlay = it }, ask = ask, go = { pick(it) }, onSection = { sub = it })
-                                    Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, top, bottomInset + 102) }
+                                    Tab.Chat -> Box(Modifier.imePadding()) {
+                                        androidx.compose.animation.Crossfade(state.historyOpen, label = "history") { h -> if (h) HistoryScreen(state, top, bottom) else ChatScreen(state, top, bottomInset + 102) }
+                                    }
                                     Tab.Do -> DoScreen(state, top, bottom, ask)
                                     Tab.You -> SettingsScreen(state, top, bottom)
                                 }
@@ -291,7 +293,8 @@ fun Shell(state: AppState) {
         Drawer(layer == "drawer", state, listOf(
             "Navigate" to listOf(
                 DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
-                DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null) { go(Tab.Chat) },
+                DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
+                DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
                 DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null) { go(Tab.You) },
             ),

@@ -171,6 +171,13 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                     if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
                     else { state.tripHere = false; state.saveTripHere() }
                 }
+                var histOff by remember { mutableStateOf(false) }
+                SetRow("Keep chat history", "Saved only on this phone, encrypted, opened with your fingerprint.",
+                    state.chatHistory.enabled && !histOff, first = state.resident) { on -> haptic(TICK); if (on) { histOff = false; state.setHistory(true) } else { histOff = true } }
+                if (histOff) Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Btn("Turn off and delete every saved chat", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Trash) { haptic(REJECT); state.setHistory(false); histOff = false }
+                    Text("Pinned answers go too. The chat on screen now stays until you close Jarvis.", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
+                }
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Lock now", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { Feel.cue(Cue.Lock); state.lock() }
                     Btn(if (confirm) "Tap again to unpair" else "Unpair this phone", BtnKind.D, Modifier.fillMaxWidth(), glyph = G.Power) { if (confirm) { haptic(REJECT); state.unpair() } else confirm = true }
