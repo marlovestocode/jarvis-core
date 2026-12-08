@@ -123,7 +123,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             Panel("HND-05", "Hands-free", Modifier.rise(2, born), status = if (state.followUp) "Follow-ups" else "One question", statusColor = if (state.followUp) Good else p.mut) {
                 SetRow("Listen for a follow-up", "After he answers, the line stays lit a few seconds so you can keep talking.", state.followUp, first = true) { haptic(TICK); state.followUp = it; state.saveHandsFree() }
                 SetRow("Quiet when on silent", "On silent or vibrate, answers show as text unless headphones or the car are connected.", state.quietOnSilent) { haptic(TICK); state.quietOnSilent = it; state.saveHandsFree() }
-                Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows.",
+                Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows. The same long-press has Weather, Add grocery and Briefing.",
                     Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Set the side key", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Mic) {
@@ -137,6 +137,19 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                         val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
                         sbm.requestAddTileService(android.content.ComponentName(ctx, JarvisTileService::class.java), "Jarvis",
                             android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.widget_mic), ctx.mainExecutor) { }
+                    }
+                    // quick actions (QuickActions.kt): the phone asks about one tile at a time, so each answer asks the next
+                    if (android.os.Build.VERSION.SDK_INT >= 33) Btn("Add weather, grocery and briefing tiles", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Plus) {
+                        haptic(TAP)
+                        val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
+                        val tiles = listOf(QuickActions.WEATHER to WeatherTileService::class.java, QuickActions.GROCERY to GroceryTileService::class.java,
+                            QuickActions.BRIEFING to BriefingTileService::class.java)
+                        fun ask(i: Int) {
+                            val (a, cls) = tiles.getOrNull(i) ?: return
+                            sbm.requestAddTileService(android.content.ComponentName(ctx, cls), a.short,
+                                android.graphics.drawable.Icon.createWithResource(ctx, a.icon), ctx.mainExecutor) { ask(i + 1) }
+                        }
+                        ask(0)
                     }
                 }
             }

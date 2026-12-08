@@ -114,6 +114,8 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
     // the bar's second line names the section in view once the hero has scrolled away
     val section by remember { derivedStateOf { val i = list.firstVisibleItemIndex; when { i == 0 -> null; i <= 3 -> "Home · Situation"; i <= 6 -> "Home · Feeds"; else -> "Home · Quick actions" } } }
     LaunchedEffect(section) { onSection(section) }
+    // the briefing shortcut or tile: the card is in the hero, so bring the top into view
+    LaunchedEffect(WidgetNav.briefing) { if (WidgetNav.briefing) list.animateScrollToItem(0) }
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, onRefresh = {
         refreshing = true; listOf("weather", "pc", "alerts", "news", "lists").forEach { scanning[it] = true }
