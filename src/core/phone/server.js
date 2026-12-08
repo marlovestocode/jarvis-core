@@ -65,6 +65,7 @@
 //   POST /api/receipt/read { image }               a receipt photo (JPEG, like /api/photo) → a draft { store, date, lines, total, sum }; nothing saved
 //   POST /api/receipt/save { store, date, lines }  the draft as the owner fixed it → { id, store, date, lines, total }
 //   POST /api/receipt/undo { id }                  takes a saved receipt back out
+//   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
 // A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
 // her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
 // are refused (403) or left out. Her panic button ends her own sessions only.
@@ -84,7 +85,7 @@ const DRAIN_MAX = 3 * 1024 * 1024;
 const VOICE_RATE = 16000, VOICE_SEC = 30;
 const VOICE_BYTES = VOICE_RATE * 2 * VOICE_SEC;
 const PHOTO_BYTES = 1536 * 1024;
-const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024 };
+const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024, '/api/errors': 256 * 1024 };
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const SPEAK_MAX = 1200;
 const TEXT_MAX = 2000;
@@ -126,6 +127,7 @@ function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null, glance = null,
   routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
+  errors = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -634,6 +636,15 @@ function createPhoneServer({
         if (device.role === 'resident' && !RESIDENT_TILES.has(kind)) return json(res, 403, { error: NOT_HERE });
         const t = tiles ? await tiles.get(kind, device) : null;
         return t ? json(res, 200, t) : json(res, 404, { error: 'unknown tile' });
+      }
+      case '/api/errors': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!errors) return json(res, 404, { error: 'not found' });
+        const r = errors.save(device, body);
+        if (!r.ok) return json(res, 400, { error: r.why });
+        if (r.saved) log(`phone: ${r.saved} error report(s) from ${device.name}${r.crashes ? ` (${r.crashes} crash or freeze)` : ''}, in ${path.basename(errors.file)}`);
+        return json(res, 200, { ok: true, saved: r.saved });
       }
       case '/api/panic': {
         const device = pairing.session(bearer(req), id);
