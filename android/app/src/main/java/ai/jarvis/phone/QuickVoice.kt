@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import ai.jarvis.phone.QuickVoiceActivity.Stage as S
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Intent
@@ -248,7 +249,6 @@ class QuickVoiceActivity : FragmentActivity() {
 @Composable
 private fun QuickLine(state: AppState, stage: QuickVoiceActivity.Stage, problem: String?, onOpen: () -> Unit, onTapLine: () -> Unit, onClose: () -> Unit) {
     val p = LocalPalette.current
-    val S = QuickVoiceActivity.Stage
     val shown = stage != S.Closing
     // what the caption says: the problem, else his answer, else your words while he thinks, else what is happening
     val label = when {
@@ -292,7 +292,6 @@ private fun QuickLine(state: AppState, stage: QuickVoiceActivity.Stage, problem:
  */
 @Composable
 private fun Glow(state: AppState, stage: QuickVoiceActivity.Stage, accent: Color, soft: Color, modifier: Modifier) {
-    val S = QuickVoiceActivity.Stage
     val t by rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "t")
     var lv by remember { mutableFloatStateOf(0f) }
     var fade by remember { mutableFloatStateOf(0f) }
