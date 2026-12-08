@@ -5,9 +5,15 @@
 //   { act: 'offer', names, turn } | { act: 'none', turn } (offer nothing: the model is told no tool matches) | { act: 'decline', say, turn } (a guest asked for an owner-only tool)
 const { spoken } = require('../spoken');
 
+// what a phone question falls back to when its words matched only PC tools: public, read-only lookups that both the remote and the
+// household lists already allow (tools/registry.js REMOTE_TOOLS and HOUSEHOLD_TOOLS; a test pins that)
+const LOOKUPS = Object.freeze(['web_search', 'lookup_knowledge', 'read_article', 'web_open', 'news_headlines', 'calculate', 'convert_units']);
+const LOOKUP_SPEAKERS = new Set(['remote', 'household']);
+
 /** @type {import('../../types/turn').Stage} */
 module.exports = {
   name: 'discovery',
+  LOOKUPS,
   deadlineMs: 3000,   // the embedding is capped at 250 ms; the rest is the rival question, one constrained decode
   required: false,
   warn: 'Tool discovery failed, offering the whole group',
@@ -34,6 +40,10 @@ module.exports = {
     }
     // zero overlap on a simple command or without embeddings proves nothing ("make it louder"): only a hybrid miss or an unmatched rule narrows to nothing
     if (r.outcome === 'none' && (r.mode === 'hybrid' || picked.confidence === 'low')) return { act: 'none', turn };
+    // A QUESTION from the owner's phone (remote) or a resident's phone (household) whose words only matched tools that phone may not run
+    // ("how many data centers are in austin" hits the PC wallpaper's globe_count) is still a question: offer the public lookups instead of
+    // refusing. offer() and exec() re-check every tool for this turn, so nothing new can run. An order ("open spotify") still gets the refusal.
+    if (r.outcome === 'not_permitted' && !owner && effectHint === 'read' && LOOKUP_SPEAKERS.has(speaker)) return { act: 'offer', names: [...LOOKUPS], turn };
     if (r.outcome === 'not_permitted' && !owner) return { act: 'decline', say: spoken(speakerReason(turn) || 'I only do that for my owner.'), turn };
     return null;
   },
