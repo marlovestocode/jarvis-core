@@ -76,6 +76,16 @@
 //   POST /api/task/approve { id, challenge?, signature? }   needs 'plan' or 'resume': runs it; needs 'step': answers the waiting question yes
 //   POST /api/task/pause { id }   /api/task/cancel { id }   stop it (no fingerprint: stopping never acts)
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
+// The PC's music on the phone (owner only, 2026-12-08; music.js): the phone builds its own player from it (a media session on the lock
+// screen and the Now Bar, the Music page with synced lyrics). Lock-screen controls work while the app is locked, like any music app's,
+// so they use the widget key, never the main key: /api/music/start gives a challenge, /api/music/pass { deviceId, challenge, signature }
+// (the widget key's 'music' signature) a pass good for these music routes only, from that tailnet address, for 30 minutes. An unlocked
+// app's session token works on them too. A resident's phone gets 403. Panic, unpair and unpair-all end every pass (endMusicPasses).
+//   POST /api/music { wait?, since? }              { ok, source, app, playing, track: { id, title, artist, album, art, duration }, position, at,
+//                                                  volume, muted, like, repeat, next, can, sig }; wait: true holds up to 25 s until sig differs
+//   POST /api/music/control { action, value? }     play pause toggle next prev | seek (seconds) | volume (0..1) | mute (bool) | like (LIKE,
+//                                                  DISLIKE, INDIFFERENT) | repeat (none, list, track) | shuffle → the same answer, or { ok: false, error }
+//   POST /api/music/lyrics                         { ok, id, title, artist, lines: [{ t (ms), text }], plain } | { ok: false, reason }
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
 // extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
@@ -152,6 +162,7 @@ function createPhoneServer({
   routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
   errors = null,
   memory = null,
+  music = null,
   tasks = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
@@ -159,6 +170,10 @@ function createPhoneServer({
   const turns = new Map();   // device id → AbortController of its running turn (panic, lock and unpair end it: abortTurns)
   const waiting = new Set();   // device ids with an inbox wait open (one each)
   const INBOX_WAIT_MS = 25000;
+  const MUSIC_WAIT_MS = 25000;
+  const MUSIC_PASS_MS = 30 * 60000;
+  const musicPasses = new Map();   // pass → { deviceId, key (the tailnet address it was given to), until }
+  const musicWaiting = new Set();   // device ids with a music wait open (one each)
   let server = null;
 
   function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -248,6 +263,23 @@ function createPhoneServer({
     } finally { busy.delete(device.id); if (turns.get(device.id) === ac) turns.delete(device.id); }
   }
   // end the running turns of these device ids (null: all of them); returns how many were running
+  // ends the lock screen's music passes: every one (panic, unpair all, stop) or those of these devices (unpair)
+  function endMusicPasses(ids = null) {
+    const want = ids == null ? null : new Set([...ids].map(String));
+    for (const [k, v] of musicPasses) if (!want || want.has(v.deviceId)) musicPasses.delete(k);
+  }
+  // the device behind a music request: an unlocked app's session, or a live music pass from the address it was given to
+  function musicDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? musicPasses.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { musicPasses.delete(token); return null; }
+    const d = pairing.list().find(x => x.id === v.deviceId);
+    if (!d) { musicPasses.delete(token); return null; }
+    return d;
+  }
+
   function abortTurns(ids = null) {
     const want = ids == null ? null : new Set([...ids].map(String));
     let n = 0;
@@ -798,6 +830,45 @@ function createPhoneServer({
         if (r.saved) log(`phone: ${r.saved} error report(s) from ${device.name}${r.crashes ? ` (${r.crashes} crash or freeze)` : ''}, in ${path.basename(errors.file)}`);
         return json(res, 200, { ok: true, saved: r.saved });
       }
+      case '/api/music/start': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.startNative(id, rp, 'music');
+        return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+      }
+      case '/api/music/pass': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.checkWidget(id, body, rp, 'music');
+        if (!r.ok) { gate.strike(id, `music pass refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (r.device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        endMusicPasses([r.device.id]);   // one pass per phone: the newest
+        const pass = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + MUSIC_PASS_MS;
+        musicPasses.set(pass, { deviceId: r.device.id, key: id.key, until });
+        return json(res, 200, { pass, until });
+      }
+      case '/api/music': case '/api/music/control': case '/api/music/lyrics': {
+        const device = musicDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!music) return json(res, 503, { error: 'Music is not available on the PC.' });
+        try {
+          if (p === '/api/music/control') {
+            const r = await music.control({ action: body.action, value: body.value });
+            if (r.ok === false && !r.sig) return json(res, 400, { error: r.error });
+            return json(res, 200, r);
+          }
+          if (p === '/api/music/lyrics') return json(res, 200, await music.lyrics());
+          if (body.wait !== true) return json(res, 200, await music.now());
+          if (musicWaiting.has(device.id)) return json(res, 429, { error: 'already waiting' });
+          musicWaiting.add(device.id);
+          const ac = new AbortController();
+          res.on('close', () => ac.abort());
+          try {
+            const st = await music.wait(typeof body.since === 'string' ? body.since.slice(0, 600) : '', MUSIC_WAIT_MS, ac.signal);
+            return ac.signal.aborted ? undefined : json(res, 200, st);
+          } finally { musicWaiting.delete(device.id); }
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
       case '/api/panic': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -824,9 +895,9 @@ function createPhoneServer({
     });
   }
 
-  function stop() { abortTurns(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
+  function stop() { abortTurns(); endMusicPasses(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
 
-  return { start, stop, handle, abortTurns, address: () => server?.address() ?? null };
+  return { start, stop, handle, abortTurns, endMusicPasses, address: () => server?.address() ?? null };
 }
 
 // base64 → Int16Array of 16 kHz mono PCM, or null (odd length, under 0.3 s or over the limit)

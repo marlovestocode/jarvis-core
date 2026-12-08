@@ -1,0 +1,208 @@
+'use strict';
+// The PC's music on the phone (src/core/phone/music.js and the /api/music routes). Synthetic players and keys only.
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { createPhoneStore } = require('../src/core/phone/store');
+const { createGate } = require('../src/core/phone/gate');
+const { createPairing } = require('../src/core/phone/pairing');
+const { createPhoneServer } = require('../src/core/phone/server');
+const { createPhoneMusic, parseLrc, artOf, sameSig } = require('../src/core/phone/music');
+const native = require('../src/core/phone/native');
+
+const HOSTNAME = 'pc.example.ts.net';
+const ORIGIN = `https://${HOSTNAME}`;
+const OWNER = 'owner@example.com';
+
+function fakeYtm(over = {}) {
+  const calls = [];
+  const st = { loggedIn: true, playing: { videoId: 'abcDEF12345', title: 'Song One', artist: 'Band', album: 'Record', state: 1, time: 42.5, duration: 200, like: 'INDIFFERENT' },
+    queue: { index: 0, items: [{ title: 'Song One' }, { title: 'Song Two', artist: 'Band' }], automix: [{ title: 'Song Three', artist: 'Other' }], repeat: 'NONE' }, ...over };
+  return {
+    calls, st, connected: true,
+    status: async () => st,
+    like: async v => { calls.push(['like', v]); st.playing.like = v; return { ok: true, value: v }; },
+    repeat: async m => { calls.push(['repeat', m]); st.queue.repeat = { none: 'NONE', list: 'ALL', track: 'ONE' }[m]; return { ok: true }; },
+    shuffle: async () => { calls.push(['shuffle']); return { ok: true }; },
+    resumeBlocked: async () => { calls.push(['resume']); return true; },
+  };
+}
+function fakeMedia(sessions = []) {
+  const acts = [];
+  return { acts, state: async () => ({ sessions, system: { volume: 0.4, muted: false } }), act: async c => { acts.push(c); return { ok: true }; } };
+}
+
+test('parseLrc: stamps to milliseconds, several stamps on one line, tags skipped, sorted', () => {
+  const lines = parseLrc('[ar:Band]\n[00:12.50] first\n[00:05.00][01:00.25] chorus\n[00:20.123]last\nno stamp');
+  assert.deepStrictEqual(lines, [{ t: 5000, text: 'chorus' }, { t: 12500, text: 'first' }, { t: 20123, text: 'last' }, { t: 60250, text: 'chorus' }]);
+  assert.deepStrictEqual(parseLrc(''), []);
+});
+
+test('artOf: only allowed image hosts, else the video still; nothing for a bad id', () => {
+  assert.strictEqual(artOf({ art: 'https://lh3.googleusercontent.com/x=w120', videoId: 'abcDEF12345' }), 'https://lh3.googleusercontent.com/x=w120');
+  assert.strictEqual(artOf({ art: 'https://evil.example/x.jpg', videoId: 'abcDEF12345' }), 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
+  assert.strictEqual(artOf({ videoId: '../../x' }), null);
+});
+
+test('now: YouTube Music first, with up next, like and repeat; the system volume from Windows', async () => {
+  const m = createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia(), now: () => 1000 });
+  const st = await m.now();
+  assert.strictEqual(st.source, 'ytmusic');
+  assert.strictEqual(st.playing, true);
+  assert.deepStrictEqual(st.track, { id: 'abcDEF12345', title: 'Song One', artist: 'Band', album: 'Record', art: 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg', duration: 200 });
+  assert.strictEqual(st.position, 42.5);
+  assert.strictEqual(st.volume, 0.4);
+  assert.strictEqual(st.repeat, 'none');
+  assert.deepStrictEqual(st.next.map(n => n.title), ['Song Two', 'Song Three']);
+  assert.ok(st.sig.includes('abcDEF12345'));
+});
+
+test('now: falls back to a Windows player, then to nothing playing', async () => {
+  const media = fakeMedia([{ app: 'Spotify', title: 'Other', artist: 'Them', status: 'paused', current: true, position: 10, duration: 100, can: { seek: true } }]);
+  let st = await createPhoneMusic({ ytm: null, media }).now();
+  assert.strictEqual(st.source, 'pc');
+  assert.strictEqual(st.app, 'Spotify');
+  assert.strictEqual(st.playing, false);
+  assert.strictEqual(st.can.like, false);
+  st = await createPhoneMusic({ ytm: null, media: fakeMedia() }).now();
+  assert.strictEqual(st.track, null);
+  assert.strictEqual(st.ok, true);
+});
+
+test('control: transport goes to the media service on the YouTube tab; like and repeat to YouTube Music; bad input refused', async () => {
+  const ytm = fakeYtm(), media = fakeMedia();
+  const m = createPhoneMusic({ ytm, media });
+  assert.strictEqual((await m.control({ action: 'toggle' })).ok, true);
+  assert.deepStrictEqual(media.acts.pop(), { action: 'pause', app: 'youtube' });
+  await m.control({ action: 'next' });
+  assert.deepStrictEqual(media.acts.pop(), { action: 'next', app: 'youtube' });
+  await m.control({ action: 'seek', value: 90 });
+  assert.deepStrictEqual(media.acts.pop(), { action: 'seek', to: 90, app: 'youtube' });
+  await m.control({ action: 'volume', value: 1.7 });
+  assert.deepStrictEqual(media.acts.pop(), { action: 'volume', set: 1 });
+  const liked = await m.control({ action: 'like', value: 'LIKE' });
+  assert.strictEqual(liked.like, 'LIKE');
+  await m.control({ action: 'repeat', value: 'track' });
+  assert.deepStrictEqual(ytm.calls.at(-1), ['repeat', 'track']);
+  assert.strictEqual((await m.control({ action: 'rm -rf' })).ok, false);
+  assert.strictEqual((await m.control({ action: 'like', value: 'LOVE' })).ok, false);
+  assert.strictEqual((await m.control({ action: 'volume', value: 'loud' })).ok, false);
+});
+
+test('control: play that Chrome blocks is retried with the Windows play key', async () => {
+  const ytm = fakeYtm();
+  ytm.st.playing.state = 2;
+  const media = fakeMedia();
+  media.act = async c => { media.acts.push(c); return { ok: false, message: 'Chrome didn\'t play' }; };
+  const r = await createPhoneMusic({ ytm, media }).control({ action: 'play' });
+  assert.deepStrictEqual(ytm.calls.at(-1), ['resume']);
+  assert.notStrictEqual(r.ok, false);
+});
+
+test('wait: returns at once when the phone is behind, and when the song changes', async () => {
+  const ytm = fakeYtm();
+  let t = 0;
+  // the song plays on (its position follows the clock), then changes after 6 s
+  const m = createPhoneMusic({ ytm, media: fakeMedia(), now: () => t, sleep: async ms => { t += ms; ytm.st.playing.time = 42.5 + t / 1000; if (t > 6000) ytm.st.playing = { ...ytm.st.playing, videoId: 'zzzZZZ99999', title: 'New' }; } });
+  const first = await m.wait('old');
+  assert.strictEqual(first.track.title, 'Song One');
+  const next = await m.wait(first.sig, 25000);
+  assert.strictEqual(next.track.title, 'New');
+  assert.ok(t > 6000 && t < 25000);
+});
+
+test('sameSig: playback moving on is the same; a seek, a pause or another song is not', () => {
+  assert.strictEqual(sameSig('ytmusic|a|1|0.4@1000', 'ytmusic|a|1|0.4@1002'), true);
+  assert.strictEqual(sameSig('ytmusic|a|1|0.4@1000', 'ytmusic|a|1|0.4@1040'), false);
+  assert.strictEqual(sameSig('ytmusic|a|1|0.4@1000', 'ytmusic|a|0|0.4@1000'), false);
+  assert.strictEqual(sameSig('ytmusic|a|1|0.4@1000', ''), false);
+});
+
+test('lyrics: synced lines from LRCLIB, cached per song; plain when there are no stamps', async () => {
+  let asked = 0;
+  const lyrics = { get: async () => { asked++; return { ok: true, rec: { title: 'Song One', artist: 'Band', text: 'a\nb', synced: '[00:01.00] a\n[00:03.00] b' } }; } };
+  const m = createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia(), lyrics });
+  const a = await m.lyrics();
+  assert.deepStrictEqual(a.lines, [{ t: 1000, text: 'a' }, { t: 3000, text: 'b' }]);
+  await m.lyrics();
+  assert.strictEqual(asked, 1);
+  const plain = await createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia(), lyrics: { get: async () => ({ ok: true, rec: { title: 'x', text: 'just words', synced: '' } }) } }).lyrics();
+  assert.strictEqual(plain.plain, 'just words');
+});
+
+// ---------- the routes ----------
+function softPhone() {
+  const mk = () => { const k = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }); return { priv: k.privateKey, spki: k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url') }; };
+  const main = mk(), widget = mk();
+  const sign = (key, purpose, challenge, extra = '') => crypto.sign('sha256', native.message(purpose, HOSTNAME, challenge, extra), { key: key.priv, dsaEncoding: 'der' }).toString('base64url');
+  return { main, widget, sign,
+    pairBody: challenge => ({ challenge, key: main.spki, widgetKey: widget.spki, signature: sign(main, 'pair', challenge, native.keyHash(widget.spki)), widgetSignature: sign(widget, 'pair-widget', challenge, native.keyHash(main.spki)), name: 'Galaxy' }) };
+}
+
+async function setup(music) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-music-'));
+  const store = createPhoneStore({ dir });
+  const gate = createGate({ store, alert: () => {}, onAttempt: e => store.appendAttempt(e) });
+  const pairing = createPairing({ store });
+  const server = createPhoneServer({ gate, pairing, chat: async x => x, port: 0, music });
+  const { port } = await server.start();
+  async function req(p, { body = {}, token, ip = '100.101.102.103' } = {}) {
+    const h = { host: HOSTNAME, 'content-type': 'application/json', origin: ORIGIN, 'x-forwarded-for': ip, 'tailscale-user-login': OWNER };
+    if (token) h.authorization = `Bearer ${token}`;
+    const r = await new Promise((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port, path: p, method: 'POST', headers: h }, res => { const c = []; res.on('data', x => c.push(x)); res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(c).toString('utf8') })); });
+      q.on('error', reject); q.end(JSON.stringify(body));
+    });
+    let json = null; try { json = JSON.parse(r.text); } catch { /* text */ }
+    return { ...r, json };
+  }
+  const phone = softPhone();
+  const s = await req('/api/pair/start', { body: { code: pairing.newCode().code, native: true } });
+  const device = (await req('/api/pair/native', { body: phone.pairBody(s.json.challenge) })).json.device;
+  async function pass({ key = phone.widget, purpose = 'music', ip } = {}) {
+    const c = await req('/api/music/start', { ip });
+    assert.strictEqual(c.status, 200, c.text);
+    return req('/api/music/pass', { body: { deviceId: device.id, challenge: c.json.challenge, signature: phone.sign(key, purpose, c.json.challenge) }, ip });
+  }
+  return { req, pass, server, device, done: () => { server.stop(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('music routes: the widget key gets a pass for music only; the main key, a widget signature and no token do not', async () => {
+  const music = createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia() });
+  const s = await setup(music);
+  try {
+    assert.strictEqual((await s.req('/api/music')).status, 401);
+    assert.strictEqual((await s.pass({ purpose: 'widget' })).status, 401);
+    const p = await s.pass();
+    assert.strictEqual(p.status, 200, p.text);
+    const st = await s.req('/api/music', { token: p.json.pass });
+    assert.strictEqual(st.status, 200, st.text);
+    assert.strictEqual(st.json.track.title, 'Song One');
+    const c = await s.req('/api/music/control', { token: p.json.pass, body: { action: 'next' } });
+    assert.strictEqual(c.status, 200, c.text);
+    assert.strictEqual((await s.req('/api/music/control', { token: p.json.pass, body: { action: 'format' } })).status, 400);
+    // a pass is no session: chat, weather and the inbox still say locked
+    assert.strictEqual((await s.req('/api/chat', { token: p.json.pass, body: { text: 'hi' } })).status, 401);
+    assert.strictEqual((await s.req('/api/inbox', { token: p.json.pass })).status, 401);
+    // from another tailnet address it is useless
+    assert.strictEqual((await s.req('/api/music', { token: p.json.pass, ip: '100.101.102.104' })).status, 401);
+    // panic and unpair end it
+    s.server.endMusicPasses([s.device.id]);
+    assert.strictEqual((await s.req('/api/music', { token: p.json.pass })).status, 401);
+  } finally { s.done(); }
+});
+
+test('music routes: a newer pass replaces the old one; no music on the PC is a 404 for the pass', async () => {
+  const s = await setup(createPhoneMusic({ ytm: fakeYtm(), media: fakeMedia() }));
+  try {
+    const a = await s.pass(), b = await s.pass();
+    assert.strictEqual((await s.req('/api/music', { token: a.json.pass })).status, 401);
+    assert.strictEqual((await s.req('/api/music', { token: b.json.pass })).status, 200);
+  } finally { s.done(); }
+  const none = await setup(null);
+  try { assert.strictEqual((await none.req('/api/music/start')).status, 404); } finally { none.done(); }
+});

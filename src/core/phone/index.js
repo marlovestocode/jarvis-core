@@ -15,6 +15,7 @@
 //   pc()               → the sysmon snapshot ({ cpu, gpu, mem }), for the PC health widget
 //   glance             → phone/glance.js: the lines Jarvis put on the app's weather card (phone_card), sent with the weather
 //   prices             → the grocery price service on the lists (src/core/prices); receipt(jpeg) → a receipt draft, read in memory
+//   music              → phone/music.js: the PC's music (YouTube Music or any Windows player) for the phone's own player, owner only
 //   memory             → memory/facts.js (active, pending, stats, edit, remove, approve, reject, add): the owner's "Jarvis knows" page
 //   allowed(url)       → the network policy for push pings (source 'phone', switch online.phone); fetch for tests
 // notify(text, kind) puts a line in the phone's inbox and pings the phone (push.js: an empty ping, the text stays on the PC).
@@ -45,7 +46,7 @@ const PHOTO_Q = 'What is in this photo? Name the main things and read any import
 function createPhone({
   dir, chat, tools = null, alert = () => {}, notifyUnlock = () => true, log = () => {}, port = PHONE_PORT, now = Date.now,
   voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, mapTile = null, news = null, pc = null, prices = null, receipt = null, tasks = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
-  personal = null, memory = null,
+  personal = null, memory = null, music = null,
 }) {
   const store = createPhoneStore({ dir, now, log });
   const inbox = createInbox({ now });
@@ -85,6 +86,7 @@ function createPhone({
   function panic(from = 'the PC') {
     const sessions = pairing.endAll();
     server.abortTurns();   // a turn already running finishes into nothing
+    server.endMusicPasses();   // and the lock screen's music controls stop working until the next unlock
     store.update(s => { s.paused = { at: now(), from }; });
     log(`phone: locked down from ${from}`);
     try { alert(`Jarvis phone access locked down from ${from} at ${clock(now())}. Every session ended; the app is paused until you resume it.`); } catch { /* best effort */ }
@@ -98,13 +100,14 @@ function createPhone({
   function unpairAll() {
     const n = pairing.unpairAll();
     server.abortTurns();
+    server.endMusicPasses();
     push.forget([]);
     if (n) { log(`phone: all ${n} paired phone(s) deleted`); try { alert(`Jarvis phone access: ${n} paired phone${n === 1 ? '' : 's'} deleted. Pair again from the PC.`); } catch { /* best effort */ } }
     return n;
   }
 
   const server = createPhoneServer({
-    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, tasks, push, inbox, errors, memory,
+    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, tasks, push, inbox, errors, memory, music,
     personal: personal ? { lists: p => personal.lists(p), trip: personal.trip ? p => personal.trip(p) : null, inbox: inboxOf } : { lists: () => null, trip: null, inbox: inboxOf },
     isPaused: () => !!store.get().paused,
     // a resident's panic button ends her own sessions only; it does not pause the owner's phone access
@@ -143,7 +146,7 @@ function createPhone({
     residents: () => pairing.residents(),
     notify,
     errors: n => errors.recent(n),
-    unpair: id => { const r = pairing.unpair(String(id)); server.abortTurns([String(id)]); push.forget(pairing.list().map(d => d.id)); return r; },
+    unpair: id => { const r = pairing.unpair(String(id)); server.abortTurns([String(id)]); server.endMusicPasses([String(id)]); push.forget(pairing.list().map(d => d.id)); return r; },
     unblock: key => gate.unblock(String(key)),
   };
 }

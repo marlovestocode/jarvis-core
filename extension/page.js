@@ -106,10 +106,13 @@ export async function ytm(cmd, args = {}) {
     const artist = byline.filter(r => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ARTIST').map(r => r.text).join(', ') || d.author || '';
     const album = byline.find(r => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ALBUM')?.text || '';
     const like = $('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') || null;
+    // the queue item's square cover (the phone's player shows it; JARVIS keeps only Google image hosts)
+    const thumbs = cur?.thumbnail?.thumbnails || [];
+    const art = String(thumbs[thumbs.length - 1]?.url || '').replace(/=w\d+-h\d+/, '=w544-h544') || null;
     return {
       videoId: d.video_id, title: (cur && runs(cur.title)) || d.title || '', artist, album,
       state: player.getPlayerState(),   // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-      time: player.getCurrentTime(), duration: player.getDuration(), volume: player.getVolume(), muted: player.isMuted(), like,
+      time: player.getCurrentTime(), duration: player.getDuration(), volume: player.getVolume(), muted: player.isMuted(), like, art,
     };
   }
 

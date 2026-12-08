@@ -19,6 +19,8 @@
          (accelerometer only, screen on only), and Android lets a background app open a screen only with "Display over other apps". -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- the PC's music as a phone player (MusicService.kt): a media session with lock-screen controls; no audio plays on the phone -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- smart reminders (Reminders.kt) and context cards (Places.kt): "when I get home" / arriving at a saved place while the app
          is closed. Places and fixes stay on the phone. -->
@@ -149,6 +151,8 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- the PC's music on the lock screen and in the Now Bar (MusicService.kt, PcMusic.kt) -->
+        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <!-- alerts while the app is closed (AlertWatch.kt): a periodic check with the widget key -->
         <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->

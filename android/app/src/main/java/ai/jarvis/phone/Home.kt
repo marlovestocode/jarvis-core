@@ -129,7 +129,8 @@ fun HomeScreen(state: AppState, list: LazyListState, top: Int, bottom: Int, open
     }) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = bottom.dp)) {
             // after a crash or freeze, the one-tap report card sits under the hero (same item, so the section indexes hold)
-            item { Column(Modifier.rise(0, born)) { Hero(state, now, moment, open, ask); CrashCard(state, Modifier.padding(top = 12.dp)) } }
+            // and Now playing on the PC (MusicScreen.kt), owner only, only while the PC has a song
+            item { Column(Modifier.rise(0, born)) { Hero(state, now, moment, open, ask); CrashCard(state, Modifier.padding(top = 12.dp)); if (!state.resident) MusicStrip(Modifier.padding(top = 12.dp)) } }
             item { Box(Modifier.rise(1, born)) { SectionHead("Situation", if (state.resident) "2" else "3") } }
             // the same blocks in every view, in the order the moment wants (keyed, so a change of view slides them)
             Moments.situation(moment.shown).forEachIndexed { i, b ->

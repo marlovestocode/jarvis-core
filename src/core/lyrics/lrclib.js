@@ -15,7 +15,8 @@ function toPlain(r) {
   return '';
 }
 
-const shape = r => ({ id: r.id, title: r.trackName || '', artist: r.artistName || '', album: r.albumName || '', duration: Number(r.duration) || null, instrumental: !!r.instrumental, text: toPlain(r).replace(/\r/g, '').trim() });
+// synced: the [mm:ss.xx] lines as LRCLIB gives them ('' when it has none), for the phone's lyrics that follow the song (phone/music.js)
+const shape = r => ({ id: r.id, title: r.trackName || '', artist: r.artistName || '', album: r.albumName || '', duration: Number(r.duration) || null, instrumental: !!r.instrumental, text: toPlain(r).replace(/\r/g, '').trim(), synced: r.syncedLyrics ? String(r.syncedLyrics).replace(/\r/g, '') : '' });
 
 async function json(fetcher, url) {
   try { return (await fetcher.getJson('lyrics', url, { ttlMs: TTL_MS })).data; } catch (err) { if (is404(err)) return null; throw err; }

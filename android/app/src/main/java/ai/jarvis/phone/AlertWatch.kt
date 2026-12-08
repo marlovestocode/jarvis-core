@@ -114,6 +114,7 @@ object AlertWatch {
         Nudges.clear(ctx)
         Bell.forget(ctx)
         Recap.clear(ctx)
+        MusicService.stop(ctx); PcMusic.forget()
     }
 
     // ---------- one check ----------

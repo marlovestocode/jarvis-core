@@ -836,6 +836,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
     // "Jarvis knows" on the owner's phone (2026-12-08): the same memory verbs as Settings → Memory, behind a fresh fingerprint (server.js)
     memory: ctx.memory || null,
+    // the PC's music for the phone's own player (2026-12-08): YouTube Music or any Windows player, controls checked by the media service
+    music: require('../core/phone/music').createPhoneMusic({ ytm: ctx.ytm, media: ctx.media, lyrics: ctx.lyrics, log: ctx.log }),
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles
