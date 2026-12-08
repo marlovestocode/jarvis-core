@@ -364,6 +364,7 @@ private fun SettingsPanelFor(code: String, state: AppState, mod: Modifier) {
             }
         }
         "LOG-07" -> ErrorLogPanel(state, mod)
+        "BAK-10" -> BackupPanel(state, mod)
         "DEV-01" -> {
             var confirm by remember { mutableStateOf(false) }
             Panel("DEV-01", "This phone", mod, status = if (state.linked == false) "PC offline" else "Trusted", statusColor = if (state.linked == false) Warn else Good) {

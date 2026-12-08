@@ -36,6 +36,7 @@ object SettingsMap {
         SettingsPanel("PRV-04", "Privacy", SettingsGroup.Privacy, listOf("location", "trips", "chat history", "delete chats", "encrypted")),
         SettingsPanel("MEM-07", "Jarvis knows", SettingsGroup.Privacy, listOf("memory", "facts", "forget", "learned"), ownerOnly = true),
         SettingsPanel("LOG-07", "Error log", SettingsGroup.Privacy, listOf("crash", "freeze", "errors", "report", "send to pc")),
+        SettingsPanel("BAK-10", "Backup", SettingsGroup.Privacy, listOf("backup", "restore", "export", "import", "new phone", "passphrase", "file")),
         SettingsPanel("DEV-01", "This phone", SettingsGroup.Phone, listOf("pairing", "paired", "key", "lock", "unpair", "pc")),
         SettingsPanel("HLP-08", "Help and what's new", SettingsGroup.Phone, listOf("tour", "what's new", "changes", "help", "update")),
     )
