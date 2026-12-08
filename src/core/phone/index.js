@@ -15,6 +15,7 @@
 //   pc()               → the sysmon snapshot ({ cpu, gpu, mem }), for the PC health widget
 //   glance             → phone/glance.js: the lines Jarvis put on the app's weather card (phone_card), sent with the weather
 //   prices             → the grocery price service on the lists (src/core/prices); receipt(jpeg) → a receipt draft, read in memory
+//   memory             → memory/facts.js (active, pending, stats, edit, remove, approve, reject, add): the owner's "Jarvis knows" page
 //   allowed(url)       → the network policy for push pings (source 'phone', switch online.phone); fetch for tests
 // notify(text, kind) puts a line in the phone's inbox and pings the phone (push.js: an empty ping, the text stays on the PC).
 // Residents (plan docs/superpowers/plans/2026-12-05-phone-resident.md): a phone paired with a resident's code is that person's. Each person
@@ -43,7 +44,7 @@ const PHOTO_Q = 'What is in this photo? Name the main things and read any import
 function createPhone({
   dir, chat, tools = null, alert = () => {}, notifyUnlock = () => true, log = () => {}, port = PHONE_PORT, now = Date.now,
   voice = null, speak = null, photo = null, here = null, globe = null, weather = null, glance = null, routines = null, lists = null, trip = null, mapTile = null, news = null, pc = null, prices = null, receipt = null, allowed = () => ({ ok: false, reason: 'no policy' }), fetch = undefined,
-  personal = null,
+  personal = null, memory = null,
 }) {
   const store = createPhoneStore({ dir, now, log });
   const inbox = createInbox({ now });
@@ -100,7 +101,7 @@ function createPhone({
   }
 
   const server = createPhoneServer({
-    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, push, inbox,
+    gate, pairing, chat, tiles, staticDir: STATIC_DIR, port, log, voice, speak, photo, here, globe, weather, glance, routines, lists, trip, mapTile, news, pc, prices, receipt, push, inbox, memory,
     personal: personal ? { lists: p => personal.lists(p), trip: personal.trip ? p => personal.trip(p) : null, inbox: inboxOf } : { lists: () => null, trip: null, inbox: inboxOf },
     isPaused: () => !!store.get().paused,
     // a resident's panic button ends her own sessions only; it does not pause the owner's phone access

@@ -263,6 +263,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         api.token = null
         live?.cancel()
         chatHistory.close()
+        closeKnows()
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
     }
@@ -911,9 +912,100 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // ---------- "Jarvis knows" (owner only, Knows.kt) ----------
+    /** The page is showing (on the You tab). */
+    var knowsOpen by mutableStateOf(false)
+    /** What the PC sent after the fingerprint; null: not opened since the last unlock. Kept in memory only, never on disk. */
+    var knows by mutableStateOf<Knows?>(null)
+        private set
+    var knowsBusy by mutableStateOf(false)
+        private set
+    /** What just happened on the page ("Deleted.", a refusal in plain words); the page shows it under the title. */
+    var knowsNote by mutableStateOf<String?>(null)
+
+    /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). */
+    fun openKnows() {
+        knowsOpen = true
+        if (resident || phase != Phase.Ready || knowsBusy) return
+        knowsBusy = true; knowsNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/memory", JSONObject()) ?: run { knowsNote = "Cancelled. It opens with your fingerprint."; return@launch }
+                knows = Knows.parse(r)
+            } catch (e: Exception) { knowsNote = knowsError(e); onFail(e) }
+            finally { knowsBusy = false }
+        }
+    }
+
+    /** Fetches the list again while the page is open (no fingerprint): after a change, or Pull to refresh. */
+    private suspend fun reloadKnows() {
+        runCatching { api.post("/api/memory") }
+            .onSuccess { r -> knows = if (r.has("confirm")) null else Knows.parse(r) }
+            .onFailure { e -> if (e is ApiError && e.status == 403) { knows = null; knowsNote = knowsError(e) } else onFail(e) }
+    }
+
+    /** One change on the PC. The list changes at once (local), then the PC's answer replaces it; a refusal puts it back. */
+    private fun knowsChange(path: String, body: JSONObject, done: String, local: (Knows) -> Knows) {
+        val before = knows ?: return
+        if (knowsBusy) return
+        knowsBusy = true; knowsNote = null
+        knows = local(before)
+        scope.launch {
+            try {
+                val r = api.post(path, body)
+                if (!r.optBoolean("ok", false)) { knows = before; knowsNote = r.optString("error").ifEmpty { "That didn't work." } }
+                else knowsNote = if (r.optBoolean("duplicate")) "He already knew that." else done
+                reloadKnows()
+            } catch (e: Exception) {
+                knows = if (e is ApiError && e.status == 403) null else before
+                knowsNote = knowsError(e); onFail(e)
+            } finally { knowsBusy = false }
+        }
+    }
+
+    fun forgetKnown(k: Known) = knowsChange("/api/memory/forget", JSONObject().put("id", k.id), "Forgotten.") { it.without(k.id) }
+    fun editKnown(k: Known, text: String) {
+        val t = text.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty() || t == k.text) return
+        knowsChange("/api/memory/edit", JSONObject().put("id", k.id).put("text", t), "Saved.") { it.edited(k.id, text = t) }
+    }
+    fun setAlways(k: Known, always: Boolean) {
+        val tier = if (always) "profile" else "note"
+        if (tier == k.tier) return
+        knowsChange("/api/memory/edit", JSONObject().put("id", k.id).put("tier", tier), if (always) "He'll keep that in mind every time." else "He'll bring that up when it fits.") { it.edited(k.id, tier = tier) }
+    }
+    fun keepGuess(k: Known, text: String? = null) {
+        val body = JSONObject().put("id", k.id)
+        val t = text?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != k.text }
+        if (t != null) body.put("text", t)
+        knowsChange("/api/memory/approve", body, "Kept.") { it.copy(pending = it.pending.filterNot { p -> p.id == k.id }, items = listOf(k.copy(text = t ?: k.text, from = "you")) + it.items) }
+    }
+    fun dropGuess(k: Known) = knowsChange("/api/memory/reject", JSONObject().put("id", k.id), "Dropped. He won't guess that again.") { it.without(k.id) }
+    fun teach(text: String) {
+        val t = text.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty()) return
+        knowsChange("/api/memory/add", JSONObject().put("text", t.take(Knows.MAX_LEN)), "Got it.") { it }
+    }
+    fun refreshKnows() {
+        if (knows == null || knowsBusy) return
+        knowsBusy = true
+        scope.launch { try { reloadKnows() } finally { knowsBusy = false } }
+    }
+    /** Locking closes it: the next look needs the fingerprint again (the PC forgets the open page with the session too). */
+    private fun closeKnows() { knows = null; knowsOpen = false; knowsNote = null }
+
+    private fun knowsError(e: Throwable): String = when {
+        e is ApiError && e.status == 403 -> e.message ?: "Open Jarvis knows again with your fingerprint."
+        e is ApiError && e.status == 404 -> "The PC can't show this yet. Update Jarvis on the PC."
+        e is ApiError && e.status == 503 -> e.message ?: "Memory is not available on the PC."
+        unreachable(e) -> "Can't reach the PC. Nothing changed."
+        e is ApiError -> e.message ?: "That didn't work."
+        else -> "Can't reach the PC. Nothing changed."
+    }
+
     private fun onFail(e: Throwable) {
         when {
-            e is ApiError && e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked }
+            e is ApiError && e.status == 401 -> { api.token = null; closeKnows(); if (phase == Phase.Ready) phase = Phase.Locked }
             e is ApiError && e.status == 423 -> { phase = Phase.Paused; error = e.message }
             unreachable(e) -> linked = false
         }

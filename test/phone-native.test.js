@@ -466,3 +466,102 @@ test('news screen: sections and headlines from the PC; locked without a session;
     assert.deepStrictEqual(asked, ['World', 'boom']);
   } finally { s.done(); }
 });
+
+// "Jarvis knows" (2026-12-08): the owner's memory on the phone, on the real fact store, behind a fresh fingerprint
+function realMemory() {
+  const { open } = require('../src/core/cortex');
+  const { createMemory } = require('../src/core/memory/facts');
+  let t = 1_700_000_000_000;
+  return createMemory({ cortex: open({ now: () => (t += 1000) }), now: () => t });
+}
+
+test('jarvis knows: locked without a session; opening needs a fresh fingerprint for memory:open', async () => {
+  const memory = realMemory();
+  memory.add('I prefer Fahrenheit');
+  const s = await setup({ memory });
+  try {
+    assert.strictEqual((await s.req('/api/memory')).status, 401);
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    // nothing is shown, and nothing changes, before the fingerprint
+    const ask = await s.req('/api/memory', { token });
+    assert.deepStrictEqual(ask.json, { confirm: 'Show what Jarvis knows about you', action: 'memory:open' });
+    const id = memory.active()[0].id;
+    const early = await s.req('/api/memory/forget', { body: { id }, token });
+    assert.strictEqual(early.status, 403);
+    assert.strictEqual(early.json.reopen, true);
+    assert.strictEqual(memory.count(), 1);
+    // a signature for another action is refused
+    let c = await signedConfirm(s, phone, token, 'clear:Todo');
+    assert.strictEqual((await s.req('/api/memory', { body: c, token })).status, 401);
+    c = await signedConfirm(s, phone, token, 'memory:open');
+    const open = await s.req('/api/memory', { body: c, token });
+    assert.strictEqual(open.status, 200, open.text);
+    assert.deepStrictEqual(open.json.items.map(i => [i.text, i.tier, i.from]), [['I prefer Fahrenheit', 'profile', 'you']]);
+    assert.deepStrictEqual(open.json.pending, []);
+    assert.strictEqual(open.json.stats.active, 1);
+    // once open, it reads again without another fingerprint
+    assert.strictEqual((await s.req('/api/memory', { token })).json.items.length, 1);
+  } finally { s.done(); }
+});
+
+test('jarvis knows: add, edit, move between always and sometimes, delete, and review a guess from a chat', async () => {
+  const memory = realMemory();
+  const guess = memory.propose({ text: 'Has a dog named Rex', sessionId: 'abc-123' }).id;
+  const s = await setup({ memory });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const c = await signedConfirm(s, phone, token, 'memory:open');
+    const first = (await s.req('/api/memory', { body: c, token })).json;
+    assert.deepStrictEqual(first.pending.map(i => [i.id, i.text, i.from]), [[guess, 'Has a dog named Rex', 'chat']]);
+    const as = (p, body) => s.req(p, { body, token });
+    assert.deepStrictEqual((await as('/api/memory/add', { text: 'Works night shifts' })).json, { ok: true });
+    assert.deepStrictEqual((await as('/api/memory/add', { text: 'works night shifts' })).json, { ok: true, duplicate: true });
+    // the fact store's own checks, in plain words
+    assert.match((await as('/api/memory/add', { text: 'My password is hunter2 and my card 4111 1111 1111 1111' })).json.error, /password/);
+    assert.match((await as('/api/memory/add', { text: 'My favorite color is' })).json.error, /cut off/);
+    const id = memory.active().find(i => i.text === 'Works night shifts').id;
+    assert.deepStrictEqual((await as('/api/memory/edit', { id, text: 'Works night shifts at the hospital' })).json, { ok: true });
+    assert.deepStrictEqual((await as('/api/memory/edit', { id, tier: 'note' })).json, { ok: true });
+    const fixed = memory.active().find(i => i.id === id);
+    assert.strictEqual(fixed.text, 'Works night shifts at the hospital');
+    assert.strictEqual(fixed.tier, 'note');
+    assert.strictEqual((await as('/api/memory/edit', { id })).status, 400);
+    assert.strictEqual((await as('/api/memory/forget', { id: 'x' })).status, 400);
+    // the guess: kept as fixed
+    assert.deepStrictEqual((await as('/api/memory/approve', { id: guess, text: 'Has a beagle named Rex' })).json, { ok: true });
+    assert.deepStrictEqual(memory.pending(), []);
+    assert.ok(memory.active().some(i => i.text === 'Has a beagle named Rex'));
+    // deleted for good; a second delete says it is gone
+    assert.deepStrictEqual((await as('/api/memory/forget', { id })).json, { ok: true });
+    assert.match((await as('/api/memory/forget', { id })).json.error, /already gone/);
+    assert.strictEqual(memory.active().some(i => i.id === id), false);
+    // a rejected guess is not proposed again
+    const g2 = memory.propose({ text: 'Lives in Ohio', sessionId: 'abc-124' }).id;
+    assert.deepStrictEqual((await as('/api/memory/reject', { id: g2 })).json, { ok: true });
+    assert.strictEqual(memory.propose({ text: 'Lives in Ohio' }).skipped, 'rejected');
+  } finally { s.done(); }
+});
+
+test('jarvis knows: a new unlock needs the fingerprint again; no memory on the PC is a plain 503', async () => {
+  const memory = realMemory();
+  const s = await setup({ memory });
+  try {
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    let token = (await s.unlock(phone, device)).json.token;
+    const c = await signedConfirm(s, phone, token, 'memory:open');
+    assert.strictEqual((await s.req('/api/memory', { body: c, token })).status, 200);
+    await s.req('/api/lock', { token });
+    token = (await s.unlock(phone, device)).json.token;
+    assert.strictEqual((await s.req('/api/memory', { token })).json.action, 'memory:open');
+    assert.strictEqual((await s.req('/api/memory/add', { body: { text: 'Likes tea' }, token })).status, 403);
+  } finally { s.done(); }
+  const n = await setup();
+  try {
+    const phone = softPhone();
+    const token = (await n.unlock(phone, await n.pair(phone))).json.token;
+    assert.strictEqual((await n.req('/api/memory', { token })).status, 503);
+  } finally { n.done(); }
+});
