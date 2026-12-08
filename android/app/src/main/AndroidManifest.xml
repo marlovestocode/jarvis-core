@@ -164,6 +164,8 @@
         </receiver>
         <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
         <receiver android:name=".LiveStatusReceiver" android:exported="false" />
+        <!-- the bell's Snooze and Don't tell me again, from the shade or the app, and snoozes going off (Bell.kt) -->
+        <receiver android:name=".BellReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_weather" />

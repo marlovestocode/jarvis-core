@@ -34,10 +34,15 @@ object WeatherAlerts {
         })
     }
 
+    /** The kind a weather item is, for "don't tell me this again" (Bell.kt): its topic. Severe ones can't be muted. */
+    fun muteKey(item: JSONObject): String? = if (isSevere(item)) null else "weather:" + item.optString("topic").trim().lowercase().ifEmpty { "smart" }
+    private fun muteLabel(item: JSONObject): String = item.optString("topic").trim().takeIf { it.isNotEmpty() && it.lowercase() != "smart" }
+        ?.let { "Weather alerts about ${it.lowercase()}" } ?: "Jarvis's everyday weather alerts"
+
     /** Shows one weather item. Returns false when it was not shown (no permission, empty, or the same text within a minute). */
     fun show(ctx: Context, item: JSONObject, now: Long = System.currentTimeMillis()): Boolean {
         val text = item.optString("text").trim().take(300)
-        if (text.isEmpty() || !LeaveAlarm.allowed(ctx) || !collapse.fresh(text, now)) return false
+        if (text.isEmpty() || !LeaveAlarm.allowed(ctx) || Bell.isMuted(ctx, muteKey(item)) || !collapse.fresh(text, now)) return false
         channels(ctx)
         val severe = isSevere(item)
         // tapping opens the Weather page, which loads the detail again when it opens
@@ -53,10 +58,14 @@ object WeatherAlerts {
             .setWhen(at).setShowWhen(true).setAutoCancel(true).setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
         // face down (Gestures.kt): it still lands in the shade, without a sound. Severe weather always sounds.
+        val nid = ID_BASE + ((text + at).hashCode() and 0xfff)
+        val sent = Sent("w${(text + at).hashCode()}", BellSource.Weather, title, text, at, "weather", muteKey(item), muteLabel(item), nid)
+        if (!severe) Bell.actions(ctx, b, sent)
         val n = (if (Gestures.muted && !severe) Gestures.hushed(b) else b).build()
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
         // each alert keeps its own notification: the PC already dedupes, so nothing here replaces or hides an earlier one
-        nm.notify(ID_BASE + ((text + at).hashCode() and 0xfff), n)
+        nm.notify(nid, n)
+        Bell.record(ctx, sent)
         return true
     }
 }

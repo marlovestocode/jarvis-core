@@ -273,11 +273,17 @@ object Reminders {
                 .putExtra(WidgetNav.OPEN, "reminders").putExtra(WidgetNav.TOKEN, WidgetNav.token(ctx))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val public = Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_mono).setContentTitle("Jarvis reminder").build()
-            nm.notify(ID_BASE + (r.id.hashCode() and 0x3ff), Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_mono)
+            val nid = ID_BASE + (r.id.hashCode() and 0x3ff)
+            val text = if (r.text.isBlank()) "Jarvis reminder" else r.on.fact
+            val b = Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_mono)
                 .setCategory(Notification.CATEGORY_REMINDER).setContentTitle(r.title)
-                .setContentText(if (r.text.isBlank()) "Jarvis reminder" else r.on.fact)
+                .setContentText(text)
                 .setShowWhen(true).setAutoCancel(true).setContentIntent(open)
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
+            // in the bell (Bell.kt) with snooze; a reminder you set yourself has no "don't tell me again"
+            val sent = Sent("rem:${r.id}", BellSource.Reminder, r.title, text, System.currentTimeMillis(), "reminders", nid = nid)
+            nm.notify(nid, Bell.actions(ctx, b, sent).build())
+            Bell.record(ctx, sent)
         }
     }
 }

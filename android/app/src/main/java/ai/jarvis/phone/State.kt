@@ -242,8 +242,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var notice by mutableStateOf<Notice?>(null)
     /** A short tag on the card that just changed ("Warmer", "New"), with when. */
     val tags = mutableStateMapOf<String, Pair<String, Long>>()
-    private fun tell(key: String, tag: String, title: String, detail: String) {
+    private fun tell(key: String, tag: String, title: String, detail: String, list: Boolean = true) {
         val now = System.currentTimeMillis(); tags[key] = tag to now; notice = Notice(title, detail, key, now)
+        if (!list) return   // already in the bell as the notification it sent (Bell.kt)
         // the PC and the weather keep one note each: the newest replaces the old, so a calmed PC doesn't stay "working hard"
         if (key == "pc" || key == "weather") notes.removeAll { it.key == key }
         notes.add(0, Notice(title, detail, key, now)); while (notes.size > 30) notes.removeAt(notes.lastIndex)
@@ -469,9 +470,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                         val text = it.optString("text")
                         // Jarvis's smart weather alerts: a notification on the Weather channel and a note, not a chat line
                         if (it.optString("kind") == "weather") {
-                            WeatherAlerts.show(appCtx, it)
+                            if (Bell.isMuted(appCtx, WeatherAlerts.muteKey(it))) return@let   // muted from the bell: no note either
+                            val shown = WeatherAlerts.show(appCtx, it)
                             Feel.cue(Cue.Alert)
-                            tell("weather", "Alert", "Weather alert", plain(text).trim().take(120))
+                            tell("weather", "Alert", "Weather alert", plain(text).trim().take(120), list = !shown)
                             loadWeatherDetail()
                             return@let
                         }

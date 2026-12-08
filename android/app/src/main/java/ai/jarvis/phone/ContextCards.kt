@@ -131,7 +131,7 @@ object ContextNotify : PlaceListener {
     override fun onPlace(ctx: Context, place: Place, entered: Boolean) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (!entered) { nm.cancel(ID); return }   // leaving takes it away
-        if (!place.notify || !LeaveAlarm.allowed(ctx)) return
+        if (!place.notify || !LeaveAlarm.allowed(ctx) || Bell.isMuted(ctx, "place:${place.id}")) return
         val snap = runCatching { WidgetSnapshot.load(ctx) }.getOrNull()
         val w = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() }
         val now = System.currentTimeMillis()
@@ -154,7 +154,10 @@ object ContextNotify : PlaceListener {
         val b = base().setContentTitle(card.title).setContentText(first.text)
             .setStyle(Notification.BigTextStyle().bigText(worth.joinToString("\n") { "${it.label}: ${it.text}" + (it.sub.takeIf { s -> s.isNotBlank() }?.let { s -> " ($s)" } ?: "") }))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).setTimeoutAfter(3 * 3_600_000L)
-        nm.notify(ID, b.build())
+        val sent = Sent("place:${place.id}:$now", BellSource.Place, card.title, worth.joinToString(" · ") { "${it.label}: ${it.text}" }, now, card.open,
+            "place:${place.id}", "Arrival cards at ${place.name}", ID)
+        nm.notify(ID, Bell.actions(ctx, b, sent).build())
+        Bell.record(ctx, sent)
     }
 }
 
