@@ -82,10 +82,12 @@ fun Detail(state: AppState, key: String, onClose: () -> Unit, ask: (String) -> U
     val p = LocalPalette.current
     val scroll = rememberScrollState()
     Box(Modifier.expand(key).fillMaxSize().background(p.bg)) {
+        // the Weather page sits on the sky it describes, turned down so the cards stay easy to read
+        if (kind == "weather") state.weather?.let { w -> WeatherAmbient(skyOf(w.cond), w.isDay, Modifier.fillMaxSize(), wind = w.wind, animate = rememberMotionOn(), strength = 0.7f) }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 14.dp)) {
             Spacer(Modifier.statusBarsPadding().height(80.dp))
             when (kind) {
-                "weather" -> WeatherScreen(state.weather)
+                "weather" -> WeatherScreen(state)
                 "pc" -> PcDetail(state)
                 "news" -> NewsDetail(state, ask)
                 else -> TextDetail(state.tiles[kind], kind, state.weather?.alerts.orEmpty().isNotEmpty())

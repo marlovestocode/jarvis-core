@@ -8,7 +8,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -121,7 +123,12 @@ fun LockScreen(state: AppState, authorize: Authorize) {
         Spacer(Modifier.height(32.dp))
         Text("J A R V I S", style = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono, fontWeight = FontWeight.Light, letterSpacing = 4.sp))
         Spacer(Modifier.height(8.dp))
-        Text(state.host, style = MaterialTheme.typography.labelMedium)
+        // the lock swings open as the app zooms in on unlock (this screen stays composed while it fades out)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LockMorph(state.phase == Phase.Ready, LocalPalette.current.mut, 16.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(state.host, style = MaterialTheme.typography.labelMedium)
+        }
         Spacer(Modifier.weight(1f))
         ErrorLine(state.error)
         PrimaryButton("Unlock", busy = state.working, onClick = go)

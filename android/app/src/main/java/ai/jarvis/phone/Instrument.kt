@@ -355,11 +355,11 @@ fun PanelFoot(left: String, right: String = "", modifier: Modifier = Modifier) {
 
 // ---------- .ib: the 44 dp square buttons in the bar ----------
 @Composable
-fun IconBtn(g: G, label: String, badge: Int = 0, onClick: () -> Unit) {
+fun IconBtn(g: G, label: String, badge: Int = 0, icon: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
     Box(Modifier.tap(scale = 0.9f, onClick = onClick).size(44.dp).clip(RoundedCornerShape(14.dp)).background(p.s2.copy(alpha = 0.8f)).border(1.dp, p.line, RoundedCornerShape(14.dp))
         .semantics { contentDescription = if (badge > 0) "$label, $badge new" else label; role = Role.Button }, contentAlignment = Alignment.Center) {
-        Glyph(g, p.mut, 20.dp)
+        if (icon != null) icon() else Glyph(g, p.mut, 20.dp)
         val b by animateFloatAsState(if (badge > 0) 1f else 0f, spring(0.5f, Spring.StiffnessMedium), label = "badge")
         if (b > 0.01f) Text(if (badge > 9) "9+" else "$badge",
             Modifier.align(Alignment.TopEnd).offset((-5).dp, 5.dp).graphicsLayer { scaleX = b; scaleY = b }.border(2.dp, p.bg, RoundedCornerShape(10.dp)).padding(1.dp)
@@ -534,7 +534,8 @@ fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell
                 }
             }
         }
-        IconBtn(G.Bell, "Notifications", badge, onClick = onBell)
+        // the bell swings when a new notification arrives; the count stays on IconBtn's own badge
+        IconBtn(G.Bell, "Notifications", badge, icon = { BellSwing(badge, p.mut, 20.dp, showBadge = false) }, onClick = onBell)
     }
 }
 
@@ -564,7 +565,7 @@ fun TopStrip(line: Pair<String, String>?, onTap: (() -> Unit)?, modifier: Modifi
 
 // ---------- .dock: four tiles and the mic ----------
 @Composable
-fun Dock(tab: Tab, unread: Set<Tab>, listening: Boolean, onPick: (Tab) -> Unit, onMic: () -> Unit, modifier: Modifier = Modifier) {
+fun Dock(tab: Tab, unread: Set<Tab>, listening: Boolean, onPick: (Tab) -> Unit, onMic: () -> Unit, modifier: Modifier = Modifier, level: () -> Float = { 0.6f }) {
     val p = LocalPalette.current
     Box(modifier.fillMaxWidth()) {
         // .dock::before: the view fades into the void above and around the dock
@@ -579,7 +580,7 @@ fun Dock(tab: Tab, unread: Set<Tab>, listening: Boolean, onPick: (Tab) -> Unit, 
             .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             DockTab(Tab.Home, G.Home, tab, Tab.Home in unread, onPick)
             DockTab(Tab.Chat, G.Chat, tab, Tab.Chat in unread, onPick)
-            Box(Modifier.width(62.dp), contentAlignment = Alignment.Center) { MicButton(listening, onMic) }
+            Box(Modifier.width(62.dp), contentAlignment = Alignment.Center) { MicButton(listening, onMic, level) }
             DockTab(Tab.Do, G.Ops, tab, Tab.Do in unread, onPick)
             DockTab(Tab.You, G.You, tab, Tab.You in unread, onPick)
         }
@@ -609,7 +610,7 @@ private fun RowScope.DockTab(t: Tab, g: G, tab: Tab, dot: Boolean, onPick: (Tab)
 }
 
 @Composable
-private fun MicButton(listening: Boolean, onMic: () -> Unit) {
+private fun MicButton(listening: Boolean, onMic: () -> Unit, level: () -> Float = { 0.6f }) {
     val p = LocalPalette.current
     Box(Modifier.tap(kind = CONFIRM, scale = 0.9f, onClick = onMic).size(64.dp).semantics { contentDescription = if (listening) "Stop listening" else "Talk to Jarvis"; role = Role.Button }
         .drawBehind {
@@ -619,7 +620,8 @@ private fun MicButton(listening: Boolean, onMic: () -> Unit) {
             drawCircle(Brush.radialGradient(0f to lerp(p.accent, Color.White, 0.5f), 0.55f to p.accent, 1f to lerp(p.accent, Color.Black, 0.45f),
                 center = Offset(center.x, center.y - 28.dp.toPx() * 0.3f), radius = 28.dp.toPx() * 1.25f), 28.dp.toPx())
         }, contentAlignment = Alignment.Center) {
-        Glyph(if (listening) G.X else G.Mic, p.accInk, 22.dp, stroke = 2.2f)
+        // the mic turns into a live level meter while listening (tapping it still stops)
+        MicLive(listening, if (listening) level() else 0f, p.accInk, 26.dp)
     }
 }
 

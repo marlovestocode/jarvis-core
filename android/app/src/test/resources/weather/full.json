@@ -1,0 +1,371 @@
+{
+ "ok": true,
+ "at": 1765200000000,
+ "place": "Abilene",
+ "rain": {
+  "at": 1765200000000,
+  "source": "Open-Meteo 15-minute forecast",
+  "stale": false,
+  "wetNow": false,
+  "start": 1765203600000,
+  "end": 1765210800000,
+  "total": 0.42,
+  "peak": 0.18,
+  "slots": [
+   {
+    "t": 1765200000000,
+    "in": 0.0
+   },
+   {
+    "t": 1765200900000,
+    "in": 0.0
+   },
+   {
+    "t": 1765201800000,
+    "in": 0.0
+   },
+   {
+    "t": 1765202700000,
+    "in": 0.0
+   },
+   {
+    "t": 1765203600000,
+    "in": 0.1
+   },
+   {
+    "t": 1765204500000,
+    "in": 0.02
+   },
+   {
+    "t": 1765205400000,
+    "in": 0.04
+   },
+   {
+    "t": 1765206300000,
+    "in": 0.06
+   },
+   {
+    "t": 1765207200000,
+    "in": 0.08
+   },
+   {
+    "t": 1765208100000,
+    "in": 0.1
+   },
+   {
+    "t": 1765209000000,
+    "in": 0.02
+   },
+   {
+    "t": 1765209900000,
+    "in": 0.04
+   },
+   {
+    "t": 1765210800000,
+    "in": 0.06
+   },
+   {
+    "t": 1765211700000,
+    "in": 0.0
+   },
+   {
+    "t": 1765212600000,
+    "in": 0.0
+   },
+   {
+    "t": 1765213500000,
+    "in": 0.0
+   },
+   {
+    "t": 1765214400000,
+    "in": 0.0
+   },
+   {
+    "t": 1765215300000,
+    "in": 0.0
+   },
+   {
+    "t": 1765216200000,
+    "in": 0.0
+   },
+   {
+    "t": 1765217100000,
+    "in": 0.0
+   },
+   {
+    "t": 1765218000000,
+    "in": 0.0
+   },
+   {
+    "t": 1765218900000,
+    "in": 0.0
+   },
+   {
+    "t": 1765219800000,
+    "in": 0.0
+   },
+   {
+    "t": 1765220700000,
+    "in": 0.0
+   }
+  ]
+ },
+ "threat": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "level": "watch",
+  "kind": "storm",
+  "etaHours": 3,
+  "line": "Storms could reach Abilene around 10 AM; gusts to 45 mph possible."
+ },
+ "outlook": {
+  "at": 1765200000000,
+  "source": "NOAA SPC",
+  "stale": false,
+  "days": [
+   {
+    "day": 1,
+    "label": "Today",
+    "cat": "SLGT",
+    "level": 2,
+    "of": 5,
+    "name": "Slight risk",
+    "tornado": {
+     "pct": 5,
+     "sig": false
+    },
+    "hail": {
+     "pct": 15,
+     "sig": true
+    },
+    "wind": {
+     "pct": 15,
+     "sig": false
+    }
+   },
+   {
+    "day": 2,
+    "label": "Tomorrow",
+    "cat": "MRGL",
+    "level": 1,
+    "of": 5,
+    "name": "Marginal risk"
+   },
+   {
+    "day": 3,
+    "label": "Wednesday",
+    "cat": "TSTM",
+    "level": 0,
+    "of": 5,
+    "name": "General thunderstorms"
+   }
+  ]
+ },
+ "official": {
+  "at": 1765200000000,
+  "source": "National Weather Service",
+  "issued": "5:12 AM CST Mon Dec 8 2025",
+  "office": "SJT",
+  "periods": [
+   {
+    "name": "Today",
+    "temp": 58,
+    "unit": "F",
+    "wind": "S 10 to 15 mph",
+    "short": "Chance Showers And Thunderstorms",
+    "text": "A chance of showers and thunderstorms after 9am.\nMostly cloudy, with a high near 58. Chance of precipitation is 60%."
+   },
+   {
+    "name": "Tonight",
+    "temp": 41,
+    "unit": "F",
+    "wind": "NW 10 mph",
+    "short": "Mostly Clear",
+    "text": "Mostly clear, with a low around 41."
+   }
+  ]
+ },
+ "discussion": {
+  "at": 1765200000000,
+  "source": "NWS forecast discussion",
+  "office": "SJT",
+  "issued": "4:45 AM CST Mon Dec 8 2025",
+  "sections": [
+   {
+    "title": "KEY MESSAGES",
+    "text": "- Showers and storms this morning,\nsome could be strong.\n\n- Cooler and dry Tuesday."
+   },
+   {
+    "title": "SHORT TERM",
+    "text": "An upper trough moves across\nWest Central Texas today."
+   }
+  ]
+ },
+ "confidence": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "models": 5,
+  "hours": 24,
+  "fields": {
+   "high": {
+    "spread": 4.1,
+    "agree": "medium"
+   },
+   "rain": {
+    "spread": 0.05,
+    "agree": "high"
+   },
+   "gust": {
+    "spread": 9,
+    "agree": "medium"
+   }
+  }
+ },
+ "changes": {
+  "at": 1765200000000,
+  "since": 1765192800000,
+  "source": "Jarvis analysis",
+  "days": [
+   {
+    "date": "2025-12-09",
+    "high": {
+     "was": 58,
+     "now": 52
+    },
+    "rain": {
+     "was": 20,
+     "now": 60
+    }
+   },
+   {
+    "date": "2025-12-10",
+    "high": {
+     "was": 60,
+     "now": 61
+    }
+   }
+  ]
+ },
+ "normal": {
+  "at": 1765200000000,
+  "source": "ERA5 1991-2020 normals",
+  "days": [
+   {
+    "date": "2025-12-09",
+    "high": 52,
+    "low": 33,
+    "normalHigh": 57,
+    "normalLow": 31,
+    "highDiff": -5,
+    "lowDiff": 2
+   }
+  ]
+ },
+ "trackRecord": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "days": 14,
+  "ready": true,
+  "byLead": [
+   {
+    "lead": 1,
+    "highErr": 2.4,
+    "lowErr": 2.7,
+    "rainHit": 0.81,
+    "n": 13
+   },
+   {
+    "lead": 2,
+    "highErr": 3.0,
+    "lowErr": 3.2,
+    "rainHit": 0.77,
+    "n": 12
+   },
+   {
+    "lead": 3,
+    "highErr": 3.6,
+    "lowErr": 3.7,
+    "rainHit": 0.73,
+    "n": 11
+   },
+   {
+    "lead": 4,
+    "highErr": 4.2,
+    "lowErr": 4.2,
+    "rainHit": 0.69,
+    "n": 10
+   },
+   {
+    "lead": 5,
+    "highErr": 4.8,
+    "lowErr": 4.7,
+    "rainHit": 0.65,
+    "n": 9
+   },
+   {
+    "lead": 6,
+    "highErr": 5.4,
+    "lowErr": 5.2,
+    "rainHit": 0.61,
+    "n": 8
+   },
+   {
+    "lead": 7,
+    "highErr": 6.0,
+    "lowErr": 5.7,
+    "rainHit": 0.57,
+    "n": 7
+   }
+  ],
+  "best": "ecmwf",
+  "line": "Last 14 days: tomorrow's high was off by 2.3 \u00b0F on average."
+ },
+ "sky": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "sun": {
+   "rise": 1765199100000,
+   "set": 1765234800000,
+   "dawn": 1765196400000,
+   "dusk": 1765236000000
+  },
+  "moon": {
+   "phase": "Waxing gibbous",
+   "lit": 0.71,
+   "rise": 1765221600000,
+   "set": 1765189200000
+  },
+  "nights": [
+   {
+    "date": "2025-12-08",
+    "score": 0.62,
+    "word": "Fair",
+    "hurts": [
+     "Moon"
+    ],
+    "dew": false,
+    "best": {
+     "from": 1765254000000,
+     "to": 1765264800000
+    }
+   },
+   {
+    "date": "2025-12-09",
+    "score": 0.85,
+    "word": "Excellent",
+    "hurts": [],
+    "dew": true,
+    "best": {
+     "from": 1765336800000,
+     "to": 1765351200000
+    }
+   }
+  ]
+ },
+ "alertsOn": {
+  "rainSoon": true,
+  "clearTonight": false,
+  "forecastShift": true,
+  "severe": true
+ }
+}

@@ -80,6 +80,34 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     // data
     var weather by mutableStateOf(prefs.getString("weather", null)?.let { runCatching { Weather.parse(JSONObject(it)) }.getOrNull() })
+    /** The Weather page's detail (/api/weather/detail): slower than /api/weather, so loaded when the page opens. Kept on disk for
+     *  offline viewing, never longer than WxLimits.CACHE (24 h). detailFailed: the last load did not answer (the page says "last known"). */
+    var weatherDetail by mutableStateOf(loadDetailCache())
+        private set
+    var detailLoading by mutableStateOf(false)
+        private set
+    var detailFailed by mutableStateOf(false)
+        private set
+    private fun loadDetailCache(): WeatherDetail? {
+        val savedAt = prefs.getLong("wxDetailAt", 0L)
+        if (System.currentTimeMillis() - savedAt > WxLimits.CACHE) { prefs.edit().remove("wxDetail").remove("wxDetailAt").apply(); return null }
+        return prefs.getString("wxDetail", null)?.let { runCatching { WeatherDetail.parse(JSONObject(it)) }.getOrNull() }
+    }
+    fun loadWeatherDetail() {
+        if (detailLoading || phase != Phase.Ready) return
+        detailLoading = true
+        scope.launch {
+            runCatching { api.post("/api/weather/detail", timeoutMs = 45000) }.onSuccess { j ->
+                linked = true
+                val d = WeatherDetail.parse(j)
+                if (d != null) { weatherDetail = d; prefs.edit().putString("wxDetail", j.toString()).putLong("wxDetailAt", System.currentTimeMillis()).apply() }
+                detailFailed = d == null
+            }.onFailure { detailFailed = true; onFail(it) }
+            // a cached view past 24 h goes, even while the PC is away
+            if (detailFailed && System.currentTimeMillis() - prefs.getLong("wxDetailAt", 0L) > WxLimits.CACHE) { weatherDetail = null; prefs.edit().remove("wxDetail").remove("wxDetailAt").apply() }
+            detailLoading = false
+        }
+    }
     val tiles = mutableStateMapOf<String, Tile>().apply {
         prefs.getString("pc", null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { put("pc", Tile("pc", true, it.optString("text"), "", it.optLong("at"))) }
     }
@@ -190,10 +218,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         lock()
         Keys.reset()
         deviceId = null
-        prefs.edit().remove("device").remove("weather").remove("pc").remove("resident").apply()
+        prefs.edit().remove("device").remove("weather").remove("wxDetail").remove("wxDetailAt").remove("pc").remove("resident").apply()
         WidgetSnapshot.clear(appCtx); WidgetFeed.clear(appCtx); scope.launch { runCatching { updateAllWidgets(appCtx) } }
         resident = false
-        weather = null; tiles.clear(); chat.clear()
+        weather = null; weatherDetail = null; tiles.clear(); chat.clear()
         phase = Phase.Pair
     }
 
@@ -293,6 +321,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     val items = j.optJSONArray("items")
                     for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let {
                         val text = it.optString("text")
+                        // Jarvis's smart weather alerts: a notification on the Weather channel and a note, not a chat line
+                        if (it.optString("kind") == "weather") {
+                            WeatherAlerts.show(appCtx, it)
+                            tell("weather", "Alert", "Weather alert", plain(text).trim().take(120))
+                            loadWeatherDetail()
+                            return@let
+                        }
                         // the PC's own load alerts go where the phone's do (the notification centre), stamped with when they fired,
                         // since a spike may be over by the time you look; everything else is Jarvis talking, so it goes to chat
                         if (Regex("""\b(CPU|RAM|GPU|memory)\b.*\d+%.*limit""", RegexOption.IGNORE_CASE).containsMatchIn(text))
