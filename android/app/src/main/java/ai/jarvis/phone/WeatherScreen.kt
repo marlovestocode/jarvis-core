@@ -72,6 +72,7 @@ fun WeatherScreen(state: AppState) {
     // a change's answer stays on the card a few seconds
     androidx.compose.runtime.LaunchedEffect(state.alertNote) { if (state.alertNote != null) { kotlinx.coroutines.delay(5000); state.alertNote = null } }
     WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed,
+        radar = { RadarCard(state) },
         askNotifications = { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
         alertPending = state.alertPending, alertNote = state.alertNote,
         // owner only: a resident's phone gets no alertsOn from the PC, and never the switches
@@ -80,7 +81,8 @@ fun WeatherScreen(state: AppState) {
 
 /** The page itself, from plain data (the previews and fixture checks call this). offline: the PC did not answer this time. */
 @Composable
-fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true, askNotifications: () -> Unit = {},
+fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true,
+                radar: (@Composable () -> Unit)? = null, askNotifications: () -> Unit = {},
                 alertPending: String? = null, alertNote: String? = null, onAlert: ((String, Boolean) -> Unit)? = null) {
     if (w == null && d == null) {
         Text(if (offline) "Your PC isn't answering, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
@@ -93,6 +95,8 @@ fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boole
         if (d == null && loading) { WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?") }
         d?.threat?.let { ThreatLine(it, now) }
         d?.rain?.let { RainCard(it, now) }
+        // the live radar, right under the rain timing: the two answer the same question
+        radar?.invoke()
         d?.outlook?.let { OutlookCard(it, now) }
         if (w != null) WeatherMiddle(w, d?.normal, now)
         if (d != null) {
