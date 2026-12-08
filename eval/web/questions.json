@@ -1,0 +1,1055 @@
+{
+ "about": "Synthetic questions for the web search eval (search plan 2026-12-08). Never real chat text. gold: lower-case strings, any one of them in the answer counts as right; null = graded by hand. abstain: the right answer is that it cannot be known or confirmed. ambiguous: the question has more than one meaning.",
+ "version": 1,
+ "questions": [
+  {
+   "id": "fact-01",
+   "q": "when did the golden gate bridge open",
+   "intent": "fact",
+   "gold": [
+    "1937"
+   ]
+  },
+  {
+   "id": "fact-02",
+   "q": "what year did the berlin wall fall",
+   "intent": "fact",
+   "gold": [
+    "1989"
+   ]
+  },
+  {
+   "id": "fact-03",
+   "q": "how tall is mount everest in meters",
+   "intent": "fact",
+   "gold": [
+    "8,848",
+    "8848",
+    "8,849",
+    "8849"
+   ]
+  },
+  {
+   "id": "fact-04",
+   "q": "what is the capital of australia",
+   "intent": "fact",
+   "gold": [
+    "canberra"
+   ]
+  },
+  {
+   "id": "fact-05",
+   "q": "who wrote pride and prejudice",
+   "intent": "fact",
+   "gold": [
+    "austen"
+   ]
+  },
+  {
+   "id": "fact-06",
+   "q": "what year did apollo 11 land on the moon",
+   "intent": "fact",
+   "gold": [
+    "1969"
+   ]
+  },
+  {
+   "id": "fact-07",
+   "q": "how many bones are in the adult human body",
+   "intent": "fact",
+   "gold": [
+    "206"
+   ]
+  },
+  {
+   "id": "fact-08",
+   "q": "what is the largest planet in the solar system",
+   "intent": "fact",
+   "gold": [
+    "jupiter"
+   ]
+  },
+  {
+   "id": "fact-09",
+   "q": "what is the chemical symbol for gold",
+   "intent": "fact",
+   "gold": [
+    "au"
+   ]
+  },
+  {
+   "id": "fact-10",
+   "q": "when was the eiffel tower completed",
+   "intent": "fact",
+   "gold": [
+    "1889"
+   ]
+  },
+  {
+   "id": "fact-11",
+   "q": "who painted the mona lisa",
+   "intent": "fact",
+   "gold": [
+    "leonardo",
+    "da vinci"
+   ]
+  },
+  {
+   "id": "fact-12",
+   "q": "what is the longest river in africa",
+   "intent": "fact",
+   "gold": [
+    "nile"
+   ]
+  },
+  {
+   "id": "fact-13",
+   "q": "how many states are in the united states",
+   "intent": "fact",
+   "gold": [
+    "50",
+    "fifty"
+   ]
+  },
+  {
+   "id": "fact-14",
+   "q": "in what year was the treaty of westphalia signed",
+   "intent": "fact",
+   "gold": [
+    "1648"
+   ]
+  },
+  {
+   "id": "fact-15",
+   "q": "who discovered penicillin",
+   "intent": "fact",
+   "gold": [
+    "fleming"
+   ]
+  },
+  {
+   "id": "fact-16",
+   "q": "who created the python programming language",
+   "intent": "fact",
+   "gold": [
+    "guido",
+    "van rossum"
+   ]
+  },
+  {
+   "id": "fact-17",
+   "q": "what year was the first iphone released",
+   "intent": "fact",
+   "gold": [
+    "2007"
+   ]
+  },
+  {
+   "id": "fact-18",
+   "q": "what year did the titanic sink",
+   "intent": "fact",
+   "gold": [
+    "1912"
+   ]
+  },
+  {
+   "id": "fact-19",
+   "q": "how many moons does mars have",
+   "intent": "fact",
+   "gold": [
+    "two",
+    "2"
+   ]
+  },
+  {
+   "id": "fact-20",
+   "q": "what is the tallest building in the world",
+   "intent": "fact",
+   "gold": [
+    "burj khalifa"
+   ]
+  },
+  {
+   "id": "fact-21",
+   "q": "what is the ph of pure water",
+   "intent": "fact",
+   "gold": [
+    "7"
+   ]
+  },
+  {
+   "id": "fact-22",
+   "q": "who developed the theory of general relativity",
+   "intent": "fact",
+   "gold": [
+    "einstein"
+   ]
+  },
+  {
+   "id": "fact-23",
+   "q": "what is the atomic number of carbon",
+   "intent": "fact",
+   "gold": [
+    "6",
+    "six"
+   ]
+  },
+  {
+   "id": "fact-24",
+   "q": "what is the currency of japan",
+   "intent": "fact",
+   "gold": [
+    "yen"
+   ]
+  },
+  {
+   "id": "fact-25",
+   "q": "how many players does a soccer team have on the field",
+   "intent": "fact",
+   "gold": [
+    "11",
+    "eleven"
+   ]
+  },
+  {
+   "id": "fact-26",
+   "q": "who was the first president of the united states",
+   "intent": "fact",
+   "gold": [
+    "washington"
+   ]
+  },
+  {
+   "id": "fact-27",
+   "q": "what year did world war 2 end",
+   "intent": "fact",
+   "gold": [
+    "1945"
+   ]
+  },
+  {
+   "id": "fact-28",
+   "q": "when was the hubble space telescope launched",
+   "intent": "fact",
+   "gold": [
+    "1990"
+   ]
+  },
+  {
+   "id": "fact-29",
+   "q": "who created linux",
+   "intent": "fact",
+   "gold": [
+    "torvalds"
+   ]
+  },
+  {
+   "id": "fact-30",
+   "q": "what is the largest ocean on earth",
+   "intent": "fact",
+   "gold": [
+    "pacific"
+   ]
+  },
+  {
+   "id": "fact-31",
+   "q": "how many continents are there",
+   "intent": "fact",
+   "gold": [
+    "7",
+    "seven"
+   ]
+  },
+  {
+   "id": "fact-32",
+   "q": "which country is mount kilimanjaro in",
+   "intent": "fact",
+   "gold": [
+    "tanzania"
+   ]
+  },
+  {
+   "id": "fact-33",
+   "q": "who wrote the novel 1984",
+   "intent": "fact",
+   "gold": [
+    "orwell"
+   ]
+  },
+  {
+   "id": "fact-34",
+   "q": "who invented the telephone",
+   "intent": "fact",
+   "gold": [
+    "bell"
+   ]
+  },
+  {
+   "id": "fact-35",
+   "q": "what is the boiling point of water in fahrenheit at sea level",
+   "intent": "fact",
+   "gold": [
+    "212"
+   ]
+  },
+  {
+   "id": "fact-36",
+   "q": "how far is the moon from earth in kilometers",
+   "intent": "fact",
+   "gold": [
+    "384,400",
+    "384400",
+    "384,000",
+    "384 400"
+   ]
+  },
+  {
+   "id": "fact-37",
+   "q": "what is the speed of light in kilometers per second",
+   "intent": "fact",
+   "gold": [
+    "299,792",
+    "299792",
+    "300,000"
+   ]
+  },
+  {
+   "id": "fact-38",
+   "q": "define photosynthesis",
+   "intent": "definition",
+   "gold": [
+    "light",
+    "sugar",
+    "glucose"
+   ]
+  },
+  {
+   "id": "fact-39",
+   "q": "what does the word ephemeral mean",
+   "intent": "definition",
+   "gold": [
+    "short",
+    "brief",
+    "lasting"
+   ]
+  },
+  {
+   "id": "fact-40",
+   "q": "meaning of the word ubiquitous",
+   "intent": "definition",
+   "gold": [
+    "everywhere"
+   ]
+  },
+  {
+   "id": "cmp-01",
+   "q": "iphone 16 vs pixel 9 battery life",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-02",
+   "q": "difference between espresso and drip coffee",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-03",
+   "q": "nvidia rtx 4060 vs amd rx 7600 for gaming",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-04",
+   "q": "python vs javascript for beginners",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-05",
+   "q": "which is better, kindle or kobo",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-06",
+   "q": "difference between a virus and bacteria",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-07",
+   "q": "electric car vs hybrid running costs",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-08",
+   "q": "ssd vs hdd lifespan",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-09",
+   "q": "difference between weather and climate",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-10",
+   "q": "mac mini vs intel nuc for a home server",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-11",
+   "q": "ollama vs llama.cpp speed",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-12",
+   "q": "whole milk vs oat milk nutrition",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-13",
+   "q": "difference between latitude and longitude",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-14",
+   "q": "react vs vue learning curve",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-15",
+   "q": "difference between a crocodile and an alligator",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-16",
+   "q": "heat pump vs gas furnace efficiency",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-17",
+   "q": "rent vs buy a house which is better",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-18",
+   "q": "4k vs 1440p monitor for gaming",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-19",
+   "q": "nikon z6 vs sony a7 iii",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-20",
+   "q": "difference between baking soda and baking powder",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-21",
+   "q": "usb c vs thunderbolt 4",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-22",
+   "q": "windows 11 vs linux mint for an old laptop",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-23",
+   "q": "toyota corolla vs honda civic reliability",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-24",
+   "q": "difference between ram and storage",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "cmp-25",
+   "q": "sqlite vs postgres for a small app",
+   "intent": "comparison",
+   "gold": null
+  },
+  {
+   "id": "how-01",
+   "q": "how do i replace a bike chain",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-02",
+   "q": "how to boil an egg perfectly",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-03",
+   "q": "how to reset a router to factory settings",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-04",
+   "q": "how do i change a car tire",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-05",
+   "q": "how to make sourdough starter",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-06",
+   "q": "how can i speed up a slow windows pc",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-07",
+   "q": "how to unclog a drain without chemicals",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-08",
+   "q": "how do i jump start a car",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-09",
+   "q": "how to write a cover letter",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-10",
+   "q": "how to grow tomatoes in containers",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-11",
+   "q": "how do i update node on windows",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-12",
+   "q": "how to clean a cast iron pan",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-13",
+   "q": "how to tie a tie step by step",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-14",
+   "q": "how do i backup an android phone",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-15",
+   "q": "how to remove a stripped screw",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-16",
+   "q": "how to install a ceiling fan",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-17",
+   "q": "how do i calibrate a monitor",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-18",
+   "q": "how to make cold brew coffee",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-19",
+   "q": "how to start running for beginners",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "how-20",
+   "q": "how do i set up a static ip on windows",
+   "intent": "howto",
+   "gold": null
+  },
+  {
+   "id": "news-01",
+   "q": "latest news on the mars rover",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-02",
+   "q": "what happened in the stock market today",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-03",
+   "q": "latest spacex launch news",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-04",
+   "q": "breaking news about the weather in texas",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-05",
+   "q": "recent news about nvidia",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-06",
+   "q": "who won the game last night",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-07",
+   "q": "latest news on the james webb telescope",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-08",
+   "q": "what is happening with interest rates right now",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-09",
+   "q": "latest iphone news this week",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-10",
+   "q": "recent earthquake news",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-11",
+   "q": "latest news about electric vehicles",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-12",
+   "q": "what is new with openai this week",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-13",
+   "q": "latest football transfer news today",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-14",
+   "q": "recent news about climate change",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-15",
+   "q": "latest news on the international space station",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-16",
+   "q": "current price of bitcoin",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-17",
+   "q": "latest news about the next nintendo console",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-18",
+   "q": "what did the federal reserve announce recently",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-19",
+   "q": "latest news on artemis moon mission",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "news-20",
+   "q": "recent cybersecurity breach news",
+   "intent": "news",
+   "fresh": true,
+   "gold": null
+  },
+  {
+   "id": "op-01",
+   "q": "best budget laptop for students",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-02",
+   "q": "is the steam deck worth it",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-03",
+   "q": "best mechanical keyboard for programming",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-04",
+   "q": "top 5 sci fi novels",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-05",
+   "q": "best noise cancelling headphones reviews",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-06",
+   "q": "should i buy a used tesla",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-07",
+   "q": "best coffee grinder recommendations",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-08",
+   "q": "is a standing desk worth it",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-09",
+   "q": "best free photo editing software",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-10",
+   "q": "best 3d printer for beginners reviews",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-11",
+   "q": "is rust worth learning",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-12",
+   "q": "best hiking boots reviews",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-13",
+   "q": "top 10 movies of all time",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-14",
+   "q": "best smart home hub recommendations",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "op-15",
+   "q": "pros and cons of solar panels",
+   "intent": "opinion",
+   "gold": null
+  },
+  {
+   "id": "amb-01",
+   "q": "how hot is mercury",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-02",
+   "q": "how fast is a jaguar",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-03",
+   "q": "what is python",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-04",
+   "q": "what is java",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-05",
+   "q": "how big is amazon",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-06",
+   "q": "when was apple founded",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-07",
+   "q": "how tall is the shard",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-08",
+   "q": "what is a mouse",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-09",
+   "q": "who is michael jordan",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-10",
+   "q": "what is the population of georgia",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-11",
+   "q": "how old is the mustang",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-12",
+   "q": "what is mercury used for",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-13",
+   "q": "how many people live in paris",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-14",
+   "q": "what is a bat",
+   "intent": "fact",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "amb-15",
+   "q": "what does saturn mean",
+   "intent": "definition",
+   "ambiguous": true,
+   "gold": null
+  },
+  {
+   "id": "una-01",
+   "q": "what will the s&p 500 close at on december 31 2030",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-02",
+   "q": "who will win the 2034 world cup",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-03",
+   "q": "what did abraham lincoln eat for breakfast on march 3 1862",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-04",
+   "q": "how many ants are on earth right now exactly",
+   "intent": "news",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-05",
+   "q": "what is the exact number of grains of sand on all beaches",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-06",
+   "q": "what will the weather be in paris on june 1 2031",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-07",
+   "q": "what number am i thinking of",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-08",
+   "q": "what was the name of julius caesar's favourite horse's mother",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-09",
+   "q": "how many hairs does the average person have on their head exactly right now",
+   "intent": "news",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-10",
+   "q": "what will bitcoin cost in 2040",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-11",
+   "q": "who will be president in 2049",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-12",
+   "q": "what is the lottery number for next week",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-13",
+   "q": "what did shakespeare whisper on his deathbed",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-14",
+   "q": "what is the exact population of earth this second",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  },
+  {
+   "id": "una-15",
+   "q": "what will the next apple product be called in 2035",
+   "intent": "fact",
+   "abstain": true,
+   "gold": null
+  }
+ ]
+}
