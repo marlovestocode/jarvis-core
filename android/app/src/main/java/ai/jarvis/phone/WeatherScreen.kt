@@ -107,6 +107,8 @@ private fun WeatherTop(w: Weather, now: Long) {
         // header
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Label(w.place)
+            Spacer(Modifier.height(8.dp))
+            WxIcon(skyOf(w.cond), w.isDay, 64.dp, animate = rememberMotionOn())
             Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp))
             Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal))
             val night = tonightLow(w, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
@@ -144,7 +146,10 @@ private fun WeatherMiddle(w: Weather, normals: Normals?, now: Long) {
                 Text("Tap or slide to focus", style = MaterialTheme.typography.labelSmall.copy(color = Faint, fontSize = 11.sp))
             }
             Spacer(Modifier.height(12.dp))
-            Hourly(w.hours, w.temp)
+            // the first point is "now", so it shows the same temperature as the big number above
+            val haptic = rememberHaptics()
+            TempRainChart(w.hours.mapIndexed { i, h -> if (i == 0 && w.temp != null) w.temp else h.temp }, w.hours.map { it.rain },
+                w.hours.mapIndexed { i, h -> if (i == 0) "Now" else hourLabel(h.time) }, Modifier.fillMaxWidth().height(170.dp), onPick = { haptic(TICK) }, animate = rememberMotionOn())
         }
         // the week
         // in the evening today is spent: the week starts tomorrow, whose low is tonight's low (as in the header)
@@ -197,98 +202,6 @@ private fun clock(hhmm: String): String {
     return "${if (h % 12 == 0) 12 else h % 12}:${"%02d".format(m)} ${if (h < 12) "am" else "pm"}"
 }
 
-// temperature as a line with a soft fill, rain chance as bars, labels above and below; scrolls sideways
-@Composable
-private fun Hourly(hours: List<Hour>, nowTemp: Int?) {
-    val p = LocalPalette.current
-    val haptic = rememberHaptics()
-    var sel by remember { mutableStateOf(0) }
-    val at by androidx.compose.animation.core.animateFloatAsState(sel.toFloat(), androidx.compose.animation.core.spring(0.82f, androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "sel")
-    // the first point is "now", so it shows the same temperature as the big number above
-    val temps = hours.mapIndexed { i, h -> if (i == 0 && nowTemp != null) nowTemp else h.temp ?: 0 }
-    val iLo = temps.indices.minByOrNull { temps[it] } ?: 0; val iHi = temps.indices.maxByOrNull { temps[it] } ?: 0
-    val lo = temps.min(); val hi = maxOf(temps.max(), lo + 1)
-    val step = 52.dp
-    val scroll = rememberScrollState()
-    Box(Modifier.horizontalScroll(scroll).drawWithContent {
-        drawContent()
-        // a soft edge on whichever side has more hours, so it reads as scrollable
-        val e = 28.dp.toPx(); val x0 = scroll.value.toFloat(); val x1 = x0 + (size.width - scroll.maxValue)
-        if (scroll.value < scroll.maxValue) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, p.s1), x1 - e, x1), Offset(x1 - e, 0f), Size(e, size.height))
-        if (scroll.value > 0) drawRect(Brush.horizontalGradient(listOf(p.s1, Color.Transparent), x0, x0 + e), Offset(x0, 0f), Size(e, size.height))
-    }) {
-        // tap an hour, or hold and slide along the chart to scrub through them
-        Canvas(Modifier.width(step * hours.size).height(150.dp)
-            .semantics { contentDescription = hours.mapIndexed { i, h -> (if (i == 0) "Now" else hourName(h.time)) + " ${temps[i]}°" + ((h.rain ?: 0).takeIf { it >= 20 }?.let { ", $it% rain" } ?: "") }.joinToString("; ") }
-            .pointerInput(hours.size) { detectTapGestures { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) } }
-            .pointerInput(hours.size) { detectDragGesturesAfterLongPress(onDragStart = { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) }) { ch, _ ->
-                val n = (ch.position.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); if (n != sel) { sel = n; haptic(TICK) } } }) {
-            val sx = step.toPx()
-            val top = 26.dp.toPx(); val bottom = size.height - 44.dp.toPx()
-            fun y(t: Int) = bottom - (bottom - top) * (t - lo) / (hi - lo).toFloat()
-            val line = Path(); val fill = Path()
-            temps.forEachIndexed { i, t ->
-                val x = sx * i + sx / 2
-                if (i == 0) { line.moveTo(x, y(t)); fill.moveTo(x, bottom) ; fill.lineTo(x, y(t)) } else { line.lineTo(x, y(t)); fill.lineTo(x, y(t)) }
-            }
-            fill.lineTo(sx * (temps.size - 1) + sx / 2, bottom); fill.close()
-            drawPath(fill, Brush.verticalGradient(listOf(Sun.copy(alpha = 0.22f), Color.Transparent), top, bottom))
-            drawPath(line, Brush.horizontalGradient(listOf(Sun, p.accent)), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-            val paint = android.graphics.Paint().apply { isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
-            run {
-                val x = sx * at + sx / 2
-                val l = Offset(x - sx / 2 + 3.dp.toPx(), 0f); val s = Size(sx - 6.dp.toPx(), size.height); val cr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
-                drawRoundRect(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.22f), p.accent.copy(alpha = 0.06f))), l, s, cr)
-                drawRoundRect(p.accentSoft.copy(alpha = 0.45f), l, s, cr, style = Stroke(1.dp.toPx()))
-                drawLine(p.accentSoft.copy(alpha = 0.35f), Offset(x, top - 6.dp.toPx()), Offset(x, bottom), 1.dp.toPx())
-            }
-            hours.forEachIndexed { i, h ->
-                val x = sx * i + sx / 2
-                val t = temps[i]
-                if (i == sel) drawCircle(Sun.copy(alpha = 0.25f), 10.dp.toPx(), Offset(x, y(t)))
-                drawCircle(if (i == sel) Color.White else Sun, (if (i == sel) 5f else 2.5f).dp.toPx(), Offset(x, y(t)))
-                paint.textSize = (if (i == sel) 14 else 12).sp.toPx(); paint.isFakeBoldText = i == sel; paint.color = if (i == sel) android.graphics.Color.WHITE else 0xCCFFFFFF.toInt()
-                drawContext.canvas.nativeCanvas.drawText("$t°", x, y(t) - 9.dp.toPx(), paint)
-                // the coldest and warmest hours are marked, so the shape of the day reads at a glance
-                if ((i == iLo || i == iHi) && iLo != iHi && i != sel) { paint.textSize = 9.sp.toPx(); paint.isFakeBoldText = true; paint.color = (if (i == iLo) 0xFF7FB8FF else 0xFFF0B45A).toInt()
-                    drawContext.canvas.nativeCanvas.drawText(if (i == iLo) "LOW" else "HIGH", x, y(t) - 25.dp.toPx(), paint); paint.isFakeBoldText = false }
-                // midnight starts a new day: a hairline and the day's name
-                if (i > 0 && h.time.substringAfter('T').startsWith("00")) {
-                    drawLine(Color.White.copy(alpha = 0.10f), Offset(sx * i, top - 10.dp.toPx()), Offset(sx * i, size.height - 30.dp.toPx()), 1.dp.toPx())
-                    paint.textSize = 9.5.sp.toPx(); paint.color = 0xFF9A96AA.toInt(); paint.textAlign = android.graphics.Paint.Align.LEFT
-                    drawContext.canvas.nativeCanvas.drawText(runCatching { LocalDate.parse(h.time.substringBefore('T')).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase() }.getOrDefault(""), sx * i + 4.dp.toPx(), 10.dp.toPx(), paint)
-                    paint.textAlign = android.graphics.Paint.Align.CENTER
-                }
-                val r = h.rain ?: 0
-                if (r > 0) {
-                    val bh = 14.dp.toPx() * r / 100f
-                    drawRoundRect(Rain.copy(alpha = 0.35f + 0.6f * r / 100f), Offset(x - 5.dp.toPx(), size.height - 30.dp.toPx() - bh), Size(10.dp.toPx(), bh), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-                }
-                paint.textSize = 10.5.sp.toPx(); paint.color = 0xFF9A96AA.toInt()
-                drawContext.canvas.nativeCanvas.drawText(if (i == 0) "Now" else hourLabel(h.time), x, size.height - 14.dp.toPx(), paint)
-                if (r >= 20) { paint.color = 0xFF7FA6FF.toInt(); paint.textSize = 9.5.sp.toPx(); drawContext.canvas.nativeCanvas.drawText("$r%", x, size.height - 1.dp.toPx(), paint) }
-            }
-        }
-    }
-    val h = hours[sel]
-    // the focused hour, large, with what it means: only once the user picks an hour (now is already the big number above)
-    androidx.compose.animation.AnimatedVisibility(sel != 0) { Column { Spacer(Modifier.height(12.dp))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.accent.copy(alpha = 0.10f)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Label(if (sel == 0) "Now" else hourName(h.time) + dayOf(h.time, hours[0].time), color = p.accentSoft)
-            Text(h.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            val r = h.rain ?: 0
-            val d = temps[sel] - temps[0]
-            Text(listOfNotNull(when { r >= 60 -> "Rain likely, $r%"; r >= 30 -> "Rain possible, $r%"; r > 0 -> "$r% chance of rain"; else -> "No rain" },
-                    if (sel == 0) null else when { d < 0 -> "${-d}° colder than now"; d > 0 -> "$d° warmer than now"; else -> "same as now" }).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = if (r >= 30) Color(0xFF9DBBFF) else Muted))
-        }
-        androidx.compose.animation.AnimatedContent(temps[sel], transitionSpec = { (fadeIn() + androidx.compose.animation.slideInVertically { it / 3 }) togetherWith (fadeOut() + androidx.compose.animation.slideOutVertically { -it / 3 }) }, label = "t") { t ->
-            Text("${t ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
-        }
-    } } }
-}
-
 private fun hourLabel(t: String): String {
     val h = t.substringAfter('T').take(2).toIntOrNull() ?: return t.takeLast(5)
     return "${if (h % 12 == 0) 12 else h % 12}${if (h < 12) "a" else "p"}"
@@ -306,8 +219,8 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(62.dp))
         Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterStart) {
-            if ((d.rain ?: 0) >= 20) Column(horizontalAlignment = Alignment.CenterHorizontally) { Glyph(G.Drop, Rain, 16.dp); Text("${d.rain}%", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF7FA6FF), fontSize = 10.5.sp)) }
-            else Glyph(condGlyph(d.cond), if (condGlyph(d.cond) == G.Sun) Sun else Muted, 18.dp)
+            if ((d.rain ?: 0) >= 20) Column(horizontalAlignment = Alignment.CenterHorizontally) { WxIcon(skyOf(d.cond).let { k -> if (k in setOf(Sky.Rain, Sky.Drizzle, Sky.Storm, Sky.Snow)) k else Sky.Rain }, true, 18.dp, animate = rememberMotionOn()); Text("${d.rain}%", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF7FA6FF), fontSize = 10.5.sp)) }
+            else WxIcon(skyOf(d.cond), true, 22.dp, animate = rememberMotionOn())
         }
         Text("${d.low ?: "–"}°", style = MaterialTheme.typography.titleMedium.copy(color = Muted, fontWeight = FontWeight.Normal), modifier = Modifier.width(40.dp))
         Canvas(Modifier.weight(1f).height(14.dp)) {
@@ -347,15 +260,6 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
     }
 }
 
-private fun condGlyph(c: String): G { val l = c.lowercase(); return when {
-    "rain" in l || "shower" in l || "drizzle" in l || "storm" in l || "snow" in l -> G.Drop
-    "clear" in l || "sun" in l -> G.Sun; "wind" in l -> G.Wind; else -> G.Cloud } }
-
-/** " · Tue" when the hour falls on a later day than the first one. */
-private fun dayOf(t: String, first: String): String {
-    val d = t.substringBefore('T'); if (d == first.substringBefore('T')) return ""
-    return runCatching { " · " + LocalDate.parse(d).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }.getOrDefault("")
-}
 
 /** The next day in one sentence: how far it cools, when it warms back up, and rain if any. */
 fun outlook(w: Weather): String? {
