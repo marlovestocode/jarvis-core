@@ -57,6 +57,7 @@ object Feel {
     /** Plays a cue. Safe from any thread; does nothing until init. */
     fun cue(c: Cue) {
         val ctx = app ?: return
+        if (Gestures.muted) return   // face down (Gestures.kt): no buzz on the table, no tone
         if (haptics) runCatching { buzz(ctx, c) }
         if (sounds && ringing(ctx)) synth.execute { runCatching { tone(c) } }
     }

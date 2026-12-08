@@ -97,6 +97,8 @@ class QuickVoiceActivity : FragmentActivity() {
     private var session: Job? = null
     private var closing = false
     private var focus: AudioFocusRequest? = null
+    // face down (Gestures.kt): the line goes, mid-question or mid-answer
+    private val faceDown: () -> Unit = { close() }
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) begin() else fail("Jarvis needs the microphone for this. You can allow it in the app's settings.")
@@ -110,6 +112,7 @@ class QuickVoiceActivity : FragmentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
         window.setDimAmount(0f)
         setShowWhenLocked(true)
+        Flip.onFaceDown.add(faceDown); Flip.hold(this, "quick")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() = close() })
         setContent {
             JarvisTheme(state) {
@@ -142,6 +145,7 @@ class QuickVoiceActivity : FragmentActivity() {
 
     override fun onDestroy() {
         if (state.authorize === auth) state.authorize = null
+        Flip.onFaceDown.remove(faceDown); Flip.release("quick")
         releaseFocus()
         super.onDestroy()
     }
@@ -169,7 +173,7 @@ class QuickVoiceActivity : FragmentActivity() {
             var follow = false
             while (!closing) {
                 stage = if (follow) Stage.FollowUp else Stage.Listening
-                val turn = state.startTalking(quick = true, speak = { !closing && aloud() }) ?: break   // plays the listen cue
+                val turn = state.startTalking(quick = true, speak = { !closing && !Gestures.muted && aloud() }) ?: break   // plays the listen cue
                 // a follow-up gets a shorter wait: the line stays lit about 5 s, then goes
                 val call = WidgetNav.listenUntilDone(state, Endpoint(waitMs = if (follow) 5000 else 6000))
                 if (call == Endpoint.Call.Drop) { state.cancelTalking(); turn.join(); break }

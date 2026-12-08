@@ -12,6 +12,11 @@
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- gesture shortcuts (Gestures.kt): a double tap on the back opens the hands-free line. The watch is a foreground service
+         (accelerometer only, screen on only), and Android lets a background app open a screen only with "Display over other apps". -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- smart reminders (Reminders.kt): "when I get home" / "when I leave" while the app is closed. Home stays on the phone. -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
@@ -97,6 +102,17 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_paths" />
         </provider>
+        <!-- back tap (Gestures.kt): reads the accelerometer while the screen is on, opens QuickVoiceActivity on a double tap -->
+        <service android:name=".GestureService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Double-tap the back of the phone to open the voice assistant; accelerometer only, while the screen is on" />
+        </service>
+        <receiver android:name=".GestureBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- alerts while the app is closed (AlertWatch.kt): a periodic check with the widget key -->
         <service android:name=".AlertWatchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- home-screen widgets (Widgets.kt): non-personal data read with the widget key -->

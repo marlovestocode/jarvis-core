@@ -87,9 +87,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
-        // alerts while the app is closed, and the long-press shortcuts (weather, grocery add, briefing): system calls, so off the
-        // main thread and out of the first frame's way. Reminders.arm: the home proximity alert, which Android drops on a restart
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext) }
+        // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing) and the back-tap watch
+        // (Gestures.kt, if on): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
+        // proximity alert, which Android drops on a restart
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -146,7 +147,8 @@ class MainActivity : FragmentActivity() {
     private val auth: Authorize = { sig, title -> authorize(sig, title) }
     private val app by lazy { Jarvis.state(applicationContext) }
 
-    override fun onResume() { super.onResume(); app.authorize = auth }
+    override fun onResume() { super.onResume(); app.authorize = auth; Flip.hold(this, "app") }
+    override fun onPause() { Flip.release("app"); super.onPause() }
 
     override fun onDestroy() {
         if (app.authorize === auth) app.authorize = null
@@ -210,6 +212,7 @@ fun Shell(state: AppState) {
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "you" -> { overlay = null; tab = Tab.You }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat

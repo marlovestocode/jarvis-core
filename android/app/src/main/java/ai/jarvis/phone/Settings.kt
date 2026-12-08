@@ -189,6 +189,33 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
             }
         }
         item {
+            // gesture shortcuts (Gestures.kt). "Display over other apps" is checked again each time the app comes back from settings.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var canOpen by remember { mutableStateOf(Gestures.canOpen(ctx)) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { canOpen = Gestures.canOpen(ctx); GestureService.sync(ctx); onPauseOrDispose { } }
+            fun allowOverlay() = runCatching {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            val backReady = Gestures.backTap && canOpen
+            Panel("GST-07", "Gestures", Modifier.rise(3, born), status = when {
+                    backReady && Gestures.flipMute -> "Tap + flip"; backReady -> "Back tap"; Gestures.backTap -> "Needs a permission"; Gestures.flipMute -> "Flip"; else -> "Off" },
+                statusColor = if (Gestures.backTap && !canOpen) Warn else if (backReady || Gestures.flipMute) Good else p.mut) {
+                SetRow("Flip to mute", "Turn the phone face down and he stops talking. His sounds and alert tones stay quiet until you pick it up. Severe weather still sounds.",
+                    Gestures.flipMute, first = true) { haptic(TICK); Gestures.turnFlip(it) }
+                SetRow("Double-tap the back", "Two quick taps on the back opens the listening line. Watches only while the screen is on, and pauses in battery saver.",
+                    Gestures.backTap) { on -> haptic(TICK); Gestures.turnBackTap(ctx, on); if (on && !canOpen) allowOverlay() }
+                if (Gestures.backTap && !canOpen) Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Android only lets Jarvis open from a tap if it may display over other apps. Nothing is drawn over your apps but the listening line.",
+                        style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                    Btn("Allow display over other apps", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Lock) { haptic(TAP); allowOverlay() }
+                }
+                if (Gestures.backTap) SetRow("Catch lighter taps", "Turn off if it opens by itself on a bumpy ride.", Gestures.lightTaps) { haptic(TICK); Gestures.turnLightTaps(it); GestureService.sync(ctx) }
+                Text("Steadiest option: Samsung's Good Lock app has RegiStar → Back-Tap action. Set it to open the Jarvis Listen shortcut; it uses the phone's own tap sensor and no extra battery.",
+                    Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+            }
+        }
+        item {
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
                 state.tripHere = got.values.any { it }; state.saveTripHere()
             }
