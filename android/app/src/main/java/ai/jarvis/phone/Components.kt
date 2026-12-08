@@ -1,5 +1,7 @@
 package ai.jarvis.phone
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -107,7 +109,7 @@ fun Glass(
             // the Living Instrument panel (.pnl): s2 into s1, a hairline edge that lights when the data changes
             .background(Brush.linearGradient(0f to (if (tint != null) androidx.compose.ui.graphics.lerp(p.s2, tint, 0.08f) else p.s2), 0.6f to p.s1, start = Offset(0f, 0f), end = Offset(180f, 1000f)))
             .border(1.dp, androidx.compose.ui.graphics.lerp(if (tint != null) tint.copy(alpha = 0.3f) else p.line, p.accent.copy(alpha = 0.6f), glowEdge), shape)
-            .then(if (onClick != null) Modifier.clickable(src, null) { haptic(TAP); onClick() } else Modifier)
+            .then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button) { haptic(TAP); onClick() } else Modifier)
             .padding(pad),
         content = content,
     )
@@ -116,26 +118,26 @@ fun Glass(
 // ---------- every small button: it dips and dims under your finger with a spring and a haptic tick, then acts. Put it
 // first in the modifier chain so the whole button (background included) moves. kind = null when the action already
 // gives its own haptic. ----------
-fun Modifier.tap(enabled: Boolean = true, kind: Int? = TAP, scale: Float = 0.9f, onClick: () -> Unit): Modifier = composed {
+fun Modifier.tap(enabled: Boolean = true, kind: Int? = TAP, scale: Float = 0.9f, role: Role? = Role.Button, onClick: () -> Unit): Modifier = composed {
     val haptic = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(if (pressed && enabled) scale else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tap")
     graphicsLayer { scaleX = s; scaleY = s; alpha = 1f - (1f - s) / (1f - scale).coerceAtLeast(0.01f) * 0.25f }
-        .clickable(src, null, enabled = enabled) { kind?.let(haptic); onClick() }
+        .clickable(src, null, enabled = enabled, role = role) { kind?.let(haptic); onClick() }
 }
 
 // ---------- small type ----------
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier, color: Color = Muted) =
-    Text(text.uppercase(), modifier, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+    Text(text.uppercase(), modifier, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
 fun Readout(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
         Label(label, color = Faint)
         Spacer(Modifier.height(4.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 15.sp), maxLines = 1)
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -388,7 +389,7 @@ fun SmartAlertsCard(on: List<AlertSwitch>, notificationsAllowed: Boolean, askNot
             style = monoStyle(11.5f, Faint))
         if (!notificationsAllowed && on.any { it.on }) {
             Spacer(Modifier.height(10.dp))
-            Pill("Allow notifications on this phone  ›", Sun, Modifier.tap(onClick = askNotifications))
+            Pill("Allow notifications on this phone  ›", Sun, Modifier.tap(onClick = askNotifications).minimumInteractiveComponentSize())
         }
     }
 }

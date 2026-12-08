@@ -103,13 +103,13 @@ fun Orb(size: Dp, modifier: Modifier = Modifier, mood: Mood = Mood.Idle, level: 
     val wListen by animateFloatAsState(if (mood == Mood.Listen) 1f else 0f, soft, label = "listen")
     val wTalk by animateFloatAsState(if (mood == Mood.Talk) 1f else 0f, soft, label = "talk")
     val clock = remember { mutableFloatStateOf(0f) }
-    val lv = remember { mutableFloatStateOf(0f) }
+    val lv = remember { mutableFloatStateOf(0f) }; val motion = rememberMotionOn()   // Remove animations: the mark holds its pose
     LaunchedEffect(Unit) {
         var last = 0L
         while (true) withFrameNanos { n ->
             if (last != 0L) {
                 val dt = (n - last) / 1e9f
-                clock.floatValue = (clock.floatValue + dt) % 3600f
+                if (motion) clock.floatValue = (clock.floatValue + dt) % 3600f
                 val want = level().coerceIn(0f, 1f)   // quick to rise, slower to fall, like a meter
                 lv.floatValue += (want - lv.floatValue) * (if (want > lv.floatValue) 0.5f else 0.12f)
             }

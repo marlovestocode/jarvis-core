@@ -27,7 +27,7 @@ data class Palette(
     val edge: Color = Color.White, val glow2: Color = Color(0xFF3A6BFF), val bar: Color = Color(0xFF0F1824),
     val s1: Color = Color(0xFF0A1119), val s2: Color = Color(0xFF0F1824), val s3: Color = Color(0xFF152131),
     val line: Color = Color(0x1A96D2FF), val line2: Color = Color(0x3896D2FF), val acc2: Color = Color(0xFF7C9CFF),
-    val ink: Color = Color(0xFFE8F3FF), val mut: Color = Color(0xFF93A6BB), val fnt: Color = Color(0xFF6C7F95), val accInk: Color = Color(0xFF021118),
+    val ink: Color = Color(0xFFE8F3FF), val mut: Color = Color(0xFF93A6BB), val fnt: Color = Color(0xFF8094AA), val accInk: Color = Color(0xFF021118),
 )
 
 /** The three looks of the design: Reactor (cyan, default), Disc (gold) and Violet. The surfaces carry a trace of the accent's hue. */
@@ -48,7 +48,7 @@ val LocalPalette = staticCompositionLocalOf { Palette(Color(0xFF9D6BFF), Color(0
 val Mono = FontFamily.Monospace
 val Ink = Color(0xFFE8F3FF)
 val Muted = Color(0xFF93A6BB)
-val Faint = Color(0xFF6C7F95)
+val Faint = Color(0xFF8094AA)
 val Hairline = Color(0x1A96D2FF)
 val Warn = Color(0xFFFF5468)      // alert, destructive (the design's --bad)
 val Good = Color(0xFF3DEBA0)      // nominal (--ok)
@@ -83,7 +83,7 @@ fun JarvisTheme(state: AppState, content: @Composable () -> Unit) {
         s1 = surf[1], s2 = surf[2], s3 = surf[3],
         line = (if (disc) Color(0xFFF0C882) else accent).copy(alpha = 0.11f), line2 = (if (disc) Color(0xFFF0C882) else accent).copy(alpha = 0.24f),
         acc2 = if (disc) Color(0xFFE0883C) else Color.hsl((hueOf(accent) + 150f) % 360f, 0.9f, 0.68f),
-        ink = if (disc) Color(0xFFF7EFE2) else Ink, mut = if (disc) Color(0xFFB8A88E) else Muted, fnt = if (disc) Color(0xFF8A7B63) else Faint,
+        ink = if (disc) Color(0xFFF7EFE2) else Ink, mut = if (disc) Color(0xFFB8A88E) else Muted, fnt = if (disc) Color(0xFFA0907A) else Faint,
         accInk = if (disc) Color(0xFF1A1205) else Color(0xFF021118),
     )
     CompositionLocalProvider(LocalPalette provides pal) {

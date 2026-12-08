@@ -1,4 +1,6 @@
 package ai.jarvis.phone
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -82,7 +84,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
                         Text(r.text.substringAfter(": ", r.text), style = MaterialTheme.typography.bodyMedium, maxLines = 3)
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Pill("▶  Run", LocalPalette.current.accent, Modifier.tap(enabled = state.acting == null) { WidgetNav.routine = null; state.runRoutine(r.name) })
+                            Pill("▶  Run", LocalPalette.current.accent, Modifier.tap(enabled = state.acting == null) { WidgetNav.routine = null; state.runRoutine(r.name) }.minimumInteractiveComponentSize())
                             Text("Not now", Modifier.tap { WidgetNav.routine = null }.padding(horizontal = 10.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge.copy(color = Muted))
                         }
                     }
@@ -202,7 +204,7 @@ private fun RoutineCard(state: AppState, r: Routine, i: Int) {
             Text(r.text.substringAfter(": ", r.text), Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 17.5.sp, color = p.mut), maxLines = 3)
             Spacer(Modifier.width(12.dp))
             // .run
-            Row(Modifier.tap(enabled = state.acting == null, kind = null) { Feel.cue(Cue.Check); state.runRoutine(r.name) }.height(38.dp).clip(RoundedCornerShape(12.dp))
+            Row(Modifier.tap(enabled = state.acting == null, kind = null) { Feel.cue(Cue.Check); state.runRoutine(r.name) }.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
                 .background(p.accent.copy(alpha = 0.14f)).border(1.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(if (r.closes) G.Lock else G.Play, p.accent, 14.dp)
                 Spacer(Modifier.width(6.dp))
@@ -213,7 +215,7 @@ private fun RoutineCard(state: AppState, r: Routine, i: Int) {
             if (r.lastRunAt != null && !r.undone) "" else "manual")
         if (r.lastRunAt != null && !r.undone) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Last run ${ago(r.lastRunAt)} ago", Modifier.weight(1f), style = monoStyle(11.5f, p.fnt))
-            Text("Undo", Modifier.tap(enabled = state.acting == null, kind = null) { haptic(TAP); state.undoRoutine(r.name) }.clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+            Text("Undo", Modifier.tap(enabled = state.acting == null, kind = null) { haptic(TAP); state.undoRoutine(r.name) }.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
                 style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.accent))
         }
     }

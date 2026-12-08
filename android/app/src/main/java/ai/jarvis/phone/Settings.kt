@@ -94,7 +94,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                         val on = !state.disc && !state.materialYou && kotlin.math.abs(state.hue - h) < 6f
                         val c = Color.hsl(h, 1f, if (h in 230f..300f) 0.77f else 0.655f)
                         // eight equal slots across the row, each a 44 dp target with a 30 dp swatch; the chosen one gets a ring
-                        Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
+                        Box(Modifier.weight(1f).height(44.dp).tap(kind = TICK, scale = 0.9f, role = Role.RadioButton) { state.disc = false; state.materialYou = false; state.hue = h; state.saveLook() }
                             .semantics { contentDescription = "${HUE_NAMES[idx]} accent"; selected = on; role = Role.RadioButton }, contentAlignment = Alignment.Center) {
                             Box(Modifier.size(36.dp).border(2.dp, if (on) c else Color.Transparent, RoundedCornerShape(50)).padding(5.dp).clip(RoundedCornerShape(50)).background(c))
                         }
@@ -193,7 +193,7 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
 private fun ThemeChip(name: String, color: Color, face: Color, on: Boolean, modifier: Modifier, pick: () -> Unit) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(16.dp)
-    Column(modifier.tap(kind = CONFIRM, scale = 0.95f, onClick = pick).clip(shape).background(p.s1).border(if (on) 2.dp else 1.dp, if (on) p.accent else p.line, shape).padding(10.dp)
+    Column(modifier.tap(kind = CONFIRM, scale = 0.95f, role = Role.RadioButton, onClick = pick).clip(shape).background(p.s1).border(if (on) 2.dp else 1.dp, if (on) p.accent else p.line, shape).padding(10.dp)
         .semantics { contentDescription = "$name theme"; selected = on }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(face), contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(36.dp)) { drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.7f), Color.Transparent)), size.minDimension / 2); drawCircle(color, 11.dp.toPx()) }
@@ -208,7 +208,7 @@ private fun ThemeChip(name: String, color: Color, face: Color, on: Boolean, modi
 private fun ThemeTile(name: String, sub: String, color: Color, face: Color, on: Boolean, modifier: Modifier, pick: () -> Unit) {
     val lit by animateFloatAsState(if (on) 1f else 0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow), label = "tile")
     val shape = RoundedCornerShape(18.dp)
-    Column(modifier.tap(kind = CONFIRM, scale = 0.94f, onClick = pick).clip(shape)
+    Column(modifier.tap(kind = CONFIRM, scale = 0.94f, role = Role.RadioButton, onClick = pick).clip(shape)
         .background(Brush.verticalGradient(listOf(color.copy(alpha = 0.06f + 0.10f * lit), Color.White.copy(alpha = 0.02f))))
         .border((0.6f + 1.2f * lit).dp, color.copy(alpha = 0.18f + 0.6f * lit), shape).padding(14.dp)) {
         Canvas(Modifier.size(46.dp)) {
