@@ -607,20 +607,63 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         acting = what
         scope.launch {
             try {
-                var r = api.post(path, body, timeoutMs = 120000)
-                if (r.has("confirm")) {
-                    val auth = authorize ?: return@launch
-                    val ch = api.post("/api/confirm/start").getString("challenge")
-                    val sig = auth(Keys.mainSigner(), r.getString("confirm").take(90)) ?: run { note = "Cancelled."; return@launch }
-                    sig.update(Keys.message("confirm", host, ch, r.getString("action")))
-                    r = api.post(path, body.put("challenge", ch).put("signature", Keys.b64u(sig.sign())), timeoutMs = 120000)
-                }
+                val r = postConfirmed(path, body) ?: run { note = "Cancelled."; return@launch }
                 lastId = r.optString("id").ifEmpty { null }
                 if (!quiet || r.has("text")) note = r.optString("text").ifEmpty { if (r.optBoolean("ok", true)) "Done." else "That didn't work." }
                 after()
             } catch (e: ApiError) { note = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
             catch (e: Exception) { note = "Can't reach the PC."; onFail(e) }
             finally { acting = null }
+        }
+    }
+
+    /** Posts an action; when the PC answers { confirm, action }, the fingerprint signs that exact action and it is sent again.
+     *  null: the fingerprint prompt was cancelled (or the activity has none), so nothing changed. */
+    private suspend fun postConfirmed(path: String, body: JSONObject): JSONObject? {
+        val r = api.post(path, body, timeoutMs = 120000)
+        if (!r.has("confirm")) return r
+        val auth = authorize ?: return null
+        val ch = api.post("/api/confirm/start").getString("challenge")
+        val sig = auth(Keys.mainSigner(), r.getString("confirm").take(90)) ?: return null
+        sig.update(Keys.message("confirm", host, ch, r.getString("action")))
+        return api.post(path, body.put("challenge", ch).put("signature", Keys.b64u(sig.sign())), timeoutMs = 120000)
+    }
+
+    // ---------- smart alerts from the phone (owner only) ----------
+    /** The alert switch being changed (its key) while the PC and the fingerprint answer; alertNote: what happened, shown on the card. */
+    var alertPending by mutableStateOf<String?>(null)
+        private set
+    var alertNote by mutableStateOf<String?>(null)
+    /** Turns one smart alert on or off on the PC (POST /api/alerts/set). Owner only: a resident's phone never offers it and the PC
+     *  refuses it. The PC always asks for the fingerprint first ({ confirm, action }), so a change needs the owner's own finger. */
+    fun setAlert(key: String, on: Boolean) {
+        if (resident || phase != Phase.Ready || alertPending != null) return
+        val name = WeatherDetail.ALERT_NAMES.firstOrNull { it.first == key }?.second ?: return
+        alertPending = key; alertNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/alerts/set", JSONObject().put("key", key).put("on", on))
+                    ?: run { alertNote = "Cancelled. Nothing changed."; return@launch }
+                if (!r.optBoolean("ok", false)) { alertNote = r.optString("error").ifEmpty { "That didn't work." }; return@launch }
+                val now = r.optJSONObject("alertsOn")
+                weatherDetail = weatherDetail?.let { d -> if (now != null) d.withAlerts(now) else d.withAlert(key, on) }
+                // the cached copy on disk says the same, so the page reopens with the new switch
+                prefs.getString("wxDetail", null)?.let { raw -> runCatching {
+                    val j = JSONObject(raw)
+                    val a = now ?: (j.optJSONObject("alertsOn") ?: JSONObject()).put(key, on)
+                    prefs.edit().putString("wxDetail", j.put("alertsOn", a).toString()).apply()
+                } }
+                alertNote = r.optString("text").ifEmpty { "$name alerts ${if (on) "on" else "off"}." }
+            } catch (e: ApiError) {
+                alertNote = when {
+                    e.status == 404 -> "The PC can't change alerts yet. Use Jarvis settings on the PC."
+                    e.status == 403 -> "Only the owner's phone can change alerts."
+                    unreachable(e) -> "Can't reach the PC. Nothing changed."
+                    else -> e.message
+                }
+                onFail(e)
+            } catch (e: Exception) { alertNote = "Can't reach the PC. Nothing changed."; onFail(e) }
+            finally { alertPending = null }
         }
     }
 

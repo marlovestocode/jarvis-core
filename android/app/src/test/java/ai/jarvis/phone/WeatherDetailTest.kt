@@ -159,4 +159,19 @@ class WeatherDetailTest {
         assertEquals("12 min ago", WxWords.age(at - 12 * 60_000L, at))
         assertEquals("3 h ago", WxWords.age(at - 3 * 3600_000L, at))
     }
+
+    // the phone's alert switches (POST /api/alerts/set): one change, or the PC's whole answer
+    @Test fun oneAlertChangesAndTheRestStay() {
+        val d = parse("full").withAlert("clearTonight", true)
+        assertEquals(listOf("rainSoon" to true, "clearTonight" to true, "forecastShift" to true, "severe" to true), d.alertsOn!!.map { it.key to it.on })
+    }
+
+    @Test fun thePcsAnswerReplacesTheSwitches() {
+        val d = parse("full").withAlerts(JSONObject("""{"rainSoon":false,"clearTonight":false,"forecastShift":true,"severe":true,"bogus":true}"""))
+        assertEquals(listOf("rainSoon" to false, "clearTonight" to false, "forecastShift" to true, "severe" to true), d.alertsOn!!.map { it.key to it.on })
+    }
+
+    @Test fun aResidentsAnswerGetsNoSwitchesFromAChange() {
+        assertNull(parse("all-null").withAlert("rainSoon", false).alertsOn)
+    }
 }
