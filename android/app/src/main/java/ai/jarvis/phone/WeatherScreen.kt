@@ -69,14 +69,14 @@ fun WeatherScreen(state: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var allowed by remember { mutableStateOf(LeaveAlarm.allowed(ctx)) }
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { allowed = it }
-    WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed) {
+    WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed, radar = { RadarCard(state) }) {
         ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 }
 
 /** The page itself, from plain data (the previews and fixture checks call this). offline: the PC did not answer this time. */
 @Composable
-fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true, askNotifications: () -> Unit = {}) {
+fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true, radar: (@Composable () -> Unit)? = null, askNotifications: () -> Unit = {}) {
     if (w == null && d == null) {
         Text(if (offline) "Your PC isn't answering, and there is no saved weather yet." else "Loading the weather…", style = MaterialTheme.typography.bodyMedium)
         return
@@ -88,6 +88,8 @@ fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boole
         if (d == null && loading) { WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?") }
         d?.threat?.let { ThreatLine(it, now) }
         d?.rain?.let { RainCard(it, now) }
+        // the live radar, right under the rain timing: the two answer the same question
+        radar?.invoke()
         d?.outlook?.let { OutlookCard(it, now) }
         if (w != null) WeatherMiddle(w, d?.normal, now)
         if (d != null) {
