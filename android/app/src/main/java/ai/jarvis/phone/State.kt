@@ -968,7 +968,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val made = list.firstOrNull { it.id !in before }
                 if (made != null) { openTask(made.id, quiet = true); Feel.cue(Cue.Reply) }
                 else agentReply = reply.ifEmpty { r.optString("error").ifEmpty { "Jarvis didn't make a plan. Try saying it another way." } }
-            } catch (e: ApiError) { agentReply = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e) }
+            } catch (e: ApiError) {
+                // a PC without this change answers 404: say so, rather than "not found"
+                agentReply = when { unreachable(e) -> "Can't reach the PC."; e.status == 404 -> "Jarvis on your PC doesn't have agent mode yet. Update it, then try again."; else -> e.message }
+                onFail(e)
+            }
             catch (e: Exception) { agentReply = "Can't reach the PC."; onFail(e) }
             finally { agentPlanning = false }
         }
