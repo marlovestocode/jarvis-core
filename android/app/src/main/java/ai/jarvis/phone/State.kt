@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,7 +34,7 @@ private class Declined : Exception()
 class AppState(ctx: Context, private val scope: CoroutineScope) {
     val voice = Voice(ctx)
     private val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
-    private val appCtx = ctx.applicationContext
+    val appCtx: Context = ctx.applicationContext
     init { Feel.init(appCtx); Gestures.init(appCtx); Flip.onFaceDown.add { hush() } }   // face down: he stops mid-sentence
 
     var host by mutableStateOf(prefs.getString("host", null) ?: BuildConfig.JARVIS_HOST)
@@ -176,7 +177,53 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private var linkState by mutableStateOf<Boolean?>(null)
     var linked: Boolean?
         get() = linkState
-        set(v) { linkState = v; if (v == true) { markSeen(); flushQueue() } }
+        set(v) { linkState = v; if (v == true) { why = LinkWhy.None; lastErr = null; markSeen(); flushQueue() } }
+    /** Which link broke while offline (Connection.kt): the strip and the Connection sheet name it. */
+    var why by mutableStateOf(LinkWhy.None)
+        private set
+    private var lastErr: Throwable? = null
+    /** A check of the link is under way (a failed call being confirmed, or Check now). */
+    var checking by mutableStateOf(false)
+        private set
+    /** When the link was last checked on purpose, and how long the PC took to answer then. */
+    var checkedAt by mutableStateOf(0L)
+        private set
+    var rttMs by mutableStateOf<Long?>(null)
+        private set
+    private var confirm: Job? = null
+    /** One ask of the PC: null when Jarvis answered, else what went wrong (a 502 when only Tailscale's proxy answered). */
+    private suspend fun ping(): Throwable? {
+        val t0 = System.currentTimeMillis()
+        val e = try { if (api.alive()) null else ApiError(502, "Jarvis isn't answering", "/api/hello") } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+        checkedAt = System.currentTimeMillis()
+        if (e == null) rttMs = checkedAt - t0
+        return e
+    }
+    private fun goOffline(e: Throwable?) { lastErr = e; why = whyOffline(e, phoneNet(appCtx)); linked = false }
+    /**
+     * A call couldn't reach the PC. One dropped request (a phone switching from Wi-Fi to mobile data, a long wait timing out)
+     * shouldn't paint the whole app offline, so while linked the PC is asked once more first; only if that fails too is it
+     * offline, with the reason.
+     */
+    fun lost(e: Throwable) {
+        if (linked != true) { goOffline(e); return }
+        if (confirm?.isActive == true) return
+        confirm = scope.launch {
+            checking = true
+            val again = try { ping() } finally { checking = false }
+            if (again != null) goOffline(again) else linked = true
+        }
+    }
+    /** The Connection sheet's Check now: ask the PC at once, whatever state the app is in. */
+    fun checkNow() {
+        if (checking) return
+        confirm?.cancel()
+        confirm = scope.launch {
+            checking = true
+            val e = try { ping() } finally { checking = false }
+            if (e == null) { val was = linked; linked = true; if (was == false && phase == Phase.Ready) refresh(); wake.trySend(Unit) } else goOffline(e)
+        }
+    }
     /** When the PC last answered, kept on the phone so "last seen" survives a restart. */
     var seenAt by mutableStateOf(prefs.getLong("seenAt", 0L))
         private set
@@ -334,7 +381,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
 
     /** The phone's network changed (Wi-Fi, mobile data, Tailscale coming up): whatever is waiting to retry tries now. */
-    fun onNetwork() { wake.trySend(Unit) }
+    fun onNetwork() { wake.trySend(Unit); if (linked == false) why = whyOffline(lastErr, phoneNet(appCtx)) }
 
     // Locked and the PC can't be reached: keep checking (backoff, sooner on a network change or coming to the front),
     // and once it answers bring the unlock prompt up again, so the app never has to be closed and reopened.
@@ -1200,7 +1247,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 errNote = when {
                     e.status == 404 -> "Your PC can't take error reports yet. Update Jarvis on the PC."
                     e.status == 401 -> { api.token = null; if (phase == Phase.Ready) phase = Phase.Locked; "Unlock Jarvis, then send again." }
-                    unreachable(e) -> { linked = false; "Can't reach the PC. Nothing sent." }
+                    unreachable(e) -> { lost(e); "Can't reach the PC. Nothing sent." }
                     else -> e.message ?: "That didn't send."
                 }
             } catch (e: Exception) { errNote = "Can't reach the PC. Nothing sent." }
@@ -1303,7 +1350,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         when {
             e is ApiError && e.status == 401 -> { api.token = null; closeKnows(); if (phase == Phase.Ready) phase = Phase.Locked }
             e is ApiError && e.status == 423 -> { phase = Phase.Paused; error = e.message }
-            unreachable(e) -> linked = false
+            unreachable(e) -> lost(e)
         }
         if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e)
     }
@@ -1312,16 +1359,18 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (working) return
         working = true; error = null
         try { block() }
-        catch (e: ApiError) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
+        catch (e: ApiError) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline(e) else { if (e.status == 423) phase = Phase.Paused; error = e.message } }
         catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) { error = "This phone's key was reset. Pair it again."; phase = Phase.Pair }
-        catch (e: Exception) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline() else { error = "Can't reach the PC. Check that Tailscale is on."; linked = false } }
+        catch (e: Exception) { if (ErrList.worth(e)) ErrorLog.record(ErrList.whereOf(e), e); if (unreachable(e)) offline(e) else { error = "Can't reach the PC. Check that Tailscale is on."; goOffline(e) } }
         finally { working = false }
     }
 
-    private fun offline() {
-        linked = false
-        if (phase == Phase.Locked) { error = "Can't reach the PC. Trying again…"; waitForPc() }
-        else error = "Can't reach the PC. Check that Tailscale is on."
+    private fun offline(e: Throwable) {
+        goOffline(e)
+        // the reason, not a guess: "Check that Tailscale is on" was wrong whenever Tailscale was on
+        val head = if (why == LinkWhy.Unknown) "Can't reach the PC" else whyWords(why).first
+        if (phase == Phase.Locked) { error = "$head. Trying again…"; waitForPc() }
+        else error = "$head."
     }
 
     // last: every list and map it fills is made by now

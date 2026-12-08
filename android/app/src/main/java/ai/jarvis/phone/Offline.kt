@@ -69,9 +69,9 @@ fun lastSeenText(seenAt: Long, now: Long): String {
 }
 
 /** The offline strip's words: ("PC offline", "last seen 12m ago · 2 messages waiting"). */
-fun offlineLine(seenAt: Long, now: Long, waiting: Int): Pair<String, String> {
+fun offlineLine(seenAt: Long, now: Long, waiting: Int, why: LinkWhy = LinkWhy.Unknown): Pair<String, String> {
     val parts = listOf(lastSeenText(seenAt, now)) + if (waiting > 0) listOf("$waiting message${if (waiting == 1) "" else "s"} waiting") else emptyList()
-    return "PC offline" to parts.joinToString(" · ")
+    return whyShort(why) to parts.joinToString(" · ")
 }
 
 /** How long a typed message waits for the PC before it is no longer sent by itself (it stays in the chat to resend by hand). */
@@ -82,20 +82,24 @@ fun dueQueued(chat: List<Msg>, now: Long): List<Msg> = chat.filter { it.queued &
 
 /** The strip itself: the Warn colour the app already uses for an unreachable PC, with Retry. Under the app bar on the tabs, and at the top of an open page. */
 @Composable
-fun OfflineBar(state: AppState, visible: Boolean, modifier: Modifier = Modifier) {
+fun OfflineBar(state: AppState, visible: Boolean, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val now = rememberNow()
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(300)) + slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { -it / 3 },
         exit = fadeOut(tween(250)) + slideOutVertically(tween(300)) { -it / 3 }) {
-        val (title, detail) = offlineLine(state.seenAt, now, state.chat.count { it.queued })
+        val (title, detail) = offlineLine(state.seenAt, now, state.chat.count { it.queued }, state.why)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.s2).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
             .padding(start = 14.dp, end = 4.dp).heightIn(min = 44.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+            // the words open the Connection sheet: why it's offline, and what still works meanwhile
+            Row(Modifier.weight(1f).then(if (onOpen != null) Modifier.tap(scale = 0.98f, onClick = onOpen).semantics(mergeDescendants = true) { contentDescription = "$title, $detail. Show connection details" } else Modifier),
+                verticalAlignment = Alignment.CenterVertically) {
             LiveDot(Warn, 7.dp, glow = true)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 Text(title, style = monoStyle(13f, p.ink, FontWeight.SemiBold), maxLines = 1)
                 Text(detail, style = monoStyle(11.5f, p.mut), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             }
             Box(Modifier.tap(scale = 0.92f) { state.retryNow() }.size(44.dp).clip(RoundedCornerShape(12.dp))
                 .semantics { contentDescription = "Try reaching the PC again"; role = Role.Button }, contentAlignment = Alignment.Center) {

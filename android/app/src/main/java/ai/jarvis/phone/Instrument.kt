@@ -523,7 +523,7 @@ fun QuickAction(g: G, text: String, modifier: Modifier = Modifier, onClick: () -
 
 // ---------- .appbar: menu, the mark with JARVIS and the link line, notifications ----------
 @Composable
-fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell: () -> Unit, modifier: Modifier = Modifier) {
+fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell: () -> Unit, onLink: () -> Unit = {}, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     Row(modifier.fillMaxWidth().background(Brush.verticalGradient(0f to p.bg, 0.9f to p.bg, 1f to p.bg.copy(alpha = 0f)))
         .statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -531,13 +531,14 @@ fun AppBar(state: AppState, sub: String?, badge: Int, onMenu: () -> Unit, onBell
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Orb(36.dp, Modifier.anchor("core"), mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
             Spacer(Modifier.width(10.dp))
-            Column {
+            // the mark and the link line open the Connection sheet (Connection.kt): what's reachable, and what still works
+            Column(Modifier.tap(scale = 0.96f, onClick = onLink).semantics(mergeDescendants = true) { contentDescription = "Connection: " + when { state.checking -> "checking"; state.linked == true -> "linked"; state.linked == false -> whyShort(state.why); else -> "linking" } }) {
                 Text("JARVIS", style = monoStyle(14f, p.ink, FontWeight.Medium, 0.32f), maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val c = when (state.linked) { true -> Good; false -> Warn; null -> Sun }
+                    val c = when { state.checking -> Sun; state.linked == true -> Good; state.linked == false -> Warn; else -> Sun }
                     LiveDot(c, glow = true); Spacer(Modifier.width(6.dp))
-                    val base = when (state.linked) { true -> "Linked · private"; false -> "PC offline"; null -> "Linking…" }
-                    AnimatedContent(if (state.linked == false) base else sub ?: base, transitionSpec = { fadeIn(tween(200, 180)) togetherWith fadeOut(tween(180)) }, label = "lk") { s ->
+                    val base = when { state.checking -> "Checking link…"; state.linked == true -> "Linked · private"; state.linked == false -> whyShort(state.why); else -> "Linking…" }
+                    AnimatedContent(if (state.linked == false || state.checking) base else sub ?: base, transitionSpec = { fadeIn(tween(200, 180)) togetherWith fadeOut(tween(180)) }, label = "lk") { s ->
                         Text(s, style = monoStyle(12f, p.mut), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -661,7 +662,7 @@ fun Drawer(visible: Boolean, state: AppState, sections: List<Pair<String, List<D
                     Text("JARVIS", style = monoStyle(14f, p.ink, FontWeight.Medium, 0.32f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LiveDot(if (state.linked == false) Warn else Good, glow = true); Spacer(Modifier.width(6.dp))
-                        Text(if (state.linked == false) "PC offline" else "Linked · private", style = monoStyle(12f, p.mut))
+                        Text(if (state.linked == false) whyShort(state.why) else "Linked · private", style = monoStyle(12f, p.mut))
                     }
                 }
             }
