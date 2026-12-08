@@ -110,6 +110,7 @@ function appFactory({ before = false } = {}) {
   const probe = createHardwareProbe();
   probe.get();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-eval-'));
+  process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a locked file stays; the folder is scratch */ } });
   const config = loadConfig(process.env.JARVIS_DATA_DIR || path.join(os.homedir(), 'AppData', 'Roaming', 'jarvis-core'));
   config.provider = 'ollama';
   config.constrainTools = process.env.JARVIS_EVAL_CONSTRAIN !== '0';

@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test --require ./test/helpers/tmp-cleanup.js \"test/**/*.test.js\"",
+    "test": "node scripts/test.js",
     "loc": "node scripts/loc.js",
     "typecheck": "tsc -p tsconfig.json",
     "eval:det": "node eval/intel/cli.js --tier det",

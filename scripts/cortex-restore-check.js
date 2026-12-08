@@ -16,6 +16,10 @@ function newestBackup() {
 
 const backup = process.argv[2] || newestBackup();
 const scratch = process.argv[3] || fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-restore-'));
-const r = restoreCheck({ backup, scratchDir: scratch });
+let r;
+try { r = restoreCheck({ backup, scratchDir: scratch }); } finally {
+  // a scratch folder we made ourselves is removed; one the caller named is theirs to keep
+  if (!process.argv[3]) try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ }
+}
 console.log(JSON.stringify({ backup, ...r }, null, 1));
 process.exit(r.ok ? 0 : 1);
