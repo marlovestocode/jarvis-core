@@ -325,14 +325,21 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             thinking = true; step = "Listening"
             val mine = add(true, "…")
             var planned = false
+            var silent = false
             try {
                 // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
-                    if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
+                    if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) replace(mine, h); step = "Thinking" }
                     else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
                     else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
+                }
+                if (silent) {
+                    // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
+                    chat.removeAll { it.id == mine }
+                    toast("I didn't hear anything. Tap the mic to try again.")
+                    return@launch
                 }
                 if (last.optBoolean("unsure")) {
                     // Whisper was not sure: nothing ran on the PC. Check it here instead of acting on a guess; the words go in the box to fix.
