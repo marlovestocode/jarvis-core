@@ -132,6 +132,9 @@ class AgentTest {
         assertEquals("123456", SmsCode.typed("123 456"))
         assertNull(SmsCode.typed("12"))
         assertNull(SmsCode.typed("12345678901"))
+        assertEquals("+15551234567", Agent.senderNumber("+1 555-123-4567"))
+        assertNull(Agent.senderNumber("BANK"))
+        assertNull(Agent.senderNumber(null))
     }
 
     @Test fun theCountdownAndTheBackgroundAlert() {

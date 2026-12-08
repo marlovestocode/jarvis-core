@@ -23,6 +23,8 @@ object WidgetFeed {
         val prevTemp: Int?, val prevAt: Long, val at: Long, val fresh: Boolean,
         /** Daylight at home now: the PC's own flag, else today's sunrise and sunset (picks the sun or the moon in the art). */
         val isDay: Boolean = true,
+        /** How many of the waiting inbox items are a task on the PC waiting for this phone (a count, never the words). */
+        val phoneAsks: Int = 0,
     ) {
         /** The kind of sky now, for the widgets' art (Sky.kt). */
         val sky: Sky get() = skyOf(cond)
@@ -103,6 +105,7 @@ object WidgetFeed {
             at = j.optLong("at", now), fresh = fresh,
             isDay = if (c.has("isDay") && !c.isNull("isDay")) c.optBoolean("isDay", true)
                 else daylight(days.firstOrNull()?.sunrise.orEmpty(), days.firstOrNull()?.sunset.orEmpty(), java.time.LocalTime.now().let { it.hour * 60 + it.minute }),
+            phoneAsks = j.optInt("phoneAsks"),
         )
     }
 

@@ -190,6 +190,9 @@ object Agent {
     fun phoneAction(id: String, step: String, kind: String, x: String): String =
         "task:$id:$step:phone:" + sha256Hex((kind + x).toByteArray(Charsets.UTF_8)).take(16)
 
+    /** The sender for the SMS consent prompt: only a phone number narrows it (a name like "BANK" would never match, so: any sender). */
+    fun senderNumber(from: String?): String? = from?.filterNot { it == ' ' || it == '-' }?.takeIf { Regex("^\\+?[0-9]{3,15}$").matches(it) }
+
     /** The background check (AlertWatch): notify when more tasks wait on the phone than last time, unless the app is in front. */
     fun phoneAlert(asks: Int, lastAsks: Int, foreground: Boolean): Boolean = asks > lastAsks && !foreground
 }
@@ -289,6 +292,9 @@ private fun TaskCard(state: AppState, t: AgentTask) {
             Pill(Agent.statusWord(t.status, t.hold), c)
         }
         Spacer(Modifier.height(10.dp))
+        // a request for this phone leads the card (TaskPhone.kt)
+        val req = t.request
+        if (t.needs == "phone" && req != null) { PhoneRequestCard(state, t, req); Spacer(Modifier.height(10.dp)) }
         // progress: one segment per step, lit as it is done
         Row(Modifier.fillMaxWidth().semantics { contentDescription = "${t.done} of ${t.steps.size} steps done" }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             for (s in t.steps) Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(when (s.status) {

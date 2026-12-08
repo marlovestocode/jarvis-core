@@ -27,6 +27,7 @@ import org.json.JSONObject
 //   a new NWS alert       a notification with its name and end time on the Weather channels (severe ones on Severe weather)
 //   an alert that ended   its notification goes away
 //   new inbox items       one "Jarvis has 2 things for you" notification; the words stay on the PC until the app is unlocked
+//   a task needs the phone a high-priority "A task needs your phone" notification that opens the Agent screen (a count only)
 // Each kind can be silenced in Android's notification settings for Jarvis (Weather, Severe weather, From Jarvis).
 object AlertWatch {
     private const val JOB_PERIODIC = 4301
@@ -147,8 +148,10 @@ object AlertWatch {
             plan.inbox == 0 -> nm.cancel(ID_INBOX)
             plan.inbox != null && can -> showInbox(ctx, nm, plan.inbox, quiet)
         }
+        // a task on the PC waits for this phone (TaskPhone.kt): its own high-priority notification, opening the Agent screen
+        if (can && Agent.phoneAlert(feed.phoneAsks, p.getInt("phoneAsks", 0), foreground())) TaskPhoneAlert.show(ctx, null)
         // without the permission nothing is marked seen, so allowing notifications later still shows what is up
-        p.edit().putStringSet("seen", if (can) alerts.map { it.key }.toSet() else seen - plan.clear).putInt("waiting", feed.waiting).apply()
+        p.edit().putStringSet("seen", if (can) alerts.map { it.key }.toSet() else seen - plan.clear).putInt("waiting", feed.waiting).putInt("phoneAsks", feed.phoneAsks).apply()
         // the lock-screen live update (LiveStatus.kt): rain arriving or a storm ETA; while it is up the checks come every ~5 minutes
         val live = LiveStatus.updateWeather(ctx, feed.hours, alerts)
         // proactive nudges (Nudges.kt): leave early for traffic, rain on the way out, the PC busy or hot; a close leave-by checks sooner
