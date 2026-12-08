@@ -99,12 +99,21 @@ function createGate({ store, now = Date.now, log = () => {}, alert = () => {}, o
 
   // The door check for every request. { ok: true, id } or { ok: false, id } (send REFUSAL, 403).
   // { tiles: true } for /api/map: its own per-minute bucket, and over it { ok: false, slow: true } with no strike.
-  function check(req, { tiles = false } = {}) {
+  // paired(id): true when the request carries a live session of a paired phone. Such a phone going over the limit is answered
+  // { slow: true } (429) too: its own bursts (resume refresh, widgets, a busy screen) once struck it 5 times in a second and blocked the
+  // owner's phone for 24 hours (2026-12-06, perf audit #2). A caller without a live session still gets a strike, as before.
+  function check(req, { tiles = false, paired = () => false } = {}) {
     const id = identify(req);
     if (!id.local) { strike(id, 'did not come through tailscale serve'); return { ok: false, id }; }
     if (blockOf(id.key)) { record(id, 'blocked'); return { ok: false, id }; }
     if (tiles) { if (!rateOk(`${id.key}#map`, MAP_RATE_PER_MIN)) return { ok: false, id, slow: true }; }
-    else if (!rateOk(id.key)) { strike(id, 'too many requests'); return { ok: false, id }; }
+    else if (!rateOk(id.key)) {
+      if (id.login && paired(id) === true) {
+        if (buckets.get(id.key)?.n === RATE_PER_MIN + 1) record(id, 'over the rate limit (paired: slowed, not a strike)');   // one line per minute, not per request
+        return { ok: false, id, slow: true };
+      }
+      strike(id, 'too many requests'); return { ok: false, id };
+    }
     if (!id.login) { strike(id, 'no tailnet identity (Funnel, a tagged device, or not via tailscale serve)'); return { ok: false, id }; }
     const owner = store.get().ownerLogin;
     if (owner && id.login !== owner && admits(id, req) !== true) { strike(id, 'not the owner\'s Tailscale account'); return { ok: false, id }; }

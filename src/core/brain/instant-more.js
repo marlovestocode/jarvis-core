@@ -82,8 +82,14 @@ function days(raw, now, locale) {
       return d < 0 ? `${label} is ${plural(-d, 'day')} away.` : `It has been ${plural(d, 'day')} since ${label}.`;
     }
     if ((m = BETWEEN.exec(t))) {
-      const a = readDay(m[1], now, 'since'), b = readDay(m[2], now, 'until');
+      // No year given: both dates sit in the current year, the second on or after the first (next year if not).
+      const a = readDay(m[1], now, 'same');
+      let b = readDay(m[2], now, 'same');
       if (a === null || b === null) return null;
+      if (b < a && !/\d{4}/.test(m[2])) {
+        const d = new Date(b);
+        b = utc(d.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate());
+      }
       const r = dateCalc({ from: iso(a), to: iso(b) });
       return `There ${Math.abs(r.days) === 1 ? 'is' : 'are'} ${plural(Math.abs(r.days), 'day')} between ${iso(a)} and ${iso(b)}.`;
     }

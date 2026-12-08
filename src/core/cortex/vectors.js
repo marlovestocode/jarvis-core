@@ -43,7 +43,13 @@ const asBytes = i8 => new Uint8Array(i8.buffer, i8.byteOffset, i8.byteLength);
 
 // Vector store: rows in `vec`, plus a lazily built in-memory matrix (one Int8Array of N×dim, scales, node ids)
 // searched by brute force. An ANN index can replace search() later without touching callers (spec §6.3).
-function createVectors(db, { dim = 256, model = 'none' } = {}) {
+// Search is a brute-force scan on the main thread: ~4 ms at 2,500 vectors and ~31 ms at 25,000 (768 dims, perf audit #2, 2026-12-08).
+// Moving it to a worker only pays off past about WARN_AT vectors (owner's call 2026-12-08: wait, but say when it is reached), so the first
+// search over that size logs one line with the scan time it measured.
+const WARN_AT = 10000;
+
+function createVectors(db, { dim = 256, model = 'none', log = () => {}, warnAt = WARN_AT } = {}) {
+  let warned = false;
   const { CortexError } = require('./guard');
   let m = null;   // { ids: Int32Array, scales: Float32Array, data: Int8Array, n, row: Map<id, index> }
 
@@ -96,6 +102,7 @@ function createVectors(db, { dim = 256, model = 'none' } = {}) {
     if (!m || !m.complete) load();
     const { scale: qs, v: q } = quantize(l2normalize(qF32));
     if (!qs || !m.n) return [];
+    const t0 = !warned && m.n >= warnAt ? performance.now() : null;
     const topS = [], topI = [];
     const data = m.data;
     for (let r = 0, off = 0; r < m.n; r++, off += dim) {
@@ -107,6 +114,10 @@ function createVectors(db, { dim = 256, model = 'none' } = {}) {
       while (p > 0 && topS[p - 1] < score) p--;
       topS.splice(p, 0, score); topI.splice(p, 0, r);
       if (topS.length > k) { topS.pop(); topI.pop(); }
+    }
+    if (t0 !== null) {
+      warned = true;
+      try { log(`cortex: ${m.n} vectors; one memory search scan took ${Math.round(performance.now() - t0)} ms on the main thread. Time to move vector search off it (perf audit #2)`); } catch { /* a logger must not break search */ }
     }
     return topI.map((r, i) => ({ id: m.ids[r], score: topS[i] }));
   }
@@ -152,4 +163,4 @@ function createVectors(db, { dim = 256, model = 'none' } = {}) {
   return { dim, model, put, remove, search, similarity, has, warm, isWarm: () => !!m?.complete, markStaleIfModelChanged, staleCount, staleIds, missingIds, stats, trim, forget: dropRow };
 }
 
-module.exports = { l2normalize, truncate, quantize, dequantize, dotI8, createVectors };
+module.exports = { WARN_AT, l2normalize, truncate, quantize, dequantize, dotI8, createVectors };

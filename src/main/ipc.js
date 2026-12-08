@@ -37,7 +37,7 @@ function registerIpc(ctx) {
   const h = (ch, fn) => { ipcMain.removeHandler(ch); ipcMain.handle(ch, (_e, ...a) => fn(...a)); };
 
   h('ai:send', text => send(String(text || '').slice(0, 200000)));
-  h('ai:stop', () => { orchestrator.stop(); ctx.voice?.cancel(); });
+  h('ai:stop', () => { orchestrator.stop({ local: true }); ctx.voice?.cancel(); });
   // leaving a chat lets memory summarize it (when it is ready and JARVIS is idle)
   const switched = prev => { if (prev && prev !== ctx.sessionId) ctx.onSessionSwitch?.(prev); };
   h('ai:new', () => { const prev = ctx.sessionId; const s = sessions.create(); sessions.save(s); ctx.sessionId = s.id; switched(prev); return s; });
@@ -60,7 +60,7 @@ function registerIpc(ctx) {
   h('ai:hide', () => windows.hideChat());
   // Esc: stop a reply, else cut speech, else hide.
   h('ai:escape', () => {
-    if (orchestrator.busy) { orchestrator.stop(); ctx.voice?.cancel(); return 'stopped'; }
+    if (orchestrator.busyLocal) { orchestrator.stop({ local: true }); ctx.voice?.cancel(); return 'stopped'; }
     if (ctx.voice && (ctx.voice.speaking || ctx.voice.active)) { ctx.voice.cancel(); return 'cancelled'; }
     windows.hideChat();
     return 'hidden';

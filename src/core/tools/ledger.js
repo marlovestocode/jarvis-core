@@ -1,8 +1,9 @@
 'use strict';
 // Execution ledger: what this session's tools already did, across turns. It stops a repeated write ("send it again" heard
 // twice, a retry after a timeout) from acting twice, and lets a repeated read reuse its result. exec() asks it, never the model.
-// Reads, and idempotent writes (which set a state), are valid only until the next successful write/external in the same session (the epoch),
-// because a write may have changed what the read would see or set. A write that timed out is 'unknown': it may have happened, so a non-idempotent repeat is refused.
+// Reads and writes are valid only until the next successful write/external in the same session (the epoch),
+// because a write may have changed what the read would see, or undone what the write did (pause, play, pause). A non-idempotent
+// write repeated in the same turn stays "Already done" even after another write (the model looping A, B, A). A write that timed out is 'unknown': it may have happened, so a non-idempotent repeat is refused.
 // With a journal (pc/actions-log.js, the one append-only file for effectful calls) every non-read entry is also written there and
 // loaded back at start, so an 'unknown' survives a restart (and is kept for unknownTtlMs, not the 60 s a done write is).
 // A task step passes ctx.stepKey (taskId:stepId:attempt): such a call is looked up by that key only, never by name and args, and the
@@ -82,12 +83,14 @@ function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Da
     if (force && e.turnId !== turnId) return null;
     const out = answer(e, ageMs);
     if (effect === 'read') {
-      if (e.epoch !== s.epoch || (volatile && e.turnId !== turnId)) return null;
+      // a result longer than the cap was stored cut: run the tool again rather than replay half of it
+      if (e.long || e.epoch !== s.epoch || (volatile && e.turnId !== turnId)) return null;
       return { hit: 'cached', ...out };
     }
     if (e.unknown) return idempotent ? null : { hit: 'unknown', ...out };
-    // an idempotent write sets a state ('home is A'): after any other write in the session that state may be different, so it runs again (A, B, A)
-    if (idempotent && e.epoch !== s.epoch) return null;
+    // After another write the earlier one may be undone (pause, play, pause), so a later turn runs it again; an idempotent write sets a state
+    // and always may. Within one turn the model looping (A, B, A) still gets "Already done". An exact repeat with nothing between still blocks.
+    if (e.epoch !== s.epoch && (idempotent || e.turnId !== turnId)) return null;
     return { hit: 'done', ...out };
   }
 
@@ -104,7 +107,7 @@ function createLedger({ ttlMs = 60000, unknownTtlMs = 24 * 3600 * 1000, now = Da
     if (effect !== 'read') s.epoch++;
     const ref = 'l' + (++seq);
     const k = key(name, args, effect);
-    const e = { at: now(), epoch: s.epoch, ok, unknown, untrusted: !!untrusted, turnId, ref, text: String(text).slice(0, TEXT_CAP) };
+    const e = { at: now(), epoch: s.epoch, ok, unknown, untrusted: !!untrusted, turnId, ref, text: String(text).slice(0, TEXT_CAP), long: String(text).length > TEXT_CAP };
     put(s, k, e);
     if (stepKey) putKeyed(stepKey, e);
     if (effect !== 'read') {
@@ -143,7 +146,7 @@ function ledgerGate(tool, name, args, ctx) {
     return g;
   }
   if (ctx.fresh === true) return g;
-  const hit = led.check(ctx.sessionId, name, args, { effect: c.effect, idempotent: c.idempotent, volatile: c.volatile, turnId: ctx.turnId, force: ctx.force === true });
+  const hit = led.check(ctx.sessionId, tool.name, args, { effect: c.effect, idempotent: c.idempotent, volatile: c.volatile, turnId: ctx.turnId, force: ctx.force === true });
   if (hit) g.res = replyFor(name, hit);
   return g;
 }

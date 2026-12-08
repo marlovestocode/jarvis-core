@@ -5,6 +5,9 @@ const { resolvePlace } = require('../knowledge/location');
 const { findOnGlobe, parseSimTime, timeNote } = require('../knowledge/globe');
 const { getWeather,getAlerts, formatWeather, formatAlerts } = require('../knowledge/weather');
 const { assessHome, formatThreat } = require('../knowledge/weather-watch');
+const { getNowcast, formatRainTiming } = require('../knowledge/weather-nowcast');
+const { getOfficialForecast, formatOfficial, getDiscussion, formatDiscussion } = require('../knowledge/weather-nws');
+const { getModelSeries, modelSpread, formatModelSpread } = require('../knowledge/weather-models');
 const { getHeadlines, formatHeadlines } = require('../knowledge/news');
 const { getScores, formatScores } = require('../knowledge/sports');
 const { searchWikiOnline, summaryOnline, articleHtmlOnline } = require('../knowledge/wiki-online');
@@ -132,17 +135,40 @@ function createKnowledgeTools({ fetcher, kiwix, getConfig, bus, wallpaperClients
     return wrapSource(label, formatPassages(ps, BODY_MAX));
   }
 
+  // get_weather focus views. The NWS ones are US only; their text (the discussion above all) is outside text, so it stays quoted source data.
+  async function weatherFocus(focus, pl) {
+    const US = /only for the US/;
+    try {
+      if (focus === 'rain_timing') { const r = await getNowcast(fetcher, pl); return wrapSource(`${r.source}, ${describeAge(r.ageMs, r.stale)}`, formatRainTiming(r)); }
+      if (focus === 'official') { const f = await getOfficialForecast(fetcher, pl); return wrapSource(`${f.source}, ${describeAge(f.ageMs, f.stale)}`, formatOfficial(f)); }
+      if (focus === 'discussion') { const d = await getDiscussion(fetcher, pl); return wrapSource(`${d.source}, ${describeAge(d.ageMs, d.stale)}`, formatDiscussion(d)); }
+      if (focus === 'models') {
+        const sr = await getModelSeries(fetcher, pl);
+        if (!Object.keys(sr.models).length) return 'No forecast models answered for that place, so I could not compare them.';
+        return wrapSource(`Open-Meteo models, ${describeAge(sr.ageMs, sr.stale)}`, formatModelSpread({ ...modelSpread(sr), place: pl.name, ageMs: sr.ageMs, stale: sr.stale }));
+      }
+    } catch (err) { if (US.test(err.message)) return 'The National Weather Service forecast and discussion are only for US places.'; throw err; }
+    return 'Unknown focus: use rain_timing, official, discussion or models.';
+  }
+
   const tools = [
     {
       name: 'get_weather', untrusted: true,
-      examples: ['is it raining outside','how hot cold is it temperature','do I need an umbrella or a jacket','will it snow this weekend forecast'],   // wording the ranker matches requests against (skills/rank.js)
-      hint: 'get_weather: current weather and forecast; omit place for home. Use for rain tomorrow, temperatures, wind and air quality.',
-      description: 'Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. Default place is the user\'s home.',
-      params: obj({ place: { type: 'string', description: 'City, e.g. "Dallas" or "Springfield, IL". Omit for home.' }, days: { description: 'forecast days counted from today, 1 to 16 (default 2); tomorrow needs 2', type: 'integer', minimum: 1, maximum: 16 }, hourly: { type: 'boolean', description: 'Include the next 12 hours.' } }),
+      examples: ['is it raining outside','how hot cold is it temperature','do I need an umbrella or a jacket','will it snow this weekend forecast','what time will the rain start','what does the weather service say','which forecast models disagree'],   // wording the ranker matches requests against (skills/rank.js)
+      hint: 'get_weather: current weather and forecast; omit place for home. focus: rain_timing (when rain starts/stops, next 6 h), official (NWS forecast), discussion (NWS forecasters\' notes), models (which models disagree).',
+      description: 'Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. Default place is the user\'s home. ' +
+        'focus gives one view instead: rain_timing (when rain starts and stops in the next 6 hours), official (the National Weather Service forecast, US), discussion (the NWS forecasters\' own notes, US), models (how far apart the forecast models are).',
+      params: obj({
+        place: { type: 'string', description: 'City, e.g. "Dallas" or "Springfield, IL". Omit for home.' },
+        days: { description: 'forecast days counted from today, 1 to 16 (default 2); tomorrow needs 2', type: 'integer', minimum: 1, maximum: 16 },
+        hourly: { type: 'boolean', description: 'Include the next 12 hours.' },
+        focus: { type: 'string', enum: ['rain_timing', 'official', 'discussion', 'models'], description: 'Optional single view; omit for the normal forecast.' },
+      }),
       timeoutMs: 20000,
       run: guard(async args => {
         const p = await place(args);
         if (!p.place) return p.text;
+        if (args.focus) return weatherFocus(args.focus, p.place);
         const w = await getWeather(fetcher, p.place, { days: args.days || 2, hourly: !!args.hourly, units: getConfig().location?.units || 'F' });
         return wrapSource(`${w.source}, ${describeAge(w.ageMs, w.stale)}`, formatWeather(w));
       }),
@@ -164,9 +190,9 @@ function createKnowledgeTools({ fetcher, kiwix, getConfig, bus, wallpaperClients
     },
     {
       name: 'weather_threat', untrusted: true,
-      examples: ['is a storm coming','is severe weather coming','should I worry about the weather tonight','any storms heading my way'],
-      hint: 'weather_threat: severe-weather threat level for home from several forecast models plus NWS warnings; use for is a storm coming.',
-      description: 'Weather threat check: blends several forecast models (GFS, ECMWF, ICON, GEM, HRRR) and NWS warnings into a threat level (none, watch, warning, severe, extreme) with the kind (wind, flood, thunderstorms) and how soon. Default place is home.',
+      examples: ['is a storm coming','is severe weather coming','should I worry about the weather tonight','any storms heading my way','what is the severe risk tomorrow','any tornado risk today'],
+      hint: 'weather_threat: severe-weather threat level for home from several forecast models, NWS warnings and the SPC severe outlook; use for is a storm coming or severe risk.',
+      description: 'Weather threat check: blends several forecast models (GFS, ECMWF, ICON, GEM, HRRR) and NWS warnings into a threat level (none, watch, warning, severe, extreme) with the kind (wind, flood, thunderstorms) and how soon, plus the official Storm Prediction Center severe outlook for days 1 to 3 (US). Default place is home.',
       params: obj({ place: { description: 'City; omit for home', type: 'string' } }),
       timeoutMs: 30000,
       run: guard(async args => {
@@ -174,7 +200,7 @@ function createKnowledgeTools({ fetcher, kiwix, getConfig, bus, wallpaperClients
         if (!p.place) return p.text;
         const r = !args.place && homeWatch ? await homeWatch.refresh() : await assessHome(fetcher, p.place);
         if (!r) return 'No home location is set, so I could not check. Ask the user for a city.';
-        return wrapSource(`Open-Meteo models + National Weather Service, ${describeAge(r.ageMs, r.stale)}`, formatThreat(r));
+        return wrapSource(`Open-Meteo models + National Weather Service${r.outlook ? ' + Storm Prediction Center' : ''}, ${describeAge(r.ageMs, r.stale)}`, formatThreat(r));
       }),
     },
     {

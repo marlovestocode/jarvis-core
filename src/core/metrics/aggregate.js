@@ -1,10 +1,12 @@
 // Turns raw metric events into what the dashboard (and "how have you been doing?") shows. Pure: events in, numbers out.
-// Event kinds (see collector.js): turn, tool, route, clarify, ytprompt, err, warn, sample, conn, lag (see lag.js).
-// summarize(events, { from, to, bucketMs, group, tool, source }) → { range, totals, series, tools, groups, connections, memory, lag, filters }
+// Event kinds (see collector.js): turn, tool, route, clarify, ytprompt, err, warn, sample, conn, lag (see lag.js), signal (see signals.js).
+// summarize(events, { from, to, bucketMs, group, tool, source }) → { range, totals, series, tools, groups, connections, memory, lag, signals, filters }
+// totals.signals counts the failure signals by kind; signals.groups ranks the skill groups (or route tier, when no tool ran) they were about.
 // Filters: group (skill group id) and tool narrow the tool rows and tool series; source ('voice' | 'text') narrows turns.
 
 const pct = (sorted, p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null);
 const round = (n, d = 0) => (n === null || n === undefined || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
+const { KINDS: SIGNAL_KINDS } = require('./signals');
 const avg = list => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
 
 const LAG_BUDGET_MS = 50;      // lag.js: the line the VAD-move decision is drawn at
@@ -31,7 +33,8 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
   const series = { t: Array.from({ length: n }, (_, i) => start + i * bucket), turns: zeros(), toolCalls: zeros(), toolFails: zeros(), errors: zeros(), voice: zeros(), text: zeros() };
   const lat = Array.from({ length: n }, () => []);
   const totals = { turns: 0, byTier: {}, bySource: { voice: 0, text: 0 }, promptTokens: 0, completionTokens: 0, toolCalls: 0, toolOk: 0, toolFail: 0, softFails: 0, badArgs: 0,
-    errors: 0, warnings: 0, clarify: { ask: 0, decline: 0 }, prompts: { confirmed: 0, skipped: 0 }, fastPath: 0 };
+    errors: 0, warnings: 0, clarify: { ask: 0, decline: 0 }, prompts: { confirmed: 0, skipped: 0 }, fastPath: 0, signals: Object.fromEntries(SIGNAL_KINDS.map(k => [k, 0])) };
+  const signalGroups = new Map();   // group (or tier) → { id, total, byKind }
   const turnMs = [], tps = [];
   const toolRows = new Map();
   const groupsSeen = new Set(), toolsSeen = new Set(), sourcesSeen = new Set();
@@ -65,6 +68,14 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
     } else if (e.k === 'route' && e.tier === 'skill') totals.fastPath++;
     else if (e.k === 'clarify') { if (e.kind === 'ask' || e.kind === 'decline') totals.clarify[e.kind]++; }
     else if (e.k === 'ytprompt') { if (e.confirmed) totals.prompts.confirmed++; else totals.prompts.skipped++; }
+    else if (e.k === 'signal' && Object.hasOwn(totals.signals, e.kind)) {
+      if (source && e.source !== source) continue;
+      totals.signals[e.kind]++;
+      const id = e.group || (e.tier ? 'tier:' + e.tier : 'unknown');
+      const g = signalGroups.get(id) || { id, total: 0, byKind: {} };
+      g.total++; g.byKind[e.kind] = (g.byKind[e.kind] || 0) + 1;
+      signalGroups.set(id, g);
+    }
     else if (e.k === 'err') { totals.errors++; series.errors[at(e.t)]++; }
     else if (e.k === 'warn') totals.warnings++;
     else if (e.k === 'lag' && Object.hasOwn(lagEvs, e.mode) && Number.isFinite(e.n) && e.n > 0) {
@@ -105,6 +116,7 @@ function summarize(events, { from, to, bucketMs, group = null, tool = null, sour
     tools, groups: [...groups.values()].map(g => ({ ...g, successRate: round(g.ok / g.calls * 100, 1) })).sort((a, b) => b.calls - a.calls),
     connections,
     lag: lagSummary(lagEvs),
+    signals: { groups: [...signalGroups.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id)).slice(0, 10) },
     memory: {
       t: mem.map(m => m.t), rssMB: mem.map(m => m.rssMB ?? null), heapMB: mem.map(m => m.heapMB ?? null), cortexNodes: mem.map(m => m.cortexNodes ?? null), cortexBytes: mem.map(m => m.cortexBytes ?? null), plays: mem.map(m => m.plays ?? null),
       latest: last ? { rssMB: last.rssMB ?? null, heapMB: last.heapMB ?? null, cortexNodes: last.cortexNodes ?? null, cortexBytes: last.cortexBytes ?? null, plays: last.plays ?? null } : null,
@@ -143,6 +155,13 @@ function describeLag(s) {
   return `Event loop lag, ${row('while talking', l.speech)}; ${row('while idle', l.idle)}. ${end}`;
 }
 
+// "4 corrections, 2 repeats, 1 stop, 0 guard rewrites, 3 ask-backs": every kind, once any signal was counted; '' when none was
+const SIGNAL_WORDS = { correction: ['correction', 'corrections'], repeat: ['repeat', 'repeats'], stop: ['stop', 'stops'], 'guard-rewrite': ['guard rewrite', 'guard rewrites'], 'ask-back': ['ask-back', 'ask-backs'] };
+function signalLine(counts) {
+  if (!counts || !SIGNAL_KINDS.some(k => counts[k])) return '';
+  return 'failure signals: ' + SIGNAL_KINDS.map(k => `${counts[k] || 0} ${SIGNAL_WORDS[k][counts[k] === 1 ? 0 : 1]}`).join(', ');
+}
+
 // a short spoken-style summary of the last day or so, for "how have you been doing?"
 function describe(s) {
   const t = s.totals;
@@ -153,6 +172,8 @@ function describe(s) {
   if (t.errors) parts.push(`${t.errors} ${t.errors === 1 ? 'error' : 'errors'}`);
   if (t.clarify.ask + t.clarify.decline) parts.push(`${t.clarify.ask} questions asked instead of guessing, ${t.clarify.decline} requests declined`);
   if (t.prompts.confirmed) parts.push(`${t.prompts.confirmed} YouTube prompts confirmed`);
+  const sig = signalLine(t.signals);
+  if (sig) parts.push(sig);
   const worst = s.tools.filter(r => r.calls >= 3).sort((a, b) => a.successRate - b.successRate)[0];
   if (worst && worst.successRate < 90) parts.push(`weakest skill: ${worst.name} at ${worst.successRate}%`);
   if (s.lag && s.lag.speech) parts.push(`event loop lag while talking: typical p99 ${s.lag.speech.p99Ms} ms, worst ${s.lag.speech.worstP99Ms} ms`);
@@ -161,4 +182,4 @@ function describe(s) {
   return parts.join('; ') + '.';
 }
 
-module.exports = { summarize, describe, describeLag, autoBucket, SERVICES, LAG_BUDGET_MS };
+module.exports = { summarize, describe, describeLag, signalLine, autoBucket, SERVICES, LAG_BUDGET_MS };

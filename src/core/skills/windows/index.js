@@ -175,11 +175,23 @@ function createWindowsTools({ host, confirm, actionLog, waitMs = 5000, pollMs = 
   return [windowArrange, windowSplit, windowToMonitor, desktopSwitch, windowToDesktop, endUnresponsive];
 }
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'snap this window to the right',
+  'maximize this',
+  'switch to desktop 2',
+  'move this to the other screen',
+  'minimize everything',
+  'this app is not responding',
+  'arrange my windows side by side',
+  'new virtual desktop',
+];
+
 function createGroup({ pc } = {}) {
   if (!pc) return null;
   const tools = createWindowsTools(pc);
   return {
-    id: 'windows',
+    id: 'windows', phrasings: PHRASINGS,
     label: 'Window layout, monitors, virtual desktops, hung apps',
     triggers: [
       { words: ['snap', 'maximize', 'maximise', 'minimize', 'minimise', 'restore', 'left half', 'right half', 'monitor', 'monitors', 'second screen', 'split', 'side by side', 'tile', 'tiles', 'virtual desktop', 'virtual desktops', 'not responding', 'frozen', 'hung', 'unresponsive'], w: 3 },

@@ -89,6 +89,8 @@ const COMPASS = { N: 'north', NNE: 'north-northeast', NE: 'northeast', ENE: 'eas
   S: 'south', SSW: 'south-southwest', SW: 'southwest', WSW: 'west-southwest', W: 'west', WNW: 'west-northwest', NW: 'northwest', NNW: 'north-northwest' };
 const COMPASS_RE = Object.keys(COMPASS).sort((a, b) => b.length - a.length).join('|');
 const ROADS = { St: 'Street', Ave: 'Avenue', Rd: 'Road', Blvd: 'Boulevard', Ln: 'Lane', Dr: 'Drive' };
+const CURRENCY = { USD: 'dollars', EUR: 'euros', GBP: 'pounds', JPY: 'yen', CAD: 'Canadian dollars', AUD: 'Australian dollars', BTC: 'bitcoin' };
+const TICKER_WORDS = new Set(['VIX']);
 const digitWords = g => [...g].map(c => (c === '0' ? 'oh' : ONES[+c])).join(' ');
 const MD_DATE = new RegExp(String.raw`\b(${MONTH_RE})\s+(\d{1,2})(?:st|nd|rd|th)?\b(?![:.]\d|\s*(?:%|[AaPp]\.?[Mm]\b))(?:,?\s+(1[1-9]\d\d|20\d\d)\b(?![\d,.]\d))?`, 'g');
 const DM_DATE = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH_RE})\b(?:,?\s+(1[1-9]\d\d|20\d\d)\b(?![\d,.]\d))?`, 'g');
@@ -127,9 +129,23 @@ function expandShorthand(s) {
   });
   s = s.replace(/\bDr\.?(?=\s+[A-Z])/g, 'Doctor').replace(/\bMrs\.?(?=\s+[A-Z])/g, 'Missus').replace(/\bMr\.?(?=\s+[A-Z])/g, 'Mister')
     .replace(/\bMt\.?(?=\s+[A-Z])/g, 'Mount').replace(/\bSt\.?(?=\s+[A-Z])/g, 'Saint')
-    .replace(/\bYoY\b/g, 'year over year').replace(/\bMoM\b/g, 'month over month');
-  // a minus sign glued to a number ("-5°F") is said; spaced "5 - 3" is the subtraction rule's
-  s = s.replace(/(^|[\s(=:,])[-−](?=\d)/g, '$1minus ');
+    .replace(/\bYTD\b/g, 'year to date').replace(/\bYoY\b/g, 'year over year').replace(/\bMoM\b/g, 'month over month');
+  // market numbers: "USD 100,599" / "20 GBP" → "… dollars" / "… pounds"; "3.5%-4%" → "3.5 to 4%"; "100.6k", "1.2M", "$3.4B" → thousand,
+  // million, billion (lowercase k only: "4K" is a screen); "3 bps" → basis points; "P&L" → "P and L"
+  const coin = (n, c) => `${n} ${n === '1' ? CURRENCY[c].replace(/s$/, '') : CURRENCY[c]}`;   // "1 dollar", "1 euro"
+  s = s.replace(new RegExp(String.raw`\b(${Object.keys(CURRENCY).join('|')})\s?(\d[\d,]*(?:\.\d+)?)`, 'g'), (m, c, n) => coin(n, c))
+    .replace(new RegExp(String.raw`(\d[\d,]*(?:\.\d+)?)\s?(${Object.keys(CURRENCY).join('|')})\b`, 'g'), (m, n, c) => coin(n, c));
+  // after a direction word the sign only repeats the verb ("down -2%", "rose +0.5%"): it is dropped
+  s = s.replace(/\b((?:down|fell|lost|dropped|declined|slid|slipped|sank|dipped|up|rose|gained|climbed|jumped|rallied|surged|added)(?:\s+by)?\s+)[-−+](?=\d)/gi, '$1');
+  s = s.replace(/(\d+(?:\.\d+)?)\s?%\s?[-–]\s?(\d+(?:\.\d+)?)\s?%/g, '$1 to $2%')
+    .replace(/\b(\d+(?:\.\d+)?)(k|M|B)\b/g, (m, n, x) => `${n} ${{ k: 'thousand', M: 'million', B: 'billion' }[x]}`)
+    .replace(/(\d)\s*bps\b/g, '$1 basis points').replace(/\b([A-Z])&([A-Z])\b/g, '$1 and $2');
+  // a ticker before its price or change ("SPY -0.95%", "AAPL rose 2.35%") is spelled, since a voice reads "SPY" as "spy";
+  // the few said as words (VIX) stay
+  s = s.replace(/\b([A-Z]{2,5})\b(?=:?\s+(?:(?:is|was|closed|opened|rose|fell|gained|lost|jumped|dropped|slipped|climbed|at|up|down)\s+)?[-+−]?\$?\d)/g,
+    (m, t) => (TICKER_WORDS.has(t) || ACRONYMS[t] ? m : t.split('').join(' ')));
+  // a minus sign glued to a number or an amount ("-5°F", "-$45") is said; spaced "5 - 3" is the subtraction rule's
+  s = s.replace(/(^|[\s(=:,])[-−](?=\$?\d)/g, '$1minus ');
   return s;
 }
 
@@ -167,13 +183,14 @@ function articulate(s, d = DEFAULT_DIALECT) {
     return `${+h} ${mm[0] === '0' ? 'oh ' + mm[1] : mm}${ampm}`;
   });
   s = s.replace(/\b(\d{1,2})\s*([AaPp])\.?[Mm](?![a-z])(?:\.(?=\s+[a-z]))?/g, (m, h, ap) => (d.spoken === 'natural' && +h >= 1 && +h <= 12 ? naturalTime(+h, 0) : `${h} ${ap.toUpperCase()} M`));
-  // money: "$5.99" → "5 dollars and 99 cents", "$1.5 million" → "1.5 million dollars"
-  s = s.replace(/\$(\d[\d,]*)(?:\.(\d+))?(\s*(?:thousand|million|billion|trillion))?\b/g, (m, d, c, big) => {
-    if (big || (c && c.length !== 2)) return `${d}${c ? '.' + c : ''}${big || ''} dollars`;
+  // money: "$5.99" → "5 dollars and 99 cents", "$1.5 million" → "1.5 million dollars"; € and £ the same way ("£3.20" → "3 pounds and 20 pence")
+  const COIN = { $: ['dollar', 'dollars', 'cent', 'cents'], '€': ['euro', 'euros', 'cent', 'cents'], '£': ['pound', 'pounds', 'penny', 'pence'] };
+  s = s.replace(/([$€£])(\d[\d,]*)(?:\.(\d+))?(\s*(?:thousand|million|billion|trillion))?\b/g, (m, sym, d, c, big) => {
+    const [one, many, sub, subs] = COIN[sym];
+    if (big || (c && c.length !== 2)) return `${d}${c ? '.' + c : ''}${big || ''} ${many}`;
     const n = Number(d.replace(/,/g, ''));
-    return `${d} dollar${n === 1 ? '' : 's'}` + (c && +c ? ` and ${plural(+c, 'cent')}` : '');
+    return `${d} ${n === 1 ? one : many}` + (c && +c ? ` and ${+c} ${+c === 1 ? sub : subs}` : '');
   });
-  s = s.replace(/€(\d[\d,.]*)/g, '$1 euros').replace(/£(\d[\d,.]*)/g, '$1 pounds');
   for (const [re, w] of SPOKEN_UNITS) s = s.replace(re, w);   // before big numbers, so "14,410 ft" still has its digit
   // "1,234,567" → words (a voice reads the commas as pauses). Decimals ("1,234.5") and codes like "12,34" are left alone.
   s = s.replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,]|\.\d)/g, m => { const n = Number(m.replace(/,/g, '')); return n < 1e12 ? intWords(n, d.numberAnd) : m; });
@@ -227,16 +244,38 @@ function pace(text) {
     return sent.replace(/\s+(and|but|which|because|while|although|so that)\s+/gi, (m, w, off) => {
       const before = sent.slice(0, off), after = sent.slice(off + m.length);
       const at = before.split(/\s+/).length;
-      const inNumber = /(?:hundred|thousand|million|billion)$/i.test(before) || (/^and$/i.test(w) && NUMBER_WORD.test(after));   // "two hundred and five" is one number
+      // one amount or name, not two clauses: "two hundred and five", "ten dollars and 50 cents", "P and L"
+      const inNumber = /(?:hundred|thousand|million|billion)$/i.test(before) || (/^and$/i.test(w) && (NUMBER_WORD.test(after) || /^\d/.test(after) || /^\S+ (?:cents?|pence|penny)\b/.test(after) || (/\b[A-Z]$/.test(before) && /^[A-Z]\b/.test(after))));
       return at >= 7 && at <= words.length - 5 && !/,$/.test(before) && !inNumber ? `, ${w} ` : m;
     });
   }).join(' ');
 }
 
+// Blocks that only make sense whole, done before the text is cut into sentences: a code block becomes one line saying it is in the
+// chat (cut first, its lines were read aloud), and a markdown table becomes one sentence per row with its column names
+// ("Monday: High 72, Low 55."), never a run of pipes and dashes.
+const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+function speechBlocks(text) {
+  const lines = String(text || '').replace(/```[\s\S]*?(```|$)/g, '\nI put the code in the chat.\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!(lines[i].includes('|') && TABLE_RULE.test(lines[i + 1] || ''))) { out.push(lines[i]); continue; }
+    const head = cells(lines[i]);
+    i += 2;
+    for (; i < lines.length && lines[i].includes('|'); i++) {
+      const row = cells(lines[i]);
+      const rest = row.slice(1).map((c, k) => (c ? `${head[k + 1] ? head[k + 1] + ' ' : ''}${c}` : '')).filter(Boolean);
+      out.push(`${row[0]}${rest.length ? ': ' + rest.join(', ') : ''}.`);
+    }
+    i--;
+  }
+  return out.join('\n');
+}
+
 // opts.dialect: a resolved dialect (dialect.resolve(config.speech)); the default is the British formal one
 function speakable(text, { dialect = DEFAULT_DIALECT } = {}) {
-  let s = String(text || '');
-  s = s.replace(/```[\s\S]*?(```|$)/g, ' I put the code in the chat. ');
+  let s = speechBlocks(text);
   s = s.split('\n').map(l => delatex(l)).join('\n');
   s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/`([^`]*)`/g, '$1').replace(/https?:\/\/\S+/g, 'the link');
   s = s.replace(/\(([^()]*)\)\s*\/\s*\(([^()]*)\)/g, '$1 over $2');            // (hc)/(λ) from LaTeX fractions
@@ -300,7 +339,7 @@ function createSentenceSplitter({ maxChars = 160, minChars = 0 } = {}) {
     }
   }
   return {
-    push(text) { buf += String(text || ''); return take(); },
+    push(text) { buf = speechBlocks(buf + String(text || '')); return take(); },
     flush() {
       const out = [], rest = buf.trim();
       buf = '';

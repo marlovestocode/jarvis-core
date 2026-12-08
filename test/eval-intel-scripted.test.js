@@ -193,10 +193,10 @@ test('real orchestrator: discovery for an unoffered first call fires before the 
     route: () => ({ tier: 'deep', think: false, tools: true, steps: 2, reason: 'test' }),
   });
   const s = sessions.create(); sessions.save(s);
-  const step = { kind: 'user', text: 'what time is it, then do the other thing', script: { calls: [{ name: 'search_notes' }, { name: 'get_time' }], reply: 'Done.' } };
+  const step = { kind: 'user', text: 'what time is it, then do the other thing', script: { calls: [{ name: 'search_notes' }, { name: 'get_time' }], reply: 'It is noon.' } };   // only reads run: an answer, not "Done." (the claim guard strips it)
   m.setStep(step, {});
   const res = await orc.send(s.id, step.text, { source: 'text' });
-  assert.equal(res.reply, 'Done.');
+  assert.equal(res.reply, 'It is noon.');
   assert.ok(m.calls[0].tools.includes('get_time') && !m.calls[0].tools.includes('search_notes'), 'the later call is offered, the first is not');
   assert.deepEqual(sessions.load(s.id).messages.filter(x => x.role === 'tool').map(x => x.name), ['find_tools', 'more_skills', 'search_notes', 'get_time']);
   assert.deepEqual(ran, ['search_notes', 'get_time']);

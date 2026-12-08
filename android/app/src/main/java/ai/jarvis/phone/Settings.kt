@@ -113,6 +113,26 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 }
             }
         }
+        if (!state.resident) item {
+            val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { got ->
+                state.tripHere = got.values.any { it }; state.saveTripHere()
+            }
+            Glass(Modifier.fillMaxWidth()) {
+                Label("Trips")
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Start trips where I am", style = MaterialTheme.typography.bodyLarge)
+                        Text("Sends this phone's location to your PC only with a drive question, like \"how far am I from…\". Off: trips start from home.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(state.tripHere, { on ->
+                        haptic(TICK)
+                        if (on) ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                        else { state.tripHere = false; state.saveTripHere() }
+                    }, colors = SwitchDefaults.colors(checkedTrackColor = p.accent))
+                }
+            }
+        }
         item {
             Glass(Modifier.fillMaxWidth()) {
                 Label("Connection")

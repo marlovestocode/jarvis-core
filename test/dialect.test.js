@@ -28,3 +28,14 @@ test('human-jarvis wording: concise, fragments allowed, no stock openers, compac
 test('config default dialect is human-jarvis', () => {
   assert.equal(require('../src/core/config').DEFAULTS.speech.dialect, 'human-jarvis');
 });
+
+test('american-butler matches the American voice: formal register, American English, concise, natural times', () => {
+  const d = resolve({ dialect: 'american-butler' });
+  assert.equal(d.id, 'american-butler');
+  assert.equal(d.spoken, 'natural');
+  assert.match(PRESETS['american-butler'].diction, /American English/);
+  assert.doesNotMatch(PRESETS['american-butler'].diction, /British|half nine/);
+  assert.ok(list().some(x => x.id === 'american-butler'));
+  assert.ok(PRESETS['american-butler'].diction.length < 1600 && PRESETS['american-butler'].character.length < 700);
+  assert.equal(require('../src/core/voice/speech-text').humanize('Yeah, okay.', d), 'Yes, very well.', 'formal register words');
+});

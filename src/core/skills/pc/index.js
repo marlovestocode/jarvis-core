@@ -15,9 +15,21 @@ const ALIASES = {
   power: ['shutdown', 'restart', 'sleep'],
 };
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'open chrome',
+  'close discord',
+  'launch steam',
+  'shut down the computer',
+  'restart the pc',
+  'lock the screen',
+  'which apps are open',
+  'switch to visual studio code',
+];
+
 function createGroup({ pc, media } = {}) {
   const tools = pc ? createPcTools({ ...pc, media }) : [];
-  return { id: 'pc', label: 'PC control: apps, windows, files, volume, lock, power', triggers: [
+  return { id: 'pc', phrasings: PHRASINGS, label: 'PC control: apps, windows, files, volume, lock, power', triggers: [
     { re: /\bsystem volume\b|\b(?:what(?:'s| is)|which (?:windows|apps|programs)(?: are)?|show me what(?:'s| is)) (?:open|running)\b/i, w: 3 },
     { re: /\b(?:open|launch|close|quit)\s+(?!it\b|that\b|this\b|them\b)\w+/i, w: 3 },
     { re: /\bswitch to\b|\bshut ?down\b/i, w: 3 },

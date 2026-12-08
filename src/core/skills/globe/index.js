@@ -5,12 +5,24 @@ const { createGlobeTools } = require('../../tools/globe');
 const { GLOBE_Q, LAUNCH_Q, GLOBE_FOLLOW, GLOBE_THIS, GLOBE_VIEW, GLOBE_TRACK, GLOBE_TRACK_THIS, GLOBE_FILTER, GLOBE_OUTLINE, GLOBE_DISTANCE, GLOBE_PIN, GLOBE_CIRCLE, GLOBE_CLEAR_MAP, GLOBE_ROUTE, GLOBE_TOUR, GLOBE_LAYER, GLOBE_UNDO, RADIO_Q } = require('../../brain/router');
 const { own } = require('../util');
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'how many planes are over Texas',
+  'which ships are heading to Houston',
+  'when\'s the next rocket launch',
+  'outline Texas',
+  'drop a pin on Mount Everest',
+  'show wildfires',
+  'track that plane',
+  'show the satellite view',
+];
+
 function createGroup({ localBridges, fetcher, getConfig, bus, wallpaperClients, viewState } = {}) {
   const tools = localBridges ? createGlobeTools({ localBridges, fetcher, getConfig, bus, wallpaperClients, viewState }) : [];
   // never calls a bridge: a health call would wake one every turn
   const status = () => (getConfig?.()?.online?.enabled !== false ? { ok: true, detail: 'online lookups on' } : { ok: false, detail: 'online lookups are off' });
   return {
-    status, id: 'globe', label: 'Live globe questions: how many or which planes, ships, quakes and fires, rocket launches, what is selected on the globe, live radio stations, and drawing on the globe (outlines, distances, pins, circles, routes) and camera tours',
+    status, id: 'globe', phrasings: PHRASINGS, label: 'Live globe questions: how many or which planes, ships, quakes and fires, rocket launches, what is selected on the globe, live radio stations, and drawing on the globe (outlines, distances, pins, circles, routes) and camera tours',
     summary: 'Counts and lists live planes, ships, quakes, fires and saved dams and data centers; turns globe layers on or off; selection, planes, radio, drawing, routes, tours.',
     examples: ['how many planes are over Texas', 'which ships are heading to Houston', "what's this plane", "when's the next rocket launch", 'track that plane', 'show only military planes', 'play a radio station from Tokyo', 'outline Texas', 'how far is Paris from London', 'show me the drive from Austin to Dallas', 'play the orbital watch', 'drop a pin on Mount Everest', 'clear the map', 'show the satellite view', 'hide the clouds'],
     triggers: [

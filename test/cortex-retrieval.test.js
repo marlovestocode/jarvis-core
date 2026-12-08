@@ -251,7 +251,7 @@ test('retrieval: recall stays safe when edges or rows disappear mid-way', async 
   const seed = add('fact', 'Rex has a vet visit in March');
   const other = add('fact', 'Rex has a groomer visit in April');
   edges.link(seed, other, 'part_of', { weight: 1 });
-  const broken = { ...edges, around: () => { throw new Error('boom'); } };
+  const broken = { ...edges, aroundMany: () => { throw new Error('boom'); } };
   const { recall: r2 } = createRecall({ db, edges: broken, vectors: createVectors(db, { dim: 8 }), now: () => T0 });
   const out = await r2('vet visit March');
   assert.equal(out.mode, 'empty');   // recall never throws: a failure is an empty result

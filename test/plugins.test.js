@@ -11,7 +11,7 @@ const { createPluginHost } = require('../src/core/plugins/host');
 const { stockmanPlugin } = require('../src/core/stockman/plugin');
 const { listsPlugin } = require('../src/core/lists/plugin');
 const { tripsPlugin } = require('../src/core/trips/plugin');
-const { REMOTE_TOOL_NAMES } = require('../src/core/tools/registry');
+const { REMOTE_TOOL_NAMES, PHONE_ONLY_NAMES } = require('../src/core/tools/registry');
 const { createBus } = require('../src/core/bus');
 const { toolDeps } = require('./helpers/tool-deps');
 const { createTaskTools } = require('../src/core/tools/tasks');
@@ -85,7 +85,8 @@ test('remotePolicy equals what the hand-kept REMOTE_TOOLS already holds for thes
   assert.deepEqual([...stockmanPlugin.remotePolicy].sort(), heldBy(stockmanPlugin));
   assert.deepEqual([...listsPlugin.remotePolicy].sort(), heldBy(listsPlugin));
   assert.deepEqual([...tripsPlugin.remotePolicy].sort(), heldBy(tripsPlugin));
-  for (const n of ['place_save', 'place_forget', 'vehicle_set']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
+  for (const n of ['place_save', 'place_forget']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
+  assert.deepEqual(PHONE_ONLY_NAMES, ['vehicle_set']);   // the car: the paired phone only, never Discord (owner OK 2026-12-06)
   assert.deepEqual(REMOTE_TOOL_NAMES.filter(n => n.startsWith('stockman_')).sort(), [...stockmanPlugin.remotePolicy].sort());
   assert.ok(!REMOTE_TOOL_NAMES.includes('list_clear'));
   assert.ok(!listsPlugin.remotePolicy.includes('list_clear'));

@@ -122,7 +122,7 @@ function loopProvider() {
     async *chat({ tools, messages }) {
       calls.push({ tools, messages });
       if (tools?.length) yield { type: 'tool_call', id: 'c' + calls.length, name: 'get_time', args: { n: calls.length } };
-      else yield { type: 'token', text: 'Done.' };
+      else yield { type: 'token', text: 'It is noon.' };   // an answer, not "Done.": only get_time (a read) ran, so the claim guard would strip "Done."
       yield { type: 'done' };
     },
   };
@@ -133,14 +133,14 @@ test('budget: a single-step turn gets 3 rounds then answers; intelligence:false 
   let c = setup(null, { provider: loopProvider(), route });
   let r = await c.orc.send(c.s.id, 'tell me the time');
   assert.equal(c.ran.length, 3);
-  assert.equal(r.reply, 'Done.');
+  assert.equal(r.reply, 'It is noon.');
   assert.equal(r.error, undefined);
   c.done();
 
   c = setup(null, { provider: loopProvider(), route, intelligence: false });
   r = await c.orc.send(c.s.id, 'tell me the time');
   assert.equal(c.ran.length, 5);
-  assert.equal(r.reply, 'Done.');
+  assert.equal(r.reply, 'It is noon.');
   c.done();
 });
 
@@ -166,7 +166,7 @@ test('the token cap forces the answer round once this turn has grown too much', 
   const c = setup(null, { provider: withUsage(n => ({ promptTokens: 2000 + 3000 * (n - 1), completionTokens: 10 })), route });
   const r = await c.orc.send(c.s.id, 'tell me the time');
   assert.equal(c.ran.length, 3);
-  assert.equal(r.reply, 'Done.');
+  assert.equal(r.reply, 'It is noon.');
   assert.equal(r.error, undefined);
   const d = setup(null, { provider: withUsage({ promptTokens: 100, completionTokens: 10 }), route });
   await d.orc.send(d.s.id, 'tell me the time');
@@ -250,10 +250,10 @@ test('intelligence:false is the old loop: no notes, no rediscovery, no stop, no 
 
 test('budget: rounds that only call the discovery tools do not use up the round cap', async () => {
   const route = () => ({ tier: 'deep', think: false, tools: true, steps: 1, reason: 'test' });   // cap 3
-  const c = setup([call('find_tools', { query: 'budget notes' }), call('more_skills', { group: 'notes' }, 'c2'), call('search_notes', { q: 'budget' }, 'c3'), call('get_time', {}, 'c4'), say('Done.')], { route, meta: true });
+  const c = setup([call('find_tools', { query: 'budget notes' }), call('more_skills', { group: 'notes' }, 'c2'), call('search_notes', { q: 'budget' }, 'c3'), call('get_time', {}, 'c4'), say('It is noon.')], { route, meta: true });   // only reads ran: an answer, not "Done."
   const r = await c.orc.send(c.s.id, 'look through my budget notes and tell me the time');
   assert.deepEqual(c.ran, ['search_notes', 'get_time']);
-  assert.equal(r.reply, 'Done.');
+  assert.equal(r.reply, 'It is noon.');
   assert.equal(r.error, undefined);
   c.done();
 });

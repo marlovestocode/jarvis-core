@@ -179,12 +179,14 @@ function createRecall({ db, edges, vectors, queryVector = async () => null, now 
         expand.push(f);
       }
       for (const r of rows.load(expand.map(f => f[0]))) void r;
+      // every expanding node's links in one read (one query per node before: perf audit #2); archived/pending ones are skipped below anyway
+      const links = edges.aroundMany(expand.map(f => f[0]).filter(m => (rows.have.get(m)?.status ?? 'active') === 'active'), tNow, null);
       for (const [m, am] of expand) {
         const mr = rows.have.get(m);
         if (mr && mr.status !== 'active') continue;   // an archived or pending node has no say in what is recalled
         const carry = am * (mr ? 0.5 + 0.5 * mr.confidence / 100 : 1) * damp;
         const back = cameFrom.get(m);
-        for (const e of edges.around(m, tNow, null)) {
+        for (const e of links.get(m) || []) {
           const f = (PROPAGATE[e.type] ?? 0.5) * (e.out === false ? (REVERSE[e.type] ?? 1) : 1);
           const c = carry * e.weight * f;
           if (c < FLOOR || back?.has(e.id)) continue;

@@ -1,7 +1,7 @@
 'use strict';
 // The phone app, put together (plan docs/superpowers/plans/2026-12-05-phone-app.md). main.js makes one with createPhone() and
 // starts it when config.phone.enabled is on. Off by default. The Settings window's PHONE panel reads status() and calls the rest.
-//   chat(text, device, onStatus) → reply text; the same remote handler as the Discord chat (remote/chat.js): fixed commands, then a 'remote' turn
+//   chat(text, device, onStatus, { here }, signal) → reply text (signal: aborts when the phone is locked, unpaired or panicked; here: where the phone is, sent with a trip question, owner OK 2026-12-06); the same remote handler as the Discord chat (remote/chat.js): fixed commands, then a 'remote' turn
 //   alert(text)        → how the owner hears about a refused or blocked device, an unlock and a panic lock (desktop notification, and the
 //                        Discord alert if that is on)
 //   notifyUnlock()     → true to be told each time the phone app unlocks (config.phone.notifyUnlock)
@@ -80,6 +80,7 @@ function createPhone({
   // panic lock: every session ends, access pauses (saved, so a restart keeps it paused) until resume()
   function panic(from = 'the PC') {
     const sessions = pairing.endAll();
+    server.abortTurns();   // a turn already running finishes into nothing
     store.update(s => { s.paused = { at: now(), from }; });
     log(`phone: locked down from ${from}`);
     try { alert(`Jarvis phone access locked down from ${from} at ${clock(now())}. Every session ended; the app is paused until you resume it.`); } catch { /* best effort */ }
@@ -92,6 +93,7 @@ function createPhone({
   }
   function unpairAll() {
     const n = pairing.unpairAll();
+    server.abortTurns();
     push.forget([]);
     if (n) { log(`phone: all ${n} paired phone(s) deleted`); try { alert(`Jarvis phone access: ${n} paired phone${n === 1 ? '' : 's'} deleted. Pair again from the PC.`); } catch { /* best effort */ } }
     return n;
@@ -102,7 +104,7 @@ function createPhone({
     personal: personal ? { lists: p => personal.lists(p), trip: personal.trip ? p => personal.trip(p) : null, inbox: inboxOf } : { lists: () => null, trip: null, inbox: inboxOf },
     isPaused: () => !!store.get().paused,
     // a resident's panic button ends her own sessions only; it does not pause the owner's phone access
-    onPanic: device => { if (device.role === 'resident') { const n = pairing.endPerson(device.person); log(`phone: ${device.person}'s phone locked itself (${n} session(s) ended)`); } else panic(`the phone "${device.name}"`); },
+    onPanic: device => { if (device.role === 'resident') { const ids = pairing.list().filter(d => d.person === device.person && d.role === 'resident').map(d => d.id); const n = pairing.endPerson(device.person); server.abortTurns(ids); log(`phone: ${device.person}'s phone locked itself (${n} session(s) ended)`); } else panic(`the phone "${device.name}"`); },
     // the owner is told when his own phone unlocks; a resident's unlocks are her own business
     onUnlock: device => { if (device.role !== 'resident' && notifyUnlock()) alert(`Your phone "${device.name}" unlocked Jarvis at ${clock(now())}. Not you? Send \`lock phone\` to the Discord bot, or unpair it in Settings → PHONE.`); },
   });
@@ -136,7 +138,7 @@ function createPhone({
     newCode: opts => pairing.newCode(opts),
     residents: () => pairing.residents(),
     notify,
-    unpair: id => { const r = pairing.unpair(String(id)); push.forget(pairing.list().map(d => d.id)); return r; },
+    unpair: id => { const r = pairing.unpair(String(id)); server.abortTurns([String(id)]); push.forget(pairing.list().map(d => d.id)); return r; },
     unblock: key => gate.unblock(String(key)),
   };
 }

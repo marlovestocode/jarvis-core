@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createGroup } = require('../src/core/skills/files');
 const { createPcTools } = require('../src/core/tools/pc');
-const { writeZip, readZip, listZip } = require('../src/core/tools/zip');
+const { writeZip, writeZipAsync, entryData, entryDataAsync, readZip, listZip } = require('../src/core/tools/zip');
 const { createToolRunner } = require('../src/core/tools/registry');
 const { createConfirm } = require('../src/core/pc/confirm');
 const { createActionLog } = require('../src/core/pc/actions-log');
@@ -379,4 +379,29 @@ test('files writers: a failed or refused call writes no log line', async () => {
   await run('zip_files', { paths: 'Documents/none' });
   await run('unzip', { path: 'Documents/none.zip' });
   assert.equal(lines(), 0);
+});
+
+// zip work runs on the thread pool, so a big zip does not freeze voice and the UI; the bytes are the same as the sync form
+test('zip: the async writer and reader give the same bytes as the sync ones', async () => {
+  const entries = [{ name: 'dir/', data: Buffer.alloc(0) }, { name: 'dir/a.txt', data: Buffer.from('alpha '.repeat(50)) }, { name: 'empty.txt', data: Buffer.alloc(0) }];
+  const sync = writeZip(entries, { now: Date.UTC(2026, 0, 2, 3, 4, 6) });
+  const pending = writeZipAsync(entries, { now: Date.UTC(2026, 0, 2, 3, 4, 6) });
+  assert.ok(pending instanceof Promise);
+  assert.ok((await pending).equals(sync));
+  for (const e of listZip(sync)) assert.ok((await entryDataAsync(sync, e)).equals(entryData(sync, e)), e.name);
+});
+
+test('zip_files and unzip let other work run while they pack', async () => {
+  const { roots, put, p } = setup();
+  put('Documents/proj/a.txt', 'alpha'); put('Documents/proj/b.txt', 'beta');
+  const { createFilesTools } = require('../src/core/tools/files');
+  const tools = createFilesTools({ roots });
+  const race = async promise => Promise.race([promise.then(() => 'tool'), new Promise(r => setImmediate(() => r('other')))]);
+  const zip = tools.find(t => t.name === 'zip_files').run({ paths: 'Documents/proj' });
+  assert.equal(await race(zip), 'other');
+  await zip;
+  const unzip = tools.find(t => t.name === 'unzip').run({ path: 'Documents/proj.zip', to: 'Documents/out' });
+  assert.equal(await race(unzip), 'other');
+  await unzip;
+  assert.equal(fs.readFileSync(p('Documents/out/proj/b.txt'), 'utf8'), 'beta');
 });

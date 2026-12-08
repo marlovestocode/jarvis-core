@@ -125,8 +125,10 @@ function createBars({ now = Date.now, sleep = ms => new Promise(r => setTimeout(
         // the adapter skips unusable rows, so a stored day can be missing from a later answer: that is no evidence either way (audit B1)
         readjusted = Boolean(olderKept) && old.some(r => { const b = byDay.get(r.day); return b !== undefined && (differs(b.close, r.close, CLOSE_TOL) || differs(b.adjClose, r.adj, ADJ_TOL)); });
         if (readjusted) {
-          db.stmt(`INSERT INTO bar_history(symbol, status, attempts, note) VALUES (?, 'readjust', 0, ?)
-            ON CONFLICT(symbol) DO UPDATE SET status = 'readjust', attempts = 0, note = excluded.note`).run(symbol, `stored closes changed on ${nyDate(now())} (split or dividend); the full series is fetched again`);
+          // fetched_at = when the flag was set, as recover.js and identityAudit already do on a status change: the self-check's
+          // history_stuck (B6) measures "more than a day" from it, and the old deep-fetch time made a minutes-old flag look stuck
+          db.stmt(`INSERT INTO bar_history(symbol, status, attempts, fetched_at, note) VALUES (?, 'readjust', 0, ?, ?)
+            ON CONFLICT(symbol) DO UPDATE SET status = 'readjust', attempts = 0, fetched_at = excluded.fetched_at, note = excluded.note`).run(symbol, now(), `stored closes changed on ${nyDate(now())} (split or dividend); the full series is fetched again`);
         }
       }
       const up = db.stmt(`INSERT INTO bar(symbol, day, open, high, low, close, adj_close, volume, source, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)

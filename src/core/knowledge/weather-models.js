@@ -4,6 +4,7 @@ const MODELS = Object.freeze(['gfs_seamless', 'ecmwf_ifs025', 'icon_seamless', '
 const VARS = Object.freeze({ gust: 'wind_gusts_10m', precip: 'precipitation', cape: 'cape', pressure: 'pressure_msl', code: 'weather_code', temp: 'temperature_2m' });
 const TTL = 15 * 60000;
 const HOURS = 48;
+const { describeAge } = require('./age');
 const coord = v => Number(Number(v).toFixed(4));
 
 function parseModelSeries(json) {
@@ -46,4 +47,51 @@ function consensus(series, weights = {}) {
   });
 }
 
-module.exports = { MODELS, getModelSeries, parseModelSeries, consensus };
+// Which models disagree, in words (Jarvis's own analysis, not official): per model over the next 24 h the high (°F), the rain total (in)
+// and the strongest gust (mph); the spread across models gives an agreement word, and a model far from the rest is named as the outlier.
+const LABEL = Object.freeze({ gfs_seamless: 'GFS', ecmwf_ifs025: 'ECMWF', icon_seamless: 'ICON', gem_seamless: 'GEM', ncep_hrrr_conus: 'HRRR' });
+// range limits for "high" and "medium" agreement; past the second it is "low"
+const FIELDS = Object.freeze({
+  high: { src: 'temp', agg: v => Math.max(...v), unit: '°F', dp: 0, ok: [3, 7] },
+  rain: { src: 'precip', agg: v => v.reduce((a, b) => a + b, 0), unit: ' in', dp: 2, ok: [0.1, 0.3] },
+  gust: { src: 'gust', agg: v => Math.max(...v), unit: ' mph', dp: 0, ok: [8, 15] },
+});
+const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+function modelSpread(series, { hours = 24 } = {}) {
+  const names = Object.keys(series?.models || {});
+  const fields = {};
+  for (const [f, d] of Object.entries(FIELDS)) {
+    const byModel = {};
+    for (const n of names) {
+      const v = (series.models[n][d.src] || []).slice(0, hours).filter(fin);
+      if (v.length) byModel[LABEL[n] || n] = +d.agg(v).toFixed(d.dp);
+    }
+    const vals = Object.values(byModel);
+    const range = vals.length ? +(Math.max(...vals) - Math.min(...vals)).toFixed(d.dp) : null;
+    const agreement = vals.length < 2 ? 'unknown' : range <= d.ok[0] ? 'high' : range <= d.ok[1] ? 'medium' : 'low';
+    let outlier = null;
+    if (vals.length >= 3) {
+      const mid = median(vals);
+      const dist = Object.entries(byModel).map(([m, v]) => ({ m, v, d: Math.abs(v - mid) })).sort((a, b) => b.d - a.d);
+      if (dist[0].d > d.ok[0] && dist[0].d > 2 * dist[1].d) outlier = { model: dist[0].m, value: dist[0].v, others: +mid.toFixed(d.dp) };
+    }
+    fields[f] = { byModel, range, agreement, outlier, unit: d.unit };
+  }
+  return { models: names.length, hours, fields };
+}
+
+const NAMES = { high: 'High temperature', rain: 'Rain total', gust: 'Strongest gust' };
+function formatModelSpread(s) {
+  const lines = [`Jarvis analysis of ${s.models} forecast models for ${s.place || 'home'}, next ${s.hours} hours (source: Open-Meteo, ${describeAge(s.ageMs, s.stale)}):`];
+  for (const [f, x] of Object.entries(s.fields)) {
+    const each = Object.entries(x.byModel).map(([m, v]) => `${m} ${v}${x.unit}`).join(', ');
+    if (!each) continue;
+    lines.push(`${NAMES[f]}: ${each}${x.range !== null ? ` (range ${x.range}${x.unit})` : ''}, agreement ${x.agreement}` +
+      `${x.outlier ? `; ${x.outlier.model} is the outlier (${x.outlier.value}${x.unit} vs about ${x.outlier.others}${x.unit} from the rest)` : ''}.`);
+  }
+  lines.push('Agreement is how close the models are to each other, not a probability: they can all be wrong together.');
+  return lines.join('\n');
+}
+
+module.exports = { MODELS, LABEL, getModelSeries, parseModelSeries, consensus, modelSpread, formatModelSpread };

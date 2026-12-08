@@ -6,7 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createPhoneStore } = require('../src/core/phone/store');
-const { createGate, REFUSAL, STRIKES, BLOCK_MS } = require('../src/core/phone/gate');
+const { createGate, REFUSAL, STRIKES, BLOCK_MS, RATE_PER_MIN } = require('../src/core/phone/gate');
 const { createPairing, SESSION_IDLE_MS } = require('../src/core/phone/pairing');
 const { createPhoneServer } = require('../src/core/phone/server');
 const { createSoftPasskey } = require('./helpers/soft-passkey');
@@ -213,4 +213,33 @@ test('unpairing ends the session at once, and the last unpair frees the owner lo
 test('a bad Host header is refused', async () => {
   const s = await setup();
   try { assert.strictEqual((await s.req('/', { host: '127.0.0.1:47820' })).text, REFUSAL); } finally { s.done(); }
+});
+
+test('a paired phone with a live session that goes over the per-minute limit is told to slow down, never struck or blocked (perf audit #2)', async () => {
+  const s = await setup();
+  try {
+    const pk = createSoftPasskey();
+    await s.pair(pk);
+    const u = await s.unlock(pk);
+    assert.strictEqual(u.status, 200, u.text);
+    s.advance(61000);   // a fresh minute
+    const codes = [];
+    for (let i = 0; i < RATE_PER_MIN + STRIKES + 3; i++) codes.push((await s.req('/api/inbox', { method: 'POST', body: {}, token: u.json.token })).status);
+    assert.ok(codes.slice(0, RATE_PER_MIN).every(c => c === 200), 'under the limit: answered');
+    assert.deepStrictEqual([...new Set(codes.slice(RATE_PER_MIN))], [429], 'over it: slow down');
+    assert.deepStrictEqual(s.store.get().blocked || {}, {}, 'never blocked');
+    s.advance(61000);
+    assert.strictEqual((await s.req('/api/inbox', { method: 'POST', body: {}, token: u.json.token })).status, 200, 'the next minute works again');
+  } finally { s.done(); }
+});
+
+test('without a live session, going over the per-minute limit is still a strike, and enough of them block', async () => {
+  const s = await setup();
+  try {
+    const pk = createSoftPasskey();
+    await s.pair(pk);
+    s.advance(61000);
+    for (let i = 0; i < RATE_PER_MIN + STRIKES; i++) await s.req('/api/inbox', { method: 'POST', body: {}, token: 'x'.repeat(40) });
+    assert.ok(Object.keys(s.store.get().blocked || {}).length === 1, 'blocked after the strikes');
+  } finally { s.done(); }
 });

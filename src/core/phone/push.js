@@ -131,16 +131,19 @@ function createPush({
   };
 }
 
-// What Jarvis has for the phone: kept in memory only (a restart empties it), the newest 30, a day at most. take() hands them over and clears.
+// What Jarvis has for the phone: kept in memory only (a restart empties it), the newest 30, a day at most. Each item is handed to each paired
+// device once: take(deviceId) returns what that device has not had and marks it, so a second phone still gets what the first one read.
+// take() with no device id (tests only; the server always passes one) hands everything over and clears. The caps are what bounds the list.
 function createInbox({ now = Date.now, max = 30, maxAgeMs = 24 * 3600 * 1000 } = {}) {
-  let items = [];
+  let items = [];   // { text, kind, at, seen: Set of device ids }
   const waiters = new Set();   // the native app's open waits (wait()), woken by the next add
+  const live = () => { items = items.filter(i => now() - i.at < maxAgeMs); return items; };
   return {
     add(text, kind = 'info') {
       const t = String(text || '').trim().slice(0, 500);
       if (!t) return false;
-      items.push({ text: t, kind: String(kind).slice(0, 20), at: now() });
-      items = items.filter(i => now() - i.at < maxAgeMs).slice(-max);
+      items.push({ text: t, kind: String(kind).slice(0, 20), at: now(), seen: new Set() });
+      items = live().slice(-max);
       for (const w of waiters) w();
       return true;
     },
@@ -152,8 +155,13 @@ function createInbox({ now = Date.now, max = 30, maxAgeMs = 24 * 3600 * 1000 } =
         waiters.add(done);
       });
     },
-    take() { const out = items.filter(i => now() - i.at < maxAgeMs); items = []; return out; },
-    size: () => items.length,
+    take(deviceId = null) {
+      const fresh = live().filter(i => deviceId == null || !i.seen.has(String(deviceId)));
+      if (deviceId == null) items = []; else for (const i of fresh) i.seen.add(String(deviceId));
+      return fresh.map(({ text, kind, at }) => ({ text, kind, at }));
+    },
+    // how many items this device has not had (all of them without an id)
+    size: (deviceId = null) => live().filter(i => deviceId == null || !i.seen.has(String(deviceId))).length,
   };
 }
 

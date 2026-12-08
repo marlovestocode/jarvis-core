@@ -50,13 +50,14 @@ const tokens = user => new Set(plain(user).toLowerCase().split(/[^a-z0-9]+/).fil
 const MIN_TOKENS = 3;
 const SIMILAR = 0.6;
 
-function repeated(a, b) {
-  const x = tokens(a), y = tokens(b);
+// x, y: token sets of tokens(). src/core/metrics/signals.js uses this on the sets it keeps, so it never keeps the text.
+function similarTokens(x, y) {
   if (x.size < MIN_TOKENS || y.size < MIN_TOKENS) return false;
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
   return both / (x.size + y.size - both) >= SIMILAR;
 }
+const repeated = (a, b) => similarTokens(tokens(a), tokens(b));
 
 // ---- the rest ----
 
@@ -90,4 +91,4 @@ function flagTurn(turn, next, nextNext) {
   return { flags, cause };
 }
 
-module.exports = { FLAGS, flagTurn };
+module.exports = { FLAGS, flagTurn, isCorrection, tokens, similarTokens };

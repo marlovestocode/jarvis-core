@@ -156,7 +156,7 @@ const { loadGroups, buildCatalog } = require('../src/core/skills');
 const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC. This is a rule for chat, not a fault: nothing is broken or disconnected, and retrying will not change it.";
 const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc', 'get_lyrics', 'find_song_by_lyric',
-  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'list_add_usual', 'list_price', 'price_check', 'price_record', 'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list', 'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
+  'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'list_add_usual', 'list_price', 'price_check', 'price_record', 'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list', 'vehicle_show', 'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status'];
 // tools that act on, or read, the owner's PC: these must stay refused over chat
 const MUST_DENY = ['open_app', 'close_app', 'focus_window', 'list_windows', 'find_files', 'open_path', 'move_files', 'delete_to_recycle_bin', 'set_system_volume', 'lock_screen', 'power', 'window_arrange', 'end_unresponsive_app',
@@ -179,6 +179,22 @@ test('remote over the real catalog: the allowed list runs, every other tool is r
   }
 });
 
+test('the car from the phone: vehicle_set runs on the paired phone own clean turn only, never Discord and never after outside text', async () => {
+  const d = toolDeps();
+  const cat = buildCatalog(loadGroups(d)), called = [];
+  const tools = cat.groups.flatMap(g => g.tools).map(t => ({ ...t, run: async () => { called.push(t.name); return 'ok'; } }));
+  const runner = createToolRunner(tools, { groups: cat.groups });
+  const args = { year: 1996, make: 'Buick', model: 'LeSabre' };
+  const phone = { source: 'text', tainted: true, speaker: 'remote', channel: 'phone', readOutside: false };
+  await runner.run('vehicle_set', args, { turn: phone });
+  assert.deepEqual(called, ['vehicle_set']);
+  called.length = 0;
+  assert.equal((await runner.run('vehicle_set', args, { turn: { source: 'text', tainted: true, speaker: 'remote' } })).text, REMOTE_TEXT);   // Discord
+  assert.match((await runner.run('vehicle_set', args, { turn: { ...phone, readOutside: true } })).text, /^Error/);   // read a page this turn
+  assert.equal((await runner.run('place_save', { name: 'home', address: 'x' }, { turn: phone })).text, REMOTE_TEXT);   // home stays PC-only
+  assert.deepEqual(called, []);
+});
+
 test('brainFallback: names the failure instead of a blank-sounding line', () => {
   assert.match(brainFallback({ reply: '', error: 'Ollama is not running' }), /offline.*Ollama/);
   assert.match(brainFallback({ reply: '', error: 'Model timed out' }), /could not answer.*timed out/);
@@ -196,4 +212,26 @@ test('a null brain reply passes through the chat and the bot posts nothing for i
   d.say(OWNER, 'first'); d.say(OWNER, 'second');
   assert.deepEqual(await bot.tick(), { handled: 2 });
   assert.deepEqual(d.posts.map(p => p.content), ['got second']);
+});
+
+test('bot: polls every 4 s while a conversation is going, every 15 s when quiet; errors still back off', async () => {
+  const d = fakeDiscord(), delays = [];
+  let t = 0, fire = null;
+  const bot = createDiscordBot({ policy: policyFor(true), fetch: d.fetch, env: ENV, handler: async x => `echo: ${x}`, enabled: () => true, now: () => t,
+    setTimer: (fn, ms) => { delays.push(ms); fire = fn; return {}; }, clearTimer: () => {} });
+  const step = async ms => { t += ms; await fire(); };
+  bot.start();
+  assert.deepEqual(delays, [4000]);
+  await step(4000);                       // baseline, just started: still the quick pace
+  assert.equal(delays.at(-1), 4000);
+  await step(130000);                     // nothing for over 2 minutes: quiet pace
+  assert.equal(delays.at(-1), 15000);
+  d.say(OWNER, 'hello');
+  await step(15000);                      // a message: back to the quick pace
+  assert.equal(delays.at(-1), 4000);
+  assert.deepEqual(d.posts.map(p => p.content), ['echo: hello']);
+  d.throttle = 1;
+  await step(4000);                       // a rate limit waits what Discord said, not the poll pace
+  assert.ok(delays.at(-1) < 4000);
+  bot.stop();
 });

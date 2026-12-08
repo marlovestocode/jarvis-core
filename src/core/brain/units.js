@@ -46,6 +46,8 @@ const BINARY = { Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50
 
 function unit(name) {
   if (Object.prototype.hasOwnProperty.call(U, name)) return U[name];
+  // All-lower-case kb/mb/gb/tb/pb is bytes in everyday speech; "Mb"/"Kb" keep meaning bits.
+  if (/^[kmgtp]b$/.test(name)) return { ...U.B, f: PREFIX[name[0] === 'k' ? 'k' : name[0].toUpperCase()] * U.B.f, off: 0 };
   for (const [p, f] of Object.entries(BINARY)) {
     if (name.startsWith(p) && U[name.slice(p.length)]?.d === DIMS.data) return { ...U[name.slice(p.length)], f: f * U[name.slice(p.length)].f, off: 0 };
   }

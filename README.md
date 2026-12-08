@@ -36,7 +36,7 @@ Talk to it by voice or chat. It thinks with a local language model on your GPU, 
 | 🖥️ **Desktop link** | A local event stream drives the 3D wallpaper, palette and sounds in the companion repo [jarvis-desktop](https://github.com/marlovestocode/jarvis-desktop). |
 | 📱 **From your phone** | Optional Discord DM bridge: read-only questions, the hourly StockMan report, and a pause switch. Or the Jarvis phone app: an installable web app over your private Tailscale tunnel, paired by code, opened with the phone's fingerprint or PIN, strangers refused, logged and blocked (Settings → PHONE). Hold-to-talk with replies in Jarvis's own voice (a guess Whisper is unsure of is shown for you to fix, not acted on), photos, weather where you are, a trip globe that plans and draws your drive, a News screen with sections from your own feed sites, home tiles with presets, and push alerts that carry no words. |
 
-> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, web search, lyrics, market data) and they carry the question, never personal data. The phone app's optional push alert is an empty ping through Google; the words stay on your PC.
+> **Privacy in one line:** the model, speech, memory and data all live on your PC. The only network calls are allowlisted lookups (weather, news, Wikipedia, lyrics, market data) and web search, and they carry the question, never personal data. Web search may read any public page a search just returned (https only, no cookies or logins, logged in `web-activity.jsonl`). The phone app's optional push alert is an empty ping through Google; the words stay on your PC.
 
 ---
 
@@ -171,10 +171,10 @@ Each group loads only when a request needs it. Tools marked **⚠** ask for your
 | `timers` | `set_timer`, `set_alarm`, `set_reminder`, `list_timers`, `cancel_timer` | spoken when they fire, kept across restarts |
 | `lists` | `list_add`, `list_show`, `list_remove`, `list_clear` ⚠, `list_add_usual`, `list_price`, `price_check`, `price_record` | named lists: grocery, todo, shopping; "add my usual", what a list costs at your usual stores, and item prices from your own receipts (`src/core/prices`) |
 | `phone` | `phone_card` | up to 4 short lines shown first on the phone app's weather card, for a while (only when the phone is set up) |
-| `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather and severe-weather threat, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
-| `web` | `web_search`, `web_open` | search (DuckDuckGo HTML) and read pages, every fetch recorded in `web-activity.jsonl` |
+| `knowledge` | `get_weather`, `weather_alerts`, `weather_threat`, `news_headlines`, `sports_scores`, `lookup_knowledge`, `read_article`, `globe_focus` | weather (with rain start/stop times, the official NWS forecast and forecasters' discussion, and which models disagree) and severe-weather threat with the SPC outlook, headlines from your feeds, scores for followed teams, Wikipedia (offline via Kiwix, or online), and the wallpaper globe |
+| `web` | `web_research`, `web_search`, `web_open` | research a question (a few searches, the best pages of different sites read in parallel and checked against robots.txt, ranked passages with numbered sources, figures the sources share or dispute, and a confidence; `depth: deep` adds pages and a second check), plain search (DuckDuckGo HTML) and reading one page; every fetch recorded in `web-activity.jsonl` |
 | `math` | `calculate`, `solve_equation`, `solve_system`, `simplify_expression`, `integrate`, `differentiate`, `statistics`, `convert_units`, `physics_constant`, `date_calc` | exact arithmetic, algebra (exact roots, inequalities, linear systems, expand and factor, each with its steps and a check by substitution, on mathjs), units, constants and date maths, computed by code, not guessed by the model |
-| `space` | `sky_find`, `space_facts`, `sky_lab` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon and the cloud forecast), personal space facts (birthday stars, weight on other worlds, relativity), and Sky Lab by voice: opens any wallpaper Sky Lab view with settings from plain speech ("the sky in 10,000 BC", "Betelgeuse on day 300", "drop a 1 km rock on Dallas"), steers the open one at once ("pause", "faster", "next stop", "go closer", "what am I looking at"), narrates tours, and says something changed only when the wallpaper confirms it |
+| `space` | `sky_find`, `sun_moon`, `space_facts`, `sky_lab` | the night sky from home, worked out on the PC (where to point for a planet or star, what is up tonight, the best nights, a stargazing score from darkness, Moon, cloud layers, humidity and wind; sunrise, sunset, twilight, Moon phases, eclipses and meteor showers via astronomy-engine), personal space facts (birthday stars, weight on other worlds, relativity), and Sky Lab by voice: opens any wallpaper Sky Lab view with settings from plain speech ("the sky in 10,000 BC", "Betelgeuse on day 300", "drop a 1 km rock on Dallas"), steers the open one at once ("pause", "faster", "next stop", "go closer", "what am I looking at"), narrates tours, and says something changed only when the wallpaper confirms it |
 
 </details>
 
@@ -243,7 +243,7 @@ These rules are enforced in code, not only in the prompt.
 | **Ask before acting** | Risky tools need your own "yes". A confirmation carries an id and a fingerprint, so a stale "yes" cannot approve a different action. |
 | **No invented actions** | The claim guard corrects "I've opened…" when no tool did it this turn, in the reply and in the saved chat. |
 | **Undo** | File moves, renames, playlist edits and routines are journaled; effects survive a restart in `actions.log`. A timed-out write reports "unknown outcome" instead of a false failure. |
-| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
+| **Who is speaking** | With a voice enrolled, a guest voice gets answers but no personal data and no actions (or is ignored, in `block` mode). An unsure voice (not confidently matched, or the speaker model is missing with one person enrolled) gets the remote list with no chat history or personal context; an owner interrupting JARVIS is still treated as the owner. Discord and phone-app messages are a *remote* turn: only a short list of read-only tools. |
 | **No secrets** | Memory refuses anything that looks like a password, key or card number. Tokens live in environment variables, never in config or logs. |
 | **Budgets** | Every long-lived part reports its memory; the watcher trims caches under pressure. |
 
@@ -344,6 +344,7 @@ Settings live in `%APPDATA%\jarvis-core\config.json` and are easiest to change i
 | Key | Default | Meaning |
 |---|---|---|
 | `ollama.model` / `ollama.fastModel` | `jarvis-worker:latest` / `''` | main model and the small-talk model |
+| `ollama.numCtx` | `0` | context window sent to Ollama, 2048-131072; 0 = the Modelfile's num_ctx, else 8192 |
 | `ollama.auto` · `ollama.keepAlive` | `true` · `30m` | route each turn and decide on thinking; how long models stay in VRAM |
 | `engines` | `whisper` / `kokoro` / `whisper` | speech-to-text, voice, wake word engines |
 | `wakeEnabled` · `wakeInterrupt` | `false` · `now` | wake word; "Jarvis" while speaking cuts in now or after the sentence |

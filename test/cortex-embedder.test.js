@@ -26,6 +26,7 @@ test('cortex-embedder: ollama request runs on CPU with role prefixes and truncat
   assert.equal(req.url, 'http://127.0.0.1:11434/api/embed');
   assert.equal(req.body.model, 'nomic-embed-text');
   assert.equal(req.body.options.num_gpu, 0);
+  assert.equal(req.body.keep_alive, '10m', 'kept loaded between turns, so a turn after a pause does not reload it');
   assert.deepEqual(req.body.input, ['search_query: where is my dog']);
   assert.equal(v.length, 256);
   assert.ok(Math.abs(norm(v) - 1) < 1e-5);

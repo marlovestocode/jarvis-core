@@ -86,7 +86,7 @@ test('verdict: strict passes only a non-lenient owner', async () => {
   assert.equal((await sp.verify(new Int16Array(2000), 16000, { strict: true })).ok, false);
 });
 
-test('verdict: fails open with no profile, model error; short audio gives a null verdict', async () => {
+test('verdict: no profile is the owner (no gate); a model error is unsure, never the owner; short audio gives a null verdict', async () => {
   const none = make(null);
   let r = await none.sp.verify(secs(2), 16000);
   assert.deepEqual([r.ok, r.verdict], [true, 'owner']);
@@ -95,7 +95,7 @@ test('verdict: fails open with no profile, model error; short audio gives a null
   assert.deepEqual([r.ok, r.verdict], [true, null]);
   voice.fail = true;
   r = await sp.verify(secs(2), 16000);
-  assert.deepEqual([r.ok, r.verdict], [true, 'owner']);
+  assert.deepEqual([r.ok, r.verdict], [false, 'unsure']);
   assert.match(r.reason, /boom/);
 });
 

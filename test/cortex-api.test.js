@@ -97,7 +97,7 @@ test('cortex-api: export has the rows as plain JSON', () => {
   c.event.add({ kind: 'tool', payload: { name: 'x' } });
   const x = c.export();
   const back = JSON.parse(JSON.stringify(x));
-  assert.equal(back.version, 1);
+  assert.equal(back.version, 2);
   assert.equal(back.nodes.length, 2);
   assert.equal(back.edges.length, 1);
   assert.equal(back.provenance.length, 2);

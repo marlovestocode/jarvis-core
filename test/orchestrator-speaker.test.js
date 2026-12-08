@@ -137,14 +137,12 @@ test('guest brief prompt (quick chat) also drops the owner context and has the g
   assert.match(c.sys(0), /not the owner/i);
 });
 
-test('unsure prompt keeps the owner\'s context and has no guest line', async () => {
+test('unsure prompt drops the owner\'s context like a guest (an unrecognised voice is not the owner)', async () => {
   const c = setup([say('Hi.')]);
   await c.orc.send(c.s.id, 'hello', { source: 'voice', speaker: 'unsure' });
   const sys = c.sys(0);
-  assert.ok(sys.includes('Daniel'));
-  assert.ok(sys.includes('I build robots'));
-  assert.ok(sys.includes('likes jazz piano'));
-  assert.doesNotMatch(sys, /not the owner/i);
+  for (const p of PERSONAL) assert.ok(!sys.includes(p), `unsure prompt leaks ${p}`);
+  assert.match(sys, /can't confirm the speaker is the owner/i);
 });
 
 test('non-owner turns never touch the memory block', async () => {
@@ -330,13 +328,13 @@ test('guest: weather and scores need a named place or team (the owner\'s home an
   }
 });
 
-test('unsure and owner turns are not held to the guest allowlist', async () => {
+test('owner turns are not held to the guest allowlist; unsure is held to the remote list (default-deny)', async () => {
   const { called, runner } = realCatalog();
   await runner.run('memory_about', { topic: 'Rex' }, { turn: { ...UNSURE } });
   await runner.run('media_status', {}, { turn: { ...UNSURE } });
   await runner.run('memory_about', { topic: 'Rex' }, { turn: { source: 'text', tainted: false } });
   await runner.run('get_weather', {}, { turn: { source: 'text', tainted: false } });
-  assert.deepEqual(called, ['memory_about', 'media_status', 'memory_about', 'get_weather']);
+  assert.deepEqual(called, ['memory_about', 'get_weather']);
 });
 
 test('guest memory_about through the orchestrator: guest text and the cortex is never read', async () => {
@@ -365,6 +363,7 @@ function runnerSetup() {
     { name: 'folder_size', description: 'f', params: {}, risk: 'safe', async run() { c.ran.push('folder_size'); return 'big'; } },
     { name: 'remember', description: 'r', params: { type: 'object', properties: { fact: { type: 'string' } } }, risk: 'safe', needsClean: true, async run({ fact }) { c.ran.push(`remember:${fact}`); return 'Noted.'; } },
     { name: 'close_app', description: 'c', params: {}, risk: 'confirm', async run() { c.ran.push('close_app'); return 'x'; } },
+    { name: 'get_time', description: 'g', params: {}, risk: 'safe', async run() { c.ran.push('get_time'); c.ac.abort(); return 'NOON'; } },   // on the remote list: the only kind of tool an unsure turn may run
   ];
   c.tools = createToolRunner(c.toolList);
   c.tasks = createTaskRunner({ store: c.store, tools: c.tools, riskOf: n => c.toolList.find(t => t.name === n)?.risk });
@@ -373,7 +372,7 @@ function runnerSetup() {
 
 test('task taint persists: started in an unsure turn, resumed by the owner, the needsClean step is still refused', async () => {
   const c = runnerSetup();
-  const r = await c.tasks.start({ title: 'Note', steps: [{ tool: 'big_files' }, { tool: 'remember', args: { fact: 'x' } }], turn: { ...UNSURE }, signal: c.ac.signal });
+  const r = await c.tasks.start({ title: 'Note', steps: [{ tool: 'get_time' }, { tool: 'remember', args: { fact: 'x' } }], turn: { ...UNSURE }, signal: c.ac.signal });
   const id = r.task.id;
   assert.equal(c.store.get(id).tainted, true, 'saved tainted');
   assert.equal(c.store.get(id).status, 'paused');
@@ -427,11 +426,11 @@ test('guest window: earlier chat is never sent; the saved session keeps it; the 
   assert.equal(msgs.find(m => m.content === 'hello who are you').speaker, 'guest');
 });
 
-test('unsure window keeps the chat history; the unsure message is marked', async () => {
+test('unsure window is this turn only (the owner\'s chat is never sent); the unsure message is marked', async () => {
   const c = setup([say('Stored in the vault.'), say('Hello.')]);
   await c.orc.send(c.s.id, 'my locker code is SECRETCHAT', { source: 'text' });
   await c.orc.send(c.s.id, 'what was it', { source: 'voice', speaker: 'unsure' });
-  assert.ok(c.fp.calls[1].messages.some(m => String(m.content).includes('SECRETCHAT')));
+  assert.ok(!c.fp.calls[1].messages.some(m => String(m.content).includes('SECRETCHAT')));
   assert.equal(c.sessions.load(c.s.id).messages.at(-2).speaker, 'unsure');
 });
 

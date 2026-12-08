@@ -45,7 +45,8 @@ test('the space group: triggers on sky questions, not on everyday ones', () => {
   for (const s of ['where do I point to see Saturn', 'can I see Jupiter tonight', 'what is up tonight', 'best night to see Mars', 'take the telescope out']) assert.ok(hit(s), s);
   for (const s of ['can I see you later', 'show me Mars on the globe', 'play some music']) assert.ok(!hit(s), s);
   for (const s of ['what are my birthday stars', 'what would I weigh on Mars', 'how fast am I moving', 'where did my atoms come from']) assert.ok(hit(s), s);
-  assert.deepEqual(g.tools.map(t => t.name), ['sky_find', 'space_facts', 'sky_lab']);
+  for (const s of ['what time is sunset', 'when does it get dark tonight', 'what phase is the moon', 'when is the next eclipse', 'when are the Geminids']) assert.ok(hit(s), s);
+  assert.deepEqual(g.tools.map(t => t.name), ['sky_find', 'sun_moon', 'space_facts', 'sky_lab']);
 });
 
 const facts = require('../src/core/space/facts');
@@ -67,4 +68,19 @@ test('stargazing forecast ranks clear, moonless nights first and says when cloud
   assert.match(r.text, /% cloud/);
   const none = sky.stargazing(cfg, null, { ms, timeZone: 'UTC' });
   assert.match(none.text, /unavailable now/);
+});
+
+test('stargazing score: low cloud hurts more than thin high cloud; damp air and wind are named; dew warned', () => {
+  const cfg = { location: { lat: 35, lon: -100 } }, ms = Date.UTC(2026, 11, 5, 18);
+  const mk = slot => { const c = { time: [], cover: [], low: [], mid: [], high: [], rh: [], dewSpread: [], wind: [], pop: [] };
+    for (let h = 0; h < 8 * 24; h++) { c.time.push(new Date(ms + h * 3600e3).toISOString().slice(0, 16)); const s = slot(Math.floor(h / 24)); for (const k of Object.keys(s)) c[k].push(s[k]); }
+    return c; };
+  const base = { cover: 60, low: 0, mid: 0, high: 60, rh: 40, dewSpread: 15, wind: 5, pop: 0 };
+  const r = sky.stargazing(cfg, mk(d => (d === 2 ? { ...base, low: 60, high: 0 } : d === 4 ? { ...base, high: 0, cover: 0, rh: 95, dewSpread: 2, wind: 25 } : base)), { ms, timeZone: 'UTC' });
+  const byDay = n => r.nights[n];   // night n falls in the forecast's day bucket n (dark starts a few hours after ms)
+  assert.ok(byDay(2).score < byDay(1).score, 'low cloud night scores below a high-cloud night with the same cover');
+  assert.ok(byDay(4).hurts.includes('damp hazy air') && byDay(4).hurts.includes('wind'));
+  assert.equal(byDay(4).dew, true);
+  assert.match(r.text, /rule of thumb/);
+  assert.match(r.text, /\/100/);
 });

@@ -3,7 +3,8 @@
 const { decodeEntities } = require('./readable');
 
 const SEARCH = 'https://html.duckduckgo.com/html/?q=';
-const searchUrl = q => SEARCH + encodeURIComponent(String(q).trim());
+// df: DuckDuckGo's own date filter (d day, w week, m month, y year), for questions about news
+const searchUrl = (q, df) => SEARCH + encodeURIComponent(String(q).trim()) + (/^[dwmy]$/.test(df || '') ? '&df=' + df : '');
 
 const tagless = s => decodeEntities(String(s).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 

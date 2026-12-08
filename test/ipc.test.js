@@ -12,7 +12,7 @@ function setup({ busy = false, speaking = false, active = false } = {}) {
   const filename = path.join(__dirname, '../src/main/ipc.js');
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { module, require: id => id === 'electron' ? electron : nativeRequire(path.resolve(path.dirname(filename), id)) });
   const ctx = {
-    orchestrator: { busy, stop: () => calls.push('model stop') }, sessions: {},
+    orchestrator: { busy, busyLocal: busy, stop: () => calls.push('model stop') }, sessions: {},
     windows: { hideChat: () => calls.push('hide') },
     voice: { speaking, active, cancel: () => calls.push('voice cancel') },
   };

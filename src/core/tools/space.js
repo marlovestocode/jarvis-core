@@ -1,5 +1,6 @@
 // Space tools: the telescope helper (where to point, best nights, what's up tonight). Computed on the PC from home's coordinates.
 const sky = require('../space/sky');
+const sunMoon = require('../space/sun-moon');
 const facts = require('../space/facts');
 const { createSkyLab } = require('../space/skylab-control');
 const { resolvePlace } = require('../knowledge/location');
@@ -26,16 +27,39 @@ function createSpaceTools({ getConfig, fetcher, bus, wallpaperClients, viewState
       return mode === 'best_nights' ? sky.bestNights(args.target, cfg()).text : sky.describe(args.target, cfg()).text;
     },
   };
-  // hourly cloud cover for home, next 7 days (only the coordinates go out; same host and source as the weather tool)
+  // hourly sky weather for home, next 7 days: cloud layers, humidity, dew point, wind, rain chance (only the coordinates go out;
+  // same host and source as the weather tool)
   async function clouds() {
     const loc = cfg().location || {};
     if (!fetcher || cfg().online?.enabled === false || !Number.isFinite(loc.lat)) return null;
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${Number(loc.lat).toFixed(4)}&longitude=${Number(loc.lon).toFixed(4)}&hourly=cloud_cover&timezone=GMT&forecast_days=8`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${Number(loc.lat).toFixed(4)}&longitude=${Number(loc.lon).toFixed(4)}` +
+        '&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,dew_point_2m,wind_speed_10m,precipitation_probability' +
+        '&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=GMT&forecast_days=8';
       const h = (await fetcher.getJson('weather', url, { ttlMs: 30 * 60000 })).data?.hourly;
-      return h && Array.isArray(h.time) ? { time: h.time, cover: h.cloud_cover } : null;
+      if (!h || !Array.isArray(h.time)) return null;
+      const spread = (h.temperature_2m || []).map((t, i) => (Number.isFinite(t) && Number.isFinite(h.dew_point_2m?.[i]) ? t - h.dew_point_2m[i] : null));
+      return { time: h.time, cover: h.cloud_cover, low: h.cloud_cover_low, mid: h.cloud_cover_mid, high: h.cloud_cover_high, rh: h.relative_humidity_2m, dewSpread: spread, wind: h.wind_speed_10m, pop: h.precipitation_probability };
     } catch { return null; }
   }
+  // Sun and Moon (core/space/sun-moon.js): computed on the PC from home, no network
+  const sunMoonTool = {
+    name: 'sun_moon',
+    effect: 'read', volatile: true,
+    examples: ['what time is sunset', 'when does the sun rise tomorrow', 'what phase is the moon', 'when is the next full moon', 'when does it get dark tonight', 'when is the next eclipse', 'when is the next meteor shower'],
+    hint: 'sun_moon: sunrise, sunset, daylight, twilight and when it gets dark (today), Moon phase and next phases (moon), next eclipses (eclipses), next meteor showers (meteors); computed locally for home.',
+    description: 'Sun and Moon from home, computed locally: topic today (sunrise, solar noon, sunset, day length, civil/nautical/astronomical twilight, moonrise, moonset, phase, distance), moon (phase now and the next new, first quarter, full and last quarter), eclipses (next lunar and solar eclipse and whether they can be seen from home), meteors (next meteor shower peaks with moonlight).',
+    params: obj({ topic: { type: 'string', enum: ['today', 'moon', 'eclipses', 'meteors'], description: 'today (default), moon, eclipses or meteors.' } }),
+    async run(args = {}) {
+      const c = cfg();
+      switch (args.topic || 'today') {
+        case 'moon': return sunMoon.describeMoon(c).text;
+        case 'eclipses': return sunMoon.describeEclipses(c).text;
+        case 'meteors': return sunMoon.describeMeteors(c).text;
+        default: return sunMoon.describeDay(c).text;
+      }
+    },
+  };
   const spaceFacts = {
     name: 'space_facts',
     effect: 'read',
@@ -64,7 +88,7 @@ function createSpaceTools({ getConfig, fetcher, bus, wallpaperClients, viewState
   // Sky Lab (core/space/skylab-control.js): opens and steers the wallpaper views; trusted, its claims rest on the wallpaper's own ack.
   // main.js passes the one instance it also uses for the fast path and the narrator; a harness without it gets its own.
   const lab = skylab || createSkyLab({ bus, wallpaperClients, viewState, fetcher, getConfig, resolvePlace });
-  return [skyFind, spaceFacts, lab.tool];
+  return [skyFind, sunMoonTool, spaceFacts, lab.tool];
 }
 
 module.exports = { createSpaceTools };

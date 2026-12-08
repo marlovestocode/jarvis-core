@@ -10,7 +10,7 @@ const { createPublicFetch, checkUrl, guardedLookup } = require('../src/core/net/
 const { parseResults, isHumanCheck, realUrl, searchUrl } = require('../src/core/web/ddg');
 const { htmlToText } = require('../src/core/web/readable');
 const { createWebAudit } = require('../src/core/web/audit');
-const { createWeb, MAX_PER_WINDOW } = require('../src/core/web/service');
+const { createWeb, MAX_PER_WINDOW, MAX_OPEN_PER_WINDOW } = require('../src/core/web/service');
 const { createWebTools, focusText } = require('../src/core/tools/web');
 const { createBus } = require('../src/core/bus');
 
@@ -206,14 +206,15 @@ test('web: switched off in settings means no search and no page', async () => {
   }
 });
 
-test('web: thirty searches and thirty pages per ten minutes, then the window moves on', async () => {
+test('web: thirty searches and sixty pages per ten minutes, then the window moves on', async () => {
   const { web, tick, fetched } = setup();
   let first;
   for (let i = 0; i < MAX_PER_WINDOW; i++) { const r = await web.search('query ' + i); first ||= r; }
   await assert.rejects(web.search('one more'), /limited to 30/);
   assert.equal(fetched.length, MAX_PER_WINDOW);
-  for (let i = 0; i < MAX_PER_WINDOW; i++) await web.open(first[i % first.length].url);
-  await assert.rejects(web.open(first[0].url), /limited to 30/);
+  assert.equal(MAX_OPEN_PER_WINDOW, 60);
+  for (let i = 0; i < MAX_OPEN_PER_WINDOW; i++) await web.open(first[i % first.length].url);
+  await assert.rejects(web.open(first[0].url), /limited to 60/);
   tick(10 * 60 * 1000 + 1);
   await web.search('fresh window');
 });
@@ -231,6 +232,30 @@ test('web: an address from an old search expires; a failed fetch is reported and
   const human = setup({ html: '<div class="anomaly-modal">Unfortunately, bots use DuckDuckGo too.</div>' });
   await assert.rejects(human.web.search('anything here'), /human check/);
   assert.ok(file);
+});
+
+test('web: after a human check or HTTP 202 searches rest 2, then 10 minutes, without asking the provider; a good search resets it', async () => {
+  const { web, tick, fetched } = setup({ html: '<div class="anomaly-modal">Unfortunately, bots use DuckDuckGo too.</div>' });
+  await assert.rejects(web.search('eiffel tower height'), /human check/);
+  await assert.rejects(web.search('eiffel tower height'), e => e.code === 'NETWORK' && /resting/.test(e.message));
+  assert.equal(fetched.length, 1, 'the resting search never left the PC');
+  tick(2 * 60e3 + 1);
+  await assert.rejects(web.search('eiffel tower height'), /human check/);
+  tick(2 * 60e3 + 1);
+  await assert.rejects(web.search('eiffel tower height'), /resting/);
+  tick(8 * 60e3);
+  await assert.rejects(web.search('eiffel tower height'), /human check/);
+  let status = 202;
+  const publicFetch = { get: async url => ({ status, url, contentType: 'text/html', text: ddgHtml, bytes: 1 }) };
+  let t = 0;
+  const w = createWeb({ publicFetch, getConfig: () => ({}), now: () => t });
+  await assert.rejects(w.search('eiffel'), /human check/);
+  t += 2 * 60e3 + 1; status = 200;
+  assert.ok((await w.search('eiffel')).length);
+  status = 202;
+  await assert.rejects(w.search('eiffel'), /human check/);
+  t += 2 * 60e3 + 1;
+  await assert.rejects(w.search('eiffel'), /human check/, 'reset after the good search: the rest was 2 minutes again');
 });
 
 test('audit: lines are capped in length, the file rotates, and nothing but plain JSON goes in', () => {
@@ -269,7 +294,7 @@ test('web group: tools are untrusted, the group follows the settings switch, and
   const { loadGroups, buildCatalog } = require('../src/core/skills');
   const { web, cfg } = setup();
   const g = createGroup({ web });
-  assert.deepEqual(g.tools.map(t => [t.name, t.untrusted]), [['web_search', true], ['web_open', true]]);
+  assert.deepEqual(g.tools.map(t => [t.name, t.untrusted]), [['web_research', true], ['web_search', true], ['web_open', true]]);
   assert.equal(g.status().ok, true);
   cfg.online.web = false;
   assert.equal(g.status().ok, false);

@@ -29,3 +29,19 @@ test('mini orb: speaking pulse follows tts level, listening follows mic', () => 
   m.event({ type: 'level', source: 'mic', rms: 0.9 });
   assert.ok(m.snapshot().pulse <= 0.8 + 1e-9);
 });
+
+test('mini orb: settled only when idle with nothing moving (then the canvas is drawn at a low rate)', () => {
+  const m = createModel();
+  assert.equal(m.settled(), true);
+  m.event({ type: 'token' });
+  assert.equal(m.settled(), false, 'a spark is moving');
+  m.step(5);
+  assert.equal(m.settled(), true);
+  m.event({ type: 'state', state: 'listening' });
+  assert.equal(m.settled(), false, 'listening is drawn at full rate');
+  m.event({ type: 'state', state: 'idle' });
+  m.event({ type: 'wake' });
+  assert.equal(m.settled(), false, 'a flash is fading');
+  m.step(2);
+  assert.equal(m.settled(), true);
+});

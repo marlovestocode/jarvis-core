@@ -36,7 +36,7 @@
 /** @typedef {{ turnId: string, kind: 'answer' | 'question' | 'decline' | 'confirm', chars: number }} ReplyEvent  the reply was released; no text */
 /** @typedef {{ prob?: number, alts?: Array<{ prob?: number }> }} DraftEvent  a token while composing: weights only, never text */
 /** @typedef {{ chars: number }} ReasoningEvent */
-/** @typedef {{ turnId: string, trace: Array<{ state: string, ms: number, next?: string, why?: string }>, stages: Array<{ name: string, status: 'ok' | 'degraded' | 'skipped', ms: number, reason?: string }>, provider: string, source: string, model: string | null, tier: string | null, think: boolean, promptTokens: number, completionTokens: number, ms: number, tps: number | null, toolRounds: number }} TurnEvent  end of a turn */
+/** @typedef {{ turnId: string, trace: Array<{ state: string, ms: number, next?: string, why?: string }>, stages: Array<{ name: string, status: 'ok' | 'degraded' | 'skipped', ms: number, reason?: string }>, provider: string, source: string, via?: 'phone' | 'discord' | 'household' | null, firstTextMs?: number | null, model: string | null, tier: string | null, think: boolean, promptTokens: number, completionTokens: number, ms: number, tps: number | null, toolRounds: number }} TurnEvent  end of a turn */
 /** @typedef {{ id: string, name: string, label?: string, phase: 'start' | 'end', ok?: boolean, soft?: boolean, badArgs?: boolean, skipped?: boolean }} ToolEvent  start has no ok (a task step sends ok: true) */
 /** @typedef {{ tier: string | null, think: boolean, reason: string | null, model: string | null, decision?: unknown }} RouteEvent */
 /** @typedef {{ used: number, max: number | null }} ContextEvent */
@@ -72,6 +72,7 @@
 /** @typedef {{ topic: string, [k: string]: unknown }} StockmanEvent  StockMan to jarvis (stockman/jarvis/link.js) */
 /** @typedef {{ op: 'plan' | 'update' | 'clear' | 'show' | 'fly', rev: number }} TripEvent  trip service (trips/service.js); the envelope id is the plan id; never a place or an address */
 /** @typedef {{ rev: number }} CommuteEvent  trip service: the commute changed, GET /ai/commute has it */
+/** @typedef {{ kind: 'correction' | 'repeat' | 'stop' | 'guard-rewrite' | 'ask-back' }} SignalEvent  a count-only failure signal (metrics/signals.js); never text */
 
 /**
  * Event type to payload (without the envelope). A type missing here is not on the bus today.
@@ -112,6 +113,7 @@
  *   'stockman': StockmanEvent,
  *   'trip': TripEvent,
  *   'commute': CommuteEvent,
+ *   'signal': SignalEvent,
  * }} BusEventMap
  */
 

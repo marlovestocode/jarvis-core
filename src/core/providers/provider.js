@@ -3,6 +3,7 @@
 // Provider shape:
 //   { id, label, capabilities: { tools, logprobs, reasoning },
 //     async status() → { ready, detail, contextMax? },
+//     contextFor?(modelName) → the context window of the model that serves a turn (the orchestrator trims to it; falls back to status().contextMax),
 //     async *chat({ messages, tools, signal }) → yields
 //       { type:'token', text, prob?, alts? } | { type:'reasoning', text }
 //       | { type:'tool_call', id, name, args } | { type:'done', usage? } }

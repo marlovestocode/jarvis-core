@@ -7,9 +7,22 @@
 const { createStore } = require('./store');
 const { summarize, describe, describeLag } = require('./aggregate');
 const { createLagMonitor } = require('./lag');
+const { KINDS: SIGNAL_KINDS } = require('./signals');
 
 const SAMPLE_MS = 60000;
 const MAX_OPEN_TOOLS = 200;
+
+// a turn's pipeline stages as { name: ms } (ran ones only) and the names that degraded; never a stage's reason, which can quote text
+function stageTimes(stages) {
+  if (!Array.isArray(stages) || !stages.length) return {};
+  const st = {}, deg = [];
+  for (const x of stages) {
+    if (!x || typeof x.name !== 'string' || x.status === 'skipped' || !Number.isFinite(x.ms)) continue;
+    st[x.name] = (st[x.name] || 0) + Math.round(x.ms);
+    if (x.status === 'degraded') deg.push(x.name);
+  }
+  return Object.keys(st).length ? { st, ...(deg.length && { deg }) } : {};
+}
 
 function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, sample = () => ({}), usage = () => process.memoryUsage(), sampleMs = SAMPLE_MS, flushMs, maxDays, lag = {}, log = () => {} } = {}) {
   const store = createStore({ dir, now, flushMs, maxDays, log });
@@ -18,6 +31,9 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
   const offs = [];
 
   const add = ev => { try { store.add({ t: now(), ...ev }); } catch (err) { log('metrics: ' + err.message); } };
+  // the route tier and skill group of the latest turn, for the signals (signals.js). A turn starts at turn.phase 'thinking'; a correction
+  // or repeat is emitted just before that, so it is stamped with the turn it corrects; stop, guard-rewrite and ask-back with their own turn.
+  let turnCtx = { group: null, tier: null };
 
   function onTool(ev) {
     if (ev.phase === 'start') {
@@ -28,7 +44,9 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
     if (ev.phase !== 'end') return;
     const t0 = open.get(ev.id);
     open.delete(ev.id);
-    add({ k: 'tool', name: String(ev.name || 'unknown'), group: groupOf(ev.name) || null, ok: ev.ok !== false, ms: t0 === undefined ? null : now() - t0, soft: ev.soft ? 1 : undefined, bad: ev.badArgs ? 1 : undefined });
+    const group = groupOf(ev.name) || null;
+    if (group) turnCtx.group = group;
+    add({ k: 'tool', name: String(ev.name || 'unknown'), group, ok: ev.ok !== false, ms: t0 === undefined ? null : now() - t0, soft: ev.soft ? 1 : undefined, bad: ev.badArgs ? 1 : undefined });
   }
 
   function takeSample() {
@@ -40,14 +58,15 @@ function createMetrics({ dir, bus = null, now = Date.now, groupOf = () => null, 
   }
 
   if (bus) {
-    offs.push(bus.on('turn', e => add({ k: 'turn', source: e.source || null, tier: e.tier || null, model: e.model || null, think: e.think ? 1 : 0, ms: e.ms, tps: e.tps ?? undefined, promptTokens: e.promptTokens || 0, completionTokens: e.completionTokens || 0, toolRounds: e.toolRounds || 0 })));
+    offs.push(bus.on('turn', e => add({ k: 'turn', source: e.source || null, via: e.via || undefined, tier: e.tier || null, model: e.model || null, think: e.think ? 1 : 0, ms: e.ms, firstTextMs: Number.isFinite(e.firstTextMs) ? e.firstTextMs : undefined, tps: e.tps ?? undefined, promptTokens: e.promptTokens || 0, completionTokens: e.completionTokens || 0, toolRounds: e.toolRounds || 0, ...stageTimes(e.stages) })));
     let lastProvider = null;   // the provider event comes every turn: only a change of ready/not ready is a connection event
     offs.push(bus.on('provider', e => { if (e.id !== 'ollama' || lastProvider === !!e.ready) return; lastProvider = !!e.ready; add({ k: 'conn', service: 'ollama', up: !!e.ready }); }));
     offs.push(bus.on('tool', onTool));
-    offs.push(bus.on('route', e => add({ k: 'route', tier: e.tier || null, reason: e.reason || null })));
+    offs.push(bus.on('route', e => { turnCtx.tier = e.tier || null; add({ k: 'route', tier: e.tier || null, reason: e.reason || null }); }));
+    offs.push(bus.on('signal', e => { if (SIGNAL_KINDS.includes(e.kind)) add({ k: 'signal', kind: e.kind, group: turnCtx.group, tier: turnCtx.tier, source: e.source || null }); }));
     offs.push(bus.on('clarify', e => add({ k: 'clarify', kind: e.kind, reason: e.reason })));
     offs.push(bus.on('ytprompt', e => add({ k: 'ytprompt', kind: e.kind, confirmed: !!e.confirmed })));
-    offs.push(bus.on('turn.phase', e => { if (e.phase === 'error') add({ k: 'err', where: 'turn', detail: String(e.detail || '').slice(0, 80) }); }));
+    offs.push(bus.on('turn.phase', e => { if (e.phase === 'thinking') turnCtx = { group: null, tier: null }; if (e.phase === 'error') add({ k: 'err', where: 'turn', detail: String(e.detail || '').slice(0, 80) }); }));
     offs.push(bus.on('log', e => { if (e.level === 'warn' || e.level === 'error') add({ k: 'warn', text: String(e.text || '').slice(0, 80) }); }));
   }
 

@@ -218,10 +218,11 @@ function createTripTools({ service, store, vehicleLookup = null, getConfig = () 
       fuelLevel: { type: 'number', description: 'how full the tank is at departure, 0 to 1 (0.5 is half); omit for a full tank' },
       vehicle: str('which saved car, when the user has more than one; omit for the default'),
     }, ['to']),
-    async run(a = {}) {
+    async run(a = {}, ctx = {}) {
       needKey();
       if (!String(a.to ?? '').trim()) throw new Error('Where to?');
       const req = {
+        from: ctx.turn?.here || null,   // the paired phone's location when it sent one (registry/orchestrator: phone channel only)
         to: String(a.to).trim(), via: list(a.via), stopAt: list(a.stopAt),
         departAt: when(a.depart, 'the departure time'), arriveBy: when(a.arriveBy, 'the arrival time'), returnAt: when(a.returnAt, 'the return time'),
         avoidTolls: a.avoidTolls === true, avoidHighways: a.avoidHighways === true, startFuel: startFuel(a.fuelLevel), vehicleId: vehicleId(a.vehicle),

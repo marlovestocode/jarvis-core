@@ -4,10 +4,22 @@
 const { createBrowserTools } = require('../../tools/browser');
 const { own } = require('../util');
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'what tabs do I have open',
+  'read this page',
+  'search my history for pizza',
+  'close the youtube tab',
+  'open my bookmarks',
+  'what\'s this article about',
+  'find the tab with my email',
+  'show recent downloads',
+];
+
 function createGroup({ browserLink, getConfig = () => ({}), pc } = {}) {
   if (!browserLink) return null;
   return {
-    id: 'browser',
+    id: 'browser', phrasings: PHRASINGS,
     label: 'Browser tabs, page text, downloads, history, bookmarks (Chrome extension)',
     triggers: [
       { re: /\b(?:search|check|look (?:through|in)) my (?:browser |browsing )?history\b/i, w: 3 },

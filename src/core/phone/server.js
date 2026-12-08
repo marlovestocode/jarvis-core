@@ -8,12 +8,13 @@
 //   POST /api/pair/finish { ...cred }  { device }
 //   POST /api/unlock/start             WebAuthn get options
 //   POST /api/unlock/finish { ...sig } { token, device }             | a bad signature is a strike
-//   POST /api/lock                     ends the session
+//   POST /api/lock                     ends the session (and the turn that phone has running: the reply is dropped, the stream ends with { stopped: true })
 //   POST /api/chat { text }            { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
 //                                      With Accept: application/x-ndjson: one JSON line per step ({ status: tool name, label }), then { reply }.
 //                                      Only the finished reply is ever sent: it is released by the turn's claim guard, never token by token.
 //   POST /api/tile { kind }            { kind, ok, text, at } a home tile (tiles.js: a fixed table of read-only tools)
-//   POST /api/panic                    the phone's own lock-down button: every session ends and phone access pauses until the owner resumes it
+//   POST /api/panic                    the phone's own lock-down button: every session ends and phone access pauses until the owner resumes it;
+//                                      the running turns end with it (owner: all phones' turns, a resident: her own phones'; abortTurns)
 //   POST /api/voice { audio }          hold-to-talk (Phase 2): audio is base64 16 kHz mono 16-bit PCM, at most 30 s. Whisper on the PC turns it
 //                                      into text, then the same turn as /api/chat; NDJSON: { heard }, step lines, { reply }. When Whisper is
 //                                      unsure: { heard, unsure: true } then { reply: '', unsure: true } and no turn runs (the phone asks)
@@ -23,7 +24,8 @@
 //   POST /api/push/key                 { key } the VAPID public key the phone subscribes with (Phase 3)
 //   POST /api/push/subscribe { endpoint }   this phone's push address (only fcm.googleapis.com is accepted); pings carry no text
 //   POST /api/push/unsubscribe
-//   POST /api/inbox                    { items } what Jarvis had for the phone (reminders, leave-by, storms, refused devices), then cleared
+//   POST /api/inbox                    { items } what Jarvis had for the phone (reminders, leave-by, storms, refused devices) that THIS device has not had yet;
+//                                      each paired device gets each item once (a second phone is not emptied by the first)
 //   POST /api/here { lat, lon }        { text } the weather where the phone is (Phase 4); rounded to about 1 km, used for that one lookup, not kept
 //   POST /api/globe                    { home } the home pin for the light globe (Phase 5)
 // The native Android app (native.js, plan docs/superpowers/plans/2026-12-05-phone-native.md) sends Origin https://<this host> too:
@@ -126,6 +128,7 @@ function createPhoneServer({
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
+  const turns = new Map();   // device id → AbortController of its running turn (panic, lock and unpair end it: abortTurns)
   const waiting = new Set();   // device ids with an inbox wait open (one each)
   const INBOX_WAIT_MS = 25000;
   let server = null;
@@ -171,11 +174,20 @@ function createPhoneServer({
   }
 
   // one phone turn: the text comes from getText (typed, or what Whisper heard), then the remote chat; streams steps when asked
-  async function runTurn(req, res, device, getText) {
+  // where the phone is, when the owner's app sent it with a trip question (owner OK 2026-12-06): a plain point or nothing, never logged
+  const hereOf = v => (v && typeof v === 'object' && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180 ? { lat: v.lat, lon: v.lon } : null);
+
+  // ...and only with a message about a drive: any other message's turn never gets it (the app checks too)
+  const TRIP_WORDS = /\b(?:trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(?:ing)? to|from here)\b/i;
+
+  async function runTurn(req, res, device, getText, extra = {}) {
     if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
     busy.add(device.id);
+    const ac = new AbortController();
+    turns.set(device.id, ac);
     const stream = /application\/x-ndjson/.test(String(req.headers.accept || ''));
-    const line = obj => { try { res.write(`${JSON.stringify(obj)}\n`); } catch { /* the phone went away */ } };
+    // once the turn is aborted (panic, lock, unpair) nothing more is written for it but the closing line
+    const line = obj => { if (ac.signal.aborted && !obj.stopped) return; try { res.write(`${JSON.stringify(obj)}\n`); } catch { /* the phone went away */ } };
     const lines = [];   // not streaming: the heard text still goes back, in the one JSON answer
     const put = stream ? line : obj => lines.push(obj);
     if (stream) res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
@@ -186,12 +198,24 @@ function createPhoneServer({
       // null: getText already answered (Whisper was unsure; the phone asks the owner to check what it heard)
       if (text === null) return finish({ reply: '', unsure: true });
       if (!text) return finish({ reply: '', heard: '', error: "I didn't catch that. Try again." });
-      const reply = await chat(text, device, onStatus);
+      // the signal goes into the chat call (the orchestrator stops the turn); the race answers at once even if the chat does not look at it
+      if (ac.signal.aborted) return finish({ reply: '', stopped: true });   // ended while the words were still being heard
+      const gone = new Promise(resolve => ac.signal.addEventListener('abort', () => resolve(null), { once: true }));
+      const reply = await Promise.race([chat(text, device, onStatus, { ...extra, here: extra.here && TRIP_WORDS.test(text) ? extra.here : null }, ac.signal), gone]);
+      if (ac.signal.aborted) return finish({ reply: '', stopped: true });
       return finish({ reply: typeof reply === 'string' ? reply : '' });
     } catch (err) {
+      if (ac.signal.aborted) return finish({ reply: '', stopped: true });
       log(`phone: turn failed: ${String(err?.message || err).slice(0, 160)}`);
       return finish({ error: 'Something went wrong on the PC. Try again.' }, 500);
-    } finally { busy.delete(device.id); }
+    } finally { busy.delete(device.id); if (turns.get(device.id) === ac) turns.delete(device.id); }
+  }
+  // end the running turns of these device ids (null: all of them); returns how many were running
+  function abortTurns(ids = null) {
+    const want = ids == null ? null : new Set([...ids].map(String));
+    let n = 0;
+    for (const [id, ac] of turns) if ((!want || want.has(id)) && !ac.signal.aborted) { ac.abort('closed'); n++; }
+    return n;
   }
 
   // home weather as data for the native app; the text the alerts carry is the NWS's, shown as text only
@@ -241,7 +265,7 @@ function createPhoneServer({
       ok: w.ok,
       weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 12), days: (f.days || []).slice(0, 3), aqi: f.aqi || null } : null,
       alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
-      waiting: inboxOf(device)?.size() || 0,
+      waiting: inboxOf(device)?.size(device?.id) || 0,
       pc: pcNow,
       news: headlines,
       at: Date.now(),
@@ -371,7 +395,7 @@ function createPhoneServer({
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
   async function handle(req, res) {
-    const door = gate.check(req, { tiles: req.method === 'POST' && String(req.url).split('?')[0] === '/api/map' });
+    const door = gate.check(req, { tiles: req.method === 'POST' && String(req.url).split('?')[0] === '/api/map', paired: id => pairing.live?.(bearer(req), id) === true });
     if (door.slow) return json(res, 429, { error: 'slow down' });
     if (!door.ok) return refuse(res);
     const id = door.id;
@@ -483,9 +507,9 @@ function createPhoneServer({
         waiting.add(device.id);
         let gone = false;
         res.on('close', () => { gone = true; });
-        try { if (!inbox.size()) await inbox.wait(INBOX_WAIT_MS); } finally { waiting.delete(device.id); }
+        try { if (!inbox.size(device.id)) await inbox.wait(INBOX_WAIT_MS); } finally { waiting.delete(device.id); }
         if (gone) return undefined;   // the phone left: what arrived stays for its next ask
-        return json(res, 200, { items: inbox.take() });
+        return json(res, 200, { items: inbox.take(device.id) });
       }
       case '/api/unlock/start': {
         if (body.native === true) {
@@ -503,7 +527,10 @@ function createPhoneServer({
       }
       case '/api/lock': {
         const tok = bearer(req);
-        if (tok) pairing.endSession(tok);
+        // lock ends this phone's own running turn too (the session is looked up before it ends)
+        // even when the session has already expired: it only ever reaches the device that token belonged to
+        const lockedId = tok ? pairing.endSession(tok) : null;
+        if (lockedId && body.auto !== true) abortTurns([lockedId]);   // the PWA's automatic lock (idle or hidden) ends the session only: a slow answer still arrives on the next unlock
         return json(res, 200, { ok: true });
       }
       case '/api/chat': {
@@ -511,7 +538,7 @@ function createPhoneServer({
         if (!device) { gate.record(id, 'chat without a live session'); return json(res, 401, { error: 'locked' }); }
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text || text.length > TEXT_MAX) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX} characters` });
-        return runTurn(req, res, device, async () => text);
+        return runTurn(req, res, device, async () => text, { here: hereOf(body.here) });
       }
       case '/api/voice': {
         const device = pairing.session(bearer(req), id);
@@ -526,7 +553,7 @@ function createPhoneServer({
           if (heard && r.unsure) { line({ heard, unsure: true }); return null; }
           line({ heard });
           return heard;
-        });
+        }, { here: hereOf(body.here) });
       }
       case '/api/speak': {
         const device = pairing.session(bearer(req), id);
@@ -578,7 +605,7 @@ function createPhoneServer({
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
         const inbox = inboxOf(device);
-        return json(res, 200, { items: inbox ? inbox.take() : [] });
+        return json(res, 200, { items: inbox ? inbox.take(device.id) : [] });
       }
       case '/api/here': {
         if (!pairing.session(bearer(req), id)) return json(res, 401, { error: 'locked' });
@@ -628,9 +655,9 @@ function createPhoneServer({
     });
   }
 
-  function stop() { if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
+  function stop() { abortTurns(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
 
-  return { start, stop, handle, address: () => server?.address() ?? null };
+  return { start, stop, handle, abortTurns, address: () => server?.address() ?? null };
 }
 
 // base64 → Int16Array of 16 kHz mono PCM, or null (odd length, under 0.3 s or over the limit)

@@ -3,7 +3,8 @@
 // cards it is shown, and how its answer is merged with the rule result. Interpretation only RECOMMENDS groups:
 // risk:'confirm', taint, GUEST_TOOLS and the owner checks still decide what may run.
 //   gate(...)            sync: { call, why } - the cheap check that keeps simple commands model-free
-//   shortlist(...)       async: card ids most related to the text (embedding + lexical, lexical only without embed)
+//   meaning(...)         async: [group id, score][] by each group's closest phrasing (label, examples, skills/<id> phrasings)
+//   shortlist(...)       async: card ids most related to the text (meaning ranks when given, else embedding + lexical, lexical only without embed)
 //   resolveSelection(...) async: { action, groups, source, ask?, decline?, intent?, decision }
 const { createRanker } = require('./rank');
 const { selectGroups, MAX_GROUPS } = require('./select');
@@ -17,6 +18,11 @@ const SHORTLIST = 8;          // a catalog this size or smaller is shown whole
 const MULTI_MAX = 3;          // groups when the interpretation names several
 const ACT_MIN = 0.6;          // below this a write/external group asks instead of acting
 const EMBED_MS = 250;         // the embedding is a nicety: it never eats the interpreter's budget
+// Meaning routing (2026-12-07): a group whose closest phrasing scores >= SURE and leads the next group by >= LEAD is picked
+// without the model. Set on the owner's real turns: 0 wrong auto-picks on the 14 corrected turns, 2 of 277 on the rest.
+const SURE = 0.75;
+const LEAD = 0.04;
+const QUERY_MAX = 400;
 const RISKY = new Set(['write', 'external']);
 const ASK_TEXT = 'Could you tell me a bit more about what you would like me to do?';
 const QUOTED = /["“”]/;   // the request quotes someone: it may be about the words, not an order
@@ -67,33 +73,49 @@ function cardRanker(catalog) {
   return r;
 }
 
-const cardVecs = new WeakMap();   // catalog -> Promise<Map<id, vector>>; a failed embed is retried next turn
+const bankVecs = new WeakMap();   // embed fn -> WeakMap<catalog, Promise<{ ids, vecs }>>; a failed embed is retried next turn
 const cosine = (a, b) => { let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return x && y ? d / Math.sqrt(x * y) : 0; };
 const within = (p, ms) => { let t; return Promise.race([p, new Promise(res => { t = setTimeout(res, ms, null); })]).finally(() => clearTimeout(t)); };
 
-async function semantic(text, catalog, embed, ms) {
-  let vp = cardVecs.get(catalog);
+// The phrasing bank: per group its card line (label: summary), its card examples and its `phrasings` (skills/<id>/index.js),
+// one vector each. A group scores by its CLOSEST phrasing: one averaged card vector blurred a group that is asked for in many
+// ways (owner's real turns, 2026-12-07: top-8 recall 87% -> 90%; the 14 corrected turns all in the top 8).
+function bank(catalog) {
+  return catalog.groups.filter(g => g.id !== 'core').flatMap(g => {
+    const c = buildCard(g, null);
+    return [[g.id, `${c.label}: ${c.summary}`], ...c.examples.map(e => [g.id, e]), ...(g.phrasings || []).map(e => [g.id, e])];
+  });
+}
+
+// [id, closest-phrasing cosine][], best first; null when the embedding failed or missed `ms`.
+async function meaning(text, catalog, embed, ms) {
+  let byCat = bankVecs.get(embed);
+  if (!byCat) { byCat = new WeakMap(); bankVecs.set(embed, byCat); }
+  let vp = byCat.get(catalog);
   if (!vp) {
-    const gs = catalog.groups.filter(g => g.id !== 'core');
-    vp = Promise.resolve(embed(gs.map(g => { const c = buildCard(g, null); return `${c.label}: ${c.summary} ${c.examples.join('; ')}`; }), { role: 'doc' }))
-      .then(v => new Map(gs.map((g, i) => [g.id, v[i]])));
-    cardVecs.set(catalog, vp);
-    vp.catch(() => cardVecs.delete(catalog));
+    const rows = bank(catalog);
+    vp = Promise.resolve(embed(rows.map(r => r[1]), { role: 'doc' })).then(vecs => ({ ids: rows.map(r => r[0]), vecs }));
+    byCat.set(catalog, vp);
+    vp.catch(() => byCat.delete(catalog));
   }
-  const got = await within(Promise.all([vp, Promise.resolve(embed([String(text)], { role: 'query' })).then(v => v[0])]).catch(() => null), ms);
+  const got = await within(Promise.all([vp, Promise.resolve(embed([String(text).slice(0, QUERY_MAX)], { role: 'query' })).then(v => v[0])]).catch(() => null), ms);
   if (!got) return null;
-  const [vecs, q] = got;
-  return new Map([...vecs].map(([id, v]) => [id, cosine(q, v)]));
+  const [{ ids, vecs }, q] = got;
+  const best = new Map();
+  ids.forEach((id, i) => { const s = cosine(q, vecs[i]); if (!(best.get(id) >= s)) best.set(id, s); });
+  return [...best].sort((a, b) => b[1] - a[1]);
 }
 
 // Card ids ranked by relevance, at most `k` plus `keep` (rule and last-turn groups always stay in).
-async function shortlist(text, catalog, { embed, keep = [], k = SHORTLIST, embedMs = EMBED_MS } = {}) {
+// `ranked` (from meaning()) saves a second embedding when the caller already has one.
+async function shortlist(text, catalog, { embed, keep = [], k = SHORTLIST, embedMs = EMBED_MS, ranked: pre } = {}) {
   const ids = catalog.groups.map(g => g.id).filter(id => id !== 'core');
   const lex = new Map(cardRanker(catalog).rank(text).map(r => [r.name, r.score]));
   const top = Math.max(0, ...lex.values()) || 1;
   let sem = null;
-  if (typeof embed === 'function') { try { sem = await semantic(text, catalog, embed, embedMs); } catch { sem = null; } }
-  const score = id => (lex.get(id) || 0) / top + (sem ? Math.max(0, sem.get(id) || 0) : 0);
+  if (typeof embed === 'function' && !pre) { try { const r = await meaning(text, catalog, embed, embedMs); sem = r && new Map(r); } catch { sem = null; } }
+  // a turn that already has its meaning ranks is shortlisted by meaning alone (what was measured); otherwise lexical + meaning
+  const score = pre ? (m => id => m.get(id) || 0)(new Map(pre)) : id => (lex.get(id) || 0) / top + (sem ? Math.max(0, sem.get(id) || 0) : 0);
   const ranked = ids.map((id, i) => ({ id, i, s: score(id) })).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.id);
   const out = ranked.slice(0, k);
   for (const id of keep) if (ids.includes(id) && !out.includes(id)) out.push(id);
@@ -137,7 +159,34 @@ async function resolveSelection({ text, rule, history, lastGroups = [], hint, li
     const hit = clarify(text, { lastGroups });
     if (hit) { decision.status = 'rule'; decision.why = `clarify ${hit.kind} (not owner)`; return hit.kind === 'ask' ? { action: 'ask', groups: r, source: 'rule', ask: hit.reply, decision } : { action: 'decline', groups: r, source: 'rule', decline: hit.reply, decision }; }
   }
-  if (!g.call) return asRule();   // the simple-command path: no await on anything slow, no provider touch
+  // Meaning check (owner with a model only): the turn is compared with every group's phrasings, one embedding capped at 250 ms.
+  // It only RECOMMENDS groups, like the interpreter. A rule that meaning agrees with keeps today's path; a sure meaning pick on an
+  // unsure rule acts without the model; a sure rule goes to the model only when a SURE meaning disputes it (an unsure meaning
+  // must not add model calls to plain commands). A failed or slow embedding changes nothing.
+  let ranked = null;
+  let call = g.call;
+  if (owner === true && provider && typeof provider.constrain === 'function' && typeof embed === 'function') {
+    try { ranked = await meaning(text, catalog, embed, Math.min(EMBED_MS, budgetMs / 4)); } catch { ranked = null; }
+  }
+  if (ranked?.length) {
+    const ruleOwn = r.confidence === 'low' ? [] : ruleGroups.filter(id => id !== 'core');
+    const [top, s1] = ranked[0];
+    const sure = s1 >= SURE && s1 - (ranked[1]?.[1] ?? 0) >= LEAD;
+    decision.meaning = ranked.slice(0, 3).map(([id, s]) => ({ id, s: Math.round(s * 1000) / 1000 }));
+    if (r.confidence === 'high') {
+      if (sure && !ranked.slice(0, 2).some(([id]) => ruleOwn.includes(id))) { call = true; decision.why = `meaning disputes rule (${top})`; }
+    } else if (sure && !(RISKY.has(effectsOf(catalog, top)) && looksUnsure(text, lastGroups))) {
+      const ok = await within(usable(catalog, [top]), Math.max(1, budgetMs / 4));
+      if (ok?.length) {
+        // meaning's pick first; a medium rule's own picks stay loaded under the cap (meaning adds, it never drops a rule match)
+        const picked = [...new Set([top, ...ruleOwn])].slice(0, MAX_GROUPS);
+        const groups = withConf(['core', ...picked], 'medium');
+        Object.assign(decision, { gated: false, status: 'meaning', why: `meaning ${top} ${s1.toFixed(2)}`, finalGroups: [...groups] });
+        return { action: 'act', groups, source: sameSet(picked, ruleOwn) ? 'rule' : 'meaning', decision };
+      }
+    }
+  }
+  if (!call) return asRule();   // the simple-command path: no provider touch
 
   decision.gated = false;
   // the hand-written ask/decline rules answer an unmatched turn first, with no model call
@@ -149,7 +198,7 @@ async function resolveSelection({ text, rule, history, lastGroups = [], hint, li
   const prev = lastGroups.filter(id => id !== 'core' && catalog.ids.includes(id));
   let cat = catalog;
   if (catalog.ids.length - 1 > SHORTLIST) {
-    const ids = await shortlist(text, catalog, { embed, keep: [...ruleGroups.filter(id => id !== 'core'), ...prev], embedMs: Math.min(EMBED_MS, budgetMs / 4) });
+    const ids = await shortlist(text, catalog, { embed, keep: [...ruleGroups.filter(id => id !== 'core'), ...prev], embedMs: Math.min(EMBED_MS, budgetMs / 4), ranked });
     cat = view(catalog, ids);
   }
   const intent = await interpret({ text, history, lastGroups, hint, live, memory, catalog: cat, provider, budgetMs: Math.max(1, budgetMs - (now() - t0)), signal, hints, now });
@@ -193,4 +242,4 @@ async function resolveSelection({ text, rule, history, lastGroups = [], hint, li
   return { action: 'act', groups, source, intent, decision };
 }
 
-module.exports = { resolveSelection, gate, shortlist, looksUnsure, cosine, within, SHORTLIST, MULTI_MAX, ACT_MIN };
+module.exports = { resolveSelection, gate, shortlist, meaning, looksUnsure, cosine, within, SHORTLIST, MULTI_MAX, ACT_MIN, SURE, LEAD };

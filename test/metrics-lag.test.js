@@ -204,3 +204,25 @@ test('tools: analytics_summary topic lag answers about event loop lag; the defau
   assert.deepEqual(summary.params.properties.topic.enum, ['overview', 'lag']);
   m.close();
 });
+
+test('lag: a long stall is noted with the bus events just before it (names only, never text)', () => {
+  let t = T0, watch = null;
+  const logs = [];
+  const r = rig({ autostart: false, now: () => t, log: m => logs.push(m), watchFn: (fn, ms) => { watch = fn; assert.equal(ms, 250); return { unref() {} }; }, clearWatchFn: () => { watch = null; } });
+  r.lag.start();
+  t += 250; watch();
+  assert.equal(r.events.filter(e => e.k === 'stall').length, 0, 'an on-time tick is not a stall');
+  t += 240;   // the bus events come just before the next tick is due, then the loop blocks for 2 s
+  r.bus.emit('tool', { name: 'big_files', phase: 'start' });
+  r.bus.emit('log', { level: 'info', text: 'secret words' });
+  t += 10 + 2000; watch();
+  const st = r.events.filter(e => e.k === 'stall');
+  assert.equal(st.length, 1);
+  assert.equal(st[0].ms, 2000);
+  assert.equal(st[0].mode, 'idle');
+  assert.deepEqual(st[0].before, ['tool:big_files 10ms', 'log 10ms']);
+  assert.doesNotMatch(JSON.stringify(st) + logs.join(), /secret/);
+  assert.match(logs.join(), /event loop stalled 2000 ms; before it: tool:big_files/);
+  r.lag.stop();
+  assert.equal(watch, null, 'stop clears the watch timer');
+});

@@ -2,11 +2,27 @@ const { createYtLibraryTool, createYtPlayLibraryTool, createYtEditTool } = requi
 const { createMusicStatsTool } = require('../../tools/musicstats');
 const { own } = require('../util');
 
+// Other ways people ask for this area, for meaning-based routing (discover.js meaning()): synthetic, never real chat text.
+const PHRASINGS = [
+  'play my workout mix',
+  'what song have I played the most',
+  'play something from my library',
+  'start my favorites playlist',
+  'what have I been listening to lately',
+  'play my liked songs on shuffle',
+  'add this to my playlist',
+  'what are my top songs this month',
+  'give me an overview of my music',
+  'use your music stats',
+  'what have I been playing a lot',
+  'show my listening history',
+];
+
 function createGroup({ ytPlaylists, playLog } = {}) {
   const tools = [];
   if (ytPlaylists) tools.push(createYtLibraryTool({ playlists: ytPlaylists }), createYtPlayLibraryTool({ playlists: ytPlaylists }), createYtEditTool({ playlists: ytPlaylists }));
   if (playLog) tools.push(createMusicStatsTool({ playLog, playlistName: id => ytPlaylists?.titleOf?.(id) || null }));
-  return { id: 'ytmusic', label: 'YouTube Music library, playlists and listening stats', triggers: [
+  return { id: 'ytmusic', phrasings: PHRASINGS, label: 'YouTube Music library, playlists and listening stats', triggers: [
     { re: /\b(?:what (?:did|have) i (?:listen(?:ed)? to|play(?:ed)?)|(?:listen(?:ed)?|play(?:ed)?) (?:to )?(?:the )?most|top (?:songs|artists|tracks)|most (?:played|listened))\b|\bplay my [\w' ]{1,30}\b(?:mix|playlist|library|favou?rites)\b/i, w: 3 },
     { words: ['playlist', 'playlists', 'liked', 'listening', 'taste'], w: 3 },
     { re: /\badd (?:this|it|that|the current song|the song)(?: song)? to\b/i, w: 3 },

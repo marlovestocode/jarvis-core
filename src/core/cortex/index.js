@@ -31,7 +31,7 @@ function open({ file = ':memory:', log = () => {}, bus = null, embedder = null, 
   const { db } = opened;
 
   const sources = createSources(db, { now });
-  const vectors = createVectors(db, { dim: embedder?.dim || 256, model: embedder?.id || 'none' });
+  const vectors = createVectors(db, { dim: embedder?.dim || 256, model: embedder?.id || 'none', log });
   if (embedder) { try { vectors.markStaleIfModelChanged(); } catch (err) { log('cortex: ' + err.message); } }
   const edges = createEdges(db, { now });
   const maint = createMaintenance({ db, file, now, keep: backups, log, onWipe: () => vectors.trim() });

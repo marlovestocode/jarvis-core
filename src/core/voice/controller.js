@@ -159,7 +159,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     stripWake = false;
     ext = 0; held = null; during = null; clearTimer(contTimer);
     abortOp();
-    if (orchestrator.busy) orchestrator.stop(); // talking over JARVIS ends the reply it is writing
+    if (orchestrator.busy) orchestrator.stop({ local: true }); // talking over JARVIS ends the reply it is writing
     turn++;
     trace.reset();
     chunks = []; chunkMs = 0;
@@ -169,14 +169,14 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     held = null; during = null; clearTimer(contTimer);
     turn++;
     abortOp();
-    if (['Transcribing', 'Judging', 'AwaitingTurn', 'Speaking'].includes(top(from)) && orchestrator.busy) orchestrator.stop();
+    if (['Transcribing', 'Judging', 'AwaitingTurn', 'Speaking'].includes(top(from)) && orchestrator.busy) orchestrator.stop({ local: true });
     current = null;
     convo = null; epoch++; hotkeyTurn = false;
   }
 
   // ---- speaker verdict per conversation (config.speakerGate, and only once a voice is enrolled) ----
   // The wake utterance sets the conversation verdict (hotkey = owner); every later utterance can only lower it
-  // (owner > unsure > resident > family > guest). Too-short audio (null) or a model error keeps the verdict. In `block` mode a guest
+  // (owner > unsure > resident > family > guest). Too-short audio (null), a thrown check, or a strict check's model error keeps the verdict; a model error otherwise makes the voice 'unsure' (or 'guest' with several people enrolled). In `block` mode a guest
   // utterance is ignored; in `guest` mode it proceeds as a guest. Never carries words: the bus event has no text.
   const gateActive = () => !!(speaker && getConfig().speakerGate && speaker.enrolled());
   // the model call: NO_GATE, null (error / too short) or the speaker's answer. Applied by applyVerdict() when the result event is accepted.
@@ -186,7 +186,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
   }
   // -> { ignored, verdict (effective), raw (this utterance's own verdict, or null) }
   // `hotkey`: the utterance is still verified (so the profile learns) but its verdict changes nothing.
-  function applyVerdict(r, { strict = false, hotkey = false } = {}) {
+  function applyVerdict(r, { strict = false, hotkey = false, lenient = false } = {}) {
     if (r === NO_GATE) return { ignored: false, verdict: 'owner', raw: 'owner' };
     let raw = r ? (r.verdict === undefined ? (r.ok ? 'owner' : 'guest') : r.verdict) : null;
     if (r && strict && /^error/.test(r.reason || '')) raw = null;   // a strict check that failed on a model error says nothing about the voice
@@ -196,9 +196,12 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
       bus.emit('log', { level: 'info', text: `Ignored a voice that is not yours (match ${r.score}${r.threshold !== undefined ? ', needs ' + r.threshold : ''})` });
       return { ignored: true, verdict: convo ?? 'owner', raw };
     }
-    if (raw) {
-      if (convo === null || RANK[raw] > RANK[convo]) convo = raw;
-      if (raw !== 'owner') bus.emit('speaker', { ok: false, score: r.score, verdict: raw });
+    // a confident owner match on lenient audio (a barge-in with JARVIS's voice mixed in) comes back 'unsure' with ok:true: the owner for this turn,
+    // but `raw` stays 'unsure' so a spoken yes still cannot confirm a risky action. An unknown voice (ok:false) stays unsure.
+    const eff = lenient && r && r.ok === true && raw === 'unsure' ? 'owner' : raw;
+    if (eff) {
+      if (convo === null || RANK[eff] > RANK[convo]) convo = eff;
+      if (eff !== 'owner') bus.emit('speaker', { ok: false, score: r.score, verdict: eff });
     }
     return { ignored: false, verdict: convo ?? 'owner', raw };
   }
@@ -228,7 +231,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     spoken = '';
     const tts = pick('tts');
     const streaming = typeof tts?.createStream === 'function';
-    const t = tc = { my, tts, streaming, stream: null, splitter: streaming ? createSentenceSplitter({ minChars: 40 }) : null, text, off: null };
+    const t = tc = { my, tts, streaming, stream: null, splitter: streaming ? createSentenceSplitter({ minChars: 40 }) : null, text, off: null, released: false };
     // one listener for the turn: the reply's tokens come back as `token` events (timing, and sentences for a streaming engine)
     t.off = bus.on('token', ev => dispatch({ type: 'token', turn: my, text: ev.text }));
     let sending;
@@ -306,6 +309,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     bus.emit('wake', { text: said });
     if (STOP_WORDS.test(rest)) {                                    // "Jarvis, stop": now, mid-word
       bus.emit('log', { level: 'info', text: 'Stopped by voice: "' + said + '"' });
+      bus.emit('signal', { kind: 'stop', source: 'voice' });   // a count for metrics/signals.js; no words
       doCancel(PLAY);
       return 'Idle';
     }
@@ -321,7 +325,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
   function interruptNow(rest, v) {
     const my = ++turn;
     abortOp();
-    if (orchestrator.busy) orchestrator.stop();
+    if (orchestrator.busy) orchestrator.stop({ local: true });
     current = null;
     lastSend.then(() => dispatch({ type: 'settled', turn: my, text: rest, verdict: v }));
     return AWAIT;
@@ -341,7 +345,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
   // "Jarvis, <request>": the model stops writing, the sentence being spoken ends, then the request runs.
   function softInterrupt(rest, v) {
     const my = ++turn;                 // the old turn's async steps stand down
-    if (orchestrator.busy) orchestrator.stop();
+    if (orchestrator.busy) orchestrator.stop({ local: true });
     const handle = current;
     (async () => {
       try {
@@ -483,6 +487,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
 
     token({ text }, from) {
       trace.mark('first_token');                  // timing only (now: reply committed); works for non-streaming TTS too
+      if (tc) tc.released = true;   // the gate released this turn's reply (a failed turn's honest partial is spoken only then)
       if (!tc?.streaming) return undefined;
       let began = false;
       for (const s of tc.splitter.push(text)) began = feedText(s) || began;
@@ -490,7 +495,9 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     },
     sendDone({ res, turn: my }, from) {
       const t = tc;
-      if (res.error || res.stopped || !res.reply || !res.reply.trim()) {
+      // a failed turn whose reply went out through the gate (out of time or steps, with what was confirmed) speaks that, not the generic failure
+      const partial = !!(res.error && !res.stopped && t.released && res.reply?.trim());
+      if (!partial && (res.error || res.stopped || !res.reply || !res.reply.trim())) {
         if (t.stream) abortOp();
         // the orchestrator ended the turn's phase; presence leaves a voice turn's end to this controller: an error or stop only returns the orb to idle
         const quiet = !!(res.error || res.stopped);
@@ -551,7 +558,7 @@ function createVoiceController({ bus, orchestrator, engines, getConfig, getSessi
     windowResult({ said, cut, judge, r }) {
       let v = convo ?? 'owner';
       if (judge) {
-        const j = applyVerdict(r);
+        const j = applyVerdict(r, { lenient: true });
         if (j.ignored) return PLAY;
         v = j.verdict;
       }

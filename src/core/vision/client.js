@@ -15,7 +15,7 @@ const DEFAULT_Q = 'What is on the screen? Name the app, what the user seems to b
 const NO_MEMORY = /out of memory|unable to allocate|requires more (?:system )?memory|insufficient|cudaMalloc|failed to load|timed out waiting for llama-server/i;
 const NO_IMAGES = /does not support (?:images|vision)|image input/i;
 
-function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } = {}) {
+function createVisionClient({ getConfig, contextFor, fetch: fetchImpl, timeoutMs = 40000 } = {}) {
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const cfg = () => (getConfig().vision || {});
   const ollama = () => (getConfig().ollama || {});
@@ -28,9 +28,12 @@ function createVisionClient({ getConfig, fetch: fetchImpl, timeoutMs = 40000 } =
     if (!h) throw new Error('Ollama host must be local');
     const model = String(ollama().model || '');
     if (!model) throw new Error('No main model is set');
+    // the same num_ctx the chat provider sends for this model: a different one makes Ollama reload the main model on every look
+    let numCtx = 0;
+    try { numCtx = Number(contextFor?.(model.includes(':') ? model : model + ':latest')) || 0; } catch { /* no window known: send none, as before */ }
     const body = {
       model, stream: false, think: false, keep_alive: String(ollama().keepAlive || '30m'),
-      options: { temperature: 0.1, num_predict: Number(maxTokens) || Number(cfg().maxTokens) || 300 },
+      options: { temperature: 0.1, num_predict: Number(maxTokens) || Number(cfg().maxTokens) || 300, ...(numCtx > 0 ? { num_ctx: numCtx } : {}) },
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: String(question || '').trim().slice(0, 500) || fallback, images: [image.toString('base64')] },

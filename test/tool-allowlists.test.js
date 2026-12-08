@@ -1,11 +1,11 @@
 'use strict';
 // The remote and guest allowlists stay HAND-KEPT (a vault constraint; deriving them from contracts was deferred by the user).
 // This test only checks they are consistent with the real catalog and with each tool's contract. It never changes a list.
-// Read-only copies come from the registry (REMOTE_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS); the real tools come from the same
+// Read-only copies come from the registry (REMOTE_TOOL_NAMES, PHONE_ONLY_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS); the real tools come from the same
 // catalog the app builds (test/helpers/tool-deps.js stubs the host dependencies), so no main.js boot is needed.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { REMOTE_TOOL_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS } = require('../src/core/tools/registry');
+const { REMOTE_TOOL_NAMES, PHONE_ONLY_NAMES, GUEST_TOOL_NAMES, GUEST_TOOL_ARGS } = require('../src/core/tools/registry');
 const { toolContract } = require('../src/core/skills/toolcards');
 const { toolDeps } = require('./helpers/tool-deps');
 const { createTaskTools } = require('../src/core/tools/tasks');
@@ -25,6 +25,7 @@ const REMOTE_WRITE_ON_PURPOSE = {
   price_record: "records a price the owner says into the owner's own price book; owner-approved 2026-12-05",
   trip_plan: "plans the owner's own drive from the phone (the current plan in trips.json); owner-approved 2026-12-05",
   trip_cancel: "cancels the owner's own planned drive from the phone; owner-approved 2026-12-05",
+  vehicle_set: "sets the owner's own car (EPA MPG and tank lookup) from the paired phone only, never Discord; owner-approved 2026-12-06",
   more_skills: 'loads a skill group for this turn only; changes no state outside the turn',
 };
 // declared nothing, so toolContract fails closed to 'write' although the tool only reads (a contract gap, not an allowlist error)
@@ -52,7 +53,8 @@ test('no confirm-risk or needsClean tool is on either list', () => {
     for (const n of names) {
       const t = real.get(n);
       assert.notEqual(t.risk, 'confirm', `${n} is risk:confirm but on the ${label} list`);
-      assert.notEqual(t.needsClean, true, `${n} needs a clean turn but is on the ${label} list (a ${label} turn is tainted)`);
+      // the one exception: PHONE_ONLY tools, which run only on the paired phone's own turn that read nothing from outside (registry phoneClean)
+      if (!(label === 'remote' && PHONE_ONLY_NAMES.includes(n))) assert.notEqual(t.needsClean, true, `${n} needs a clean turn but is on the ${label} list (a ${label} turn is tainted)`);
     }
   }
 });

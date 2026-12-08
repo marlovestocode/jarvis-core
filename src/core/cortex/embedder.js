@@ -29,10 +29,14 @@ function createFakeEmbedder({ dim = 256, synonyms = {} } = {}) {
   };
 }
 
-// Ollama /api/embed on the local host only, on CPU (num_gpu 0, short keep_alive) so it holds no VRAM.
+// Ollama /api/embed on the local host only, on CPU (num_gpu 0) so it holds no VRAM. keep_alive is 10 minutes: with the old 30 s
+// almost every turn after a pause reloaded the model first, which missed tool discovery's 250 ms cap and fell back to the
+// lexical match. The cost is ~300 MB of RAM (not VRAM) while JARVIS is in use.
 // nomic-embed-text wants task prefixes (plan D11); dim > 0 truncates Matryoshka-style, dim 0 keeps the full vector.
 // Default 768 = full size: the 2026-11-11 quality run (scripts/cortex-quality.js) gave top-10 overlap 0.773 at 256, 0.823 at 384,
 // 0.855 at 512 and 0.993 at 768 (int8), against the 0.95 gate. Layer norm before truncation did not help.
+const EMBED_KEEP_ALIVE = '10m';
+
 function createOllamaEmbedder({ getConfig, fetch: fetchImpl, model = 'nomic-embed-text', dim = 768, timeoutMs = 30000 } = {}) {
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const host = () => {
@@ -54,7 +58,7 @@ function createOllamaEmbedder({ getConfig, fetch: fetchImpl, model = 'nomic-embe
 
   async function embed(texts, { signal, role = 'doc' } = {}) {
     const input = texts.map(t => (PREFIX[role] || PREFIX.doc) + String(t));
-    const j = await post('/api/embed', { model, input, options: { num_gpu: 0 }, keep_alive: '30s' }, signal);
+    const j = await post('/api/embed', { model, input, options: { num_gpu: 0 }, keep_alive: EMBED_KEEP_ALIVE }, signal);
     const rows = j?.embeddings;
     if (!Array.isArray(rows) || rows.length !== texts.length || rows.some(r => !Array.isArray(r) || !r.length || r.some(x => !Number.isFinite(x)))) throw new CortexError('embed_shape');
     return rows.map(r => (dim > 0 ? truncate(Float32Array.from(r), dim) : l2normalize(Float32Array.from(r))));

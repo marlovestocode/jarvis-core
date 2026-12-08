@@ -10,6 +10,8 @@ const { localOrigin } = require('../net/services');
 const DEFAULT_HOST = 'http://127.0.0.1:11434';
 const INFO_TTL = 30000;
 const DOWN_TTL = 3000;   // after a failed check, answer "not running" from memory this long instead of waiting out the timeout every turn
+const DEFAULT_NUM_CTX = 8192;  // the window when neither settings nor the Modelfile name one (Ollama's own default, 2048-4096, silently cuts the system prompt)
+const NUM_CTX_MIN = 2048, NUM_CTX_MAX = 131072;
 const DOWN_MAX = 30000;  // ...doubling with each consecutive failure up to this, so a long outage is not polled every 3 s
 const downTtl = n => Math.min(DOWN_MAX, DOWN_TTL * 2 ** Math.max(0, n - 1));
 
@@ -53,11 +55,24 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     }
     return h;
   };
-  const model = () => String(cfg().model || '');
-  const fastModel = () => String(cfg().fastModel || '');  // '' = quick chat on the main model
+  // Ollama lists an untagged model as "<name>:latest", so a configured bare name means that tag (and no other)
+  const tagged = n => n && !n.includes(':') ? n + ':latest' : n;
+  const model = () => tagged(String(cfg().model || ''));
+  const fastModel = () => tagged(String(cfg().fastModel || ''));  // '' = quick chat on the main model
   const auto = () => cfg().auto !== false;
   const keepAlive = () => String(cfg().keepAlive || '30m');
   const caches = new Map(); // host|model → { at, info }
+  // per model: what /api/show said about its window ({ modelfile, trained }), kept past the info TTL so one failed /api/show never changes
+  // the num_ctx we send (a different num_ctx makes Ollama reload the model)
+  const windows = new Map();
+  const cfgNumCtx = () => { const n = cfg().numCtx; return Number.isInteger(n) && n >= NUM_CTX_MIN && n <= NUM_CTX_MAX ? n : null; };
+  // ONE window per model: config, else the Modelfile's num_ctx, else 8192; never above what the model was trained for.
+  // Every chat / constrain / warm request for the model sends this same value; the orchestrator trims the prompt to it.
+  function numCtxOf(name) {
+    const w = windows.get(host() + '|' + name) || {};
+    const base = cfgNumCtx() ?? w.modelfile ?? DEFAULT_NUM_CTX;
+    return w.trained ? Math.min(base, w.trained) : base;
+  }
   let lastTags = null;      // names Ollama had at the last check
   let loadedNow = null;     // names of the models in VRAM at the last check (/api/ps), or null when unknown
   let lastModels = null;    // [{ name, size (billions of parameters), caps }]: the local chat models Ollama had at the last check
@@ -118,12 +133,17 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     }
     let show = null;
     try { show = await getJson('/api/show', { name }); } catch { /* tags data is enough */ }
-    const numCtx = show?.parameters?.match(/num_ctx\s+(\d+)/);
+    const mf = show?.parameters?.match(/num_ctx\s+(\d+)/);
+    // the architecture's own key first: a multimodal model can also list an encoder's ...context_length
+    const mi = show?.model_info || {};
+    const trainedKey = mi[mi['general.architecture'] + '.context_length'] != null ? mi['general.architecture'] + '.context_length' : Object.keys(mi).find(k => k.endsWith('.context_length'));
+    const trained = trainedKey && Number.isFinite(+show.model_info[trainedKey]) && +show.model_info[trainedKey] > 0 ? +show.model_info[trainedKey] : null;
+    if (show) windows.set(key, { modelfile: mf ? +mf[1] : null, trained });   // a failed /api/show leaves the last known answer
     const next = {
       at: Date.now(),
       info: {
         capabilities: entry.capabilities || show?.capabilities || [],
-        contextMax: numCtx ? +numCtx[1] : (entry.details?.context_length || undefined),
+        get contextMax() { return numCtxOf(name); },   // read live so a config change shows at once
         detail: [entry.details?.parameter_size, entry.details?.quantization_level].filter(Boolean).join(' '),
       },
     };
@@ -161,7 +181,12 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
       const resident = pick(pool.filter(m => can(m) && loadedNow?.has(m.name)));
       return resident ? resident.name : main;
     }
-    const best = pick(pool.filter(can)) || pick(pool.filter(m => m.name !== avoid && (!needTools || m.caps.includes('tools')))) || pick(pool.filter(m => m.name !== avoid));
+    const best = pick(pool.filter(can)) || pick(pool.filter(m => m.name !== avoid && (!needTools || m.caps.includes('tools'))));
+    // a tools turn is never handed to a model without tools (it would drop them silently): nothing is picked, and chat() says so (audit M2)
+    // ...except the model that just failed, when it is the only one with tools: retrying on it is the old behaviour and beats a false error
+    const self = !best && avoid ? lastModels.find(m => m.name === avoid && (!needTools || m.caps.includes('tools'))) : null;
+    if (self) return self.name;
+    if (!best && needTools && auto()) { log('ollama: no installed model supports tools for this turn'); return null; }
     if (!best) return main;
     if (!have || main === avoid || auto()) return best.name;
     return main;
@@ -193,14 +218,17 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     },
 
     resolveModel,
+    // the window (num_ctx) a model runs at: what every request for it sends; the orchestrator trims the prompt to the serving model's
+    contextFor: name => numCtxOf(name),
     health: () => ({ ...health }),
 
     // Is the model these hints would use already in the GPU? One look at /api/ps; it never loads anything and never names a model of its own
     // (the view summary, plan 22, calls the model only when this is true). Unknown (Ollama down, a non-local host, a missing model) is false.
     async resident(hints = {}) {
       try {
-        await info(resolveModel(hints || {}));                  // the installed models are known before the choice is made, as constrain() does it
+        await info(resolveModel(hints || {}) || model());       // the installed models are known before the choice is made, as constrain() does it
         const name = resolveModel(hints || {});
+        if (!name) return false;
         return ((await getJson('/api/ps')).models || []).some(m => m.name === name);
       } catch { return false; }
     },
@@ -213,7 +241,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
       try {
         for (const name of names) {
           try { await info(name); } catch (err) { if (err.code === 'MODEL_MISSING') continue; throw err; }
-          await getJson('/api/generate', { model: name, prompt: '', keep_alive: keepAlive() }).catch(() => {});
+          await getJson('/api/generate', { model: name, prompt: '', keep_alive: keepAlive(), options: { num_ctx: numCtxOf(name) } }).catch(() => {});
           loaded.push(name);
         }
         return { loaded };
@@ -228,9 +256,10 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
     async constrain({ messages, schema, signal, hints } = {}) {
       if (signal?.aborted) throw abortError();
       const name = resolveModel(hints || {});
+      if (!name) return null;
       let i;
       try { i = await info(name); } catch { return null; }
-      const body = { model: name, messages: mapMessages(messages || []), stream: false, format: schema, keep_alive: keepAlive(), options: { temperature: 0, num_predict: 300 } };
+      const body = { model: name, messages: mapMessages(messages || []), stream: false, format: schema, keep_alive: keepAlive(), options: { temperature: 0, num_predict: 300, num_ctx: numCtxOf(name) } };
       if (i.info.capabilities.includes('thinking')) body.think = false;
       const limit = AbortSignal.timeout(20000);
       let res;
@@ -245,6 +274,11 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
       if (signal?.aborted) throw abortError();
       let i = null;
       let name = resolveModel(hints || {});
+      if (!name) {
+        const err = new Error('No installed Ollama model supports tools. Pull one that does or pick another in settings.');
+        err.code = 'MODEL_MISSING';
+        throw err;
+      }
       try { i = await info(name); } catch (err) {
         if (err.code === 'MODEL_MISSING' && name !== model()) {   // fast model gone: use the main one
           name = model();
@@ -258,7 +292,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
       let sent = messages || [];
       // thinking asked for, but this model has no thinking mode: ask it to reason in the prompt instead
       if (auto() && hints && hints.think === true && !i.info.capabilities.includes('thinking')) sent = withReasoning(sent);
-      const body = { model: name, messages: mapMessages(sent), stream: true, keep_alive: keepAlive() };
+      const body = { model: name, messages: mapMessages(sent), stream: true, keep_alive: keepAlive(), options: { num_ctx: numCtxOf(name) } };   // the same value every time: a different one reloads the model
       const think = auto() && hints && typeof hints.think === 'boolean' ? hints.think : !!cfg().think;
       if (i.info.capabilities.includes('thinking')) body.think = think;
       if (tools?.length && i.info.capabilities.includes('tools')) {
@@ -288,20 +322,26 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
         for (;;) {
           if (signal?.aborted) throw abortError();
           const r = await reader.read();
-          if (r.done) break;
-          buf += dec.decode(r.value, { stream: true });
+          // at the end the last line may have no newline: add one so it is parsed like the rest
+          buf += r.done ? dec.decode() + '\n' : dec.decode(r.value, { stream: true });
           let nl;
           while ((nl = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, nl).trim();
             buf = buf.slice(nl + 1);
             if (!line) continue;
-            const j = JSON.parse(line);
+            let j;
+            // the stream cut mid-line leaves a half line at the end: report the early end below, not a JSON parse error
+            try { j = JSON.parse(line); } catch (err) { if (r.done) break; throw err; }
             if (j.error) throw new Error(j.error);
             const m = j.message || {};
             if (m.thinking) yield { type: 'reasoning', text: String(m.thinking) };
             if (m.content) yield { type: 'token', text: String(m.content) };
             for (const tc of m.tool_calls || []) {
-              yield { type: 'tool_call', id: `call${calls++}`, name: tc.function?.name, args: tc.function?.arguments || {} };
+              let args = tc.function?.arguments || {};
+              // some models send the arguments as a JSON string; one that does not parse becomes {} and the repair step fixes the call
+              if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+              if (!args || typeof args !== 'object') args = {};
+              yield { type: 'tool_call', id: `call${calls++}`, name: tc.function?.name, args };
             }
             if (j.done) {
               done = true;
@@ -311,6 +351,7 @@ function createOllamaProvider({ getConfig, fetch: fetchImpl, statusTimeoutMs = 4
               return;
             }
           }
+          if (r.done) break;
         }
         if (!done) throw new Error('Ollama stream ended early');
       } finally {

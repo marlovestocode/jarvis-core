@@ -18,6 +18,13 @@ test('tour stops: named places and surprises', () => {
   for (const s of tours.STOPS) assert.ok(/^[a-z]{2,20}$/.test(s.view) && s.facts.length && s.facts.every(f => f.length < 200), s.id);
 });
 
+// the tool is handed the user's whole sentence: "open Sky Lab" once came back "There is no Sky Lab view" and the model asked what Sky Lab was
+test('tour stops: a plain "open Sky Lab" or a whole surprise sentence picks a stop', () => {
+  for (const t of ['open Sky Lab', 'open skylab', 'Sky Lab', 'start sky lab please', 'take me somewhere amazing', 'give me a space tour']) assert.ok(tours.pick(t, () => 0), t);
+  assert.equal(tours.pick('open Sky Lab and fly me through the Orion Nebula').view, 'orion', 'a named stop still wins');
+  assert.equal(tours.pick('the planet Zorg'), null);
+});
+
 // ---- speech to a view and its settings ----
 test('openOf: a view and its settings from plain speech', () => {
   const cases = [
@@ -171,4 +178,19 @@ test('sky_lab is the space group\'s Sky Lab tool; its triggers and the router ta
   for (const s of ['take me somewhere amazing', 'give me a space tour', 'show me a black hole', 'close sky lab', 'watch Betelgeuse explode']) { assert.ok(TOUR.test(s) || LAB.test(s), s); assert.equal(route(s).tools, true, s); }
   for (const s of ['show me the sky in 10,000 BC', 'Betelgeuse on day 300', 'drop a 1 km rock on Dallas']) { assert.ok(LAB.test(s), s); assert.equal(route(s).tools, true, s); }
   assert.equal(TOUR.test('take me to Kenya') || LAB.test('take me to Kenya'), false);
+});
+
+// "open Sky Lab" tied the pc group's "open <app>" (4 each), so the match was only medium, the interpreter ran and asked
+// "do you mean the Sky Lab application?" or "set a timer?"; naming Sky Lab or its time machine must be a sure space match
+test('naming Sky Lab or the time machine is a sure space match, ahead of "open <app>" and "the time"', () => {
+  const { selectGroups, buildCatalog } = require('../src/core/skills');
+  const g = (id, triggers) => ({ id, label: id, triggers, tools: [{ name: id + '_tool' }] });
+  const pc = g('pc', require('../src/core/skills/pc').createGroup({}).triggers);   // the real triggers; the group has no tools without a pc dependency
+  const space = require('../src/core/skills/space').createGroup({ getConfig: () => ({}) });
+  const catalog = buildCatalog([{ id: 'core', label: 'core', triggers: [], tools: [{ name: 'time_now' }] }, pc, require('../src/core/skills/math').createGroup({}), space]);
+  for (const s of ['open Sky Lab', 'open skylab', 'take me to the time machine', 'open the sky time machine']) {
+    const picked = selectGroups(s, {}, catalog);
+    assert.equal(picked[1], 'space', s); assert.equal(picked.confidence, 'high', s);
+  }
+  assert.deepEqual(SL.openOf('take me to the time machine'), { view: 'sky', params: {} });
 });

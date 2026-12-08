@@ -9,6 +9,7 @@
   let session = null;
   let chats = [];
   let state = 'idle';
+  let waveRaf = 0, waveFill = '', waveFillFor = null;   // mic waveform loop (see drawWave)
   let providerReady = null;
   let live = null;        // { el, text } of the reply being streamed
   let renderQueued = false;
@@ -191,6 +192,7 @@
     stateEl.className = 'state ' + state;
     if (ev.detail && (state === 'error' || state === 'idle')) stateEl.textContent += ' · ' + ev.detail;
     micBtn.classList.toggle('on', state === 'listening');
+    kickWave();
     if (typeof ev.detail === 'string' && ev.detail.startsWith('Mic unavailable')) {
       micReason = ev.detail;
       micBtn.disabled = true;
@@ -255,7 +257,7 @@
         chip.classList.toggle('ready', !!ev.ready);
         break;
       case 'level':
-        if (ev.source === 'mic') { levels.push(Math.min(1, ev.rms * 6)); levels.shift(); }
+        if (ev.source === 'mic') { const v = Math.min(1, ev.rms * 6); levels.push(v); levels.shift(); if (v * 28 >= 2 || state === 'listening') kickWave(); }   // a quiet mic (wake word on) draws nothing new
         break;
       case 'mic':
         micBtn.disabled = !ev.ok;
@@ -280,20 +282,25 @@
   }
 
   // ---------- mic waveform ----------
+  // Drawn only while it moves: listening, or bars still falling. A flat, quiet wave stops the loop (the chat uses software
+  // rendering, so every frame is CPU), and a mic level or a state change starts it again. The color is read once per state.
+  function kickWave() { if (!waveRaf) waveRaf = requestAnimationFrame(drawWave); }
   function drawWave() {
+    waveRaf = 0;
     const w = 44, h = 28;
     wave.clearRect(0, 0, w, h);
-    const css = getComputedStyle(document.documentElement);
-    wave.fillStyle = state === 'listening' ? css.getPropertyValue('--accent') : css.getPropertyValue('--muted');
+    const listening = state === 'listening';
+    if (waveFillFor !== listening) { waveFill = getComputedStyle(document.documentElement).getPropertyValue(listening ? '--accent' : '--muted'); waveFillFor = listening; }
+    wave.fillStyle = waveFill;
     const bw = w / levels.length;
     levels.forEach((v, i) => {
       const bh = Math.max(2, v * h);
       wave.fillRect(i * bw + 0.5, (h - bh) / 2, Math.max(1, bw - 1), bh);
     });
-    if (state !== 'listening') for (let i = 0; i < levels.length; i++) levels[i] *= 0.85;
-    requestAnimationFrame(drawWave);
+    if (!listening) for (let i = 0; i < levels.length; i++) levels[i] *= 0.85;
+    if (listening || levels.some(v => v * h >= 2)) kickWave();   // under 2 px every bar is already drawn at its 2 px floor
   }
-  requestAnimationFrame(drawWave);
+  kickWave();
 
   window.jarvis.onShown(() => { text.focus(); reload(); });
   window.jarvis.status();

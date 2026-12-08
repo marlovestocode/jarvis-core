@@ -266,7 +266,8 @@ test('harness: stopAt stops the turn on that tool start event', async () => {
 
 // the turn queue (src/core/turn/queue.js) answers a send made during a turn: it takes the place of a turn that has only read, and waits for one that has started a write
 test('harness: a concurrent send during a read-only turn supersedes it: the first turn says nothing, the follow-up is answered with its own script', async () => {
-  const steps = [{ kind: 'user', text: 'what time is it exactly', script: { calls: [{ name: 'get_time' }], reply: 'done' }, concurrent: { text: 'and again', atToolStart: 'get_time', script: { reply: 'second answer' } } }];
+  // the reply answers rather than saying 'done': only get_time (a read) runs, so the claim guard would strip 'done' in the control run
+  const steps = [{ kind: 'user', text: 'what time is it exactly', script: { calls: [{ name: 'get_time' }], reply: 'It is noon.' }, concurrent: { text: 'and again', atToolStart: 'get_time', script: { reply: 'second answer' } } }];
   const seen = [];
   const { trace } = await run(scenario({ faults: { tools: { get_time: { 1: { kind: 'slow', ms: 100 } } } }, steps }), { onStep: (core, i, sid) => { seen.push(core.sessions.load(sid).messages.filter(m => m.role !== 'tool').map(m => `${m.role}:${m.content}`)); } });
   assert.equal(trace.error, undefined);
@@ -274,10 +275,10 @@ test('harness: a concurrent send during a read-only turn supersedes it: the firs
   assert.deepEqual(trace.turns[0].concurrent, { busy: false, error: null, outcome: 'superseded', reply: 'second answer' });
   assert.deepEqual([trace.turns[0].reply, trace.turns[0].result.superseded, trace.turns[0].result.stopped], ['', true, false]);
   assert.deepEqual(seen[0].filter(m => /^user:/.test(m)), ['user:what time is it exactly', 'user:and again'], 'the superseded message stays in the history');
-  assert.ok(seen[0].includes('assistant:second answer') && !seen[0].includes('assistant:done'));
+  assert.ok(seen[0].includes('assistant:second answer') && !seen[0].includes('assistant:It is noon.'));
   const { concurrent, ...alone } = steps[0];
   const control = await run(scenario({ steps: [alone] }));   // control: without the follow-up the same turn says its reply
-  assert.deepEqual([control.trace.turns[0].reply, control.trace.turns[0].result.superseded, control.trace.turns[0].concurrent], ['done', false, undefined]);
+  assert.deepEqual([control.trace.turns[0].reply, control.trace.turns[0].result.superseded, control.trace.turns[0].concurrent], ['It is noon.', false, undefined]);
 });
 
 test('harness: a concurrent send during a turn that started a write waits: the first turn completes, the follow-up is answered after it', async () => {
