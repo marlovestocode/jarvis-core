@@ -671,3 +671,127 @@ test('jarvis knows: a new unlock needs the fingerprint again; no memory on the P
     assert.strictEqual((await n.req('/api/memory', { token })).status, 503);
   } finally { n.done(); }
 });
+
+// ---- borrowing the phone mid-task (2026-12-08): a phone_ask step waits for the owner's answer on the phone (synthetic tools only)
+const { createTaskTools } = require('../src/core/tools/tasks');
+function phoneAskDeps() {
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'jphone-ask-'));
+  let t = 5_000_000;
+  const now = () => t;
+  const calls = [];
+  const store = createTaskStore({ dir: tdir, now });
+  const ask = createTaskTools({ runner: {} }).find(x => x.name === 'phone_ask');
+  const tools = {
+    resolves: () => true,
+    async run(name, args, ctx) {
+      calls.push({ name, args });
+      if (name === 'phone_ask') return { ok: true, text: await ask.run(args, ctx) };
+      return { ok: true, text: `${name} ok` };
+    },
+  };
+  const runner = createTaskRunner({ store, tools, now, detach: false, strict: false });
+  const tasks = { runner, store, confirm: null, acts: n => n !== 'look' };
+  return { tasks, runner, store, calls, tdir, advance: ms => { t += ms; }, rm: () => fs.rmSync(tdir, { recursive: true, force: true }) };
+}
+const phoneAction = (id, step, kind, x) => `task:${id}:${step}:phone:${crypto.createHash('sha256').update(kind + x).digest('hex').slice(0, 16)}`;
+const owner = { source: 'text', tainted: false };
+
+test('borrow the phone: the view shows the request; a code needs the fingerprint for that exact code', async () => {
+  const d = phoneAskDeps();
+  const s = await setup({ tasks: d.tasks });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const t = (await d.runner.start({ title: 'Bank login', steps: [{ tool: 'look' }, { tool: 'phone_ask', args: { kind: 'code', why: 'The bank texted a code', from: 'BANK' }, label: 'Get the code' }, { tool: 'type_code', args: { code: { $ref: 's2' } } }], turn: owner })).task;
+    const v = await s.req('/api/task', { body: { id: t.id }, token });
+    assert.strictEqual(v.json.status, 'awaiting_phone');
+    assert.strictEqual(v.json.needs, 'phone');
+    assert.deepStrictEqual(v.json.request, { step: 's2', kind: 'code', why: 'The bank texted a code', from: 'BANK', of: null, expires: 5_000_000 + 10 * 60000 });
+    const list = await s.req('/api/tasks', { token });
+    assert.strictEqual(list.json.tasks[0].status, 'awaiting_phone');
+    // bad answers are refused before any fingerprint
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'code', value: '12' }, token })).status, 400);
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'code', value: '12 345' }, token })).status, 400);
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'photo' }, token })).status, 400);
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'code', value: '123456' }, token })).status, 409);
+    const ask = await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'code', value: '123456' }, token });
+    assert.strictEqual(ask.json.action, phoneAction(t.id, 's2', 'code', '123456'), ask.text);
+    assert.ok(ask.json.confirm);
+    // a fingerprint for another code does not send this one
+    const wrong = await signedConfirm(s, phone, token, phoneAction(t.id, 's2', 'code', '999999'));
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'code', value: '123456', ...wrong }, token })).status, 401);
+    assert.ok(!d.calls.some(c => c.name === 'type_code'));
+    const c = await signedConfirm(s, phone, token, ask.json.action);
+    const ok = await s.req('/api/task/answer', { body: { id: t.id, step: 's2', kind: 'code', value: '123456', ...c }, token });
+    assert.strictEqual(ok.status, 200, ok.text);
+    assert.strictEqual(ok.json.ok, true);
+    assert.strictEqual(ok.json.task.status, 'done');
+    assert.strictEqual(d.calls.at(-1).args.code, '123456');
+    assert.strictEqual(ok.json.task.steps[1].result, 'Code received from the phone (6 digits)');
+  } finally { s.done(); d.rm(); }
+});
+
+test('borrow the phone: an expired request is refused; decline fails the task without a fingerprint', async () => {
+  const d = phoneAskDeps();
+  const s = await setup({ tasks: d.tasks });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const steps = [{ tool: 'phone_ask', args: { kind: 'ok', why: 'About to pay' } }, { tool: 'pay' }];
+    const t = (await d.runner.start({ title: 'Pay', steps, turn: owner })).task;
+    const ask = await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'ok' }, token });
+    assert.strictEqual(ask.json.action, phoneAction(t.id, 's1', 'ok', ''));
+    const c = await signedConfirm(s, phone, token, ask.json.action);
+    d.advance(30 * 60000 + 1);
+    const late = await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'ok', ...c }, token });
+    assert.strictEqual(late.status, 409, late.text);
+    assert.strictEqual(d.store.get(t.id).status, 'paused');
+    assert.ok(!d.calls.some(x => x.name === 'pay'));
+    const view = await s.req('/api/task', { body: { id: t.id }, token });
+    assert.strictEqual(view.json.needs, 'resume');
+    assert.strictEqual(view.json.request, null);
+
+    const t2 = (await d.runner.start({ title: 'Pay again', steps, turn: owner })).task;
+    assert.strictEqual((await s.req('/api/task/decline', { body: { id: t2.id, step: 's9' }, token })).status, 409);
+    const no = await s.req('/api/task/decline', { body: { id: t2.id, step: 's1' }, token });
+    assert.strictEqual(no.status, 200, no.text);
+    assert.strictEqual(no.json.task.status, 'failed');
+    assert.strictEqual(no.json.task.steps[0].result, 'He declined on the phone');
+    assert.ok(!d.calls.some(x => x.name === 'pay'));
+  } finally { s.done(); d.rm(); }
+});
+
+test('borrow the phone: a photo is described and saved with the task; a location is sent exact', async () => {
+  const d = phoneAskDeps();
+  const looked = [];
+  const s = await setup({ tasks: d.tasks, photo: async (img, q) => { looked.push(img.length); return 'A water meter reading 0042.\nMore words.'; } });
+  try {
+    const phone = softPhone();
+    const token = (await s.unlock(phone, await s.pair(phone))).json.token;
+    const t = (await d.runner.start({ title: 'Meter', steps: [{ tool: 'phone_ask', args: { kind: 'photo', why: 'The form needs the meter', of: 'the water meter' } }, { tool: 'upload', args: { file: { $ref: 's1' } } }], turn: owner })).task;
+    const v = await s.req('/api/task', { body: { id: t.id }, token });
+    assert.strictEqual(v.json.request.of, 'the water meter');
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(400)]);
+    const image = jpeg.toString('base64');
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'photo', image: 'notjpeg' }, token })).status, 400);
+    const ask = await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'photo', image }, token });
+    assert.strictEqual(ask.json.action, phoneAction(t.id, 's1', 'photo', crypto.createHash('sha256').update(jpeg).digest('hex')));
+    const c = await signedConfirm(s, phone, token, ask.json.action);
+    const ok = await s.req('/api/task/answer', { body: { id: t.id, step: 's1', kind: 'photo', image, ...c }, token });
+    assert.strictEqual(ok.json.task.status, 'done', ok.text);
+    assert.deepStrictEqual(looked, [jpeg.length]);
+    const file = path.join(d.tdir, t.id, 's1.jpg');
+    assert.deepStrictEqual(fs.readFileSync(file), jpeg);
+    assert.strictEqual(d.calls.at(-1).args.file, `${file}\nShows: A water meter reading 0042.`);
+
+    const l = (await d.runner.start({ title: 'Where', steps: [{ tool: 'phone_ask', args: { kind: 'location', why: 'Nearest store' } }, { tool: 'find', args: { at: { $ref: 's1' } } }], turn: owner })).task;
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: l.id, step: 's1', kind: 'location', lat: 91, lon: 0 }, token })).status, 400);
+    assert.strictEqual((await s.req('/api/task/answer', { body: { id: l.id, step: 's1', kind: 'location', lat: 'x', lon: 0 }, token })).status, 400);
+    const la = await s.req('/api/task/answer', { body: { id: l.id, step: 's1', kind: 'location', lat: 32.451234, lon: -99.7, acc: 12 }, token });
+    assert.strictEqual(la.json.action, phoneAction(l.id, 's1', 'location', '32.451234,-99.700000'));
+    const lc = await signedConfirm(s, phone, token, la.json.action);
+    const lok = await s.req('/api/task/answer', { body: { id: l.id, step: 's1', kind: 'location', lat: 32.451234, lon: -99.7, ...lc }, token });
+    assert.strictEqual(lok.json.task.status, 'done', lok.text);
+    assert.strictEqual(d.calls.at(-1).args.at, '32.451234,-99.7');
+  } finally { s.done(); d.rm(); }
+});

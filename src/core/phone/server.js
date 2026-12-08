@@ -71,10 +71,17 @@
 // after the owner taps Approve. A plan with any step that acts, and every waiting yes of a running task, also needs the fingerprint.
 //   POST /api/tasks                                { tasks: [{ id, title, status, hold, done, total, updated }] } newest first, at most 12
 //   POST /api/task { id }                          one task as a checklist: { id, title, status, hold, steps: [{ id, label, tool, status, acts, result }],
-//                                                  needs: 'plan' | 'step' | 'resume' | null, question }
+//                                                  needs: 'plan' | 'step' | 'resume' | 'phone' | null, question, request }
+//                                                  request: { step, kind, why, from, of, expires } while a phone_ask step waits on the phone (else null)
 //   POST /api/task/plan { text, here? }            a phone chat turn asked to plan the request with task_run (same answer as /api/chat)
 //   POST /api/task/approve { id, challenge?, signature? }   needs 'plan' or 'resume': runs it; needs 'step': answers the waiting question yes
 //   POST /api/task/pause { id }   /api/task/cancel { id }   stop it (no fingerprint: stopping never acts)
+//   POST /api/task/answer { id, step, kind, value?, image?, lat?, lon?, acc?, challenge?, signature? }   answers a phone_ask step (2026-12-08):
+//                                                  kind code (value: 3-10 of A-Z a-z 0-9 -), photo (image: a JPEG like /api/photo, described in one line and
+//                                                  saved with the task), location (lat, lon: kept exact, he approved sending it) or ok. Always needs the
+//                                                  fingerprint over action task:<id>:<step>:phone:<first 16 hex of sha256(kind + x)>, x = the code, the
+//                                                  photo's sha256 hex, "<lat>,<lon>" each with 6 decimals, or nothing for ok. Then the task runs on
+//   POST /api/task/decline { id, step }            the step fails and so does the task (no fingerprint: declining never acts)
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
@@ -94,7 +101,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { REFUSAL } = require('./gate');
-const { NEEDS_OK } = require('../brain/guard');
+const { NEEDS_OK, NEEDS_PHONE } = require('../brain/guard');
 const { rpOf } = require('./pairing');
 
 const HOST = '127.0.0.1';
@@ -104,13 +111,13 @@ const DRAIN_MAX = 3 * 1024 * 1024;
 const VOICE_RATE = 16000, VOICE_SEC = 30;
 const VOICE_BYTES = VOICE_RATE * 2 * VOICE_SEC;
 const PHOTO_BYTES = 1536 * 1024;
-const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024, '/api/errors': 256 * 1024 };
+const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/task/answer': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024, '/api/errors': 256 * 1024 };
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const SPEAK_MAX = 1200;
 const TEXT_MAX = 2000;
 // what a resident's phone gets for the owner's things (routines, the price book, the PC and Jarvis tiles)
 const NOT_HERE = 'That is not on this phone.';
-const OWNER_ONLY = new Set(['/api/tasks', '/api/task', '/api/task/approve', '/api/task/pause', '/api/task/cancel', '/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
+const OWNER_ONLY = new Set(['/api/tasks', '/api/task', '/api/task/approve', '/api/task/pause', '/api/task/cancel', '/api/task/answer', '/api/task/decline', '/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
 const MEMORY_OPEN_MS = 10 * 60000;   // "Jarvis knows" stays open this long after the fingerprint, from its last use
 const MEMORY_WHY = { empty: 'Write something first.', long: 'Keep it under 200 characters.', secret: 'That looks like a password, code or card number, so Jarvis will not keep it.',
   meta: 'That is about Jarvis, not about you, so he will not keep it.', incomplete: 'That sentence looks cut off. Finish it and try again.', full: 'His memory is full. Delete something first.',
@@ -343,12 +350,61 @@ function createPhoneServer({
   function taskView(task) {
     const q = waitingQuestion(task);
     const open = !['done', 'cancelled', 'failed', 'running'].includes(task.status);
-    const needs = task.hold && task.status === 'planned' ? 'plan' : q ? 'step' : open && task.status !== 'awaiting_confirm' ? 'resume' : null;
+    const asking = task.status === 'awaiting_phone' ? task.steps.find(s => s.phone) : null;
+    const needs = task.hold && task.status === 'planned' ? 'plan' : q ? 'step' : asking ? 'phone' : open && task.status !== 'awaiting_confirm' && task.status !== 'awaiting_phone' ? 'resume' : null;
+    const p = asking?.phone;
     return {
       id: task.id, title: clipText(task.title, 120), status: task.status, hold: !!task.hold, created: task.created, updated: task.updated,
       steps: task.steps.map(s => ({ id: s.id, label: clipText(s.label || '', 80), tool: s.tool, status: s.status, acts: tasks.acts(s.tool), asked: !!s.asked, result: s.result ? clipText(s.result.text, 400) : '', ok: s.result ? !!s.result.ok : null })),
       needs, question: q ? clipText(q.summary, 300) : null,
+      request: p ? { step: asking.id, kind: p.kind, why: clipText(p.why, 160), from: p.from ? clipText(p.from, 40) : null, of: p.of ? clipText(p.of, 60) : null, expires: p.expires } : null,
     };
+  }
+  // ---- borrowing the phone mid-task: the answer to a phone_ask step, signed with the fingerprint over exactly what is sent ----
+  const sha256 = v => require('node:crypto').createHash('sha256').update(v).digest('hex');
+  const CODE = /^[A-Za-z0-9-]{3,10}$/;
+  // { answer, x } for the runner and the fingerprint, or { why } when the body does not fit the kind
+  function phoneAnswer(kind, body) {
+    if (kind === 'code') {
+      const value = typeof body.value === 'string' ? body.value.trim() : '';
+      return CODE.test(value) ? { answer: { kind, value }, x: value } : { why: 'A code is 3 to 10 letters, digits or dashes.' };
+    }
+    if (kind === 'photo') {
+      const img = jpegOf(body.image, '/api/task/answer');
+      return img ? { answer: { kind, image: img }, x: sha256(img) } : { why: 'image must be a JPEG of at most 1.5 MB' };
+    }
+    if (kind === 'location') {
+      const { lat, lon } = body;
+      if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return { why: 'That location is not a real place.' };
+      return { answer: { kind, lat, lon }, x: `${lat.toFixed(6)},${lon.toFixed(6)}` };
+    }
+    return kind === 'ok' ? { answer: { kind }, x: '' } : { why: 'unknown kind' };
+  }
+  async function answerTask(p, body, device, id, rp, res, task) {
+    const tid = task.id;
+    const step = task.status === 'awaiting_phone' ? task.steps.find(s => s.phone) : null;
+    if (!step || String(body.step ?? '') !== step.id) return json(res, 409, { error: 'This task is not waiting for the phone there any more. Look again.', task: taskView(task) });
+    if (p === '/api/task/decline') {
+      const r = tasks.runner.declinePhone(tid, step.id);
+      log(`phone: task ${tid} step ${step.id} declined from ${device.name}`);
+      const now = loadTask(tid);
+      return json(res, 200, { ok: !!r.ok, text: clipText(r.text, 300), task: now ? taskView(now) : null });
+    }
+    const kind = String(body.kind ?? '');
+    if (kind !== step.phone.kind) return json(res, 400, { error: `This step asks for ${step.phone.kind}, not ${clipText(kind, 20) || 'nothing'}.` });
+    const a = phoneAnswer(kind, body);
+    if (a.why) return json(res, 400, { error: a.why });
+    const words = { code: `Send the code ${a.answer.value}`, photo: 'Send this photo', location: 'Send where you are', ok: 'Approve the next step' }[kind];
+    if (!confirmed(body, device, id, rp, res, `task:${tid}:${step.id}:phone:${sha256(kind + a.x).slice(0, 16)}`, `${words} to "${clipText(task.title, 50)}"`)) return undefined;
+    // a photo gets one plain line from the main local model, best effort: without it the step still has the saved file
+    if (kind === 'photo' && photo) {
+      try { a.answer.description = clipText(String(await photo(a.answer.image, 'Say in one plain line what this photo shows. Read any important number or text exactly.') || '').split('\n').find(x => x.trim()) || '', 200); } catch (err) { log(`phone: task photo not described: ${String(err?.message || err).slice(0, 80)}`); }
+    }
+    const r = await tasks.runner.answerPhone(tid, step.id, a.answer);
+    if (!r.accepted) return json(res, 409, { error: clipText(r.text, 300), task: (t => (t ? taskView(t) : null))(loadTask(tid)) });
+    log(`phone: task ${tid} step ${step.id} answered (${kind}) from ${device.name}`);
+    const now = loadTask(tid);
+    return json(res, 200, { ok: true, text: clipText(String(r.text || '').replace(NEEDS_OK, '').replace(NEEDS_PHONE, ''), 300), task: now ? taskView(now) : null });
   }
   // reads a task through the runner first, so a question that timed out shows as paused (status() reconciles and saves)
   const loadTask = tid => { if (!TASK_ID.test(tid)) return null; try { tasks.runner.status(tid); } catch { /* the read below still answers */ } return tasks.store.get(tid); };
@@ -356,7 +412,7 @@ function createPhoneServer({
   async function taskAction(p, body, device, id, rp, res) {
     if (!tasks) return json(res, 503, { error: 'Tasks are not available on the PC.' });
     if (p === '/api/tasks') {
-      const list = tasks.store.headers().slice(0, 12).map(h => { const t = h.status === 'awaiting_confirm' || h.status === 'planned' ? loadTask(h.id) : null; return { id: h.id, title: clipText(h.title, 120), status: t?.status || h.status, hold: !!t?.hold, done: h.done, total: h.total, updated: h.updated }; });
+      const list = tasks.store.headers().slice(0, 12).map(h => { const t = h.status === 'awaiting_confirm' || h.status === 'awaiting_phone' || h.status === 'planned' ? loadTask(h.id) : null; return { id: h.id, title: clipText(h.title, 120), status: t?.status || h.status, hold: !!t?.hold, done: h.done, total: h.total, updated: h.updated }; });
       return json(res, 200, { tasks: list });
     }
     const tid = String(body.id ?? '');
@@ -369,6 +425,7 @@ function createPhoneServer({
       const now = loadTask(tid);
       return json(res, 200, { ok: !!r.ok, text: clipText(r.text, 300), task: now ? taskView(now) : null });
     }
+    if (p === '/api/task/answer' || p === '/api/task/decline') return answerTask(p, body, device, id, rp, res, task);
     if (p !== '/api/task/approve') return json(res, 404, { error: 'not found' });
     const view = taskView(task);
     if (view.needs === 'step') {
@@ -630,7 +687,7 @@ function createPhoneServer({
       case '/api/lists': case '/api/list': case '/api/list/add': case '/api/list/remove': case '/api/list/clear':
       case '/api/list/usual': case '/api/list/suggest': case '/api/price': case '/api/price/stores':
       case '/api/receipt/read': case '/api/receipt/save': case '/api/receipt/undo':
-      case '/api/tasks': case '/api/task': case '/api/task/approve': case '/api/task/pause': case '/api/task/cancel':
+      case '/api/tasks': case '/api/task': case '/api/task/approve': case '/api/task/pause': case '/api/task/cancel': case '/api/task/answer': case '/api/task/decline':
       case '/api/trip': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
