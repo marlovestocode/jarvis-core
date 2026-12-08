@@ -270,7 +270,7 @@ fun Shell(state: AppState) {
                                 onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, modifier = Modifier.align(Alignment.TopCenter))
                             val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
                             TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
-                            Dock(tab, unread.keys, state.listening, onPick = pick, onMic = talk, modifier = Modifier.align(Alignment.BottomCenter))
+                            Dock(tab, unread.keys, state.listening, onPick = pick, onMic = talk, modifier = Modifier.align(Alignment.BottomCenter), level = { state.voice.level })
                         }
                     }
                 }

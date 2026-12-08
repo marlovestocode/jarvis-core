@@ -56,7 +56,7 @@ import kotlin.math.sin
 //   LineChart     one or more series (CPU, RAM, GPU history; a stock line) with a shared scrub readout
 //   TempRainChart the next hours: temperature curve coloured warm to cool over rain-chance bars
 //   ArcGauge      a 270° dial with lit ticks and a glowing tip (CPU, RAM, battery, air quality)
-//   DayRange      a day's low-to-high bar on the week's scale, coloured by temperature, with a "now" dot
+//   DayRange      a day's low-to-high bar on the week's scale, coloured by temperature, with a "now" dot and an optional normal band
 // Colour rules: green never appears (it only ever means OK); RAM is blue (RamSeries); hot or alerting values use Warn.
 
 data class ChartSeries(val name: String, val values: List<Float>, val color: Color, val fill: Boolean = false)
@@ -305,13 +305,19 @@ fun ArcGauge(frac: Float, value: String, label: String, modifier: Modifier = Mod
 
 /** A day's low..high on the week's [min]..[max] scale. The fill is the slice of a cool-to-warm ramp that the day covers. */
 @Composable
-fun DayRange(low: Int, high: Int, min: Int, max: Int, modifier: Modifier = Modifier, now: Int? = null, animate: Boolean = true) {
+fun DayRange(low: Int, high: Int, min: Int, max: Int, modifier: Modifier = Modifier, now: Int? = null, normalLow: Int? = null, normalHigh: Int? = null, animate: Boolean = true) {
     val p = LocalPalette.current
     val span = (max - min).coerceAtLeast(1).toFloat()
     val reveal = rememberReveal(Triple(low, high, min), animate)
     Canvas(modifier.semantics { contentDescription = "Low $low°, high $high°" }) {
         val h = 6.dp.toPx(); val y = center.y - h / 2
         drawRoundRect(p.line, Offset(0f, y), Size(size.width, h), CornerRadius(h / 2))
+        // the normal range for the date, as a taller faint band behind the day, so an unusual day stands out
+        if (normalLow != null && normalHigh != null) {
+            val nl = ((normalLow - min) / span * size.width).coerceIn(0f, size.width); val nh = ((normalHigh - min) / span * size.width).coerceIn(0f, size.width)
+            val bh = h * 2.4f
+            drawRoundRect(p.line2, Offset(nl, center.y - bh / 2), Size((nh - nl).coerceAtLeast(1f), bh), CornerRadius(bh / 2))
+        }
         val a = (low - min) / span * size.width; val b = (high - min) / span * size.width
         val mid = (a + b) / 2; val half = (b - a) / 2 * reveal
         val ramp = Brush.horizontalGradient(listOf(Vis.Cold, Vis.SunCore, Vis.Sun), 0f, size.width)
