@@ -71,7 +71,9 @@ const SEARCH_HEAD = /^(\d{1,2})\. (.*) \(([^()\s]+)\)$/;
 function sourcesOf(toolTexts = [], reply = '', max = 6) {
   const said = String(reply || '');
   const cited = new Set([...said.matchAll(/\[(\d{1,2})\]/g)].map(m => Number(m[1])));
-  const packs = [], found = [];
+  /** @typedef {{ n?: number, title: string, site: string, url: string }} Src */
+  /** @type {Src[][]} */ const packs = [];
+  /** @type {Src[]} */ const found = [];
   for (const t of toolTexts) {
     const text = String(t || '');
     if (text.startsWith('SOURCE DATA (web research:')) {
