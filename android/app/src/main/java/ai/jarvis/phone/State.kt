@@ -474,6 +474,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     suspend fun news(section: String): JSONObject = api.post("/api/news", JSONObject().put("section", section))
     /** A road or traffic map tile (PNG) from the PC's tile cache. */
     suspend fun mapTile(layer: String, z: Int, x: Int, y: Int): ByteArray = api.postBytes("/api/map", JSONObject().put("layer", layer).put("z", z).put("x", x).put("y", y))
+    /** The Weather page's radar (RadarArt.kt): frame times, storm cells and home. Home comes from the globe's pin when the answer has none. */
+    suspend fun radar(): JSONObject {
+        if (home == null) runCatching { api.post("/api/globe") }.getOrNull()?.optJSONObject("home")?.let { home = it.optDouble("lat") to it.optDouble("lon") }
+        return api.post("/api/radar")
+    }
+    /** One radar tile (transparent PNG) for frame time t, from the PC. */
+    suspend fun radarTile(t: Long, z: Int, x: Int, y: Int): ByteArray = api.postBytes("/api/map", JSONObject().put("layer", "radar").put("z", z).put("x", x).put("y", y).put("t", t))
     var tripLoaded by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)   // the last action's answer, shown briefly
     var acting by mutableStateOf<String?>(null)
