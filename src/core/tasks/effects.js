@@ -8,6 +8,7 @@ const READ_ONLY = new Set([
   'self_log', 'skills_list', 'music_stats', 'ytm_library', 'browser_tabs', 'browser_history_search',
   'browser_bookmark_search', 'browser_read_page', 'recall_chats', 'memory_about', 'find_song_by_lyric', 'get_lyrics',
   'analytics_summary',
+  'phone_ask',   // only asks the owner's phone; asking again after a restart is safe
 ]);
 
 const isReadOnly = name => READ_ONLY.has(name);

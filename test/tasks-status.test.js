@@ -8,7 +8,7 @@ const { TASK_TRANSITIONS, canTransition, setStatus } = require('../src/core/task
 const { createTaskStore } = require('../src/core/tasks/store');
 const { createTaskRunner } = require('../src/core/tasks/runner');
 
-const ALL = ['planned', 'running', 'paused', 'awaiting_confirm', 'interrupted', 'done', 'cancelled', 'failed'];
+const ALL = ['planned', 'running', 'paused', 'awaiting_confirm', 'awaiting_phone', 'interrupted', 'done', 'cancelled', 'failed'];
 
 test('transition table: every status has a row, targets are real statuses, done and cancelled are closed', () => {
   assert.deepEqual(Object.keys(TASK_TRANSITIONS).sort(), [...ALL].sort());

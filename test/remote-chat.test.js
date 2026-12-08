@@ -157,7 +157,7 @@ const REMOTE_TEXT = "Error: I don't do that over chat. Do it on the PC. This is 
 const ALLOWED = ['get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer', 'lookup_knowledge', 'read_article', 'web_search', 'web_open', 'news_headlines', 'get_weather', 'weather_alerts', 'weather_threat', 'sports_scores',
   'calculate', 'solve_equation', 'integrate', 'differentiate', 'statistics', 'convert_units', 'physics_constant', 'date_calc', 'get_lyrics', 'find_song_by_lyric',
   'recall_chats', 'memory_about', 'memory_list', 'list_show', 'list_add', 'list_remove', 'list_add_usual', 'list_price', 'price_check', 'price_record', 'trip_plan', 'trip_cancel', 'trip_status', 'trip_show', 'trip_history', 'commute_time', 'place_list', 'vehicle_show', 'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
-  'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status'];
+  'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status', 'phone_ask'];
 // tools that act on, or read, the owner's PC: these must stay refused over chat
 const MUST_DENY = ['open_app', 'close_app', 'focus_window', 'list_windows', 'find_files', 'open_path', 'move_files', 'delete_to_recycle_bin', 'set_system_volume', 'lock_screen', 'power', 'window_arrange', 'end_unresponsive_app',
   'clipboard_read', 'clipboard_write', 'clipboard_history', 'screenshot', 'screen_look', 'read_document', 'search_file_text', 'list_recent_files', 'copy_files', 'zip_files', 'browser_open_url', 'browser_read_page', 'browser_history_search',

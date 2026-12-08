@@ -5,6 +5,8 @@
 // A task runs detached: start/resume/replan return at once, the run has its own AbortController (control() aborts the running
 // step), and the end is announced through the proactive engine. Each tool call carries a step key taskId:stepId:attempt that the
 // action journal (tools/ledger.js) uses so a step never runs twice; a write that timed out is unknown and asks before it reruns.
+// A phone_ask step (tools/tasks.js) parks the task in awaiting_phone until the owner answers on the phone (answerPhone/declinePhone).
+// A code or a location he sends is kept in memory only: the file holds a redacted line, and $ref reads the real value from memory.
 /** @typedef {import('../types/tasks').Task} Task */
 /** @typedef {import('../types/tasks').Step} Step */
 /** @typedef {import('../types/tasks').StepInput} StepInput */
@@ -12,7 +14,7 @@
 /** @typedef {import('../types/tools').ToolTurn} ToolTurn */
 /** @typedef {{ turn?: ToolTurn, signal?: AbortSignal }} RunOpts */
 const { validatePlan, resolveRefs, check } = require('./plan');
-const { NEEDS_OK } = require('../brain/guard');
+const { NEEDS_OK, NEEDS_PHONE } = require('../brain/guard');
 const { fingerprint } = require('../pc/confirm');
 const { isReadOnly } = require('./effects');
 const { speakerReason } = require('../tools/speaker');
@@ -25,6 +27,11 @@ const LINE_CAP = 160;
 const MAX_REPLANS = 2;
 const SAY_CAP = 220;
 const FINISHED = ['done', 'cancelled', 'failed'];
+const PHONE_KINDS = ['code', 'photo', 'location', 'ok'];
+const CODE_TTL_MS = 10 * 60000;   // a texted code goes stale fast
+const ASK_TTL_MS = 30 * 60000;    // a photo, a location or an OK
+const SECRET_MS = 30 * 60000;     // how long a code or a location stays in memory after he sent it
+const CODE_RE = /^[A-Za-z0-9-]{3,10}$/;
 /** @param {{ status: string }} t */
 const isFinished = t => FINISHED.includes(t.status);
 // A failed task can still be replanned or cancelled; only done and cancelled are closed.
@@ -41,17 +48,41 @@ const clip = (s, n = LINE_CAP) => {
 /** @param {number} ms */
 const sleep = ms => (ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve());
 
-// Results of finished steps keyed by step id, the only source refs may read from.
-/** @param {Task} task @returns {Map<string, string>} */
-function doneResults(task) {
+// Results of finished steps keyed by step id, the only source refs may read from. A step whose answer is held in memory
+// (a code or a location from the phone) reads it through held; once it is gone the step has no result to reference.
+/** @param {Task} task @param {(task: Task, s: Step) => string | undefined} [held] @returns {Map<string, string>} */
+function doneResults(task, held = () => undefined) {
   const m = new Map();
-  for (const s of task.steps) if (s.status === 'done' && s.result) m.set(s.id, s.result.text);
+  for (const s of task.steps) {
+    if (s.status !== 'done' || !s.result) continue;
+    if (!s.secret) m.set(s.id, s.result.text);
+    else { const v = held(task, s); if (v !== undefined) m.set(s.id, v); }
+  }
   return m;
+}
+
+// What the phone is asked for, in the runner's own words (the model's why is never part of it).
+/** @param {Step['phone']} p */
+function kindWords(p) {
+  if (p?.kind === 'code') return 'the code texted to you';
+  if (p?.kind === 'photo') return p.of ? `a photo of ${clip(p.of, 60)}` : 'a photo';
+  if (p?.kind === 'location') return 'where you are';
+  return 'your OK for the next step';
+}
+
+// The parts of a run's turn that decide which tools later steps may use, kept on the request so an answer runs them the same way.
+/** @param {ToolTurn | undefined} turn */
+function runAsOf(turn) {
+  if (!turn || typeof turn !== 'object') return {};
+  /** @type {Record<string, any>} */
+  const o = {};
+  for (const k of ['source', 'speaker', 'channel', 'readOutside', 'tainted', 'person']) if (turn[k] !== undefined) o[k] = turn[k];
+  return o;
 }
 
 /** @param {Step} s */
 function stepLine(s) {
-  const mark = s.status === 'done' ? clip(s.result?.text) : s.status;
+  const mark = s.status === 'done' ? clip(s.result?.text) : s.status === 'pending' && s.phone ? 'waiting for your phone' : s.status;
   return `${s.id} ${s.tool}: ${mark}`;
 }
 
@@ -80,7 +111,7 @@ function reportFailed(task, step, why) {
  * @param {import('../types/tasks').TaskRunnerOptions} opts
  * @returns {import('../types/tasks').TaskRunner}
  */
-function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirmPending = () => null, onCancel = null, now = Date.now, log = () => {}, retryDelayMs = 0, canRetry = null, ledger = null, proactive = null, detach, strict }) {
+function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirmPending = () => null, onCancel = null, now = Date.now, log = () => {}, retryDelayMs = 0, canRetry = null, ledger = null, proactive = null, phoneNotify = null, detach, strict }) {
   // ledger and proactive may be an object or a getter (main.js builds them after the runner); none passed: the run still works
   /** @param {any} x */
   const dep = x => (typeof x === 'function' ? x() : x) || null;
@@ -145,6 +176,35 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   const aborts = new Map();  // id → the running task's own controller: control() aborts the step in flight
   /** @type {Map<string, Promise<TaskRunResult>>} */
   const runs = new Map();
+  /** @type {Map<string, { text: string, until: number }>} */
+  const secrets = new Map();   // taskId:stepId → a code or a location from the phone; never written to the store
+
+  /** @param {Task} task @param {Step} s */
+  function held(task, s) {
+    const k = toolId(task, s), e = secrets.get(k);
+    if (e && now() > e.until) { secrets.delete(k); return undefined; }
+    return e?.text;
+  }
+  /** @param {string} id */
+  const dropSecrets = id => { for (const k of secrets.keys()) if (k.startsWith(`${id}:`)) secrets.delete(k); };
+  // the first earlier step these args refer to whose phone answer is no longer in memory
+  /** @param {Task} task @param {unknown} args @returns {string | null} */
+  function lostSecret(task, args) {
+    /** @type {string | null} */
+    let lost = null;
+    /** @param {any} v */
+    const walk = v => {
+      if (lost || !v || typeof v !== 'object') return;
+      if (typeof v.$ref === 'string') {
+        const s = task.steps.find(x => x.id === v.$ref);
+        if (s?.status === 'done' && s.secret && held(task, s) === undefined) lost = s.id;
+        return;
+      }
+      for (const x of Object.values(v)) walk(x);
+    };
+    walk(args);
+    return lost;
+  }
 
   // An inline run follows the caller's signal; a detached one does not, so a finished turn cannot cancel the task.
   /** @param {AbortSignal | undefined} signal @param {AbortController} ac */
@@ -171,6 +231,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
         if (!detached) throw err;
         res = crashed(task, err);
       } finally { inFlight.delete(task.id); aborts.delete(task.id); stops.delete(task.id); unlink(); }
+      if (isFinished(task)) dropSecrets(task.id);
       if (detached) tell(task, res);
       return res;
     };
@@ -199,6 +260,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     if (task.status === 'done') return { text: `Your task ${name} is done.` };
     if (task.status === 'cancelled') return null;
     if (task.status === 'awaiting_confirm' && text.startsWith(NEEDS_OK)) return { text: `Your task ${name} needs your yes. ${text.slice(NEEDS_OK.length)}`, ask: true };
+    if (task.status === 'awaiting_phone' && text.startsWith(NEEDS_PHONE)) return { text: `Your task ${name} needs your phone: ${kindWords(task.steps.find(x => x.phone)?.phone)}.`, ask: true };
     if (task.status === 'failed') return { text: `${clip(text.split('\n')[0].replace(/^Task \S+ /, 'Your task '), SAY_CAP)} Tell me to replan it or cancel it.` };
     const unsure = task.steps.find(x => x.maybeRan === true);
     if (task.status === 'paused' && unsure) return { text: `Your task ${name} paused at ${unsure.id}: that step may already have run. Say "resume the task" and I will ask before running it again.` };
@@ -215,7 +277,8 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       const line = engine && announcement(task, res);
       if (!line) return;
       const step = task.steps.find(x => !settled(x));
-      engine.push({ kind: 'task', text: line.text, key: `task:${task.id}:${step?.id ?? 'end'}:${task.status}`, ...(line.ask && { ask: true }) });
+      const again = step?.phone ? `:${step.phone.asked}` : '';   // a request asked again after it expired is a new item
+      engine.push({ kind: 'task', text: line.text, key: `task:${task.id}:${step?.id ?? 'end'}:${task.status}${again}`, ...(line.ask && { ask: true }) });
     } catch (err) { log(`task ${task.id} announce failed: ${err?.message || err}`); }
   }
 
@@ -232,7 +295,9 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
       }
       // Results read so far may carry untrusted text into this step's args: no confirm tool from them.
       if ((turn?.tainted || task.tainted) && riskOf(step.tool) === 'confirm') return fail(task, step, turn?.tainted && speakerReason(turn) ? `${step.tool}: ${speakerReason(turn)}` : `${step.tool} needs the user's OK, and this task read untrusted content. Do that action directly with the user instead`);
-      const refs = resolveRefs(step.args, doneResults(task));
+      const gone = lostSecret(task, step.args);
+      if (gone) return fail(task, step, `the answer step ${gone} got from the phone was kept in memory only and is gone (the PC restarted, the task was paused, or 30 minutes passed). Replan to ask the phone again`);
+      const refs = resolveRefs(step.args, doneResults(task, held));
       if (!refs.ok) return fail(task, step, refs.text);
 
       step.status = 'running';
@@ -249,6 +314,11 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
         // The orchestrator's turn is shared by reference: later steps and the rest of the turn see the taint.
         if (turn && typeof turn === 'object') turn.tainted = true;
         task.tainted = true;
+      }
+      // only phone_ask itself can park a task for the phone: another tool's text that starts like it is just text
+      if (step.tool === 'phone_ask' && result.ok && text.startsWith(NEEDS_PHONE)) {
+        emit('tool', { id: toolId(task, step), name: step.tool, phase: 'end', ok: true });
+        return parkForPhone(task, step, text, turn, signal);
       }
       const awaiting = text.startsWith(NEEDS_OK);
       const verdict = awaiting ? { ok: false } : result.ok ? check(step.expect, result) : { ok: false, why: `the tool reported an error: ${clip(text, 200)}` };
@@ -289,6 +359,49 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     const err = persist(task);
     if (!err) emit('task', { id: task.id, step: null, status: 'done' });
     return { ok: !err, text: err || reportDone(task), task };
+  }
+
+  // A phone_ask step asked: the step waits as pending with its request, the task waits on the owner, and the phone hears about it
+  // (an inbox item and the content-free push ping). The answer comes through answerPhone or declinePhone.
+  /** @param {Task} task @param {Step} step @param {string} text @param {ToolTurn | undefined} turn @param {AbortSignal | undefined} signal @returns {TaskRunResult} */
+  function parkForPhone(task, step, text, turn, signal) {
+    /** @type {any} */
+    let req = null;
+    try { req = JSON.parse(text.slice(NEEDS_PHONE.length)); } catch { req = null; }
+    if (!req || !PHONE_KINDS.includes(req.kind) || typeof req.why !== 'string') return fail(task, step, 'phone_ask returned a request the runner cannot read');
+    step.status = 'pending';
+    step.result = null;
+    if (signal?.aborted || stops.has(task.id)) {   // paused or cancelled while it asked: nothing goes to the phone
+      set(task, stops.get(task.id) || 'paused', 'stop');
+      const err = persist(task);
+      if (!err) emit('task', { id: task.id, step: step.id, status: task.status });
+      return { ok: false, text: err || `Task ${task.id} ${task.status} before ${step.id}. ${describe(task)}`, task };
+    }
+    const t0 = now();
+    step.phone = {
+      kind: req.kind, why: clip(req.why, 160), from: req.kind === 'code' && req.from ? clip(req.from, 40) : null, of: req.kind === 'photo' && req.of ? clip(req.of, 60) : null,
+      asked: t0, expires: t0 + (req.kind === 'code' ? CODE_TTL_MS : ASK_TTL_MS), runAs: runAsOf(turn),
+    };
+    set(task, 'awaiting_phone', 'needs the phone');
+    const err = persist(task);
+    if (err) return { ok: false, text: err, task };
+    emit('task', { id: task.id, step: step.id, status: 'awaiting_phone' });
+    try { phoneNotify?.({ kind: 'task-phone', text: `${clip(task.title, 80)}: needs your phone` }); } catch (e) { log(`task ${task.id} phone notify failed: ${e?.message || e}`); }
+    return { ok: false, text: `${NEEDS_PHONE}Task ${task.id} "${task.title}" is waiting for ${kindWords(step.phone)} on the phone. Answer it on the phone's Agent screen.`, task };
+  }
+
+  // An awaiting_phone task whose request ran out (or was lost) is paused, the request cleared and its held answers dropped.
+  // Returns true when it expired just now. Resuming runs the phone_ask step again, which asks again.
+  /** @param {Task | null} task */
+  function expirePhone(task) {
+    if (task?.status !== 'awaiting_phone' || inFlight.has(task.id)) return false;
+    const step = task.steps.find(s => s.phone);
+    if (step && now() <= step.phone.expires) return false;
+    if (step) delete step.phone;
+    dropSecrets(task.id);
+    set(task, 'paused', step ? 'phone request expired' : 'phone request lost');
+    if (!persist(task)) emit('task', { id: task.id, step: step?.id ?? null, status: 'paused' });
+    return true;
   }
 
   // The call lost its outcome. The registry journals a timeout itself; a cut-off call or a tool runner without a journal does not,
@@ -335,6 +448,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   // the question was answered elsewhere, timed out or dropped, and the task is paused.
   /** @param {Task | null} task */
   function reconcile(task) {
+    if (task?.status === 'awaiting_phone') { expirePhone(task); return task; }
     if (task?.status !== 'awaiting_confirm') return task;
     const p = pendingAction();
     const asked = task.steps.find(s => s.asked);
@@ -354,13 +468,18 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
   // The status a task has once a stale question is cleared: only an awaiting task needs its file.
   /** @param {import('../types/tasks').TaskHeader} h */
-  const liveStatus = h => (h.status === 'awaiting_confirm' ? reconcile(store.get(h.id))?.status ?? h.status : h.status);
+  const liveStatus = h => (h.status === 'awaiting_confirm' || h.status === 'awaiting_phone' ? reconcile(store.get(h.id))?.status ?? h.status : h.status);
 
-  // Only one task may wait on the user's answer at a time.
+  // Only one task may wait on the user's answer at a time: a yes, or an answer on the phone.
   /** @param {string} [exceptId] */
   function blocker(exceptId) {
-    const t = heads().find(x => x.id !== exceptId && liveStatus(x) === 'awaiting_confirm');
-    return t ? `Task ${t.id} "${t.title}" is waiting for your answer. Answer it or cancel that task first.` : null;
+    for (const t of heads()) {
+      if (t.id === exceptId) continue;
+      const s = liveStatus(t);
+      if (s === 'awaiting_confirm') return `Task ${t.id} "${t.title}" is waiting for your answer. Answer it or cancel that task first.`;
+      if (s === 'awaiting_phone') return `Task ${t.id} "${t.title}" is waiting for your answer on the phone. Answer it there or cancel that task first.`;
+    }
+    return null;
   }
 
   /** @param {{ title?: string, steps?: unknown, turn?: ToolTurn, sessionId?: string, signal?: AbortSignal, hold?: boolean }} [o] @returns {Promise<TaskRunResult>} */
@@ -412,6 +531,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     if (task.status === 'done' || task.status === 'cancelled') return { refusal: `Task ${id} is already ${task.status}.`, task };
     if (inFlight.has(id)) return { refusal: `Task ${id} is already running.`, task };
     if (task.status === 'awaiting_confirm') return { refusal: `Task ${id} is waiting for your answer: say yes or no.`, task };
+    if (task.status === 'awaiting_phone') return { refusal: `Task ${id} is waiting for your phone: answer it on the phone's Agent screen, or cancel the task.`, task };
     const busy = blocker(id);
     return busy ? { refusal: busy, task } : { task };
   }
@@ -473,6 +593,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     const task = reconcile(store.get(id));   // a stale question is not this task's: cancelling must not clear another
     if (!task) return { ok: false, text: `No task ${id}.` };
     if (to === 'paused' ? isFinished(task) : isClosed(task)) return { ok: false, text: `Task ${id} is already ${task.status}; nothing to ${to === 'paused' ? 'pause' : 'cancel'}.` };
+    dropSecrets(id);   // a code or a location he sent does not outlive a pause or a cancel
     if (inFlight.has(id)) {
       stops.set(id, to);
       aborts.get(id)?.abort(Object.assign(new Error(`task ${to}`), { name: 'AbortError' }));
@@ -480,6 +601,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     }
     if (to === 'paused' && task.status === 'paused') return { ok: true, text: `Task ${id} is already paused.` };
     const wasAwaiting = task.status === 'awaiting_confirm';
+    for (const s of task.steps) delete s.phone;   // a phone request of a paused or cancelled task is no longer answerable
     set(task, to, 'user');
     const err = persist(task);
     if (!err) emit('task', { id, step: null, status: to });
@@ -551,6 +673,66 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
     persist(task);
   }
 
+  // The owner's answer from the phone (phone/server.js /api/task/answer, after his fingerprint). Checks it is the request the step
+  // waits on and still fresh, settles the step and runs the rest of the task the way the run that asked would have.
+  // answer: { kind, value? (code), lat?, lon? (location), image? (photo: a JPEG Buffer), description? (photo: one line about it) }
+  /** @param {string} id @param {string} stepId @param {import('../types/tasks').PhoneAnswer} [answer] @returns {Promise<TaskRunResult & { accepted?: boolean, expired?: boolean }>} */
+  async function answerPhone(id, stepId, answer = /** @type {any} */ ({})) {
+    const task = store.get(id);
+    if (!task) return { ok: false, text: `No task ${id}.` };
+    if (expirePhone(task)) return { ok: false, expired: true, text: `That request expired, so task ${id} is paused. Resume it to ask the phone again.` };
+    const step = task.steps.find(s => s.id === stepId);
+    if (task.status !== 'awaiting_phone' || !step?.phone) return { ok: false, text: `Task ${id} is not waiting for the phone at ${stepId}.` };
+    if (inFlight.has(id)) return { ok: false, text: `Task ${id} is already running.` };
+    const p = step.phone;
+    if (answer?.kind !== p.kind) return { ok: false, text: `Step ${stepId} asked for ${kindWords(p)}.` };
+    let text = '', secret = null;
+    if (p.kind === 'code') {
+      const v = String(answer.value ?? '').trim();
+      if (!CODE_RE.test(v)) return { ok: false, text: 'A code is 3 to 10 letters, digits or dashes.' };
+      secret = v;
+      text = `Code received from the phone (${v.length} ${/^\d+$/.test(v) ? 'digits' : 'characters'})`;
+    } else if (p.kind === 'location') {
+      const { lat, lon } = answer;
+      if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return { ok: false, text: 'That location is not a real place.' };
+      secret = `${lat},${lon}`;
+      text = 'Location received from the phone';
+    } else if (p.kind === 'photo') {
+      const img = answer.image;
+      if (!Buffer.isBuffer(img) || img.length < 100 || img[0] !== 0xff || img[1] !== 0xd8 || img[2] !== 0xff) return { ok: false, text: 'The photo must be a JPEG.' };
+      let file;
+      try { file = store.saveFile(id, `${step.id}.jpg`, img); } catch (err) { return { ok: false, text: `Could not save the photo: ${err.message}` }; }
+      const about = clip(answer.description, 200);
+      text = about ? `${file}\nShows: ${about}` : file;
+      if (about) task.tainted = true;   // a model's words about a photo are outside text
+    } else text = 'Approved on the phone';
+    const runAs = p.runAs;
+    delete step.phone;
+    step.status = 'done';
+    step.result = { ok: true, text, t: now() };
+    if (secret != null) { secrets.set(toolId(task, step), { text: secret, until: now() + SECRET_MS }); step.secret = true; } else delete step.secret;
+    emit('task', { id, step: step.id, status: 'done' });
+    const res = await begin(task, { turn: runTurn(runAs && typeof runAs === 'object' ? { ...runAs } : undefined, task) }, `Got the answer from the phone for task ${id}: ${task.title}.`);
+    return { ...res, accepted: true };
+  }
+
+  // He tapped Decline on the phone: the step fails and so does the task (replan or cancel as usual). Nothing is sent.
+  /** @param {string} id @param {string} stepId @returns {{ ok: boolean, text: string }} */
+  function declinePhone(id, stepId) {
+    const task = reconcile(store.get(id));
+    if (!task) return { ok: false, text: `No task ${id}.` };
+    const step = task.steps.find(s => s.id === stepId);
+    if (task.status !== 'awaiting_phone' || !step?.phone) return { ok: false, text: `Task ${id} is not waiting for the phone at ${stepId}.` };
+    delete step.phone;
+    step.status = 'failed';
+    step.result = { ok: false, text: 'He declined on the phone', t: now() };
+    set(task, 'failed', 'declined on the phone');
+    dropSecrets(id);
+    const err = persist(task);
+    if (!err) emit('task', { id, step: step.id, status: 'failed' });
+    return { ok: !err, text: err || reportFailed(task, step, 'he declined on the phone') };
+  }
+
   function active() {
     const t = heads().find(x => !isFinished(x));
     return t ? { id: t.id, title: t.title, status: t.status, done: t.done, total: t.total } : null;
@@ -569,7 +751,7 @@ function createTaskRunner({ store, tools, bus, riskOf = () => undefined, confirm
   }
 
   return {
-    start, resume, replan, status, onConfirmResolved, onConfirmReasked, active, current, lastFinished, describe, execute,
+    start, resume, replan, status, onConfirmResolved, onConfirmReasked, active, current, lastFinished, describe, execute, answerPhone, declinePhone,
     idle: () => Promise.allSettled([...runs.values()]).then(() => undefined),   // every run in progress has stopped
     pause: id => control(id, 'paused'),
     cancel: id => control(id, 'cancelled'),

@@ -50,6 +50,7 @@ const REMOTE_TOOLS = new Set([
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
   'task_run', 'task_control',   // agent mode from the phone (PHONE_ONLY; owner-approved 2026-12-08): a plan waits as a checklist until the owner taps Approve; its steps still run under this list
+  'phone_ask',   // a task step that asks the owner's own phone for a code, photo, location or OK, sent only after his fingerprint; refuses outside a task (owner asked 2026-12-08)
 ]);
 // Household turns (turn.speaker 'household', turn.person: a resident such as Mom on her own paired phone; owner-approved 2026-12-05, plan
 // docs/superpowers/plans/2026-12-05-phone-resident.md) are DEFAULT DENY with their own list: public lookups, math, lyrics, and her OWN lists,
