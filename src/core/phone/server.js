@@ -84,6 +84,12 @@
 //   POST /api/memory/forget { id }                 deletes one thing he knows
 //   POST /api/memory/approve { id, text? }  /api/memory/reject { id }   a guess from past chats: keep it (as written, or fixed) or drop it
 //   POST /api/memory/add { text }                  "remember that…" typed on the phone
+// StockMan at a glance (owner only, 2026-12-08): the paper-trading sandbox's status, today's result and the kill switch (stockman/jarvis/glance.js).
+// A resident's phone gets 403 here and nothing about StockMan on its widget. Flipping the kill switch needs a fresh fingerprint (owner OK 2026-12-08,
+// both ways): the action is 'stockman:pause' or 'stockman:resume'. Paper money only.
+//   POST /api/stockman                             { glance, canSwitch } (glance.js buildGlance shape)
+//   POST /api/stockman/switch { on, challenge?, signature? }   on: false pauses paper orders (kill switch on), true resumes them → { ok, text, glance }
+//   /api/widget also carries { stockman } for the owner: status, mode, equity, today, positions, market open (glance.js widgetGlance)
 // A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
 // her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
 // are refused (403) or left out. Her panic button ends her own sessions only.
@@ -96,6 +102,7 @@ const os = require('node:os');
 const { REFUSAL } = require('./gate');
 const { NEEDS_OK } = require('../brain/guard');
 const { rpOf } = require('./pairing');
+const { widgetGlance } = require('../stockman/jarvis/glance');
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47820;
@@ -118,6 +125,7 @@ const MEMORY_WHY = { empty: 'Write something first.', long: 'Keep it under 200 c
 const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
 const NEWS_WIDGET_MS = 10 * 60000;   // the widgets' headlines: the feeds are read at most this often
+const STOCKMAN_MS = 60000;   // StockMan's glance is read from the engine at most this often (the card can ask for a fresh one)
 const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
 
 const STATIC = new Map([
@@ -153,6 +161,7 @@ function createPhoneServer({
   errors = null,
   memory = null,
   tasks = null,
+  stockman = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
@@ -295,8 +304,21 @@ function createPhoneServer({
     newsCache = { sections: names, section: text(n.section, 40), items: n.items.slice(0, 8).map(story), more: rest.filter(r => r.items.length), at: Date.now() };
     return newsCache;
   }
+  // StockMan at a glance (owner only): one read of the engine's dashboard shared by the card and the widget for a minute
+  let stockCache = null;
+  async function stockGlance(maxAge = STOCKMAN_MS) {
+    if (!stockman) return null;
+    if (stockCache && Date.now() - stockCache.at < maxAge) return stockCache.glance;
+    const glance = await stockman.glance();
+    stockCache = { at: Date.now(), glance };
+    return glance;
+  }
+  async function widgetStock(device) {
+    if (!stockman || device?.role === 'resident') return null;
+    try { return widgetGlance(await stockGlance()); } catch { return null; }
+  }
   async function widgetData(device) {
-    const [w, pcNow, headlines] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device)]);
+    const [w, pcNow, headlines, stock] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device), widgetStock(device)]);
     const f = w.forecast;
     return {
       ok: w.ok,
@@ -305,6 +327,7 @@ function createPhoneServer({
       waiting: inboxOf(device)?.size(device?.id) || 0,
       pc: pcNow,
       news: headlines,
+      stockman: stock,
       at: Date.now(),
     };
   }
@@ -636,6 +659,26 @@ function createPhoneServer({
         if (!device) return json(res, 401, { error: 'locked' });
         try { return await action(p, body, device, id, rp, res); }
         catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
+      case '/api/stockman': case '/api/stockman/switch': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!stockman) return json(res, 503, { error: 'StockMan is not available on the PC.' });
+        const canSwitch = typeof stockman.pause === 'function' && typeof stockman.resume === 'function';
+        try {
+          if (p === '/api/stockman') return json(res, 200, { glance: await stockGlance(body.fresh === true ? 5000 : STOCKMAN_MS), canSwitch });
+          if (!canSwitch) return json(res, 403, { error: 'Paper orders cannot be switched from the phone.' });
+          if (typeof body.on !== 'boolean') return json(res, 400, { error: 'Pause or resume?' });
+          const action = body.on ? 'stockman:resume' : 'stockman:pause';
+          if (!confirmed(body, device, id, rp, res, action, body.on ? "Switch StockMan's paper orders back on" : "Stop StockMan's paper orders now")) return undefined;
+          const r = await (body.on ? stockman.resume() : stockman.pause());
+          log(`phone: StockMan paper orders ${body.on ? 'resumed' : 'paused'} from ${device.name}${r?.ok ? '' : ' (failed)'}`);
+          stockCache = null;
+          let glance = null;
+          try { glance = await stockGlance(); } catch { /* the switch itself is the answer */ }
+          return json(res, 200, { ok: !!r?.ok, text: String(r?.text || '').slice(0, 200), glance });
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 502, { error: 'StockMan did not answer. Try again.' }); }
       }
       case '/api/memory': case '/api/memory/edit': case '/api/memory/forget': case '/api/memory/approve': case '/api/memory/reject': case '/api/memory/add': {
         const token = bearer(req);

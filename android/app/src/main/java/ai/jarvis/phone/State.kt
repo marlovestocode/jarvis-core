@@ -364,6 +364,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         chatHistory.close()
         Undo.clear()   // nothing to take back once locked
         closeKnows()
+        stock = null; stockNote = null   // the owner's numbers are not kept past the lock
         recentSearches = emptyList(); SearchNav.open = false; SearchNav.chat = null
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
@@ -431,7 +432,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
             }.onFailure { onFail(it) }
         }
-        return listOf(w) + (if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")).map { refreshTile(it) }
+        return listOf(w) + (if (resident) emptyList() else listOf(loadStock())) + (if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")).map { refreshTile(it) }
     }
 
     fun refreshTile(kind: String): Job {
@@ -1268,6 +1269,48 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
             } catch (e: Exception) { errNote = "Can't reach the PC. Nothing sent." }
             finally { errSending = false }
+        }
+    }
+
+    // ---------- StockMan at a glance (owner only, Stock.kt) ----------
+    /** The PC's last glance at the paper-trading sandbox; null: not read since the unlock, or this phone is a resident's. Memory only. */
+    var stock by mutableStateOf<StockGlance?>(null)
+        private set
+    /** Whether the PC lets the phone flip the kill switch (it answers canSwitch). */
+    var stockCanSwitch by mutableStateOf(false)
+        private set
+    /** The kill switch is being flipped (the PC and the fingerprint are answering), so the button waits. */
+    var stockSwitching by mutableStateOf(false)
+        private set
+    /** What the last Pause / Resume did, or why the card has no numbers, in plain words. */
+    var stockNote by mutableStateOf<String?>(null)
+    /** False once the PC said it has no StockMan (503) or does not know the route yet (404): the card hides. */
+    var stockThere by mutableStateOf(true)
+        private set
+
+    fun loadStock(fresh: Boolean = false): Job = scope.launch {
+        if (resident || phase != Phase.Ready) return@launch
+        try {
+            val r = api.post("/api/stockman", JSONObject().put("fresh", fresh))
+            stock = StockGlance.parse(r.optJSONObject("glance")); stockCanSwitch = r.optBoolean("canSwitch"); stockThere = true
+        } catch (e: ApiError) {
+            if (e.status == 404 || e.status == 503 || e.status == 403) { stockThere = false; stock = null } else onFail(e)
+        } catch (e: Exception) { onFail(e) }
+    }
+
+    /** Pause (kill switch on) or resume paper orders. The PC always asks for a fresh fingerprint first ({ confirm, action }). */
+    fun switchStock(on: Boolean) {
+        if (resident || phase != Phase.Ready || stockSwitching || !stockCanSwitch) return
+        stockSwitching = true; stockNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/stockman/switch", JSONObject().put("on", on)) ?: run { stockNote = "Cancelled. Nothing changed."; return@launch }
+                StockGlance.parse(r.optJSONObject("glance"))?.let { stock = it }
+                stockNote = r.optString("text").ifEmpty { if (r.optBoolean("ok")) "Done." else "That didn't work." }
+                if (r.optBoolean("ok")) { Feel.cue(Cue.Check); toast(if (on) "Paper orders back on" else "Paper orders paused") }
+            } catch (e: ApiError) { stockNote = if (unreachable(e)) "Can't reach the PC. Nothing changed." else e.message ?: "That didn't work."; onFail(e) }
+            catch (e: Exception) { stockNote = "Can't reach the PC. Nothing changed."; onFail(e) }
+            finally { stockSwitching = false }
         }
     }
 

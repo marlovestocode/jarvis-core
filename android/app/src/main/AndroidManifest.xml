@@ -178,6 +178,11 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pc" />
         </receiver>
+        <!-- StockMan at a glance (owner only: the PC sends a resident's phone no StockMan numbers) -->
+        <receiver android:name=".StockWidgetReceiver" android:exported="true" android:label="StockMan">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_stock" />
+        </receiver>
         <receiver android:name=".NewsWidgetReceiver" android:exported="true" android:label="News">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_news" />

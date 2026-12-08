@@ -680,9 +680,9 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
   // one remote handler per channel (Discord, phone): each keeps its own chat session and its own resume code
   // ref.session: the channel's chat session id, for a caller that needs to know its own turns (the phone's status line)
-  // orders: false (the phone app) answers StockMan's pause and resume with a fixed line and never reaches StockMan; the owner has not
-  // decided whether paper orders may be switched from the phone, so only the Discord bridge (vault D34) can do it
-  const NO_ORDERS = 'Paper orders cannot be paused or resumed from the phone app. Use the Discord bot or the PC.';
+  // orders: false (the phone app's chat) answers StockMan's pause and resume words with a fixed line and never reaches StockMan: typed words
+  // carry no fingerprint. On the phone the kill switch is the StockMan card's button, behind a fresh fingerprint (owner OK 2026-12-08, server.js)
+  const NO_ORDERS = 'Use the Pause or Resume button on the StockMan card (it asks for your fingerprint), the Discord bot, or the PC.';
   const makeRemoteChat = (ref = {}, { orders = true } = {}) => {
     let remoteSession = null;
     return createRemoteChat({
@@ -827,6 +827,13 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       const h = await getHeadlines(ctx.fetcher, { feeds: s.feeds, count: 40, cap: 40 });
       return { sections: secs.map(x => x.name), section: s.name, items: h.items.map(i => ({ title: i.title, source: i.source, link: /^https:\/\//.test(i.link || '') ? i.link : null, published: i.published || null, summary: i.summary || '' })), at: Date.now() };
     },
+    // StockMan at a glance on the owner's phone (owner OK 2026-12-08): the hourly report's numbers as one small object (glance.js), and the
+    // kill switch both ways, each behind a fresh fingerprint on the phone (server.js). A resident's phone gets none of it. Paper money only.
+    stockman: ctx.stockman ? {
+      glance: async () => require('../core/stockman/jarvis/glance').buildGlance({ ...((await ctx.stockInfo?.()) || {}), now: Date.now() }),
+      pause: async () => { try { await ctx.stockman.request('pauseOrders'); return { ok: true, text: 'Paper orders are paused.' }; } catch (err) { return { ok: false, text: `Could not pause: ${String(err.message).slice(0, 120)}` }; } },
+      resume: async () => { try { await ctx.stockman.request('resumeOrders'); return { ok: true, text: 'Paper orders are switched back on.' }; } catch (err) { return { ok: false, text: `Could not resume: ${String(err.message).slice(0, 120)}` }; } },
+    } : null,
     // PC health numbers for the phone's widget (owner OK 2026-12-06): the local sysmon snapshot, as get_system_stats reads it
     pc: async () => {
       const r = await fetch(`${require('../core/net/services').SYSMON}/snapshot`, { signal: AbortSignal.timeout(3000) });

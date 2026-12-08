@@ -671,3 +671,69 @@ test('jarvis knows: a new unlock needs the fingerprint again; no memory on the P
     assert.strictEqual((await n.req('/api/memory', { token })).status, 503);
   } finally { n.done(); }
 });
+
+// StockMan at a glance (2026-12-08): the owner's card, and the kill switch both ways behind a fresh fingerprint
+function fakeStockman() {
+  const calls = [];
+  let killed = false, reads = 0;
+  return {
+    calls, reads: () => reads,
+    glance: async () => { reads++; return { status: killed ? 'attention' : 'ok', issues: killed ? ['KILL SWITCH ON'] : [], market: { open: true, text: 'open' }, sandbox: { mode: killed ? 'killed' : 'live', equity: 100000, day: { pct: 0.5, spy: 0.2 }, positions: 3 }, curve: [], at: 1 }; },
+    pause: async () => { calls.push('pause'); killed = true; return { ok: true, text: 'Paper orders are paused.' }; },
+    resume: async () => { calls.push('resume'); killed = false; return { ok: true, text: 'Paper orders are switched back on.' }; },
+  };
+}
+
+test('stockman: the card reads the glance; the kill switch needs the fingerprint for exactly that direction', async () => {
+  const sm = fakeStockman();
+  const s = await setup({ stockman: sm });
+  try {
+    assert.strictEqual((await s.req('/api/stockman')).status, 401);
+    const phone = softPhone();
+    const device = await s.pair(phone);
+    const token = (await s.unlock(phone, device)).json.token;
+    const card = await s.req('/api/stockman', { token });
+    assert.strictEqual(card.status, 200, card.text);
+    assert.strictEqual(card.json.glance.sandbox.mode, 'live');
+    assert.strictEqual(card.json.canSwitch, true);
+    // a second read within the minute is the same engine read
+    await s.req('/api/stockman', { token });
+    assert.strictEqual(sm.reads(), 1);
+    assert.strictEqual((await s.req('/api/stockman/switch', { body: {}, token })).status, 400);
+    const ask = await s.req('/api/stockman/switch', { body: { on: false }, token });
+    assert.deepStrictEqual(ask.json, { confirm: "Stop StockMan's paper orders now", action: 'stockman:pause' });
+    assert.deepStrictEqual(sm.calls, []);
+    // a resume signature does not pause, and a pause signature does not resume
+    let c = await signedConfirm(s, phone, token, 'stockman:resume');
+    assert.strictEqual((await s.req('/api/stockman/switch', { body: { on: false, ...c }, token })).status, 401);
+    c = await signedConfirm(s, phone, token, 'stockman:pause');
+    const paused = await s.req('/api/stockman/switch', { body: { on: false, ...c }, token });
+    assert.strictEqual(paused.status, 200, paused.text);
+    assert.strictEqual(paused.json.ok, true);
+    assert.strictEqual(paused.json.glance.sandbox.mode, 'killed');
+    assert.deepStrictEqual(sm.calls, ['pause']);
+    // the widget sees the switch too, and only the short numbers
+    const w = (await s.widget(phone, device)).json.stockman;
+    assert.deepStrictEqual(w, { status: 'attention', mode: 'killed', equity: 100000, day: { pct: 0.5, spy: 0.2 }, positions: 3, open: true, issues: 1, at: 1 });
+    c = await signedConfirm(s, phone, token, 'stockman:resume');
+    assert.strictEqual((await s.req('/api/stockman/switch', { body: { on: true, ...c }, token })).json.glance.sandbox.mode, 'live');
+    assert.deepStrictEqual(sm.calls, ['pause', 'resume']);
+  } finally { s.done(); }
+});
+
+test('stockman: no StockMan is 503; no pause and resume means no switch', async () => {
+  const none = await setup();
+  try {
+    const phone = softPhone();
+    const token = (await none.unlock(phone, await none.pair(phone))).json.token;
+    assert.strictEqual((await none.req('/api/stockman', { token })).status, 503);
+  } finally { none.done(); }
+  const { glance } = fakeStockman();
+  const ro = await setup({ stockman: { glance } });
+  try {
+    const phone = softPhone();
+    const token = (await ro.unlock(phone, await ro.pair(phone))).json.token;
+    assert.strictEqual((await ro.req('/api/stockman', { token })).json.canSwitch, false);
+    assert.strictEqual((await ro.req('/api/stockman/switch', { body: { on: false }, token })).status, 403);
+  } finally { ro.done(); }
+});

@@ -224,6 +224,7 @@ fun Shell(state: AppState) {
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "stock" -> { overlay = null; tab = Tab.Home; if (!state.resident) { WidgetNav.stock = true; state.loadStock(fresh = true) } }
             "you" -> { overlay = null; tab = Tab.You }
             // a settings panel by its code (SettingsMap): the tour's Show me, app search
             "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
