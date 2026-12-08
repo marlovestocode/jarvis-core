@@ -636,6 +636,50 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
             } finally { thinking = false; step = "" }
         }
     }
+    /**
+     * A question about what was on screen when the line was summoned (ScreenRead.kt). The screen's text goes with it to
+     * /api/chat; a screen that is mostly a picture goes as its screenshot to /api/photo. The chat shows only the short ask
+     * ("Summarize my screen (Messages)"), never the screen's text. For the line: lastHeard is the ask, lastReply the answer.
+     * Returns the turn, or null while another is running.
+     */
+    fun askScreen(screen: Screen, kind: ScreenAsk, question: String, speak: () -> Boolean): Job? {
+        if (thinking || listening) return null
+        hush()
+        val shown = screenShown(kind, screen.app, question)
+        val photo = screen.useShot
+        lastHeard = shown; lastReply = ""
+        add(true, shown, photo = if (photo) screen.thumb() else null)
+        Feel.cue(Cue.Send)
+        thinking = true; step = if (photo) "Looking at the screen" else "Reading the screen"
+        return scope.launch {
+            try {
+                var sources = emptyList<Source>()
+                val reply = if (photo) {
+                    val jpeg = withContext(Dispatchers.Default) { screen.jpeg() }
+                    if (jpeg == null) "I couldn't read the screen." else {
+                        val r = api.post("/api/photo", JSONObject().put("image", jpeg).put("text", screenPhotoQuestion(kind, question)), timeoutMs = 90000)
+                        r.optString("reply").ifEmpty { r.optString("error", "No answer.") }
+                    }
+                } else {
+                    val last = api.stream("/api/chat", JSONObject().put("text", screenPrompt(kind, screen.app, screen.text, question))) { line ->
+                        line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
+                    }
+                    sources = Sources.parse(last.optJSONArray("sources"))
+                    last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                }
+                val rid = add(false, reply, sources = sources)
+                Feel.cue(Cue.Reply)
+                lastReply = reply
+                if (reply.isNotBlank() && speak()) say(reply, rid)
+            } catch (e: Exception) {
+                onFail(e)
+                val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
+                add(false, why, notice = true)
+                lastReply = why
+            } finally { thinking = false; step = "" }
+        }
+    }
+
     /** Ask about the photo of message [id] again, if its picture is still in memory. */
     fun retryPhoto(id: Long): Boolean {
         val m = chat.firstOrNull { it.id == id } ?: return false

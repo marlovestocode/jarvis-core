@@ -142,6 +142,8 @@ fun SettingsScreen(state: AppState, top: Int, bottom: Int) {
                 SetRow("Quiet when on silent", "On silent or vibrate, answers show as text unless headphones or the car are connected.", state.quietOnSilent) { haptic(TICK); state.quietOnSilent = it; state.saveHandsFree() }
                 Text("Open it without the app: hold the side key (set Jarvis as your digital assistant), add the Jarvis tile to quick settings, or long-press the app icon and pick Listen. The mic is only on while the line shows. The same long-press has Weather, Add grocery and Briefing.",
                     Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
+                Text("With Jarvis as the digital assistant app, the side key also reads what's on screen, so he can summarize it, draft a reply or find the dates. He reads it only when you summon him, and nothing goes to your PC until you pick what to do. Turn off \"Use text from screen\" in that same setting to keep the side key to listening.",
+                    Modifier.padding(top = 8.dp), style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Set the side key", BtnKind.S, Modifier.fillMaxWidth(), glyph = G.Mic) {
                         haptic(TAP)
