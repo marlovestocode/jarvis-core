@@ -7,7 +7,21 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 
@@ -56,4 +70,35 @@ fun bitmapJpeg(src: Bitmap, max: Int = 1280): String? {
     } while (bytes.size > 1_400_000 && q >= 35)
     if (bmp !== src) bmp.recycle()
     return if (bytes.size > 1_500_000) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
+}
+
+/**
+ * The system camera for one photo, asking for CAMERA first when it isn't held (CameraGate). The picture goes to
+ * cache/receipts/[name] behind the FileProvider; onShot gets it (and must delete the file), onFail gets words for a note.
+ * Returns what the camera button calls.
+ */
+@Composable
+fun rememberCamera(name: String, onShot: (Uri, File) -> Unit, onFail: (String) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    var shot by remember { mutableStateOf<File?>(null) }
+    fun uriOf(f: File) = FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f)
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot; shot = null
+        if (ok && f != null) onShot(uriOf(f), f) else f?.delete()
+    }
+    fun open() {
+        val f = File(File(ctx.cacheDir, "receipts").apply { mkdirs() }, name).apply { delete() }
+        shot = f
+        try { camera.launch(uriOf(f)) }
+        catch (e: ActivityNotFoundException) { shot = null; f.delete(); onFail(CameraGate.failWords(noCameraApp = true)) }
+        catch (e: SecurityException) { shot = null; f.delete(); onFail(CameraGate.failWords(noCameraApp = false)) }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) open() else onFail(CameraGate.DENIED) }
+    return {
+        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        when (CameraGate.step(granted)) {
+            CameraGate.Step.Open -> open()
+            CameraGate.Step.Ask -> ask.launch(Manifest.permission.CAMERA)
+        }
+    }
 }

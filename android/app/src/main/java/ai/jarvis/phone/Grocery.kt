@@ -46,7 +46,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -305,7 +304,6 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean, scanNo
     val haptic = rememberHaptics()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var shot by remember { mutableStateOf<File?>(null) }
     fun send(uri: Uri, temp: File?) {
         scope.launch {
             val b64 = withContext(Dispatchers.Default) { runCatching { photoJpeg(ctx, uri) }.getOrNull() }
@@ -313,19 +311,14 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean, scanNo
             if (b64 == null) state.note = "That photo could not be opened." else state.readReceipt(b64)
         }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = shot; shot = null
-        if (ok && f != null) send(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f), f) else f?.delete()
-    }
+    // asks for camera access first when it isn't held (opening without it crashed: CameraGate)
+    val camera = rememberCamera("receipt.jpg", onShot = { uri, f -> send(uri, f) }, onFail = { state.note = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) send(uri, null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val scan = {
             if (!state.reading) {
                 haptic(TAP)
-                val dir = File(ctx.cacheDir, "receipts").apply { mkdirs() }
-                val f = File(dir, "receipt.jpg").apply { delete() }
-                shot = f
-                camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
+                camera()
             }
         }
         LaunchedEffect(scanNow) { if (scanNow && !state.resident) { scanned(); scan() } }

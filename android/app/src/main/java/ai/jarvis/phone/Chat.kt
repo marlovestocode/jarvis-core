@@ -76,7 +76,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -194,7 +193,6 @@ private fun Composer(state: AppState, bottom: Int) {
     var opening by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var shot by remember { mutableStateOf<File?>(null) }
     fun take(uri: Uri, temp: File?) {
         opening = true
         scope.launch {
@@ -204,17 +202,10 @@ private fun Composer(state: AppState, bottom: Int) {
             if (got == null) state.note = "That photo could not be opened." else photo = got
         }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = shot; shot = null
-        if (ok && f != null) take(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f), f) else f?.delete()
-    }
+    // asks for camera access first when it isn't held (opening without it crashed: CameraGate)
+    val camera = rememberCamera("chat-photo.jpg", onShot = { uri, f -> take(uri, f) }, onFail = { state.note = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) take(uri, null) }
-    val snap = {
-        tray = false; haptic(TAP)
-        val f = File(File(ctx.cacheDir, "receipts").apply { mkdirs() }, "chat-photo.jpg").apply { delete() }
-        shot = f
-        camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
-    }
+    val snap = { tray = false; haptic(TAP); camera() }
     val pick = { tray = false; haptic(TAP); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val send = {
         val ph = photo
