@@ -64,6 +64,11 @@ data class WeatherDetail(
     val confidence: Confidence?, val changes: Changes?, val normal: Normals?, val trackRecord: TrackRecord?, val sky: SkyDetail?,
     val alertsOn: List<AlertSwitch>?,
 ) {
+    /** This answer with one switch changed (after the PC confirmed it); a key it does not list stays out. */
+    fun withAlert(key: String, on: Boolean): WeatherDetail = copy(alertsOn = alertsOn?.map { if (it.key == key) it.copy(on = on) else it })
+    /** This answer with the PC's own alertsOn after a change (its whole object, so a change made on the PC meanwhile shows too). */
+    fun withAlerts(a: JSONObject): WeatherDetail = copy(alertsOn = alertsFrom(a))
+
     companion object {
         private fun JSONObject.has_(k: String) = has(k) && !isNull(k)
         private fun JSONObject.int(k: String): Int? = if (has_(k)) optDouble(k).takeIf { !it.isNaN() && !it.isInfinite() }?.roundToInt() else null
@@ -129,11 +134,13 @@ data class WeatherDetail(
                             SkyNight(n.str("date"), n.dbl("score"), n.str("word"), n.optJSONArray("hurts").strings(), n.optBoolean("dew", false), b?.time("from"), b?.time("to"))
                         })
                 },
-                alertsOn = j.obj("alertsOn")?.let { a -> ALERT_NAMES.filter { (k, _) -> a.has(k) }.map { (k, name) -> AlertSwitch(k, name, a.optBoolean(k, false)) } },
+                alertsOn = j.obj("alertsOn")?.let(::alertsFrom),
             )
         }
 
         private val AGREE = setOf("high", "medium", "low")
+        /** The switches from an alertsOn object (the detail's, or /api/alerts/set's answer), in ALERT_NAMES order; unknown keys left out. */
+        fun alertsFrom(a: JSONObject): List<AlertSwitch> = ALERT_NAMES.filter { (k, _) -> a.has(k) }.map { (k, name) -> AlertSwitch(k, name, a.optBoolean(k, false)) }
         val ALERT_NAMES = listOf("rainSoon" to "Rain soon", "clearTonight" to "Clear night for stargazing", "forecastShift" to "Big forecast changes", "severe" to "Severe weather risk")
     }
 }

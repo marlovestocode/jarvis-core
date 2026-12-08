@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -362,19 +363,29 @@ private fun MoonDisc(lit: Double, waning: Boolean) = Canvas(Modifier.size(28.dp)
 
 // ---------- 10. smart alerts (read only) ----------
 @Composable
-fun SmartAlertsCard(on: List<AlertSwitch>, notificationsAllowed: Boolean, askNotifications: () -> Unit) {
+fun SmartAlertsCard(on: List<AlertSwitch>, notificationsAllowed: Boolean, askNotifications: () -> Unit,
+                    pending: String? = null, note: String? = null, onToggle: ((String, Boolean) -> Unit)? = null) {
     if (on.isEmpty()) return
-    Panel("WX-10", "Smart alerts", Modifier.fillMaxWidth()) {
+    Panel("WX-10", "Smart alerts", Modifier.fillMaxWidth(), status = if (pending != null) "Confirm" else "", statusColor = Sun) {
         on.forEach { a ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
-                LiveDot(if (a.on) Good else Faint)
+            val busy = pending == a.key
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 2.dp).semantics(mergeDescendants = onToggle == null) { }, verticalAlignment = Alignment.CenterVertically) {
+                LiveDot(if (busy) Sun else if (a.on) Good else Faint)
                 Spacer(Modifier.width(10.dp))
                 Text(a.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text(if (a.on) "On" else "Off", style = monoStyle(12f, if (a.on) Good else Faint, FontWeight.Medium))
+                if (onToggle == null) Text(if (a.on) "On" else "Off", style = monoStyle(12f, if (a.on) Good else Faint, FontWeight.Medium))
+                else Box(Modifier.graphicsLayer { alpha = if (pending != null && !busy) 0.45f else 1f }) {
+                    // the switch shows where it will land while the fingerprint and the PC answer; it settles back if not
+                    Switch(if (busy) !a.on else a.on, "${a.name} alerts") { want -> if (pending == null) onToggle(a.key, want) }
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("Change these in Jarvis settings on the PC.", style = monoStyle(11.5f, Faint))
+        AnimatedVisibility(note != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Text(note ?: "", Modifier.padding(bottom = 6.dp), style = monoStyle(11.5f, Sun))
+        }
+        Text(if (onToggle != null) "Changing one asks for your fingerprint. Alerts are sent by the PC." else "Change these in Jarvis settings on the PC.",
+            style = monoStyle(11.5f, Faint))
         if (!notificationsAllowed && on.any { it.on }) {
             Spacer(Modifier.height(10.dp))
             Pill("Allow notifications on this phone  ›", Sun, Modifier.tap(onClick = askNotifications))
