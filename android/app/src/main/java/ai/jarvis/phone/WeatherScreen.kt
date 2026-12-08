@@ -223,19 +223,8 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
             else WxIcon(skyOf(d.cond), true, 22.dp, animate = rememberMotionOn())
         }
         Text("${d.low ?: "–"}°", style = MaterialTheme.typography.titleMedium.copy(color = Muted, fontWeight = FontWeight.Normal), modifier = Modifier.width(40.dp))
-        Canvas(Modifier.weight(1f).height(14.dp)) {
-            val bh = 6.dp.toPx(); val y0 = (size.height - bh) / 2
-            val span = (hi - lo).coerceAtLeast(1).toFloat()
-            // the normal range for the date behind the bar (ERA5 1991-2020), so "5° below normal" shows at a glance
-            if (norm?.normalLow != null && norm.normalHigh != null) {
-                val na = size.width * (norm.normalLow - lo) / span; val nb = size.width * (norm.normalHigh - lo) / span
-                drawRoundRect(Color.White.copy(alpha = 0.13f), Offset(na, 0f), Size((nb - na).coerceAtLeast(2f), size.height), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-            }
-            drawRoundRect(Color.White.copy(alpha = 0.08f), Offset(0f, y0), Size(size.width, bh), androidx.compose.ui.geometry.CornerRadius(bh / 2))
-            val a = size.width * ((d.low ?: lo) - lo) / span; val b = size.width * ((d.high ?: hi) - lo) / span
-            drawRoundRect(Brush.horizontalGradient(listOf(Cold, Sun), a, b), Offset(a, y0), Size((b - a).coerceAtLeast(bh), bh), androidx.compose.ui.geometry.CornerRadius(bh / 2))
-            if (now != null) drawCircle(Color.White, bh * 0.9f, Offset(size.width * (now - lo) / span, size.height / 2))
-        }
+        // the day's range on the week's scale, with the normal range for the date (ERA5 1991-2020) as a band behind it
+        DayRange(d.low ?: lo, d.high ?: hi, lo, hi, Modifier.weight(1f).height(16.dp), now = now, normalLow = norm?.normalLow, normalHigh = norm?.normalHigh, animate = rememberMotionOn())
         Text("${d.high ?: "–"}°", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(44.dp).padding(start = 10.dp))
         Glyph(G.Chev, Faint, 14.dp, Modifier.graphicsLayer { rotationZ = 90f * lit })
     }
