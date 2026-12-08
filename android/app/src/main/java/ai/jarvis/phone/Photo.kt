@@ -6,8 +6,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import java.io.ByteArrayOutputStream
 
 // Photos for the PC: a receipt to read (Grocery.kt) or a picture to ask about in chat (Chat.kt). Both go as one JPEG,
 // at most 1600 px on its long side and under 1.4 MB, turned upright, as base64 (the PC's /api/photo and

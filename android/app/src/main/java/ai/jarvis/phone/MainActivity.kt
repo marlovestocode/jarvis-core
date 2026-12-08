@@ -87,10 +87,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
-        // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing) and the back-tap watch
-        // (Gestures.kt, if on): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
+        // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing), the back-tap watch
+        // (Gestures.kt, if on) and arrivals at saved places (Places.kt): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
         // proximity alert, which Android drops on a restart
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext) }
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }

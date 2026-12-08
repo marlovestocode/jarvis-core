@@ -20,7 +20,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- smart reminders (Reminders.kt): "when I get home" / "when I leave" while the app is closed. Home stays on the phone. -->
+    <!-- smart reminders (Reminders.kt) and context cards (Places.kt): "when I get home" / arriving at a saved place while the app
+         is closed. Places and fixes stay on the phone. -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- screen reading (ScreenRead.kt): the app's name for the line ("ON SCREEN · MESSAGES"), and the speech recognizer
          that voice typing is passed on to while Jarvis is the digital assistant app -->
@@ -154,6 +155,13 @@
         <receiver android:name=".LeaveAlarmReceiver" android:exported="false" />
         <!-- the proximity alert on home for smart reminders (Reminders.kt) -->
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <!-- where you are (Places.kt): low-power location fixes, and setting the watch up again after a restart or update -->
+        <receiver android:name=".PlaceWatchReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
         <receiver android:name=".LiveStatusReceiver" android:exported="false" />
         <receiver android:name=".WeatherWidgetReceiver" android:exported="true" android:label="Weather">
