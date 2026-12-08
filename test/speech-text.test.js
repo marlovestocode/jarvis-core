@@ -225,3 +225,34 @@ test('tables are read row by row with their column names; a code block is never 
   const parts = [...s.push(code), ...s.flush()];
   assert.ok(parts.every(p => !/console|const a/.test(p)), 'the streaming splitter drops code too');
 });
+
+// ---- market numbers (synthetic lines shaped like a portfolio summary) ----
+const butler = t => speakable(t, { dialect: dialectOf({ dialect: 'american-butler' }) });
+
+test('market: currency codes, signed percents and tickers are read as a person says them', () => {
+  assert.equal(butler('USD 100,599: -0.06% today, SPY -0.95%.'), 'one hundred thousand five hundred ninety-nine dollars: minus 0.06 percent today, S P Y minus 0.95 percent.');
+  assert.equal(butler('Up +1.2% and AAPL rose 2.35%.'), 'Up 1.2 percent and A A P L rose 2.35 percent.');
+  assert.equal(butler('Cash $12,345.67, P&L -$45.10.'), 'Cash twelve thousand three hundred forty-five dollars and 67 cents, P and L minus 45 dollars and 10 cents.');
+  assert.equal(butler('EUR 50 and 20 GBP.'), '50 euros and 20 pounds.');
+});
+
+test('market: percent ranges, k / M / B amounts and basis points', () => {
+  assert.equal(butler('Range 3.5%-4%.'), 'Range 3.5 to 4 percent.');
+  assert.equal(butler('Equity 100.6k, 1.2M shares, $3.4B cap.'), 'Equity 100.6 thousand, 1.2 million shares, 3.4 billion dollars cap.');
+  assert.equal(butler('Down 3 bps.'), 'Down 3 basis points.');
+});
+
+test('market: index names said as words stay words; capitals that are not tickers are left alone', () => {
+  assert.equal(butler('The VIX is 18.5.'), 'The VIX is 18.5.');
+  assert.equal(butler('NASA launched 3 rockets.'), 'NASA launched 3 rockets.');
+  assert.equal(butler('A 4K screen.'), 'A 4K screen.');
+});
+
+test('market: a sign after a direction word is dropped; YTD, € and £ amounts, and a single unit', () => {
+  assert.equal(butler('down -2% YTD'), 'down 2 percent year to date');
+  assert.equal(butler('Fell -1.5%, up +4%, rose +0.5%.'), 'Fell 1.5 percent, up 4 percent, rose 0.5 percent.');
+  assert.equal(butler('Go up 5 floors, down 3.'), 'Go up 5 floors, down 3.');
+  assert.equal(butler('€12.50 and £3.20 and £1 and €1.5 million.'), '12 euros and 50 cents and 3 pounds and 20 pence and 1 pound and 1.5 million euros.');
+  assert.equal(butler('1 USD, 1 EUR, BTC 0.5.'), '1 dollar, 1 euro, 0.5 bitcoin.');
+  assert.equal(butler('The word ytd and YTDs stay.'), 'The word ytd and YTDs stay.');
+});
