@@ -12,6 +12,12 @@
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- screen reading (ScreenRead.kt): the app's name for the line ("ON SCREEN · MESSAGES"), and the speech recognizer
+         that voice typing is passed on to while Jarvis is the digital assistant app -->
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -52,6 +58,24 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- screen reading (ScreenRead.kt): as the digital assistant app, the side key opens the line with what was on screen.
+             Android hands it over only on that summon; nothing is read otherwise. -->
+        <service
+            android:name=".JarvisAssistService"
+            android:exported="true"
+            android:label="Jarvis"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+        </service>
+        <service
+            android:name=".JarvisSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- an assistant must name a speech recognizer; this one hands voice typing on to Google's (or the phone's other one) -->
+        <service android:name=".JarvisRecognizer" android:exported="true" android:label="Jarvis">
+            <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
+        </service>
         <!-- Share to Jarvis (Share.kt): a link, text or photo from any app's share sheet. No screen of its own; it hands what was
              shared to the app, which shows it once unlocked. Nothing goes to the PC until you pick what to do with it. -->
         <activity

@@ -6,10 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
-import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import java.io.ByteArrayOutputStream
 
 // Photos for the PC: a receipt to read (Grocery.kt) or a picture to ask about in chat (Chat.kt). Both go as one JPEG,
 // at most 1600 px on its long side and under 1.4 MB, turned upright, as base64 (the PC's /api/photo and
@@ -18,14 +16,7 @@ import java.io.ByteArrayOutputStream
 /** A photo → base64 JPEG for the PC, or null when it can't be opened. Run off the main thread. */
 fun photoJpeg(ctx: Context, uri: Uri): String? {
     val bmp = upright(ctx, uri, 1600) ?: return null
-    var q = 85
-    var bytes: ByteArray
-    do {
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
-        bytes = out.toByteArray(); q -= 10
-    } while (bytes.size > 1_400_000 && q >= 35)
-    return if (bytes.size > 1_500_000) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
+    return jpegFor(bmp)   // ScreenRead.kt: the same size limits for a screenshot
 }
 
 /** A small upright copy (at most [px] on its long side) for the chat bubble; kept in memory only, like the chat. */
