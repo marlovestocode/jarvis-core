@@ -8,7 +8,7 @@ import org.json.JSONObject
 // her own chats, never the owner's. Plain data and rules here so the JVM tests can check them; the file and the key are in ChatVault.
 
 /** One line of a saved conversation. */
-data class Line(val at: Long, val mine: Boolean, val text: String, val notice: Boolean = false)
+data class Line(val at: Long, val mine: Boolean, val text: String, val notice: Boolean = false, val sources: List<Source> = emptyList())
 
 /** A saved conversation, newest line last. */
 data class Convo(val id: String, val lines: List<Line>) {
@@ -93,7 +93,10 @@ object ChatLogs {
         .put("v", 1).put("owner", log.owner)
         .put("convos", JSONArray(log.convos.map { c ->
             JSONObject().put("id", c.id).put("lines", JSONArray(c.lines.map { l ->
-                JSONObject().put("at", l.at).put("mine", l.mine).put("text", l.text).apply { if (l.notice) put("notice", true) }
+                JSONObject().put("at", l.at).put("mine", l.mine).put("text", l.text).apply {
+                    if (l.notice) put("notice", true)
+                    if (l.sources.isNotEmpty()) put("sources", JSONArray(l.sources.map { x -> JSONObject().put("title", x.title).put("site", x.site).put("url", x.url).apply { x.n?.let { put("n", it) } } }))
+                }
             }))
         }))
         .put("pins", JSONArray(log.pins.map { p ->
@@ -108,7 +111,8 @@ object ChatLogs {
             val id = c.optString("id").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val lines = c.optJSONArray("lines").objects().mapNotNull { l ->
                 val text = l.optString("text").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                Line(l.optLong("at"), l.optBoolean("mine"), text, l.optBoolean("notice"))
+                // sources go back through Sources.parse, so a saved card is held to the same rules as a fresh one
+                Line(l.optLong("at"), l.optBoolean("mine"), text, l.optBoolean("notice"), Sources.parse(l.optJSONArray("sources")))
             }
             Convo(id, lines).takeIf { lines.isNotEmpty() }
         }.sortedByDescending { it.updated }
@@ -123,7 +127,7 @@ object ChatLogs {
 
     /** The live chat as a saved conversation: no "…" placeholder and no retry notices (they only make sense in the moment). */
     fun fromChat(id: String, msgs: List<Msg>): Convo =
-        Convo(id, msgs.filter { it.text.isNotBlank() && it.text != "…" && it.ask == null }.map { Line(it.at, it.mine, it.text, it.notice) })
+        Convo(id, msgs.filter { it.text.isNotBlank() && it.text != "…" && it.ask == null }.map { Line(it.at, it.mine, it.text, it.notice, it.sources) })
 
     /** "Today", "Yesterday", or the date, for grouping the list. */
     fun dayLabel(at: Long, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {

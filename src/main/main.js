@@ -675,6 +675,7 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
 {
   const { createDiscordBot } = require('../core/net/discord-bot');
   const { createRemoteChat, turnReply } = require('../core/remote/chat');
+  const { sourcesOf } = require('../core/tools/web');
   const { describeResearch } = require('../core/stockman/jarvis/tools');
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
   // one remote handler per channel (Discord, phone): each keeps its own chat session and its own resume code
@@ -695,7 +696,18 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
         remoteSession = r.sessionId || remoteSession;
         ref.session = remoteSession;
         if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
-        return turnReply(r);
+        const reply = turnReply(r);
+        // the phone shows the pages a web search read as cards under the answer: read back from this turn's own tool results (after its user message)
+        if (ref.turnOpts && !r.stopped && r.sessionId) {
+          try {
+            const msgs = ctx.sessions.load(r.sessionId)?.messages || [];
+            let from = msgs.length;
+            while (from > 0 && msgs[from - 1].role !== 'user') from--;
+            const texts = msgs.slice(from).filter(m => m.role === 'tool' && (m.name === 'web_research' || m.name === 'web_search')).map(m => m.content);
+            ref.sources = texts.length ? sourcesOf(texts, reply) : [];
+          } catch { ref.sources = []; }
+        }
+        return reply;
       },
     });
   };
@@ -747,7 +759,11 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     });
     const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
     phoneRef.turnOpts = { channel: 'phone', here: extra.here || null, signal };   // the owner's phone only (a resident's turn returned above)
-    try { return (await phoneChat.handle(text)) || ''; } finally { phoneRef.turnOpts = null; offPhase(); offTool(); }
+    phoneRef.sources = [];
+    try {
+      const reply = (await phoneChat.handle(text)) || '';
+      return phoneRef.sources.length ? { reply, sources: phoneRef.sources } : reply;   // web pages this turn read: cards under the answer
+    } finally { phoneRef.turnOpts = null; phoneRef.sources = []; offPhase(); offTool(); }
   };
   ctx.phone = createPhone({
     dir: DATA_DIR, log: ctx.log, tools: ctx.tools, glance: ctx.phoneGlance,

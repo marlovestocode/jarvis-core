@@ -14,6 +14,15 @@ class ChatLogTest {
         assertEquals(log, ChatLogs.fromJson(ChatLogs.toJson(log)))
     }
 
+    @Test fun keepsAnswerSourcesAndDropsUnsafeOnes() {
+        val good = Source("Rain timing", "weather.gov", "https://www.weather.gov/x", 1)
+        val bad = Source("Sneaky", "evil", "javascript:alert(1)")
+        val log = ChatLog("dev1", listOf(Convo("a", listOf(Line(1, true, "Rain?"), Line(2, false, "Yes.", sources = listOf(good, bad))))))
+        assertEquals(listOf(good), ChatLogs.fromJson(ChatLogs.toJson(log)).convos[0].lines[1].sources)
+        val msgs = listOf(Msg(1, true, "Rain?", 1), Msg(2, false, "Yes.", 2, sources = listOf(good)))
+        assertEquals(listOf(good), ChatLogs.fromChat("a", msgs).lines[1].sources)
+    }
+
     @Test fun damagedFileReadsEmpty() {
         assertEquals(ChatLog(), ChatLogs.fromJson("{not json"))
         assertEquals(ChatLog(), ChatLogs.fromJson(null))

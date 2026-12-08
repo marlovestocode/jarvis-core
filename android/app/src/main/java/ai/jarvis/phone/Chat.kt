@@ -226,6 +226,7 @@ private fun ReplyCard(state: AppState, m: Msg, onCopy: () -> Unit, onRetry: (() 
                 Btn(m.askLabel ?: "Try again", BtnKind.S, glyph = G.Spark) { state.draft = null; state.send(q) }
             }
         }
+        SourceCards(m.sources)
         // .acts: under the reply, quiet until pressed
         if (!m.notice) Row(Modifier.padding(top = 8.dp).offset(x = (-6).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Act(G.Copy, "Copy") { onCopy() }

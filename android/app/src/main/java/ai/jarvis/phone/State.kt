@@ -422,8 +422,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (speak()) say("Did I get that right?", rid)
                     return@launch
                 }
-                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                val rid = add(false, reply)
+                val sources = Sources.parse(last.optJSONArray("sources"))
+                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                val rid = add(false, reply, sources = sources)
                 Feel.cue(Cue.Reply)
                 lastReply = reply
                 if (last.optString("reply").isNotEmpty() && speak()) say(reply, rid)   // asked by voice: answered by voice
@@ -485,8 +486,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (line.optString("status") == "trip_plan") planned = true
                     line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
                 }
-                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
-                val rid = add(false, reply)
+                val sources = Sources.parse(last.optJSONArray("sources"))
+                val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }.let { if (sources.isEmpty()) it else Sources.withoutList(it) }
+                val rid = add(false, reply, sources = sources)
                 Feel.cue(Cue.Reply)
                 if (readAloud && last.optString("reply").isNotEmpty()) say(reply, rid)
                 if (planned) openGlobe()
@@ -497,7 +499,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel)); keep(); return id }
+    private fun add(mine: Boolean, text: String, notice: Boolean = false, ask: String? = null, askLabel: String? = null, sources: List<Source> = emptyList()): Long { val id = nextId++; chat.add(Msg(id, mine, text, System.currentTimeMillis(), notice, ask, askLabel, sources)); keep(); return id }
     private fun replace(id: Long, text: String) { val i = chat.indexOfFirst { it.id == id }; if (i >= 0) { chat[i] = chat[i].copy(text = text); keep() } }
 
     // ---------- chat history (owner's ask, 2026-12-08) ----------
@@ -516,7 +518,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     private fun load(c: Convo) {
         val notices = chat.filter { !it.mine }   // anything that came in while locked stays, after the old lines
         chat.clear()
-        c.lines.forEach { l -> chat.add(Msg(nextId++, l.mine, l.text, l.at, l.notice)) }
+        c.lines.forEach { l -> chat.add(Msg(nextId++, l.mine, l.text, l.at, l.notice, sources = l.sources)) }
         chat.addAll(notices.map { it.copy(id = nextId++) })
         convoId = c.id
         keep()
