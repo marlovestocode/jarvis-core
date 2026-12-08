@@ -71,6 +71,13 @@ fun cleanTool(text: String): Pair<String, String> {
 }
 
 /** CPU / RAM / GPU percentages from the PC health text. */
+/** One limit for "working hard", the same one Jarvis uses when he reports on the PC. */
+const val PC_HOT = 90
+/** Busy clears only below this, so a reading hovering at 88-90% doesn't flip busy/normal every check. */
+const val PC_CALM = 85
+/** A PC reading older than this is shown as last seen, not live. */
+const val PC_FRESH_MS = 10 * 60_000L
+
 fun meters(text: String): List<Pair<String, Int>> = listOf(
     "CPU" to Regex("""CPU[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
     "RAM" to Regex("""(?:RAM|memory)[^0-9%]{0,24}(\d{1,3}(?:\.\d+)?)\s*%""", RegexOption.IGNORE_CASE),
@@ -89,6 +96,19 @@ fun statRows(text: String): List<Pair<String, String>> = text.trim().trimEnd('.'
     if (p.isEmpty()) null else {
         val k = p.substringBefore(' ')
         k.replaceFirstChar { it.uppercase() } to p.substringAfter(' ', "")
+    }
+}
+
+/** The PC readings minus the load percentages the rings show: "CPU temp 70°C · 158°F", "Network ↓ 652 KB/s · ↑ 11 KB/s". */
+fun pcReadings(text: String): List<Pair<String, String>> = statRows(text).mapNotNull { (k, v) ->
+    val c = Regex("""(\d+)\s*°C""").find(v)?.groupValues?.get(1)?.toIntOrNull()
+    fun both(n: Int) = "$n°C · ${n * 9 / 5 + 32}°F"
+    when (k.lowercase()) {
+        "cpu", "gpu" -> c?.let { "${k.uppercase()} temp" to both(it) }
+        "ram", "memory" -> null
+        "network", "net" -> k to v.replace(Regex("""down\s*"""), "↓ ").replace(Regex("""\s+up\s*"""), " · ↑ ")
+        "disk" -> k to v.replace(Regex("""\s+write"""), " · write")
+        else -> k to v
     }
 }
 
@@ -139,14 +159,27 @@ fun clock12(hhmm: String): String {
     return "${if (h % 12 == 0) 12 else h % 12}:${"%02d".format(m)} ${if (h < 12) "am" else "pm"}"
 }
 
+/** After 5 pm the day's low has passed: the low that matters is tonight's, the coldest of the next 12 hours. */
+fun tonightLow(w: Weather, hour: Int): Int? = if (hour < 17 && hour >= 5) null else w.hours.take(12).mapNotNull { it.temp }.minOrNull()
+
+/** "2026-12-08T06:00:00-06:00" → "6 am Tue" (the day only when it isn't today); "" when blank. */
+fun untilText(iso: String): String {
+    if (iso.isBlank()) return ""
+    val t = clock12(iso).replace(":00 ", " ")
+    val day = Regex("""(\d{4}-\d{2}-\d{2})""").find(iso)?.groupValues?.get(1)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+    val today = java.time.LocalDate.now()
+    return when (day) { null, today -> t; today.plusDays(1) -> "$t tomorrow"
+        else -> "$t " + day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()) }
+}
+
 fun insights(w: Weather): List<String> = buildList {
-    w.alerts.firstOrNull()?.let { add(it.event + (it.ends.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${clock12(e)}" } ?: "")) }
+    w.alerts.firstOrNull()?.let { add(it.event + (it.ends.takeIf { e -> e.isNotBlank() }?.let { e -> " until ${untilText(e)}" } ?: "")) }
     val later = w.hours.drop(1)
     val wet = later.firstOrNull { (it.rain ?: 0) >= 30 }
     when {
         wet != null -> add("Rain likely around ${hourName(wet.time)} (${wet.rain}%)")
         (w.today?.rain ?: 0) >= 20 -> add("${w.today?.rain}% chance of rain today")
-        later.isNotEmpty() -> add("Dry for the next ${later.size + 1} hours")
+        later.isNotEmpty() -> add("No rain expected for ${later.size + 1} hours")
     }
     val t0 = w.days.getOrNull(0)?.high; val t1 = w.days.getOrNull(1)?.high
     if (t0 != null && t1 != null && kotlin.math.abs(t1 - t0) >= 8) add("Tomorrow ${kotlin.math.abs(t1 - t0)}° ${if (t1 < t0) "cooler" else "warmer"}")
@@ -176,7 +209,7 @@ fun sunNext(w: Weather, nowHm: Int): String? {
     return when {
         d.sunrise.isNotEmpty() && nowHm < hm(d.sunrise) -> "Sunrise ${clock12(d.sunrise)}"
         d.sunset.isNotEmpty() && nowHm < hm(d.sunset) -> "Sunset ${clock12(d.sunset)}"
-        else -> w.days.getOrNull(1)?.sunrise?.takeIf { it.isNotEmpty() }?.let { "Sunrise ${clock12(it)}" }
+        else -> w.days.getOrNull(1)?.sunrise?.takeIf { it.isNotEmpty() }?.let { "Sunrise ${clock12(it)} tomorrow" }
     }
 }
 

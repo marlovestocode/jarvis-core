@@ -13,13 +13,13 @@ class InsightsTest {
 
     @Test fun alertComesFirstThenRain() {
         val r = insights(w(listOf(hour(14, 0), hour(15, 60)), listOf(day(75)), listOf(Alert("Tornado Watch", "Severe", "", "21:00", "", ""))))
-        assertEquals("Tornado Watch until 9:00 pm", r[0])
+        assertEquals("Tornado Watch until 9 pm", r[0])
         assertEquals("Rain likely around 3 pm (60%)", r[1])
     }
 
     @Test fun dryAndBigSwingAndGusts() {
         val r = insights(w(listOf(hour(14, 0), hour(15, 5), hour(16, 0)), listOf(day(78), day(62)), gusts = 30))
-        assertEquals(listOf("Dry for the next 3 hours", "Tomorrow 16° cooler", "Gusts to 30 mph"), r)
+        assertEquals(listOf("No rain expected for 3 hours", "Tomorrow 16° cooler", "Gusts to 30 mph"), r)
     }
 
     @Test fun atMostThree() {
@@ -31,7 +31,7 @@ class InsightsTest {
         val x = w(emptyList(), listOf(day(70), day(70)))
         assertEquals("Sunrise 7:30 am", sunNext(x, 6 * 60))
         assertEquals("Sunset 5:42 pm", sunNext(x, 12 * 60))
-        assertEquals("Sunrise 7:30 am", sunNext(x, 20 * 60))
+        assertEquals("Sunrise 7:30 am tomorrow", sunNext(x, 20 * 60))
     }
 
     @Test fun facetsPutThePcLinesFirstAndSkipTheAlert() {

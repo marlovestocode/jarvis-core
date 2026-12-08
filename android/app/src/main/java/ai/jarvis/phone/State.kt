@@ -45,7 +45,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var working by mutableStateOf(false)
 
     // look
-    var hue by mutableStateOf(prefs.getFloat("hue", 268f))
+    var hue by mutableStateOf(prefs.getFloat("hue", 190f))
     var materialYou by mutableStateOf(prefs.getBoolean("materialYou", false))
     var glow by mutableStateOf(prefs.getFloat("glow", 0.7f))
     /** The Jarvis Disc theme: black and gold, from the Disc's smoked face and gold bezel. */
@@ -86,12 +86,34 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     var linked by mutableStateOf<Boolean?>(null)
     /** PC load samples while the app is open (time, CPU, RAM, GPU), for the PC health graph; memory only, about the last hour. */
     val pcHistory = mutableStateListOf<PcSample>()
+    /** Which PC meters count as busy, with a gap: busy from PC_HOT, calm again only below PC_CALM. */
+    var pcHot by mutableStateOf(setOf<String>())
     /** The last thing that changed, in words, for the status strip ("Weather updated · 75°, up 2° since 4:31"). */
     var notice by mutableStateOf<Notice?>(null)
     /** A short tag on the card that just changed ("Warmer", "New"), with when. */
     val tags = mutableStateMapOf<String, Pair<String, Long>>()
     private fun tell(key: String, tag: String, title: String, detail: String) {
         val now = System.currentTimeMillis(); tags[key] = tag to now; notice = Notice(title, detail, key, now)
+        // the PC and the weather keep one note each: the newest replaces the old, so a calmed PC doesn't stay "working hard"
+        if (key == "pc" || key == "weather") notes.removeAll { it.key == key }
+        notes.add(0, Notice(title, detail, key, now)); while (notes.size > 30) notes.removeAt(notes.lastIndex)
+    }
+    /** Everything that changed while the app was open, newest first, for the notification centre; notesSeen marks what was read. */
+    val notes = mutableStateListOf<Notice>()
+    var notesSeen by mutableStateOf(System.currentTimeMillis() + 20_000)   // the first sync after opening is not "new"
+    /** Storm alerts the user has already seen in the notification centre (event + end), so the bell stops counting them. */
+    val alertsSeen = androidx.compose.runtime.mutableStateListOf<String>()
+    /** A short line at the bottom of the screen saying how an action went ("Updated", "Your PC didn't answer"). */
+    var toast by mutableStateOf<Pair<String, Long>?>(null)
+    fun toast(s: String) { toast = s to System.currentTimeMillis() }
+    /** Refresh everything, then say how it went. */
+    fun refreshAll(what: String = "Everything") = scope.launch {
+        val jobs = refresh(); jobs.forEach { it.join() }
+        toast(if (linked == false) "Your PC didn't answer. Showing the last readings." else "$what is up to date")
+    }
+    fun refreshOne(kind: String, name: String) = scope.launch {
+        (if (kind == "weather") refresh().take(1) else listOf(refreshTile(kind))).forEach { it.join() }
+        toast(if (linked == false) "Your PC didn't answer" else "$name updated")
     }
     private fun clock(at: Long) = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
 
@@ -202,8 +224,8 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     }
 
     // ---------- data ----------
-    fun refresh() {
-        scope.launch {
+    fun refresh(): List<Job> {
+        val w = scope.launch {
             runCatching { api.post("/api/weather") }.onSuccess { j ->
                 linked = true
                 if (j.optBoolean("ok")) Weather.parse(j)?.let { w ->
@@ -211,35 +233,38 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     weather = w; prefs.edit().putString("weather", j.toString()).apply()
                     if (old != null) {
                         val fresh = w.alerts.filter { a -> old.alerts.none { it.event == a.event } }
-                        if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until $it" } ?: ""))
-                        else if (w.temp != null && old.temp != null) {
+                        if (fresh.isNotEmpty()) tell("alerts", "New", "New alert", fresh.first().event + (fresh.first().ends.takeIf { it.isNotBlank() }?.let { " · until ${untilText(it)}" } ?: ""))
+                        else if (w.temp != null && old.temp != null && w.temp != old.temp) {
+                            // only a real change is news: a refresh that found the same temperature says nothing
                             val d = w.temp - old.temp
-                            val tag = when { d > 0 -> "Warmer"; d < 0 -> "Cooler"; else -> "Steady" }
-                            val how = when { d > 0 -> "up $d°"; d < 0 -> "down ${-d}°"; else -> "no change" }
-                            tell("weather", tag, "Weather updated", "${w.temp}°, $how since ${clock(old.at)}")
+                            tell("weather", if (d > 0) "Warmer" else "Cooler", if (d > 0) "Warmer now" else "Cooler now", "${w.temp}°, ${if (d > 0) "up $d°" else "down ${-d}°"} since ${clock(old.at)}")
                         }
                     }
                 }
             }.onFailure { onFail(it) }
         }
-        for (kind in if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")) refreshTile(kind)
+        return listOf(w) + (if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")).map { refreshTile(it) }
     }
 
-    fun refreshTile(kind: String) {
-        scope.launch {
+    fun refreshTile(kind: String): Job {
+        return scope.launch {
             runCatching { api.post("/api/tile", JSONObject().put("kind", kind)) }.onSuccess { j ->
                 val (text, source) = cleanTool(j.optString("text"))
                 val t = Tile(kind, j.optBoolean("ok"), text.ifEmpty { j.optString("text") }, source, j.optLong("at", System.currentTimeMillis()))
                 val old = tiles[kind]
                 tiles[kind] = t
+                val wasHot = pcHot
+                if (kind == "pc" && t.ok) pcHot = meters(t.text).filter { (k, v) -> v >= PC_HOT || (k in wasHot && v >= PC_CALM) }.map { it.first }.toSet()
                 if (t.ok && old != null && old.text != t.text) when (kind) {
                     "pc" -> {
                         val a = meters(old.text).toMap(); val b = meters(t.text).toMap()
                         val cpu = b["CPU"]; val ram = b["RAM"]; val dc = (cpu ?: 0) - (a["CPU"] ?: 0)
-                        val tag = when { dc > 10 -> "Busier"; dc < -10 -> "Calmer"; else -> "Steady" }
-                        val high = b.filterValues { it > 85 }.keys
-                        tell("pc", tag, "PC checked", listOfNotNull(cpu?.let { "CPU $it%" }, ram?.let { "RAM $it%" }).joinToString(", ") +
-                            if (high.isEmpty()) ", nothing unusual" else " · ${high.joinToString(" and ")} high")
+                        val high = pcHot; val wasHigh = wasHot
+                        // only news when the load moved a lot or crossed the limit, not every routine check
+                        if (dc > 15 || dc < -15 || high != wasHigh) tell("pc", if (high.size > wasHigh.size || dc > 15) "Busier" else "Calmer", if (high.isEmpty()) "PC calmer" else "PC working hard",
+                            if (high.isEmpty()) listOfNotNull(cpu?.let { "CPU $it%" }, ram?.let { "RAM $it%" }).joinToString(", ")
+                            else if (high.all { (b[it] ?: 0) >= PC_HOT }) high.joinToString(", ") { k -> "$k ${b[k]}%" } + " · over your $PC_HOT% limit"
+                            else high.joinToString(", ") { k -> "$k ${b[k]}% " + if ((b[k] ?: 0) >= PC_HOT) "(over $PC_HOT%)" else "(still high)" })
                     }
                     "news" -> tell("news", "New", "Headlines updated", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
                     "lists" -> tell("lists", "Changed", "Lists changed", plain(t.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(70) ?: "")
@@ -266,7 +291,14 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     linked = true
                     backoff.reset()
                     val items = j.optJSONArray("items")
-                    for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let { add(false, it.optString("text"), notice = true) }
+                    for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let {
+                        val text = it.optString("text")
+                        // the PC's own load alerts go where the phone's do (the notification centre), stamped with when they fired,
+                        // since a spike may be over by the time you look; everything else is Jarvis talking, so it goes to chat
+                        if (Regex("""\b(CPU|RAM|GPU|memory)\b.*\d+%.*limit""", RegexOption.IGNORE_CASE).containsMatchIn(text))
+                            tell("pcspike", "Spike", "PC hit its limit", plain(text).trim().trimEnd('.') + " · at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()).lowercase())
+                        else add(false, text, notice = true)
+                    }
                 }.onFailure { e ->
                     onFail(e)
                     if (e is ApiError && e.status == 401) return@launch
@@ -284,21 +316,30 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun startTalking() {
         if (listening || thinking) return
         hush()
+        dropTalk = false
         listening = true
         scope.launch {
             val pcm = try { voice.record() } finally { listening = false }
+            if (dropTalk) { dropTalk = false; return@launch }   // cancelled on the listening screen: nothing is sent
             if (pcm.size < 16000 * 2 * 3 / 10) return@launch   // under 0.3 s: a tap, not speech
             thinking = true; step = "Listening"
             val mine = add(true, "…")
             var planned = false
+            var silent = false
             try {
                 // the words are not known until the PC hears them, so the PC drops the location unless they are about a drive
                 val body = JSONObject().put("audio", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP))
                 here()?.let { body.put("here", it) }
                 val last = api.stream("/api/voice", body) { line ->
-                    if (line.has("heard")) { val h = line.optString("heard"); replace(mine, h.ifEmpty { "(nothing heard)" }); step = "Thinking" }
+                    if (line.has("heard")) { val h = line.optString("heard"); silent = h.isBlank(); if (!silent) replace(mine, h); step = "Thinking" }
                     else if (line.optString("status") == "trip_plan") { planned = true; step = "Planning the trip" }
-                    else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
+                    else line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
+                }
+                if (silent) {
+                    // silence (a mic opened by mistake, or a pause before speaking): no "(nothing heard)" turn in the chat
+                    chat.removeAll { it.id == mine }
+                    toast("I didn't hear anything. Tap the mic to try again.")
+                    return@launch
                 }
                 if (last.optBoolean("unsure")) {
                     // Whisper was not sure: nothing ran on the PC. Check it here instead of acting on a guess; the words go in the box to fix.
@@ -319,6 +360,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
     fun stopTalking() = voice.stop()
+    private var dropTalk = false
+    /** Stop listening and throw the recording away. */
+    fun cancelTalking() { dropTalk = true; voice.stop() }
 
     /** What the mark shows: your voice first, then his, then thinking. */
     val mood: Mood get() = when { listening -> Mood.Listen; voice.talking -> Mood.Talk; thinking -> Mood.Think; else -> Mood.Idle }
@@ -361,7 +405,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 if (tripWords.containsMatchIn(q)) here()?.let { body.put("here", it) }   // only a drive question carries it
                 val last = api.stream("/api/chat", body) { line ->
                     if (line.optString("status") == "trip_plan") planned = true
-                    line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = it }
+                    line.optString("label").ifEmpty { line.optString("status") }.takeIf { it.isNotEmpty() && !line.has("reply") }?.let { step = plainStep(it) }
                 }
                 val reply = last.optString("reply").ifEmpty { last.optString("error", "No answer.") }
                 val rid = add(false, reply)
@@ -568,4 +612,20 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         if (phase == Phase.Locked) { error = "Can't reach the PC. Trying again…"; waitForPc() }
         else error = "Can't reach the PC. Check that Tailscale is on."
     }
+}
+
+/** A tool step in plain words: "news_headlines · “homelessness”" → "Checking the news · “homelessness”". */
+fun plainStep(s: String): String {
+    val head = s.substringBefore(" · "); val rest = s.substringAfter(" · ", "")
+    if (!Regex("""^[a-z0-9]+(_[a-z0-9]+)+$|^[a-z]+$""").matches(head)) return s
+    val words = when {
+        "news" in head || "headline" in head -> "Checking the news"
+        "weather" in head || "forecast" in head -> "Checking the weather"
+        "pc" in head || "system" in head || "cpu" in head -> "Checking your PC"
+        "search" in head || "web" in head -> "Searching the web"
+        "list" in head || "grocer" in head -> "Updating your lists"
+        "trip" in head || "route" in head || "drive" in head -> "Planning the trip"
+        else -> head.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+    return if (rest.isEmpty()) words else "$words · $rest"
 }

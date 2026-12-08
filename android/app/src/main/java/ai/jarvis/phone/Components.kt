@@ -87,7 +87,7 @@ fun Modifier.rise(index: Int, born: Long): Modifier = composed {
 // ---------- glass card: frosted fill, hairline edge, a top highlight, spring press ----------
 @Composable
 fun Glass(
-    modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, tint: Color? = null, radius: Dp = 26.dp, pad: Dp = 18.dp,
+    modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, tint: Color? = null, radius: Dp = 20.dp, pad: Dp = 16.dp,
     lit: Pair<String, Long>? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -95,9 +95,8 @@ fun Glass(
     val haptic = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) 0.97f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
+    val s by animateFloatAsState(if (pressed) 0.985f else 1f, spring(0.6f, Spring.StiffnessMedium), label = "press")
     val shape = RoundedCornerShape(radius)
-    val accent = tint ?: Color.White
     // the edge lights when this card's data has just changed, then eases back
     val now = if (lit != null) rememberNow() else 0L
     val glowEdge by animateFloatAsState(if (lit != null && now - lit.second < 1800) 1f else 0f, tween(600), label = "lit")
@@ -105,9 +104,9 @@ fun Glass(
         modifier
             .scale(s)
             .clip(shape)
-            // solid panels: the field moves around the cards, never through the words on them
-            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(p.bar, accent, if (tint != null) 0.10f else 0.05f).copy(alpha = 0.96f), androidx.compose.ui.graphics.lerp(p.bg, p.bar, 0.6f).copy(alpha = 0.96f))))
-            .border((0.7f + 0.9f * glowEdge).dp, Brush.verticalGradient(listOf(p.edge.copy(alpha = (if (p.disc) 0.30f else 0.22f) + 0.5f * glowEdge), p.edge.copy(alpha = 0.06f + 0.3f * glowEdge))), shape)
+            // the Living Instrument panel (.pnl): s2 into s1, a hairline edge that lights when the data changes
+            .background(Brush.linearGradient(0f to (if (tint != null) androidx.compose.ui.graphics.lerp(p.s2, tint, 0.08f) else p.s2), 0.6f to p.s1, start = Offset(0f, 0f), end = Offset(180f, 1000f)))
+            .border(1.dp, androidx.compose.ui.graphics.lerp(if (tint != null) tint.copy(alpha = 0.3f) else p.line, p.accent.copy(alpha = 0.6f), glowEdge), shape)
             .then(if (onClick != null) Modifier.clickable(src, null) { haptic(TAP); onClick() } else Modifier)
             .padding(pad),
         content = content,
@@ -144,10 +143,7 @@ fun Readout(label: String, value: String, modifier: Modifier = Modifier) {
 @Composable
 fun HudLine(modifier: Modifier = Modifier) {
     val p = LocalPalette.current
-    Row(modifier.fillMaxWidth().height(1.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(18.dp).height(1.dp).background(p.accent))
-        Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(Hairline, Color.Transparent))))
-    }
+    Box(modifier.fillMaxWidth().height(1.dp).background(p.line))
 }
 
 @Composable
@@ -155,35 +151,31 @@ fun Dot(color: Color, size: Dp = 7.dp) = Box(Modifier.size(size).clip(CircleShap
 
 // ---------- a ring meter (PC load) ----------
 @Composable
-fun Ring(label: String, pct: Int, size: Dp = 64.dp, color: Color = LocalPalette.current.accent) {
+fun Ring(label: String, pct: Int, size: Dp = 62.dp, color: Color = LocalPalette.current.accent) {
+    val LocalLine = LocalPalette.current.line
     val v by animateFloatAsState(pct / 100f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessVeryLow), label = "ring")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(size)) {
-                val w = 5.dp.toPx()
-                drawArc(Color.White.copy(alpha = 0.08f), 0f, 360f, false, Offset(w / 2, w / 2), Size(this.size.width - w, this.size.height - w), style = Stroke(w))
-                drawArc(color, -90f, 360f * v, false, Offset(w / 2, w / 2), Size(this.size.width - w, this.size.height - w), style = Stroke(w, cap = StrokeCap.Round))
+                // .ring: r 26 of 62, stroke 5, a line track, the value arc with a soft glow
+                val w = 5f / 62f * this.size.minDimension
+                val inset = this.size.minDimension * 5f / 62f
+                val arc = Size(this.size.width - 2 * inset, this.size.height - 2 * inset)
+                drawArc(LocalLine, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(w))
+                drawArc(color.copy(alpha = 0.35f), -90f, 360f * v, false, Offset(inset, inset), arc, style = Stroke(w * 2.2f, cap = StrokeCap.Round))
+                drawArc(color, -90f, 360f * v, false, Offset(inset, inset), arc, style = Stroke(w, cap = StrokeCap.Round))
             }
-            Text("$pct%", style = MaterialTheme.typography.labelMedium.copy(color = Ink, fontWeight = FontWeight.SemiBold))
+            Text("$pct%", style = TextStyle(fontFamily = Mono, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LocalPalette.current.ink))
         }
-        Spacer(Modifier.height(6.dp))
-        Label(label, color = Faint)
+        Spacer(Modifier.height(4.dp))
+        Text(label.uppercase(), style = TextStyle(fontFamily = Mono, fontSize = 10.5.sp, letterSpacing = 1.05.sp, color = LocalPalette.current.fnt))
     }
 }
 
 @Composable
-fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.10f)).border(0.6.dp, color.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Dot(color, 6.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium.copy(color = Ink.copy(alpha = 0.85f)), maxLines = 1)
-    }
-}
+fun Pill(text: String, color: Color, modifier: Modifier = Modifier) = Chip(text, color, modifier)
 
 fun ago(at: Long): String {
     val m = ((System.currentTimeMillis() - at) / 60000).toInt()
-    return when { m < 1 -> "now"; m < 60 -> "${m}m"; else -> "${m / 60}h" }
+    return when { m < 1 -> "now"; m < 60 -> "${m}m"; m < 2880 -> "${m / 60}h"; else -> "${m / 1440}d" }
 }
