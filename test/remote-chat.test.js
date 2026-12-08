@@ -213,3 +213,25 @@ test('a null brain reply passes through the chat and the bot posts nothing for i
   assert.deepEqual(await bot.tick(), { handled: 2 });
   assert.deepEqual(d.posts.map(p => p.content), ['got second']);
 });
+
+test('bot: polls every 4 s while a conversation is going, every 15 s when quiet; errors still back off', async () => {
+  const d = fakeDiscord(), delays = [];
+  let t = 0, fire = null;
+  const bot = createDiscordBot({ policy: policyFor(true), fetch: d.fetch, env: ENV, handler: async x => `echo: ${x}`, enabled: () => true, now: () => t,
+    setTimer: (fn, ms) => { delays.push(ms); fire = fn; return {}; }, clearTimer: () => {} });
+  const step = async ms => { t += ms; await fire(); };
+  bot.start();
+  assert.deepEqual(delays, [4000]);
+  await step(4000);                       // baseline, just started: still the quick pace
+  assert.equal(delays.at(-1), 4000);
+  await step(130000);                     // nothing for over 2 minutes: quiet pace
+  assert.equal(delays.at(-1), 15000);
+  d.say(OWNER, 'hello');
+  await step(15000);                      // a message: back to the quick pace
+  assert.equal(delays.at(-1), 4000);
+  assert.deepEqual(d.posts.map(p => p.content), ['echo: hello']);
+  d.throttle = 1;
+  await step(4000);                       // a rate limit waits what Discord said, not the poll pace
+  assert.ok(delays.at(-1) < 4000);
+  bot.stop();
+});

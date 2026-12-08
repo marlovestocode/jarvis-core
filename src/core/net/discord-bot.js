@@ -22,12 +22,12 @@ const chunks = (text, n = MAX_OUT) => {
 
 // handler(text) → Promise<string | null>. policy.allowed(url, 'alerts') must pass for every request.
 function createDiscordBot({ policy, handler, fetch: doFetch = (...a) => globalThis.fetch(...a), env = process.env, log = () => {}, enabled = () => true,
-  setTimer = setTimeout, clearTimer = clearTimeout, pollMs = 4000, errorMaxMs = 60000, timeoutMs = 10000 } = {}) {
+  setTimer = setTimeout, clearTimer = clearTimeout, pollMs = 4000, idlePollMs = 15000, activeMs = 120000, now = Date.now, errorMaxMs = 60000, timeoutMs = 10000 } = {}) {
   if (!policy || typeof policy.allowed !== 'function' || typeof handler !== 'function') throw new TypeError('discord bot needs the policy and a handler');
   const token = () => String(env[TOKEN_ENV] || '').trim(), owner = () => String(env[OWNER_ENV] || '').trim();
   const configured = () => TOKEN_RE.test(token()) && OWNER_RE.test(owner());
   const redact = s => { const t = token(); return t ? String(s).split(t).join('[token]') : String(s); };
-  let handle = null, stopped = true, channel = null, lastId = null, errors = 0, warned = false, busy = false;
+  let handle = null, stopped = true, channel = null, lastId = null, errors = 0, warned = false, busy = false, activeAt = 0;
 
   async function call(method, path, body) {
     const url = `${API}${path}`;
@@ -81,6 +81,7 @@ function createDiscordBot({ policy, handler, fetch: doFetch = (...a) => globalTh
         if (out) await reply(out);
       }
       errors = 0;
+      if (n) activeAt = now();
       return { handled: n };
     } catch (err) {
       errors++;
@@ -90,13 +91,16 @@ function createDiscordBot({ policy, handler, fetch: doFetch = (...a) => globalTh
     } finally { busy = false; }
   }
 
-  const arm = delay => { handle = setTimer(async () => { const r = await tick(); if (stopped) return; arm(r.retryMs ?? (errors ? Math.min(errorMaxMs, pollMs * 2 ** Math.min(errors, 5)) : pollMs)); }, delay); handle?.unref?.(); };
+  // every pollMs while a conversation is going (a message in the last activeMs), every idlePollMs when quiet: ~5,800 polls a day instead
+  // of 21,600 (perf audit #2, 2026-12-08). The first message after a quiet spell can wait up to idlePollMs longer.
+  const quietWait = () => (now() - activeAt < activeMs ? pollMs : idlePollMs);
+  const arm = delay => { handle = setTimer(async () => { const r = await tick(); if (stopped) return; arm(r.retryMs ?? (errors ? Math.min(errorMaxMs, pollMs * 2 ** Math.min(errors, 5)) : quietWait())); }, delay); handle?.unref?.(); };
   return {
     tick, configured, chunks,
     start() {
       if (!stopped) return false;
       if (!configured()) { if (!warned) { warned = true; log(`remote chat: off (${TOKEN_ENV} and ${OWNER_ENV} are not both set)`); } return false; }
-      stopped = false; arm(pollMs); return true;
+      stopped = false; activeAt = now(); arm(pollMs); return true;
     },
     stop() { stopped = true; if (handle != null) clearTimer(handle); handle = null; },
   };

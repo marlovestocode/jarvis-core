@@ -263,6 +263,15 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
     return publicDevice(device);
   }
 
+  // the door's question (gate.js paired): is this a live session of a paired device from the same address and login? Read-only: it
+  // neither extends nor ends the session (session() does that once the request is let in).
+  function live(token, id) {
+    const s = typeof token === 'string' && token.length >= 20 ? sessions.get(token) : null;
+    if (!s || s.key !== id.key) return false;
+    const device = store.get().devices.find(d => d.id === s.deviceId);
+    const t = now();
+    return !!device && (!device.login || device.login === id.login) && t - s.last <= SESSION_IDLE_MS && t - s.start <= SESSION_MAX_MS;
+  }
   const endSession = token => { const s = sessions.get(token); sessions.delete(token); return s ? s.deviceId : null; };   // the device it belonged to (valid or expired), so a lock can end that phone's turn
   // a resident's panic button: only that person's sessions end
   const endPerson = person => { let n = 0; for (const [tok, s] of sessions) { const d = store.get().devices.find(x => x.id === s.deviceId); if (d && personOfDevice(d) === person) { sessions.delete(tok); n++; } } return n; };
@@ -295,7 +304,7 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
   const list = () => store.get().devices.map(publicDevice);
   const codeState = () => (code && code.until > now() ? { code: code.value, expiresAt: code.until, role: code.role, person: code.person } : null);
 
-  return { newCode, residentCodeLive, residentLogins, residents, endPerson, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, checkConfirm, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
+  return { live, newCode, residentCodeLive, residentLogins, residents, endPerson, codeState, startPair, finishPair, startUnlock, finishUnlock, startPairNative, finishPairNative, startNative, finishUnlockNative, checkWidget, checkConfirm, session, endSession, endAll, unpair, unpairAll, list, activeSessions: () => sessions.size };
 }
 
 module.exports = { createPairing, rpOf, personOf, roleOfDevice, personOfDevice, CODE_TTL_MS, CHALLENGE_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, MAX_DEVICES };
