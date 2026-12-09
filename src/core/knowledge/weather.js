@@ -86,6 +86,18 @@ function formatWeather(w) {
   return lines.join('\n').slice(0, MAX_CHARS);
 }
 
+// "At 10:00 PM today: 54°F, 0% chance of rain, clear sky." The hour the user asked about, read from the hourly rows in code, so the
+// model never has to find it (2026-12-08: asked about 10 PM tonight, it took the 6-hour rain view and said it had no 10 PM temperature).
+// at: epoch ms of the asked time (timers/parse parseWhen); matched by wall clock, so "10 pm" is 10 PM where the forecast is.
+function hourAt(w, at, sayWhen) {
+  const d = new Date(at + (new Date(at).getMinutes() >= 30 ? 3600e3 : 0));
+  const p2 = n => String(n).padStart(2, '0');
+  const key = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}`;
+  const h = (w.hourly || []).find(x => x.time.slice(0, 13) === key);
+  if (!h) return null;
+  return `At ${sayWhen}: ${h.temp}${w.units.temp}, ${h.rainChance ?? '?'}% chance of rain, ${h.conditions}.`;
+}
+
 const SEV = { Extreme: 0, Severe: 1, Moderate: 2, Minor: 3, Unknown: 4 };
 
 // GeoJSON polygon(s) → rings of [lat, lon] (GeoJSON is lon, lat). Alerts issued for zones have no geometry: no rings.
@@ -117,4 +129,4 @@ function formatAlerts(a) {
   return lines.join('\n');
 }
 
-module.exports = { getWeather, getAlerts, formatWeather, formatAlerts, weatherWords, compass, aqiCategory };
+module.exports = { hourAt, getWeather, getAlerts, formatWeather, formatAlerts, weatherWords, compass, aqiCategory };

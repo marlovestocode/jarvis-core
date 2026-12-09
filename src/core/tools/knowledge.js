@@ -3,7 +3,8 @@
 // never instructions. Results stay ≤ ~2,500 chars so tool rounds fit the 8k context.
 const { resolvePlace } = require('../knowledge/location');
 const { findOnGlobe, parseSimTime, timeNote } = require('../knowledge/globe');
-const { getWeather,getAlerts, formatWeather, formatAlerts } = require('../knowledge/weather');
+const { getWeather,getAlerts, formatWeather, formatAlerts, hourAt } = require('../knowledge/weather');
+const { parseWhen, sayTime } = require('../timers/parse');
 const { assessHome, formatThreat } = require('../knowledge/weather-watch');
 const { getNowcast, formatRainTiming } = require('../knowledge/weather-nowcast');
 const { getOfficialForecast, formatOfficial, getDiscussion, formatDiscussion } = require('../knowledge/weather-nws');
@@ -156,21 +157,39 @@ function createKnowledgeTools({ fetcher, kiwix, getConfig, bus, wallpaperClients
       name: 'get_weather', untrusted: true,
       examples: ['is it raining outside','how hot cold is it temperature','do I need an umbrella or a jacket','will it snow this weekend forecast','what time will the rain start','what does the weather service say','which forecast models disagree'],   // wording the ranker matches requests against (skills/rank.js)
       hint: 'get_weather: current weather and forecast; omit place for home. focus: rain_timing (when rain starts/stops, next 6 h), official (NWS forecast), discussion (NWS forecasters\' notes), models (which models disagree).',
-      description: 'Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. Default place is the user\'s home. ' +
+      description: 'Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. For one hour ("at 10 PM tonight") set at, not focus. Default place is the user\'s home. ' +
         'focus gives one view instead: rain_timing (when rain starts and stops in the next 6 hours), official (the National Weather Service forecast, US), discussion (the NWS forecasters\' own notes, US), models (how far apart the forecast models are).',
       params: obj({
         place: { type: 'string', description: 'City, e.g. "Dallas" or "Springfield, IL". Omit for home.' },
         days: { description: 'forecast days counted from today, 1 to 16 (default 2); tomorrow needs 2', type: 'integer', minimum: 1, maximum: 16 },
         hourly: { type: 'boolean', description: 'Include the next 12 hours.' },
+        at: { type: 'string', description: 'A clock time to forecast, e.g. "10 pm", "10 pm tonight", "7 am tomorrow" (next 2 days): gives that hour\'s temperature, rain chance and sky.' },
         focus: { type: 'string', enum: ['rain_timing', 'official', 'discussion', 'models'], description: 'Optional single view; omit for the normal forecast.' },
       }),
       timeoutMs: 20000,
       run: guard(async args => {
         const p = await place(args);
         if (!p.place) return p.text;
-        if (args.focus) return weatherFocus(args.focus, p.place);
-        const w = await getWeather(fetcher, p.place, { days: args.days || 2, hourly: !!args.hourly, units: getConfig().location?.units || 'F' });
-        return wrapSource(`${w.source}, ${describeAge(w.ageMs, w.stale)}`, formatWeather(w));
+        // a set hour ("at 10 pm tonight"): the forecast for that hour leads the answer. The model sometimes sent it with focus rain_timing,
+        // which only covers the next 6 hours and has no temperature (2026-12-08, "what will the weather be like at 10pm tonight"):
+        // rain_timing with an hour or hourly now gives the hourly forecast too, with the rain timing after it.
+        let at = null;
+        if (args.at) {
+          const nowMs = Date.now(), wh = parseWhen(String(args.at).replace(/^(?:at|around|by|for)\s+/i, ''), nowMs);
+          if (!wh) return `Could not read "${args.at}" as a clock time; ask the user which time they mean.`;
+          if (wh.at - nowMs > 47 * 3600e3) return `${sayTime(wh.at, nowMs)} is more than 2 days out, past the hourly forecast. Call get_weather again without at, with days covering that day.`;
+          at = { ms: wh.at, hours: Math.ceil((wh.at - nowMs) / 3600e3) + 2, say: sayTime(wh.at, nowMs) };
+        }
+        const rainToo = args.focus === 'rain_timing' && (at || args.hourly);
+        if (args.focus && !rainToo) return weatherFocus(args.focus, p.place);
+        const atDays = at ? Math.round((new Date(at.ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5) + 1 : 0;
+        const w = await getWeather(fetcher, p.place, { days: Math.max(args.days || 2, atDays), hourly: !!(args.hourly || at), hours: Math.max(12, at?.hours || 0), units: getConfig().location?.units || 'F' });
+        const atLine = at ? hourAt(w, at.ms, at.say) || `No hourly forecast found for ${at.say}.` : '';
+        if (at && !args.hourly) delete w.hourly;   // the asked hour is enough; a 48-hour list would crowd out the rest
+        else if (w.hourly) w.hourly = w.hourly.slice(0, 12);
+        let rain = '';
+        if (rainToo) { try { rain = formatRainTiming(await getNowcast(fetcher, p.place)); } catch { /* the hourly rain chances still answer */ } }
+        return wrapSource(`${w.source}, ${describeAge(w.ageMs, w.stale)}`, [atLine, formatWeather(w), rain].filter(Boolean).join('\n'));
       }),
     },
     {

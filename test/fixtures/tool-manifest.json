@@ -266,7 +266,7 @@
   },
   {
     "name": "get_weather",
-    "description": "Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. Default place is the user's home. focus gives one view instead: rain_timing (when rain starts and stops in the next 6 hours), official (the National Weather Service forecast, US), discussion (the NWS forecasters' own notes, US), models (how far apart the forecast models are).",
+    "description": "Live weather: current conditions and up to a 16-day forecast (highs, lows, rain chance, wind, UV, air quality). days counts from TODAY: for tomorrow use days 2 and read the Tomorrow line; for a week use 7. For one hour (\"at 10 PM tonight\") set at, not focus. Default place is the user's home. focus gives one view instead: rain_timing (when rain starts and stops in the next 6 hours), official (the National Weather Service forecast, US), discussion (the NWS forecasters' own notes, US), models (how far apart the forecast models are).",
     "params": {
       "type": "object",
       "properties": {
@@ -283,6 +283,10 @@
         "hourly": {
           "type": "boolean",
           "description": "Include the next 12 hours."
+        },
+        "at": {
+          "type": "string",
+          "description": "A clock time to forecast, e.g. \"10 pm\", \"10 pm tonight\", \"7 am tomorrow\" (next 2 days): gives that hour's temperature, rain chance and sky."
         },
         "focus": {
           "type": "string",
