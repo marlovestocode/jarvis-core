@@ -346,6 +346,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         sig.update(Keys.message("unlock", host, ch))
         val r = api.post("/api/unlock/native", JSONObject().put("deviceId", id).put("challenge", ch).put("signature", Keys.b64u(sig.sign())))
         api.token = r.getString("token")
+        TimerSync.session = api   // timers sync with their words while unlocked (TimerSync.kt)
         idleMs = r.optLong("idleMs", idleMs)
         setRole(r.optJSONObject("device"))
         phase = Phase.Ready
@@ -355,15 +356,18 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         loadActions()   // fills the personal widgets' snapshot (saveWidgetSnapshot)
         startLive()
         resumeChat()
+        TimerSync.soon(appCtx)
     }
 
     fun lock() {
         val t = api.token
         api.token = null
+        TimerSync.session = null
         live?.cancel()
         chatHistory.close()
         Undo.clear()   // nothing to take back once locked
         closeKnows()
+        stock = null; stockNote = null   // the owner's numbers are not kept past the lock
         recentSearches = emptyList(); SearchNav.open = false; SearchNav.chat = null
         if (t != null) scope.launch { runCatching { Api(host).also { it.token = t }.post("/api/lock") } }
         if (phase == Phase.Ready) phase = Phase.Locked
@@ -379,6 +383,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         snaps.clear(); lists.clear(); listItems.clear(); priced.clear(); routines.clear(); trip = null
         weather = null; weatherDetail = null; tiles.clear(); chat.clear(); photoSent.clear()
         chatHistory.wipe(); convoId = newConvoId(); historyOpen = false
+        Timers.clear(appCtx)
         phase = Phase.Pair
     }
 
@@ -431,7 +436,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 }
             }.onFailure { onFail(it) }
         }
-        return listOf(w) + (if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")).map { refreshTile(it) }
+        return listOf(w) + (if (resident) emptyList() else listOf(loadStock())) + (if (resident) listOf("alerts", "news", "lists") else listOf("pc", "alerts", "news", "lists")).map { refreshTile(it) }
     }
 
     fun refreshTile(kind: String): Job {
@@ -479,6 +484,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                     if (linked == false) refresh()   // back after a gap: the screens catch up at once
                     linked = true
                     backoff.reset()
+                    TimerSync.maybe(appCtx)   // timers set on the PC (by voice at the desk) come down within about a minute
                     val items = j.optJSONArray("items")
                     for (i in 0 until (items?.length() ?: 0)) items!!.optJSONObject(i)?.let {
                         val text = it.optString("text")
@@ -601,7 +607,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 val why = if (e is ApiError && !unreachable(e)) e.message ?: "Something went wrong." else "The PC can't be reached right now."
                 add(false, why, notice = true)
                 lastReply = why
-            } finally { thinking = false; step = ""; resend?.let { send(it) } }
+            } finally { thinking = false; step = ""; TimerSync.soon(appCtx); resend?.let { send(it) } }   // a voice turn may have set a timer on the PC
         }
     }
     fun stopTalking() = voice.stop()
@@ -661,9 +667,10 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
     fun send(text: String) {
         val q = text.trim()
         if (q.isEmpty()) return
-        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt)
-        Reminders.fromChat(appCtx, q)?.let { reply ->
-            if (thinking) return
+        // a smart reminder ("remind me to ... when I get home"): kept on this phone, so it works with the PC away too (Reminders.kt).
+        // A timer, alarm or clock-time reminder ("set a timer for 10 minutes"): made on this phone and synced with the PC (Timers.kt)
+        // (not while a turn runs: nothing is made that the chat can't show)
+        if (!thinking) (Reminders.fromChat(appCtx, q) ?: Timers.fromChat(appCtx, q))?.let { reply ->
             add(true, q); Feel.cue(Cue.Send)
             val rid = add(false, reply); Feel.cue(Cue.Reply)
             if (readAloud && linked != false) say(reply, rid)
@@ -723,7 +730,7 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 // the PC went away mid-send: the message waits for it rather than failing (it goes again once the PC is back)
                 if (unreachable(e)) setQueued(id, true)
                 else add(false, (e as? ApiError)?.message ?: "Something went wrong.", notice = true, ask = q)
-            } finally { thinking = false; step = "" }
+            } finally { thinking = false; step = ""; TimerSync.soon(appCtx) }   // a turn may have set or cancelled a timer on the PC
     }
 
     /** The JPEG each recent photo question sent, by its message id, so Retry can send the same picture again. Memory only; the last few. */
@@ -1326,6 +1333,48 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    // ---------- StockMan at a glance (owner only, Stock.kt) ----------
+    /** The PC's last glance at the paper-trading sandbox; null: not read since the unlock, or this phone is a resident's. Memory only. */
+    var stock by mutableStateOf<StockGlance?>(null)
+        private set
+    /** Whether the PC lets the phone flip the kill switch (it answers canSwitch). */
+    var stockCanSwitch by mutableStateOf(false)
+        private set
+    /** The kill switch is being flipped (the PC and the fingerprint are answering), so the button waits. */
+    var stockSwitching by mutableStateOf(false)
+        private set
+    /** What the last Pause / Resume did, or why the card has no numbers, in plain words. */
+    var stockNote by mutableStateOf<String?>(null)
+    /** False once the PC said it has no StockMan (503) or does not know the route yet (404): the card hides. */
+    var stockThere by mutableStateOf(true)
+        private set
+
+    fun loadStock(fresh: Boolean = false): Job = scope.launch {
+        if (resident || phase != Phase.Ready) return@launch
+        try {
+            val r = api.post("/api/stockman", JSONObject().put("fresh", fresh))
+            stock = StockGlance.parse(r.optJSONObject("glance")); stockCanSwitch = r.optBoolean("canSwitch"); stockThere = true
+        } catch (e: ApiError) {
+            if (e.status == 404 || e.status == 503 || e.status == 403) { stockThere = false; stock = null } else onFail(e)
+        } catch (e: Exception) { onFail(e) }
+    }
+
+    /** Pause (kill switch on) or resume paper orders. The PC always asks for a fresh fingerprint first ({ confirm, action }). */
+    fun switchStock(on: Boolean) {
+        if (resident || phase != Phase.Ready || stockSwitching || !stockCanSwitch) return
+        stockSwitching = true; stockNote = null
+        scope.launch {
+            try {
+                val r = postConfirmed("/api/stockman/switch", JSONObject().put("on", on)) ?: run { stockNote = "Cancelled. Nothing changed."; return@launch }
+                StockGlance.parse(r.optJSONObject("glance"))?.let { stock = it }
+                stockNote = r.optString("text").ifEmpty { if (r.optBoolean("ok")) "Done." else "That didn't work." }
+                if (r.optBoolean("ok")) { Feel.cue(Cue.Check); toast(if (on) "Paper orders back on" else "Paper orders paused") }
+            } catch (e: ApiError) { stockNote = if (unreachable(e)) "Can't reach the PC. Nothing changed." else e.message ?: "That didn't work."; onFail(e) }
+            catch (e: Exception) { stockNote = "Can't reach the PC. Nothing changed."; onFail(e) }
+            finally { stockSwitching = false }
+        }
+    }
+
     // ---------- "Jarvis knows" (owner only, Knows.kt) ----------
     /** The page is showing (on the You tab). */
     var knowsOpen by mutableStateOf(false)
@@ -1336,6 +1385,9 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
         private set
     /** What just happened on the page ("Deleted.", a refusal in plain words); the page shows it under the title. */
     var knowsNote by mutableStateOf<String?>(null)
+
+    /** Listening to the PC on the phone (Listen.kt): a ticket from this unlocked session, so the stream can reconnect after the app locks. */
+    suspend fun listenTicket(): JSONObject = api.post("/api/music/listen/start", timeoutMs = 15000)
 
     /** Opens the page: the PC asks for a fresh fingerprint first ({ confirm, action: "memory:open" }). show = false: only
      *  fetches it (the search sheet searches it in place), and not again while it is already open. */

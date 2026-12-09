@@ -57,11 +57,12 @@ function createProactiveEngine({ bus, getConfig, speak, chime = () => {}, notify
     try { appendHistory({ role: 'assistant', content: item.text, proactive: true }); } catch (err) { log(`proactive history failed: ${err.message}`); }
   };
 
-  function push({ kind = 'info', text, key, monitor = false, cooldownMs, ask = false } = {}) {
+  // silent: notification and history only (a timer ringing on the phone while you are away from the PC)
+  function push({ kind = 'info', text, key, monitor = false, cooldownMs, ask = false, silent = false } = {}) {
     if (!text) return;
     const item = { kind: PRIORITY[kind] ? kind : 'info', text: String(text), key: key || `${kind}:${text}`, at: now(), monitor: !!monitor, ask: !!ask };
     const c = cfg();
-    if (!c.enabled || c.dnd || inQuiet(c, item.at)) { record(item); return; }   // silent: notification only
+    if (silent || !c.enabled || c.dnd || inQuiet(c, item.at)) { record(item); return; }   // silent: notification only
     if (queue.some(q => q.key === item.key)) return;
     if (item.monitor) {
       for (const [k, d] of delivered) if (item.at - d.at >= d.ms) delivered.delete(k);
@@ -111,7 +112,8 @@ function createProactiveEngine({ bus, getConfig, speak, chime = () => {}, notify
     pump();
   }
 
-  offs.push(bus.on('timer', ev => push({ kind: ev.kind, text: timerText(ev), key: `timer:${ev.id}` })));
+  // ringOn 'phone' (timers/sync.js): it rings on the phone you have with you, so the PC does not say it to an empty room
+  offs.push(bus.on('timer', ev => push({ kind: ev.kind, text: timerText(ev), key: `timer:${ev.id}`, silent: ev.ringOn === 'phone' })));
   if (presence) {
     offs.push(presence.onChange(p => {
       busy = p.localBusy;

@@ -2,6 +2,7 @@
 <resources>
     <string name="widget_weather_desc">Home weather, what changed, and the next hours</string>
     <string name="widget_alert_desc">Weather alerts at home</string>
+    <string name="widget_stock_desc">StockMan: the paper account, today against SPY, and whether paper orders are on</string>
     <string name="widget_pc_desc">PC health: CPU and GPU load and heat</string>
     <string name="widget_news_desc">The newest stories from your feeds</string>
     <string name="widget_ask_desc">Ask Jarvis by typing or talking</string>

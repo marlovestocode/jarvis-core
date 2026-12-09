@@ -90,7 +90,7 @@ class MainActivity : FragmentActivity() {
         // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing), the back-tap watch
         // (Gestures.kt, if on) and arrivals at saved places (Places.kt): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
         // proximity alert, which Android drops on a restart
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); TimerRing.arm(applicationContext, Timers.all(applicationContext)); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -211,6 +211,8 @@ fun Shell(state: AppState) {
         WidgetNav.pending = null
         GlobeNav.open = false
         RecapNav.open = false
+        MusicNav.open = false
+        StudioNav.open = false
         layer = null
         val (where, arg) = WidgetNav.split(place)
         when (where) {
@@ -224,11 +226,17 @@ fun Shell(state: AppState) {
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
             "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "stock" -> { overlay = null; tab = Tab.Home; if (!state.resident) { WidgetNav.stock = true; state.loadStock(fresh = true) } }
             "you" -> { overlay = null; tab = Tab.You }
             // a settings panel by its code (SettingsMap): the tour's Show me, app search
             "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
+            "timers" -> { overlay = null; tab = Tab.Do; WidgetNav.timers = true }
             "recap" -> { overlay = null; RecapNav.open = true }
+            // the PC's music (MusicScreen): from its notification, the lock screen or Home's Now playing strip
+            "music" -> { overlay = null; if (!state.resident) MusicNav.open = true }
+            // the music studio (StudioScreen)
+            "studio" -> { overlay = null; StudioNav.open = true }
             // from the search sheet (Search.kt): a saved chat at a line, Jarvis knows, or the sheet itself (settings use "settings")
             "history" -> { overlay = null; tab = Tab.Chat; state.historyOpen = true
                 val id = arg.substringBeforeLast(':', arg); if (id.isNotBlank()) SearchNav.chat = id to (arg.substringAfterLast(':', "").toIntOrNull() ?: -1) }
@@ -330,6 +338,14 @@ fun Shell(state: AppState) {
         androidx.compose.animation.AnimatedVisibility(RecapNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
             RecapScreen(state, onClose = { RecapNav.open = false })
         }
+        // the PC's music (MusicScreen): from the drawer, Home's Now playing strip or the music notification
+        androidx.compose.animation.AnimatedVisibility(MusicNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            MusicScreen(state, onClose = { MusicNav.open = false })
+        }
+        // the music studio (StudioScreen): from the drawer; its audio runs only while it shows
+        androidx.compose.animation.AnimatedVisibility(StudioNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            StudioScreen(state, onClose = { StudioNav.open = false })
+        }
         // one search across the app: over the tabs and cards, under the drawer, the share sheet and the voice line
         androidx.compose.animation.AnimatedVisibility(SearchNav.open, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
             SearchScreen(state, onClose = { SearchNav.open = false }, onGo = { place -> SearchNav.open = false; WidgetNav.pending = place })
@@ -345,6 +361,9 @@ fun Shell(state: AppState) {
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Clock, "Your week", "WEEK", RecapNav.open) { layer = null; RecapNav.open = true },
+                // the PC's music with lock-screen controls and synced lyrics (MusicScreen), owner only
+                if (state.resident) null else DrawerItem(G.Play, "PC music", "MUSC", MusicNav.open) { layer = null; MusicNav.open = true },
+                DrawerItem(G.Sliders, "Studio", "STU", StudioNav.open) { layer = null; StudioNav.open = true },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
                 // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
                 if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },

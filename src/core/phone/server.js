@@ -83,6 +83,31 @@
 //                                                  photo's sha256 hex, "<lat>,<lon>" each with 6 decimals, or nothing for ok. Then the task runs on
 //   POST /api/task/decline { id, step }            the step fails and so does the task (no fingerprint: declining never acts)
 //   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
+// The PC's music on the phone (owner only, 2026-12-08; music.js): the phone builds its own player from it (a media session on the lock
+// screen and the Now Bar, the Music page with synced lyrics). Lock-screen controls work while the app is locked, like any music app's,
+// so they use the widget key, never the main key: /api/music/start gives a challenge, /api/music/pass { deviceId, challenge, signature }
+// (the widget key's 'music' signature) a pass good for these music routes only, from that tailnet address, for 30 minutes. An unlocked
+// app's session token works on them too. A resident's phone gets 403. Panic, unpair and unpair-all end every pass (endMusicPasses).
+//   POST /api/music { wait?, since? }              { ok, source, app, playing, track: { id, title, artist, album, art, duration }, position, at,
+//                                                  volume, muted, like, repeat, next, can, sig }; wait: true holds up to 25 s until sig differs
+//   POST /api/music/control { action, value? }     play pause toggle next prev | seek (seconds) | volume (0..1) | mute (bool) | like (LIKE,
+//                                                  DISLIKE, INDIFFERENT) | repeat (none, list, track) | shuffle → the same answer, or { ok: false, error }
+//   POST /api/music/lyrics                         { ok, id, title, artist, lines: [{ t (ms), text }], plain } | { ok: false, reason }
+// Listening on the phone (listen.js): the PC's own sound, streamed to the phone, which plays it like a music app. Starting needs the
+// unlocked app (a session): /api/music/listen/start gives a ticket good for 12 hours from that phone's tailnet address, so the stream can
+// reconnect from the lock screen or after a dropped network without the fingerprint. Panic and unpair end tickets and streams.
+//   POST /api/music/listen/start                   { ticket, until }   (session only)
+//   POST /api/music/listen { quality }             application/octet-stream with no end: 'high' 16-bit PCM, 'saver' IMA ADPCM, 'opus' Opus (listen.js)
+//                                                  Authorization: Bearer <ticket or session>; a phone's new stream ends its old one
+// Timers, alarms and reminders, one set for the PC and the phone (timers/sync.js, spec docs/specs/2026-12-08-phone-timers-sync.md). The phone rings
+// its copy itself, so these only keep the two lists the same. A resident's phone gets her own timers.
+//   POST /api/timers { ops?, follow? }             (unlocked) the phone's changes first, then { timers: [{ id, kind, label, due, created, repeat? }], at }
+//   POST /api/timers/sync { deviceId, challenge, signature, ops, follow? }   the same with the widget key, for the background check: ops is the
+//                                                  JSON text of the changes and the signature ('timers') covers its SHA-256; the list has no
+//                                                  labels ({ named }), since nothing personal goes out without the fingerprint
+//   POST /api/timers/ring { deviceId, challenge, signature, id, due }   as the phone's alarm goes off: { ring: 'phone' | 'pc' } ('pc': you are
+//                                                  at the PC and Jarvis said it there, so the phone stays quiet). Signed 'timers-ring' over "id:due".
+//   Both widget-key routes take their challenge from /api/widget/start.
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
 // extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
@@ -91,6 +116,12 @@
 //   POST /api/memory/forget { id }                 deletes one thing he knows
 //   POST /api/memory/approve { id, text? }  /api/memory/reject { id }   a guess from past chats: keep it (as written, or fixed) or drop it
 //   POST /api/memory/add { text }                  "remember that…" typed on the phone
+// StockMan at a glance (owner only, 2026-12-08): the paper-trading sandbox's status, today's result and the kill switch (stockman/jarvis/glance.js).
+// A resident's phone gets 403 here and nothing about StockMan on its widget. Flipping the kill switch needs a fresh fingerprint (owner OK 2026-12-08,
+// both ways): the action is 'stockman:pause' or 'stockman:resume'. Paper money only.
+//   POST /api/stockman                             { glance, canSwitch } (glance.js buildGlance shape)
+//   POST /api/stockman/switch { on, challenge?, signature? }   on: false pauses paper orders (kill switch on), true resumes them → { ok, text, glance }
+//   /api/widget also carries { stockman } for the owner: status, mode, equity, today, positions, market open (glance.js widgetGlance)
 // A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
 // her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
 // are refused (403) or left out. Her panic button ends her own sessions only.
@@ -103,6 +134,9 @@ const os = require('node:os');
 const { REFUSAL } = require('./gate');
 const { NEEDS_OK, NEEDS_PHONE } = require('../brain/guard');
 const { rpOf } = require('./pairing');
+const { widgetGlance } = require('../stockman/jarvis/glance');
+const { b64u, sha256 } = require('./webauthn');
+const sha256u = text => b64u(sha256(Buffer.from(text, 'utf8')));
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47820;
@@ -125,6 +159,7 @@ const MEMORY_WHY = { empty: 'Write something first.', long: 'Keep it under 200 c
 const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
 const NEWS_WIDGET_MS = 10 * 60000;   // the widgets' headlines: the feeds are read at most this often
+const STOCKMAN_MS = 60000;   // StockMan's glance is read from the engine at most this often (the card can ask for a fresh one)
 const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
 
 const STATIC = new Map([
@@ -159,13 +194,24 @@ function createPhoneServer({
   routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
   errors = null,
   memory = null,
+  music = null,
+  tap = null,
   tasks = null,
+  stockman = null,
+  timers = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
   const turns = new Map();   // device id → AbortController of its running turn (panic, lock and unpair end it: abortTurns)
   const waiting = new Set();   // device ids with an inbox wait open (one each)
   const INBOX_WAIT_MS = 25000;
+  const MUSIC_WAIT_MS = 25000;
+  const MUSIC_PASS_MS = 30 * 60000;
+  const musicPasses = new Map();   // pass → { deviceId, key (the tailnet address it was given to), until }
+  const musicWaiting = new Set();   // device ids with a music wait open (one each)
+  const LISTEN_TICKET_MS = 12 * 3600000;
+  const listenTickets = new Map();   // ticket → { deviceId, key, until }
+  const listening = new Map();   // device id → stop() of its stream
   let server = null;
 
   function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -255,6 +301,34 @@ function createPhoneServer({
     } finally { busy.delete(device.id); if (turns.get(device.id) === ac) turns.delete(device.id); }
   }
   // end the running turns of these device ids (null: all of them); returns how many were running
+  // ends the lock screen's music passes: every one (panic, unpair all, stop) or those of these devices (unpair)
+  function endMusicPasses(ids = null) {
+    const want = ids == null ? null : new Set([...ids].map(String));
+    for (const [k, v] of musicPasses) if (!want || want.has(v.deviceId)) musicPasses.delete(k);
+    for (const [k, v] of listenTickets) if (!want || want.has(v.deviceId)) listenTickets.delete(k);
+    for (const [d, stop] of [...listening]) if (!want || want.has(d)) { listening.delete(d); stop(); }
+  }
+  // the device behind a listen request: a session, or a live listen ticket from the address it was given to
+  function listenDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? listenTickets.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { listenTickets.delete(token); return null; }
+    return pairing.list().find(x => x.id === v.deviceId) || null;
+  }
+  // the device behind a music request: an unlocked app's session, or a live music pass from the address it was given to
+  function musicDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? musicPasses.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { musicPasses.delete(token); return null; }
+    const d = pairing.list().find(x => x.id === v.deviceId);
+    if (!d) { musicPasses.delete(token); return null; }
+    return d;
+  }
+
   function abortTurns(ids = null) {
     const want = ids == null ? null : new Set([...ids].map(String));
     let n = 0;
@@ -302,8 +376,21 @@ function createPhoneServer({
     newsCache = { sections: names, section: text(n.section, 40), items: n.items.slice(0, 8).map(story), more: rest.filter(r => r.items.length), at: Date.now() };
     return newsCache;
   }
+  // StockMan at a glance (owner only): one read of the engine's dashboard shared by the card and the widget for a minute
+  let stockCache = null;
+  async function stockGlance(maxAge = STOCKMAN_MS) {
+    if (!stockman) return null;
+    if (stockCache && Date.now() - stockCache.at < maxAge) return stockCache.glance;
+    const glance = await stockman.glance();
+    stockCache = { at: Date.now(), glance };
+    return glance;
+  }
+  async function widgetStock(device) {
+    if (!stockman || device?.role === 'resident') return null;
+    try { return widgetGlance(await stockGlance()); } catch { return null; }
+  }
   async function widgetData(device) {
-    const [w, pcNow, headlines] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device)]);
+    const [w, pcNow, headlines, stock] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device), widgetStock(device)]);
     const f = w.forecast;
     return {
       ok: w.ok,
@@ -313,6 +400,7 @@ function createPhoneServer({
       phoneAsks: inboxOf(device)?.size(device?.id, 'task-phone') || 0,   // tasks waiting on this phone (a count): the app's background check notifies at once
       pc: pcNow,
       news: headlines,
+      stockman: stock,
       at: Date.now(),
     };
   }
@@ -652,6 +740,30 @@ function createPhoneServer({
         if (!r.ok) { gate.strike(id, `widget read refused: ${r.why}`); return json(res, 401, { error: r.why }); }
         return json(res, 200, await widgetData(r.device));
       }
+      case '/api/timers': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        if (body.ops !== undefined) timers.apply(device, body.ops);
+        return json(res, 200, timers.view(device, { labels: true, follow: body.follow !== false }));
+      }
+      case '/api/timers/sync': {
+        if (typeof body.ops !== 'string' || body.ops.length > 12000) return json(res, 400, { error: 'bad ops' });
+        const r = pairing.checkWidget(id, body, rp, 'timers', sha256u(body.ops));
+        if (!r.ok) { gate.strike(id, `timer sync refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        let ops;
+        try { ops = JSON.parse(body.ops); } catch { return json(res, 400, { error: 'bad ops' }); }
+        timers.apply(r.device, ops);
+        return json(res, 200, timers.view(r.device, { labels: false, follow: body.follow !== false }));
+      }
+      case '/api/timers/ring': {
+        const tid = String(body.id ?? '').slice(0, 40), due = Number(body.due);
+        const r = pairing.checkWidget(id, body, rp, 'timers-ring', `${tid}:${body.due}`);
+        if (!r.ok) { gate.strike(id, `timer ring refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 200, { ring: 'phone' });
+        return json(res, 200, { ring: timers.ask(r.device, { id: tid, due }) });
+      }
       case '/api/weather': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -694,6 +806,26 @@ function createPhoneServer({
         if (!device) return json(res, 401, { error: 'locked' });
         try { return await action(p, body, device, id, rp, res); }
         catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
+      case '/api/stockman': case '/api/stockman/switch': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!stockman) return json(res, 503, { error: 'StockMan is not available on the PC.' });
+        const canSwitch = typeof stockman.pause === 'function' && typeof stockman.resume === 'function';
+        try {
+          if (p === '/api/stockman') return json(res, 200, { glance: await stockGlance(body.fresh === true ? 5000 : STOCKMAN_MS), canSwitch });
+          if (!canSwitch) return json(res, 403, { error: 'Paper orders cannot be switched from the phone.' });
+          if (typeof body.on !== 'boolean') return json(res, 400, { error: 'Pause or resume?' });
+          const action = body.on ? 'stockman:resume' : 'stockman:pause';
+          if (!confirmed(body, device, id, rp, res, action, body.on ? "Switch StockMan's paper orders back on" : "Stop StockMan's paper orders now")) return undefined;
+          const r = await (body.on ? stockman.resume() : stockman.pause());
+          log(`phone: StockMan paper orders ${body.on ? 'resumed' : 'paused'} from ${device.name}${r?.ok ? '' : ' (failed)'}`);
+          stockCache = null;
+          let glance = null;
+          try { glance = await stockGlance(); } catch { /* the switch itself is the answer */ }
+          return json(res, 200, { ok: !!r?.ok, text: String(r?.text || '').slice(0, 200), glance });
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 502, { error: 'StockMan did not answer. Try again.' }); }
       }
       case '/api/memory': case '/api/memory/edit': case '/api/memory/forget': case '/api/memory/approve': case '/api/memory/reject': case '/api/memory/add': {
         const token = bearer(req);
@@ -856,6 +988,68 @@ function createPhoneServer({
         if (r.saved) log(`phone: ${r.saved} error report(s) from ${device.name}${r.crashes ? ` (${r.crashes} crash or freeze)` : ''}, in ${path.basename(errors.file)}`);
         return json(res, 200, { ok: true, saved: r.saved });
       }
+      case '/api/music/start': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.startNative(id, rp, 'music');
+        return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+      }
+      case '/api/music/pass': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.checkWidget(id, body, rp, 'music');
+        if (!r.ok) { gate.strike(id, `music pass refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (r.device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        endMusicPasses([r.device.id]);   // one pass per phone: the newest
+        const pass = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + MUSIC_PASS_MS;
+        musicPasses.set(pass, { deviceId: r.device.id, key: id.key, until });
+        return json(res, 200, { pass, until });
+      }
+      case '/api/music/listen/start': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        for (const [k, v] of listenTickets) if (v.deviceId === device.id) listenTickets.delete(k);   // one ticket per phone
+        const ticket = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + LISTEN_TICKET_MS;
+        listenTickets.set(ticket, { deviceId: device.id, key: id.key, until });
+        log(`phone: ${device.name} started listening to the PC`);
+        return json(res, 200, { ticket, until });
+      }
+      case '/api/music/listen': {
+        const device = listenDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        listening.get(device.id)?.();
+        const stop = require('./listen').streamTo(res, tap, { quality: ['saver', 'opus'].includes(body.quality) ? body.quality : 'high', log });
+        listening.set(device.id, stop);
+        res.on('close', () => { if (listening.get(device.id) === stop) listening.delete(device.id); });
+        return undefined;
+      }
+      case '/api/music': case '/api/music/control': case '/api/music/lyrics': {
+        const device = musicDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!music) return json(res, 503, { error: 'Music is not available on the PC.' });
+        try {
+          if (p === '/api/music/control') {
+            const r = await music.control({ action: body.action, value: body.value });
+            if (r.ok === false && !r.sig) return json(res, 400, { error: r.error });
+            return json(res, 200, r);
+          }
+          if (p === '/api/music/lyrics') return json(res, 200, await music.lyrics());
+          if (body.wait !== true) return json(res, 200, await music.now());
+          if (musicWaiting.has(device.id)) return json(res, 429, { error: 'already waiting' });
+          musicWaiting.add(device.id);
+          const ac = new AbortController();
+          res.on('close', () => ac.abort());
+          try {
+            const st = await music.wait(typeof body.since === 'string' ? body.since.slice(0, 600) : '', MUSIC_WAIT_MS, ac.signal);
+            return ac.signal.aborted ? undefined : json(res, 200, st);
+          } finally { musicWaiting.delete(device.id); }
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
       case '/api/panic': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -882,9 +1076,9 @@ function createPhoneServer({
     });
   }
 
-  function stop() { abortTurns(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
+  function stop() { abortTurns(); endMusicPasses(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
 
-  return { start, stop, handle, abortTurns, address: () => server?.address() ?? null };
+  return { start, stop, handle, abortTurns, endMusicPasses, address: () => server?.address() ?? null };
 }
 
 // base64 → Int16Array of 16 kHz mono PCM, or null (odd length, under 0.3 s or over the limit)

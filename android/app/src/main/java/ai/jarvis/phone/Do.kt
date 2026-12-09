@@ -71,6 +71,7 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
         runCatching { listState.animateScrollToItem(2 + i) }
     }
     LaunchedEffect(WidgetNav.agent) { if (WidgetNav.agent && !state.resident) { WidgetNav.agent = false; pane = "Agent"; runCatching { listState.animateScrollToItem(0) } } }
+    LaunchedEffect(WidgetNav.timers) { if (WidgetNav.timers) { WidgetNav.timers = false; pane = "Reminders"; runCatching { listState.animateScrollToItem(0) } } }
     LaunchedEffect(WidgetNav.reminders) { if (WidgetNav.reminders) { WidgetNav.reminders = false; pane = "Reminders"; runCatching { listState.animateScrollToItem(0) } } }
     LaunchedEffect(WidgetNav.routine) { if (WidgetNav.routine != null) { pane = "Routines"; runCatching { listState.animateScrollToItem(0) } } }
     Box(Modifier.fillMaxSize()) {
@@ -103,6 +104,8 @@ fun DoScreen(state: AppState, top: Int, bottom: Int, ask: (String) -> Unit = {})
             item { NewList(state) }
             }
             if (pane == "Agent") item(key = "agent") { AgentPane(state) }
+            // timers, alarms and clock-time reminders (synced with the PC) first, then the smart ones (home, rain) kept on the phone
+            if (pane == "Reminders") item(key = "timers") { TimersPane(state) }
             if (pane == "Reminders") item(key = "reminders") { RemindersPane(state) }
             if (pane == "Trip") item { TripCard(state) }
         }

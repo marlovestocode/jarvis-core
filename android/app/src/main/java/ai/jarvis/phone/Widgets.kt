@@ -89,7 +89,7 @@ suspend fun updateAllWidgets(ctx: Context) {
     NewsWidget().updateAll(ctx); AskWidget().updateAll(ctx); GlanceWidget().updateAll(ctx)
     GroceryWidget().updateAll(ctx); LeaveWidget().updateAll(ctx)
     QuickAddWidget().updateAll(ctx); TalkWidget().updateAll(ctx); ReceiptWidget().updateAll(ctx)
-    ActionsWidget().updateAll(ctx); TripWidget().updateAll(ctx)
+    ActionsWidget().updateAll(ctx); TripWidget().updateAll(ctx); StockWidget().updateAll(ctx)
 }
 
 private val openApp = actionStartActivity<MainActivity>()
@@ -350,6 +350,52 @@ private fun PcBody(look: WidgetLook, f: WidgetFeed.Feed) {
 
 private fun pcDesc(p: WidgetFeed.Pc) = listOf("CPU" to p.cpuLoad, "GPU" to p.gpuLoad, "memory" to p.ram)
     .joinToString(", ") { (n, v) -> "$n ${v?.let { "$it%" } ?: "unknown"}" }
+
+// ---------- StockMan at a glance (owner only) ----------
+// The paper account's last close, today against SPY, and whether paper orders are on. Nothing changes from here: the kill switch is the
+// card's button inside the app, behind the fingerprint. A resident's phone gets no StockMan numbers, so her widget only says so.
+
+class StockWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val f = WidgetFeed.get(context); val look = WidgetLook.of(context)
+        provideContent {
+            when {
+                f == null -> Empty(look, "StockMan")
+                f.stock == null -> Empty(look, "StockMan", "StockMan isn't on this phone.")
+                else -> StockBody(look, f.stock, f.fresh)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StockBody(look: WidgetLook, s: WidgetFeed.Stock, fresh: Boolean) {
+    val sz = LocalSize.current
+    val killed = s.mode == "killed"
+    val dot = when { !fresh || s.status == "off" -> Muted; killed || s.status == "attention" -> Warn; s.mode == "dry" -> Sun; else -> Good }
+    val word = when { killed -> "Paused"; s.status == "off" -> "Off"; s.status == "attention" -> "Check"; s.mode == "dry" -> "Dry run"; else -> "OK" }
+    Card(look, alert = killed, tab = "stock") {
+        Column(GlanceModifier.fillMaxSize()) {
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(cp(dot))) {}
+                Spacer(GlanceModifier.width(6.dp))
+                Text(if (sz.width < 220.dp) "STOCKMAN" else "STOCKMAN · PAPER", style = ts(9.5.sp, Muted, FontWeight.Medium, mono = true), modifier = GlanceModifier.defaultWeight())
+                Text(word, style = ts(10.sp, dot, FontWeight.Medium, mono = true))
+                Text("  ↻", style = ts(12.sp, look.accent), modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgets>()))
+            }
+            Text(StockGlance.money(s.equity), style = ts(if (sz.width < 220.dp) 22.sp else 26.sp, Ink, FontWeight.Medium), maxLines = 1, modifier = GlanceModifier.padding(top = 6.dp))
+            s.dayPct?.let { d ->
+                Text("Today ${StockGlance.pct(d)} · SPY ${StockGlance.pct(s.daySpy)}", style = ts(11.5.sp, if (d >= (s.daySpy ?: 0.0)) Good else Sun, mono = true), maxLines = 1)
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Text(when (s.mode) { "killed" -> "Kill switch on"; "dry" -> "Dry run"; "live" -> "Paper orders on"; else -> "Sandbox off" } +
+                (if (s.mode != null) " · ${s.positions} held" else "") + (if (s.issues > 0 && !killed) " · ${s.issues} to check" else ""),
+                style = ts(11.sp, if (killed) Warn else look.soft), maxLines = 2)
+            Text(if (s.open) "Market open" else "Market closed", style = ts(10.sp, Muted), maxLines = 1)
+        }
+    }
+}
 
 // ---------- news ----------
 
@@ -778,6 +824,7 @@ class LeaveWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWi
 class WeatherWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = WeatherWidget() }
 class AlertWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = AlertWidget() }
 class PcWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = PcWidget() }
+class StockWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = StockWidget() }
 class NewsWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = NewsWidget() }
 class AskWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = AskWidget() }
 class GlanceWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = GlanceWidget() }
