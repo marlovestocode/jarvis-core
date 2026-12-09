@@ -10,6 +10,7 @@
 //         frame by frame, left then right, low nibble first (about 400 kbit/s, a quarter of PCM): 'saver', for mobile data
 // A listener whose network can't keep up loses whole chunks (or blocks) rather than falling further and further behind.
 const childProcess = require('node:child_process');
+const { identify } = require('../media/service');
 const path = require('node:path');
 
 const SCRIPT = path.join(__dirname, '..', 'media', 'audio-tap.ps1');
@@ -131,14 +132,55 @@ function createResampler(inRate) {
 
 // The capture process, shared: on(listener) starts it if needed; the returned off() stops it a moment after the last one leaves.
 // listener: { format(rate), data(pcm Buffer), end(reason) }
-function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () => {}, platform = process.platform, graceMs = 5000 } = {}) {
+// Which apps the phone hears: the media apps playing now (else every media app Windows knows), plus Jarvis itself for its voice.
+// Chat apps are never included, so their pings stay on the PC. state: media service state(). → { apps: ['chrome'], pids: [1234] }
+const LEFT_OUT = /discord|slack|teams|skype|zoom|whatsapp|telegram|signal|messenger/i;
+function listenTargets(state, selfPid = process.pid) {
+  const all = (state?.sessions || []).filter(s => !LEFT_OUT.test(`${s.app} ${s.id}`));
+  const playing = all.filter(s => s.status === 'playing');
+  const apps = [...new Set((playing.length ? playing : all).map(s => String(s.process || identify(s.id).proc || '').toLowerCase()).filter(a => a && !LEFT_OUT.test(a)))].sort();
+  return { apps, pids: selfPid ? [selfPid] : [] };
+}
+const targetKey = t => (t ? `${(t.apps || []).join(',')}|${(t.pids || []).join(',')}` : '');
+
+// targets: optional async () → { apps, pids }. Without it (or when it gives nothing) the whole output device is captured.
+// While capturing, targets is asked again every watchMs; a change (a different app starts playing) restarts the capture on it.
+function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () => {}, platform = process.platform, graceMs = 5000, targets = null, watchMs = 5000 } = {}) {
   const listeners = new Set();
-  let proc = null, rate = null, stopTimer = null, fails = 0, rs = null;
+  let proc = null, rate = null, stopTimer = null, fails = 0, rs = null, key = '', starting = false, watch = null;
+
+  async function ask() {
+    if (!targets) return null;
+    try { return await targets(); } catch (err) { log(`listen: could not pick the apps to hear: ${err.message}`); return null; }
+  }
+
+  function watchTargets() {
+    if (watch || !targets) return;
+    watch = setInterval(async () => {
+      if (!proc || !listeners.size || starting) return;
+      const t = await ask();
+      if (!t || !proc || targetKey(t) === key) return;
+      log(`listen: now hearing ${t.apps.join(', ') || 'Jarvis only'}`);
+      const k = proc; proc = null; k.kill();
+      spawnTap(t);
+    }, watchMs);
+    watch.unref?.();
+  }
 
   function start() {
-    if (proc) return;
+    if (proc || starting) return;
+    if (!targets) { spawnTap(null); return; }
+    starting = true;
+    ask().then(t => { starting = false; if (listeners.size && !proc) spawnTap(t); });
+  }
+
+  function spawnTap(t) {
+    key = targetKey(t);
+    const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script];
+    if (t && (t.apps?.length || t.pids?.length)) args.push('-Apps', (t.apps || []).join(','), '-Pids', (t.pids || []).join(','));
+    watchTargets();
     rate = null;
-    const kid = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const kid = spawn('powershell.exe', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     proc = kid;
     let headBuf = Buffer.alloc(0), rest = Buffer.alloc(0), err = '';
     kid.stdout.on('data', d => {
@@ -147,7 +189,7 @@ function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () 
         const nl = headBuf.indexOf(10);
         if (nl < 0) { if (headBuf.length > 200) kid.kill(); return; }
         let inRate = 0;
-        try { inRate = Number(JSON.parse(headBuf.subarray(0, nl).toString('utf8')).rate); } catch { inRate = 0; }
+        try { const h = JSON.parse(headBuf.subarray(0, nl).toString('utf8')); inRate = Number(h.rate); if (h.mode === 'device' && key) log('listen: per-app capture is not available, so the phone hears every app on the PC'); } catch { inRate = 0; }
         if (!(inRate >= 8000 && inRate <= 384000)) { rate = 0; log('listen: the audio tap sent a bad head'); kid.kill(); return; }
         rs = createResampler(inRate);
         rate = rs.rate;
@@ -183,11 +225,11 @@ function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () 
     start();
     return () => {
       listeners.delete(l);
-      if (!listeners.size && proc) { clearTimeout(stopTimer); stopTimer = setTimeout(() => { if (!listeners.size && proc) { const k = proc; proc = null; k.kill(); } }, graceMs); stopTimer.unref?.(); }
+      if (!listeners.size && proc) { clearTimeout(stopTimer); stopTimer = setTimeout(() => { if (!listeners.size && proc) { const k = proc; proc = null; k.kill(); clearInterval(watch); watch = null; } }, graceMs); stopTimer.unref?.(); }
     };
   }
 
-  return { on, get running() { return !!proc; }, get listeners() { return listeners.size; }, stop: () => { listeners.clear(); if (proc) { const k = proc; proc = null; k.kill(); } } };
+  return { on, get running() { return !!proc; }, get listeners() { return listeners.size; }, stop: () => { listeners.clear(); clearInterval(watch); watch = null; if (proc) { const k = proc; proc = null; k.kill(); } } };
 }
 
 // One phone's stream on an HTTP response. quality 'high' (PCM) or 'saver' (ADPCM). Returns stop().
@@ -200,7 +242,7 @@ function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => 
   const limit = () => (rate || 48000) * (codec === 1 ? 1 : 4) * maxBufferMs / 1000;
   const off = tap.on({
     format(r) {
-      if (rate !== null) return;   // a restarted tap at another rate would garble this stream: the phone reconnects instead
+      if (rate !== null) { if (r !== rate) finish(); return; }   // a restarted tap at another rate would garble this stream: end it, the phone reconnects
       rate = r;
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
       res.write(head(codec, r));
@@ -227,4 +269,4 @@ function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => 
   return finish;
 }
 
-module.exports = { createResampler, createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };
+module.exports = { listenTargets, createResampler, createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };

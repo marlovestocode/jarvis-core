@@ -1,8 +1,12 @@
 # JARVIS audio tap: what the PC is playing, for the phone to listen to (phone/listen.js). Started only while a phone listens.
-# WASAPI loopback capture of the default output device (Windows mixes every app into it; nothing is recorded from a microphone).
-#   out: one JSON line {"rate":48000,"channels":2}, then raw 16-bit little-endian PCM, stereo interleaved, at that rate, forever.
+# Two ways to capture (nothing is ever recorded from a microphone):
+#   apps:   -Apps chrome,spotify -Pids 1234 → only those apps (each with its child processes), mixed, at 48 kHz. Windows process
+#           loopback (Windows 10 2004 or later). Other apps, such as Discord pings, are left out.
+#   device: no arguments, or apps mode is not available → everything on the default output device (Windows mixes every app into it).
+#   out: one JSON line {"rate":48000,"channels":2,"mode":"apps"}, then raw 16-bit little-endian PCM, stereo interleaved, at that rate, forever.
 # While nothing plays Windows delivers no packets, so silence is written by the clock: the stream never stalls.
 # Exits when the output device goes away (a new default device) or stdout closes; the caller starts it again.
+param([string]$Apps = '', [string]$Pids = '')
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -39,8 +43,117 @@ namespace JvTap {
   }
   [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
 
+  // Process loopback (apps mode)
+  [ComImport, Guid("94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAgileObject { }
+  [ComImport, Guid("72A22D78-CDE4-431D-B8CC-843A71199B6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IActivateAudioInterfaceAsyncOperation { [PreserveSig] int GetActivateResult(out int hr, [MarshalAs(UnmanagedType.IUnknown)] out object iface); }
+  [ComImport, Guid("41D949AB-9862-444A-80F6-C261334DA5EB"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IActivateAudioInterfaceCompletionHandler { [PreserveSig] int ActivateCompleted(IActivateAudioInterfaceAsyncOperation op); }
+  class Activated : IActivateAudioInterfaceCompletionHandler, IAgileObject {
+    public readonly ManualResetEvent Done = new ManualResetEvent(false);
+    public int ActivateCompleted(IActivateAudioInterfaceAsyncOperation op) { Done.Set(); return 0; }
+  }
+  [StructLayout(LayoutKind.Sequential)] struct LoopbackParams { public int Type; public uint Pid; public int Mode; }   // AUDIOCLIENT_ACTIVATION_PARAMS
+  [StructLayout(LayoutKind.Sequential)] struct BlobVariant { public ushort Vt; public ushort R1, R2, R3; public uint Size; public IntPtr Data; }   // PROPVARIANT VT_BLOB
+
+  // One app's audio, captured on its own thread, waiting for the mixer.
+  class Source {
+    public readonly uint Pid; public short[] Buf = new short[48000 * 2];   // up to a second, stereo
+    public int Count; public readonly object Lock = new object();
+    public volatile bool Ok, Dead; public volatile string Error;
+    public readonly ManualResetEvent Ready = new ManualResetEvent(false);
+    public Source(uint pid) { Pid = pid; }
+  }
+
   public static class Tap {
-    const int LOOPBACK = 0x00020000, SILENT = 0x2;
+    const int LOOPBACK = 0x00020000, SILENT = 0x2, EVENTS = 0x00040000, AUTOCONVERT = unchecked((int)0x80000000), SRC_QUALITY = 0x08000000;
+    const int RATE = 48000;
+
+    [DllImport("Mmdevapi.dll", ExactSpelling = true)]
+    static extern int ActivateAudioInterfaceAsync([MarshalAs(UnmanagedType.LPWStr)] string path, ref Guid iid, IntPtr args, IActivateAudioInterfaceCompletionHandler done, out IActivateAudioInterfaceAsyncOperation op);
+
+    static void Capture(Source s) {
+      try {
+        var lp = new LoopbackParams { Type = 1, Pid = s.Pid, Mode = 0 };   // process loopback, include the process tree
+        IntPtr lpp = Marshal.AllocHGlobal(Marshal.SizeOf(lp)); Marshal.StructureToPtr(lp, lpp, false);
+        var bv = new BlobVariant { Vt = 65, Size = (uint)Marshal.SizeOf(lp), Data = lpp };
+        IntPtr bvp = Marshal.AllocHGlobal(Marshal.SizeOf(bv)); Marshal.StructureToPtr(bv, bvp, false);
+        var done = new Activated(); var iid = typeof(IAudioClient).GUID; IActivateAudioInterfaceAsyncOperation op;
+        Marshal.ThrowExceptionForHR(ActivateAudioInterfaceAsync("VAD\\Process_Loopback", ref iid, bvp, done, out op));
+        if (!done.Done.WaitOne(5000)) throw new Exception("activation timed out");
+        int hr; object o; Marshal.ThrowExceptionForHR(op.GetActivateResult(out hr, out o)); Marshal.ThrowExceptionForHR(hr);
+        var client = (IAudioClient)o;
+        IntPtr fmt = Marshal.AllocHGlobal(18);   // WAVEFORMATEX: 48 kHz, 16-bit, stereo PCM (Windows converts to it)
+        Marshal.WriteInt16(fmt, 0, 1); Marshal.WriteInt16(fmt, 2, 2); Marshal.WriteInt32(fmt, 4, RATE); Marshal.WriteInt32(fmt, 8, RATE * 4);
+        Marshal.WriteInt16(fmt, 12, 4); Marshal.WriteInt16(fmt, 14, 16); Marshal.WriteInt16(fmt, 16, 0);
+        Marshal.ThrowExceptionForHR(client.Initialize(0, LOOPBACK | EVENTS | AUTOCONVERT | SRC_QUALITY, 200000, 0, fmt, IntPtr.Zero));
+        var ev = new AutoResetEvent(false);
+        Marshal.ThrowExceptionForHR(client.SetEventHandle(ev.SafeWaitHandle.DangerousGetHandle()));
+        var cid = typeof(IAudioCaptureClient).GUID; object co;
+        Marshal.ThrowExceptionForHR(client.GetService(ref cid, out co));
+        var cap = (IAudioCaptureClient)co;
+        Marshal.ThrowExceptionForHR(client.Start());
+        s.Ok = true; s.Ready.Set();
+        var tmp = new short[RATE * 2];
+        while (true) {
+          ev.WaitOne(100);
+          while (true) {
+            uint n; Marshal.ThrowExceptionForHR(cap.GetNextPacketSize(out n));
+            if (n == 0) break;
+            IntPtr data; uint frames, flags; ulong dp, qp;
+            Marshal.ThrowExceptionForHR(cap.GetBuffer(out data, out frames, out flags, out dp, out qp));
+            int add = (int)Math.Min(frames, (uint)RATE) * 2;
+            if ((flags & SILENT) != 0) Array.Clear(tmp, 0, add); else Marshal.Copy(data, tmp, 0, add);
+            Marshal.ThrowExceptionForHR(cap.ReleaseBuffer(frames));
+            lock (s.Lock) {
+              if (s.Count + add > s.Buf.Length) { int drop = s.Count + add - s.Buf.Length; Array.Copy(s.Buf, drop, s.Buf, 0, s.Count - drop); s.Count -= drop; }
+              Array.Copy(tmp, 0, s.Buf, s.Count, add); s.Count += add;
+            }
+          }
+        }
+      } catch (Exception e) { s.Error = e.Message; s.Dead = true; s.Ready.Set(); }
+    }
+
+    // Apps mode. Returns false (nothing written) when no app could be captured, so the caller falls back to device mode.
+    public static bool RunApps(uint[] pids) {
+      var sources = new System.Collections.Generic.List<Source>();
+      foreach (var pid in pids) {
+        var s = new Source(pid); sources.Add(s);
+        var t = new Thread(() => Capture(s)); t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start();
+      }
+      int ok = 0;
+      foreach (var s in sources) { s.Ready.WaitOne(6000); if (s.Ok) ok++; else Console.Error.WriteLine("apps: pid " + s.Pid + ": " + (s.Error ?? "no answer")); }
+      if (ok == 0) return false;
+      var stdout = Console.OpenStandardOutput();
+      var head = System.Text.Encoding.UTF8.GetBytes("{\"rate\":" + RATE + ",\"channels\":2,\"mode\":\"apps\"}\n");
+      stdout.Write(head, 0, head.Length); stdout.Flush();
+      var clock = Stopwatch.StartNew();
+      long written = 0;
+      var mix = new int[RATE * 2]; var outb = new byte[RATE * 4];
+      int keep = RATE * 2 * 60 / 1000, most = RATE * 2 * 300 / 1000;   // 60 ms behind the clock for late packets; never more than 300 ms queued
+      while (true) {
+        long due = clock.ElapsedMilliseconds * RATE / 1000 - RATE * 60 / 1000;
+        int f = (int)Math.Min(due - written, RATE);
+        if (f > 0) {
+          int want = f * 2;
+          Array.Clear(mix, 0, want);
+          foreach (var s in sources) {
+            lock (s.Lock) {
+              if (s.Count - want > most) { int drop = s.Count - want - keep; Array.Copy(s.Buf, drop, s.Buf, 0, s.Count - drop); s.Count -= drop; }   // drifted ahead
+              int take = Math.Min(s.Count, want);
+              for (int i = 0; i < take; i++) mix[i] += s.Buf[i];
+              Array.Copy(s.Buf, take, s.Buf, 0, s.Count - take); s.Count -= take;
+            }
+          }
+          for (int i = 0; i < want; i++) { int v = Math.Max(-32768, Math.Min(32767, mix[i])); outb[i * 2] = (byte)v; outb[i * 2 + 1] = (byte)(v >> 8); }
+          stdout.Write(outb, 0, want * 2); stdout.Flush();
+          written += f;
+        }
+        Thread.Sleep(10);
+      }
+    }
+
     static readonly Guid FloatSub = new Guid("00000003-0000-0010-8000-00aa00389b71");
     static readonly Guid PcmSub = new Guid("00000001-0000-0010-8000-00aa00389b71");
 
@@ -62,7 +175,7 @@ namespace JvTap {
       var cap = (IAudioCaptureClient)co;
 
       var stdout = Console.OpenStandardOutput();
-      var head = System.Text.Encoding.UTF8.GetBytes("{\"rate\":" + rate + ",\"channels\":2}\n");
+      var head = System.Text.Encoding.UTF8.GetBytes("{\"rate\":" + rate + ",\"channels\":2,\"mode\":\"device\"}\n");
       stdout.Write(head, 0, head.Length); stdout.Flush();
 
       Marshal.ThrowExceptionForHR(client.Start());
@@ -105,4 +218,21 @@ namespace JvTap {
 }
 '@
 
+# Apps mode: the top process of each named app (a browser's audio comes from one of its children) plus the given ids.
+$ids = @()
+foreach ($p in ($Pids -split ',')) { $n = 0; if ([int]::TryParse($p.Trim(), [ref]$n) -and $n -gt 0) { $ids += [uint32]$n } }
+$names = @($Apps -split ',' | ForEach-Object { $_.Trim().ToLower() -replace '\.exe$', '' } | Where-Object { $_ })
+if ($names.Count) {
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
+  foreach ($name in $names) {
+    $mine = @($all | Where-Object { $_.Name -ieq "$name.exe" })
+    $set = @{}; foreach ($m in $mine) { $set[[uint32]$m.ProcessId] = $true }
+    foreach ($m in $mine) { if (-not $set.ContainsKey([uint32]$m.ParentProcessId)) { $ids += [uint32]$m.ProcessId } }
+  }
+}
+$ids = @($ids | Select-Object -Unique)
+if ($ids.Count) {
+  if ([JvTap.Tap]::RunApps([uint32[]]$ids)) { exit 0 }
+  [Console]::Error.WriteLine('apps mode is not available here: capturing the whole output device')
+}
 [JvTap.Tap]::Run()

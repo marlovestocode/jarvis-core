@@ -839,7 +839,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     // the PC's music for the phone's own player (2026-12-08): YouTube Music or any Windows player, controls checked by the media service
     music: require('../core/phone/music').createPhoneMusic({ ytm: ctx.ytm, media: ctx.media, lyrics: ctx.lyrics, log: ctx.log }),
     // listening on the phone: the PC's output captured (WASAPI loopback, media/audio-tap.ps1) only while a phone listens
-    tap: require('../core/phone/listen').createAudioTap({ log: ctx.log }),
+    // the phone hears the music app and Jarvis's own voice, not chat pings (per-app capture; the whole device on older Windows)
+    tap: (() => { const L = require('../core/phone/listen'); return L.createAudioTap({ log: ctx.log, targets: async () => L.listenTargets(await ctx.media.state(), process.pid) }); })(),
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles

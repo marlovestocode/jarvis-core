@@ -225,7 +225,7 @@ test('music routes: a newer pass replaces the old one; no music on the PC is a 4
 
 // ---------- listening on the phone (listen.js) ----------
 const { EventEmitter } = require('node:events');
-const { createAudioTap, streamTo, createAdpcm, decodeBlock, BLOCK } = require('../src/core/phone/listen');
+const { listenTargets, createAudioTap, streamTo, createAdpcm, decodeBlock, BLOCK } = require('../src/core/phone/listen');
 
 function sine(frames, rate = 48000, hz = 440, amp = 12000) {
   const b = Buffer.alloc(frames * 4);
@@ -250,8 +250,8 @@ test('ADPCM: whole blocks only, a quarter of the size, and it decodes close to t
 
 function fakeSpawn() {
   const kids = [];
-  const spawn = () => {
-    const k = new EventEmitter();
+  const spawn = (cmd, args) => {
+    const k = new EventEmitter(); k.args = args;
     k.stdout = new EventEmitter(); k.stderr = new EventEmitter();
     k.kill = () => { k.killed = true; k.emit('exit', null); };
     kids.push(k);
@@ -277,6 +277,53 @@ test('audio tap: starts with the first listener, sends whole frames, stops after
   let why = '';
   createAudioTap({ spawn, platform: 'linux' }).on({ format() {}, data() {}, end: w => { why = w; } });
   assert.match(why, /Windows/);
+});
+
+test('listen targets: the playing media app plus Jarvis, never chat apps', () => {
+  const st = { sessions: [
+    { id: 'Chrome', app: 'Chrome', process: 'chrome', status: 'playing' },
+    { id: 'Spotify.exe', app: 'Spotify', process: null, status: 'paused' },
+    { id: 'com.squirrel.Discord.Discord', app: 'Discord', process: 'discord', status: 'playing' },
+  ] };
+  assert.deepStrictEqual(listenTargets(st, 77), { apps: ['chrome'], pids: [77] });
+  // nothing playing: every media app Windows knows (named from its id when it has no audio yet)
+  st.sessions[0].status = 'paused';
+  assert.deepStrictEqual(listenTargets(st, 77).apps, ['chrome', 'spotify']);
+  assert.deepStrictEqual(listenTargets(null, 77), { apps: [], pids: [77] });
+});
+
+test('audio tap: captures only the target apps, and follows a new one', async () => {
+  const { spawn, kids } = fakeSpawn();
+  let t = { apps: ['chrome'], pids: [77] };
+  const logs = [];
+  const tap = createAudioTap({ spawn, platform: 'win32', graceMs: 10, watchMs: 15, targets: async () => t, log: m => logs.push(m) });
+  const rates = [];
+  const off = tap.on({ format: r => rates.push(r), data() {}, end() {} });
+  await new Promise(r => setTimeout(r, 5));
+  assert.strictEqual(kids.length, 1);
+  assert.deepStrictEqual(kids[0].args.slice(-4), ['-Apps', 'chrome', '-Pids', '77']);
+  kids[0].stdout.emit('data', Buffer.from('{"rate":48000,"channels":2,"mode":"apps"}\n'));
+  await new Promise(r => setTimeout(r, 40));
+  assert.strictEqual(kids.length, 1);   // same apps: no restart
+  t = { apps: ['spotify'], pids: [77] };
+  await new Promise(r => setTimeout(r, 40));
+  assert.strictEqual(kids.length, 2);
+  assert.ok(kids[0].killed);
+  assert.deepStrictEqual(kids[1].args.slice(-4), ['-Apps', 'spotify', '-Pids', '77']);
+  kids[1].stdout.emit('data', Buffer.from('{"rate":48000,"channels":2,"mode":"device"}\n'));
+  assert.ok(logs.some(m => /every app/.test(m)));
+  off(); tap.stop();
+});
+
+test('stream: a restarted tap at another rate ends the stream', () => {
+  let l; let ended = false;
+  const tap = { on: x => { l = x; return () => {}; } };
+  const res = Object.assign(new EventEmitter(), { headersSent: false, writableLength: 0, writeHead() { res.headersSent = true; }, write() {}, end() { ended = true; } });
+  streamTo(res, tap, {});
+  l.format(48000); l.format(48000);
+  assert.strictEqual(ended, false);
+  l.format(44100);
+  assert.strictEqual(ended, true);
 });
 
 test('stream: the head names the codec and rate; PCM passes through; ADPCM sends blocks', () => {
