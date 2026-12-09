@@ -211,6 +211,7 @@ fun Shell(state: AppState) {
         WidgetNav.pending = null
         GlobeNav.open = false
         RecapNav.open = false
+        StudioNav.open = false
         layer = null
         val (where, arg) = WidgetNav.split(place)
         when (where) {
@@ -229,6 +230,8 @@ fun Shell(state: AppState) {
             "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
             "recap" -> { overlay = null; RecapNav.open = true }
+            // the music studio (StudioScreen)
+            "studio" -> { overlay = null; StudioNav.open = true }
             // from the search sheet (Search.kt): a saved chat at a line, Jarvis knows, or the sheet itself (settings use "settings")
             "history" -> { overlay = null; tab = Tab.Chat; state.historyOpen = true
                 val id = arg.substringBeforeLast(':', arg); if (id.isNotBlank()) SearchNav.chat = id to (arg.substringAfterLast(':', "").toIntOrNull() ?: -1) }
@@ -330,6 +333,10 @@ fun Shell(state: AppState) {
         androidx.compose.animation.AnimatedVisibility(RecapNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
             RecapScreen(state, onClose = { RecapNav.open = false })
         }
+        // the music studio (StudioScreen): from the drawer; its audio runs only while it shows
+        androidx.compose.animation.AnimatedVisibility(StudioNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            StudioScreen(state, onClose = { StudioNav.open = false })
+        }
         // one search across the app: over the tabs and cards, under the drawer, the share sheet and the voice line
         androidx.compose.animation.AnimatedVisibility(SearchNav.open, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
             SearchScreen(state, onClose = { SearchNav.open = false }, onGo = { place -> SearchNav.open = false; WidgetNav.pending = place })
@@ -345,6 +352,7 @@ fun Shell(state: AppState) {
                 DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
                 DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
                 DrawerItem(G.Clock, "Your week", "WEEK", RecapNav.open) { layer = null; RecapNav.open = true },
+                DrawerItem(G.Sliders, "Studio", "STU", StudioNav.open) { layer = null; StudioNav.open = true },
                 DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
                 // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
                 if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },
