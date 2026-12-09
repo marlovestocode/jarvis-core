@@ -229,13 +229,17 @@ function createPairing({ store, now = Date.now, random = n => crypto.randomBytes
   }
   // body { deviceId, challenge, signature } signed by the widget key → the device (no session), or { ok: false }
   // purpose 'music': the lock screen's music controls (server.js /api/music/pass), with a challenge of its own kind
-  function checkWidget(id, body, rp, purpose = 'widget') {
+  // purpose/extra: the widget key also signs the timer sync ('timers', over the hash of its changes) and the ring question
+  // ('timers-ring', over the timer's id and time); a signature for one is useless for another (native.js message)
+  function checkWidget(id, body, rp, purpose = 'widget', extra = '') {
     if (!rp) return { ok: false, why: 'bad host' };
     const challenge = String(body?.challenge || '');
-    if (!take(challenge, `${purpose}-native`, id.key)) return { ok: false, why: `${purpose} challenge expired` };
+    // music has a challenge kind of its own (/api/music/start); the timer routes take theirs from /api/widget/start
+    const kind = purpose === 'music' ? 'music' : 'widget';
+    if (!take(challenge, `${kind}-native`, id.key)) return { ok: false, why: `${kind} challenge expired` };
     const device = nativeDevice(String(body?.deviceId || ''), rp);
     if (!device) return { ok: false, why: 'unknown device' };
-    if (!native.verify(device.widgetSpki, purpose, rp.id, challenge, body.signature)) return { ok: false, why: `${purpose} signature does not verify` };
+    if (!native.verify(device.widgetSpki, purpose, rp.id, challenge, body.signature, extra)) return { ok: false, why: `${purpose} signature does not verify` };
     return { ok: true, device: publicDevice(device) };
   }
 

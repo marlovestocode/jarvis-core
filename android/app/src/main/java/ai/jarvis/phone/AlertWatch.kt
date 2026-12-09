@@ -115,6 +115,7 @@ object AlertWatch {
         Bell.forget(ctx)
         Recap.clear(ctx)
         MusicService.stop(ctx); PcMusic.forget()
+        Timers.clear(ctx)
     }
 
     // ---------- one check ----------
@@ -127,6 +128,8 @@ object AlertWatch {
         runCatching { Reminders.checkPlace(ctx) }
         // snoozed notifications (Bell.kt): one whose alarm was lost goes off now, the rest are set again
         runCatching { Bell.rearm(ctx) }
+        // timers, alarms and reminders (Timers.kt): this phone's changes up, the PC's list down (the words wait for an unlock)
+        runCatching { TimerSync.run(ctx) }
         val feed = WidgetFeed.get(ctx, force = true) ?: return
         if (!feed.fresh) return   // the PC didn't answer: keep what is showing, an old read can't say an alert ended
         Reminders.checkWeather(ctx, feed)

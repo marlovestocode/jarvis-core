@@ -90,7 +90,7 @@ class MainActivity : FragmentActivity() {
         // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing), the back-tap watch
         // (Gestures.kt, if on) and arrivals at saved places (Places.kt): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
         // proximity alert, which Android drops on a restart
-        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); TimerRing.arm(applicationContext, Timers.all(applicationContext)); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
             val state = remember { app.also { it.authorize = auth } }
@@ -230,6 +230,7 @@ fun Shell(state: AppState) {
             // a settings panel by its code (SettingsMap): the tour's Show me, app search
             "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
             "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
+            "timers" -> { overlay = null; tab = Tab.Do; WidgetNav.timers = true }
             "recap" -> { overlay = null; RecapNav.open = true }
             // the PC's music (MusicScreen): from its notification, the lock screen or Home's Now playing strip
             "music" -> { overlay = null; if (!state.resident) MusicNav.open = true }

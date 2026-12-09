@@ -27,6 +27,11 @@
     <!-- smart reminders (Reminders.kt) and context cards (Places.kt): "when I get home" / arriving at a saved place while the app
          is closed. Places and fixes stay on the phone. -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- timers, alarms and reminders that ring like the Clock app (TimerRing.kt): on time through Doze, and the full screen over
+         the lock screen. USE_EXACT_ALARM is the alarm-app grant (Android 13+); 12 and 12L ask for SCHEDULE_EXACT_ALARM instead. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- screen reading (ScreenRead.kt): the app's name for the line ("ON SCREEN · MESSAGES"), and the speech recognizer
          that voice typing is passed on to while Jarvis is the digital assistant app -->
     <queries>
@@ -168,6 +173,27 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- timers (TimerRing.kt): the alarm going off and the Stop / +1 min / Cancel buttons; the next one armed again after a
+             restart, an update or a clock change; the full screen of one ringing, over the lock screen -->
+        <receiver android:name=".TimerReceiver" android:exported="false" />
+        <receiver android:name=".TimerBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".TimerRingActivity"
+            android:exported="false"
+            android:label="Timer"
+            android:theme="@style/Theme.Jarvis"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="ai.jarvis.phone.ring"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density" />
         <!-- the lock-screen live status's Hide button (LiveStatus.kt) -->
         <receiver android:name=".LiveStatusReceiver" android:exported="false" />
         <!-- the bell's Snooze and Don't tell me again, from the shade or the app, and snoozes going off (Bell.kt) -->
