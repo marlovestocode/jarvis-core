@@ -119,7 +119,7 @@ fun TimersPane(state: AppState) {
         if (live.isNotEmpty()) Glass(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("Set", color = Faint, modifier = Modifier.weight(1f))
-                Text(if (synced == 0L) "Not synced with the PC yet" else "Synced with the PC ${ago(now - synced)}", style = TextStyle(fontSize = 12.sp, color = p.mut))
+                Text(if (synced == 0L) "Not synced with the PC yet" else "Synced with the PC ${agoShort(now - synced)}", style = TextStyle(fontSize = 12.sp, color = p.mut))
             }
             Spacer(Modifier.height(4.dp))
             live.forEachIndexed { i, t ->
@@ -160,7 +160,7 @@ fun TimersPane(state: AppState) {
     }
 }
 
-private fun ago(ms: Long): String = when {
+private fun agoShort(ms: Long): String = when {
     ms < 60_000L -> "just now"
     ms < 3_600_000L -> "${ms / 60_000L} min ago"
     ms < 86_400_000L -> "${ms / 3_600_000L} h ago"
