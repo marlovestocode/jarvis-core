@@ -6,6 +6,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.PowerManager
@@ -16,9 +18,11 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 // Listening to the PC on the phone (PC side src/core/phone/listen.js): the PC's own sound, streamed over the tailnet and played here like
-// a music app's, in the background, on headphones or in the car. The music still plays on the PC; the phone is about a second behind.
+// a music app's, in the background, on headphones or in the car. The music still plays on the PC; the phone is about half a second behind (3 s on mobile data).
 // Starting needs the unlocked app (a 12-hour ticket from /api/music/listen/start); after that the stream reconnects on its own, from the
 // lock screen too. MusicService hosts the player (a media foreground service, so Android keeps it playing with the screen off).
 object Listen {
@@ -43,8 +47,12 @@ object Listen {
     fun quality(ctx: Context) = Quality.entries.firstOrNull { it.key == ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("quality", null) } ?: Quality.Auto
     fun setQuality(ctx: Context, q: Quality) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("quality", q.key).apply()
 
-    /** What to ask the PC for: Auto is full quality on Wi-Fi or Ethernet, the data saver on mobile data and other metered networks. */
-    fun wire(q: Quality, metered: Boolean) = when (q) { Quality.High -> "high"; Quality.Saver -> "saver"; Quality.Auto -> if (metered) "saver" else "high" }
+    /** What to ask the PC for: Auto is full quality on Wi-Fi or Ethernet, the data saver on mobile data and other metered networks.
+     *  The data saver is Opus (about 96 kbit/s, lower on a weak signal); a PC that can't encode Opus answers with ADPCM instead. */
+    fun wire(q: Quality, metered: Boolean) = when (q) { Quality.High -> "high"; Quality.Saver -> "opus"; Quality.Auto -> if (metered) "opus" else "high" }
+
+    /** How much sound to hold before playing: 3 s on mobile data, so a weak signal's dips are covered (the phone runs that much behind the PC), 0.4 s otherwise. */
+    fun reserveMs(metered: Boolean) = if (metered) 3000 else 400
 
     // ---------- IMA ADPCM, the same tables and steps as listen.js ----------
     private val STEP = intArrayOf(7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209,
@@ -79,9 +87,17 @@ object Listen {
         if (h.size < 16 || String(h, 0, 4, Charsets.ISO_8859_1) != "JVA1" || h[5].toInt() != 2) return null
         fun u32(at: Int) = (h[at].toInt() and 0xFF) or ((h[at + 1].toInt() and 0xFF) shl 8) or ((h[at + 2].toInt() and 0xFF) shl 16) or ((h[at + 3].toInt() and 0xFF) shl 24)
         val codec = h[4].toInt(); val rate = u32(8); val block = u32(12)
-        if (codec !in 0..1 || rate !in 8000..192000 || (codec == 1 && block !in 64..8192)) return null
+        if (codec !in 0..2 || rate !in 8000..192000 || (codec == 1 && block !in 64..8192) || (codec == 2 && (rate != 48000 || block !in 120..2880))) return null
         return Triple(codec, rate, block)
     }
+
+    /** Opus's identification header (RFC 7845), which Android's decoder takes as csd-0. */
+    fun opusHead(channels: Int = 2, rate: Int = 48000, preSkip: Int = OPUS_PRESKIP): ByteArray {
+        val b = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("OpusHead".toByteArray(Charsets.ISO_8859_1)); b.put(1); b.put(channels.toByte()); b.putShort(preSkip.toShort()); b.putInt(rate); b.putShort(0); b.put(0)
+        return b.array()
+    }
+    const val OPUS_PRESKIP = 312   // libopus's look-ahead at 48 kHz
 
     /** Waits before trying again: 1, 2, 4, 8 then 15 s. */
     fun backoff(fails: Int): Long = minOf(15_000L, 1000L shl (fails - 1).coerceIn(0, 4))
@@ -176,25 +192,75 @@ object Listen {
             val h = ByteArray(16); input.readFully(h)
             val (codec, rate, block) = head(h) ?: throw java.io.IOException("not an audio stream")
             val bytesPerSec = rate * 4
+            val reserve = bytesPerSec.toLong() * reserveMs(metered) / 1000
             val track = AudioTrack.Builder().setAudioAttributes(attrs)
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT), bytesPerSec))
+                .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT), (reserve + bytesPerSec).toInt()))
                 .setTransferMode(AudioTrack.MODE_STREAM).build()
+            var opus: MediaCodec? = null
             try {
-                val raw = ByteArray(if (codec == 1) 8 + block else 4096)
-                val pcm = ShortArray(if (codec == 1) block * 2 else 2048)
                 var buffered = 0L; var started = false; var mutedNow = false
-                while (running) {
-                    val n: Int
-                    if (codec == 1) { input.readFully(raw, 0, 8 + block); n = decodeBlock(raw, 8 + block, pcm) }
-                    else { input.readFully(raw, 0, 4096); for (i in 0 until 2048) pcm[i] = ((raw[i * 2].toInt() and 0xFF) or (raw[i * 2 + 1].toInt() shl 8)).toShort(); n = 2048 }
+                fun out(pcm: ShortArray, n: Int) {
                     if (ducked != mutedNow) { mutedNow = ducked; track.setVolume(if (mutedNow) 0f else 1f) }
                     track.write(pcm, 0, n)
                     buffered += n * 2
-                    // a short head start (0.4 s) so the network's small hiccups never reach your ears
-                    if (!started && buffered >= bytesPerSec * 2 / 5) { track.play(); started = true; set(Phase.Playing, "") }
+                    // a head start (0.4 s, or 3 s on mobile data) so the network's hiccups never reach your ears
+                    if (!started && buffered >= reserve) { track.play(); started = true; set(Phase.Playing, "") }
+                }
+                when (codec) {
+                    1 -> {
+                        val raw = ByteArray(8 + block); val pcm = ShortArray(block * 2)
+                        while (running) { input.readFully(raw, 0, 8 + block); out(pcm, decodeBlock(raw, 8 + block, pcm)) }
+                    }
+                    2 -> {
+                        val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS); opus = dec
+                        val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, 2)
+                        fun ns(v: Long) = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(v).apply { flip() }
+                        fmt.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead()))
+                        fmt.setByteBuffer("csd-1", ns(OPUS_PRESKIP * 1_000_000_000L / 48000))
+                        fmt.setByteBuffer("csd-2", ns(80_000_000L))
+                        dec.configure(fmt, null, null, 0); dec.start()
+                        val info = MediaCodec.BufferInfo(); val pkt = ByteArray(4000); val lenB = ByteArray(2)
+                        var pcm = ShortArray(5760); var pts = 0L
+                        fun drain() {
+                            while (true) {
+                                val o = dec.dequeueOutputBuffer(info, 0)
+                                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+                                if (o < 0) return
+                                val n = info.size / 2
+                                if (n > 0) {
+                                    if (pcm.size < n) pcm = ShortArray(n)
+                                    val b = dec.getOutputBuffer(o)!!; b.position(info.offset); b.limit(info.offset + info.size)
+                                    b.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm, 0, n)
+                                }
+                                dec.releaseOutputBuffer(o, false)
+                                if (n > 0) out(pcm, n)
+                            }
+                        }
+                        while (running) {
+                            input.readFully(lenB)
+                            val len = (lenB[0].toInt() and 0xFF) or ((lenB[1].toInt() and 0xFF) shl 8)
+                            if (len !in 1..pkt.size) throw java.io.IOException("bad packet")
+                            input.readFully(pkt, 0, len)
+                            var i = dec.dequeueInputBuffer(20_000)
+                            while (i < 0 && running) { drain(); i = dec.dequeueInputBuffer(20_000) }
+                            if (i < 0) break
+                            dec.getInputBuffer(i)!!.apply { clear(); put(pkt, 0, len) }
+                            dec.queueInputBuffer(i, 0, len, pts, 0); pts += block * 1_000_000L / rate
+                            drain()
+                        }
+                    }
+                    else -> {
+                        val raw = ByteArray(4096); val pcm = ShortArray(2048)
+                        while (running) {
+                            input.readFully(raw, 0, 4096)
+                            for (i in 0 until 2048) pcm[i] = ((raw[i * 2].toInt() and 0xFF) or (raw[i * 2 + 1].toInt() shl 8)).toShort()
+                            out(pcm, 2048)
+                        }
+                    }
                 }
             } finally {
+                runCatching { opus?.stop() }; runCatching { opus?.release() }
                 runCatching { track.pause(); track.flush(); track.release() }
                 runCatching { c.disconnect() }
             }

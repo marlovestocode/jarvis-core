@@ -1,13 +1,16 @@
 'use strict';
 // Listening to the PC on the phone (2026-12-08): what the PC plays, streamed to the phone app, which plays it like a music app
 // (headphones, the car, the lock screen). The music still plays on the PC; the phone hears the PC's own output a second or so later.
-// media/audio-tap.ps1 captures the default output device (WASAPI loopback: everything the PC plays, never a microphone) as 16-bit
-// stereo PCM. One tap serves every listener and runs only while someone listens.
+// media/audio-tap.ps1 captures the music app and Jarvis (per-app loopback; the whole output device on older Windows; never a
+// microphone) as 16-bit stereo PCM. One tap serves every listener and runs only while someone listens.
 // The stream (one HTTP response, no end): a 16-byte head, then audio.
 //   head  'JVA1', codec (0 = 16-bit PCM, 1 = IMA ADPCM), channels (2), 0, 0, rate (uint32 LE), frames per block (uint32 LE, ADPCM only)
 //   PCM   interleaved little-endian samples, as the tap gives them (about 1.5 Mbit/s at 48 kHz): 'high'
 //   ADPCM blocks of 1024 frames: per channel a 4-byte head (int16 LE predictor, uint8 step index, 0), then 1024 bytes of 4-bit codes,
-//         frame by frame, left then right, low nibble first (about 400 kbit/s, a quarter of PCM): 'saver', for mobile data
+//         frame by frame, left then right, low nibble first (about 400 kbit/s, a quarter of PCM): 'saver'
+//   Opus  (codec 2, 48 kHz only; frames per packet at 12 = 960, 20 ms) packets, each a uint16 LE length then the packet: 'opus', for
+//         mobile data. 96 kbit/s, stepping down to 64, 40 and 24 kbit/s while the network can't keep up and back up once it can,
+//         so a weak signal costs sound quality rather than gaps. Asking for 'opus' gets ADPCM when the PC can't encode Opus.
 // A listener whose network can't keep up loses whole chunks (or blocks) rather than falling further and further behind.
 const childProcess = require('node:child_process');
 const { identify } = require('../media/service');
@@ -85,8 +88,52 @@ function decodeBlock(b) {
 
 function head(codec, rate) {
   const h = Buffer.alloc(16);
-  h.write('JVA1', 0, 'latin1'); h[4] = codec; h[5] = 2; h.writeUInt32LE(rate, 8); h.writeUInt32LE(codec === 1 ? BLOCK : 0, 12);
+  h.write('JVA1', 0, 'latin1'); h[4] = codec; h[5] = 2; h.writeUInt32LE(rate, 8); h.writeUInt32LE(codec === 1 ? BLOCK : codec === 2 ? OPUS_FRAME : 0, 12);
   return h;
+}
+
+// ---------- Opus (opusscript: libopus built to WebAssembly, nothing to compile on the PC) ----------
+const OPUS_FRAME = 960;                          // 20 ms at 48 kHz
+const OPUS_RATES = [96000, 64000, 40000, 24000]; // bit/s, best first
+let OpusLib;
+function opusLib() {
+  if (OpusLib === undefined) { try { OpusLib = require('opusscript'); } catch { OpusLib = null; } }
+  return OpusLib;
+}
+// → encode(pcm16 stereo 48 kHz Buffer) → [length-prefixed packets], with .level / .bitrate / .setLevel(i) / .close(); null without Opus.
+function createOpus({ Opus = opusLib() } = {}) {
+  if (!Opus) return null;
+  let enc;
+  try { enc = new Opus(48000, 2, Opus.Application.AUDIO); } catch { return null; }
+  let level = 0, rest = Buffer.alloc(0);
+  enc.setBitrate(OPUS_RATES[0]);
+  const bytes = OPUS_FRAME * 4;
+  const encode = pcm => {
+    const all = rest.length ? Buffer.concat([rest, pcm]) : pcm;
+    const out = [];
+    let at = 0;
+    for (; all.length - at >= bytes; at += bytes) {
+      const p = enc.encode(all.subarray(at, at + bytes), OPUS_FRAME);
+      const f = Buffer.alloc(2 + p.length);
+      f.writeUInt16LE(p.length, 0); Buffer.from(p).copy(f, 2);
+      out.push(f);
+    }
+    rest = Buffer.from(all.subarray(at));
+    return out;
+  };
+  encode.setLevel = i => { level = Math.max(0, Math.min(OPUS_RATES.length - 1, i)); enc.setBitrate(OPUS_RATES[level]); };
+  Object.defineProperty(encode, 'level', { get: () => level });
+  Object.defineProperty(encode, 'bitrate', { get: () => OPUS_RATES[level] });
+  encode.close = () => { try { enc.delete(); } catch { /* gone */ } };
+  return encode;
+}
+
+// When to change an Opus stream's bit rate, from how much is waiting to go out. → new level (same when no change).
+// More than 400 ms waiting: one step down (at most every 2 s). Nothing waiting for 15 s since the last change: one step up.
+function opusStep({ level, backlogMs, now, changedAt, clearSince }) {
+  if (backlogMs > 400 && level < OPUS_RATES.length - 1 && now - changedAt >= 2000) return level + 1;
+  if (backlogMs === 0 && level > 0 && clearSince && now - clearSince >= 15000 && now - changedAt >= 15000) return level - 1;
+  return level;
 }
 
 // A PC that mixes at 96 or 192 kHz would send the phone 2 to 4 times the data for nothing it can hear: down to 48 kHz (44.1 kHz for
@@ -232,23 +279,32 @@ function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () 
   return { on, get running() { return !!proc; }, get listeners() { return listeners.size; }, stop: () => { listeners.clear(); clearInterval(watch); watch = null; if (proc) { const k = proc; proc = null; k.kill(); } } };
 }
 
-// One phone's stream on an HTTP response. quality 'high' (PCM) or 'saver' (ADPCM). Returns stop().
-// maxBufferMs: more than this waiting to go out (a slow network) and new audio is dropped until it drains.
-function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => {} } = {}) {
-  const codec = quality === 'saver' ? 1 : 0;
-  const encode = codec === 1 ? createAdpcm() : null;
-  let rate = null, done = false, dropped = 0;
-  const finish = () => { if (done) return; done = true; off(); try { res.end(); } catch { /* gone */ } };
-  const limit = () => (rate || 48000) * (codec === 1 ? 1 : 4) * maxBufferMs / 1000;
+// One phone's stream on an HTTP response. quality 'high' (PCM), 'saver' (ADPCM) or 'opus' (Opus at 48 kHz, else ADPCM). Returns stop().
+// maxBufferMs: more than this waiting to go out (a slow network) and new audio is dropped until it drains (Opus first steps down).
+function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => {}, Opus, now = Date.now } = {}) {
+  let codec = quality === 'high' ? 0 : 1, encode = null;
+  let rate = null, done = false, dropped = 0, changedAt = 0, clearSince = 0, steps = 0;
+  const finish = () => { if (done) return; done = true; off(); encode?.close?.(); try { res.end(); } catch { /* gone */ } };
+  const perSec = () => (codec === 2 ? encode.bitrate / 8 : (rate || 48000) * (codec === 1 ? 1 : 4));
+  const limit = () => perSec() * (codec === 2 ? Math.max(maxBufferMs, 3000) : maxBufferMs) / 1000;
   const off = tap.on({
     format(r) {
       if (rate !== null) { if (r !== rate) finish(); return; }   // a restarted tap at another rate would garble this stream: end it, the phone reconnects
       rate = r;
+      if (quality === 'opus' && r === 48000) { const o = createOpus(Opus === undefined ? {} : { Opus }); if (o) { codec = 2; encode = o; } }
+      if (codec === 1) encode = createAdpcm();
+      changedAt = now();
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
       res.write(head(codec, r));
     },
     data(pcm) {
       if (done || rate === null) return;
+      if (codec === 2) {
+        const t = now(), backlogMs = res.writableLength / perSec() * 1000;
+        if (backlogMs > 0) clearSince = 0; else if (!clearSince) clearSince = t;
+        const next = opusStep({ level: encode.level, backlogMs, now: t, changedAt, clearSince });
+        if (next !== encode.level) { encode.setLevel(next); changedAt = t; clearSince = backlogMs ? 0 : t; steps++; }
+      }
       const parts = encode ? encode(pcm) : [pcm];
       for (const p of parts) {
         if (res.writableLength > limit()) { dropped++; continue; }
@@ -265,8 +321,11 @@ function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => 
       finish();
     },
   });
-  res.on('close', () => { if (dropped) log(`listen: ${dropped} chunk(s) dropped for a slow network`); finish(); });
+  res.on('close', () => {
+    if (dropped || steps) log(`listen: ${dropped} chunk(s) dropped${steps ? `, ${steps} bit-rate change(s)` : ''} for a slow network`);
+    finish();
+  });
   return finish;
 }
 
-module.exports = { listenTargets, createResampler, createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };
+module.exports = { listenTargets, createOpus, opusStep, OPUS_RATES, OPUS_FRAME, createResampler, createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };

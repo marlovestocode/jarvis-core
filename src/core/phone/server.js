@@ -90,7 +90,7 @@
 // unlocked app (a session): /api/music/listen/start gives a ticket good for 12 hours from that phone's tailnet address, so the stream can
 // reconnect from the lock screen or after a dropped network without the fingerprint. Panic and unpair end tickets and streams.
 //   POST /api/music/listen/start                   { ticket, until }   (session only)
-//   POST /api/music/listen { quality }             application/octet-stream with no end: 'high' 16-bit PCM, 'saver' IMA ADPCM (listen.js)
+//   POST /api/music/listen { quality }             application/octet-stream with no end: 'high' 16-bit PCM, 'saver' IMA ADPCM, 'opus' Opus (listen.js)
 //                                                  Authorization: Bearer <ticket or session>; a phone's new stream ends its old one
 // "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
 // Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
@@ -885,7 +885,7 @@ function createPhoneServer({
         if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
         if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
         listening.get(device.id)?.();
-        const stop = require('./listen').streamTo(res, tap, { quality: body.quality === 'saver' ? 'saver' : 'high', log });
+        const stop = require('./listen').streamTo(res, tap, { quality: ['saver', 'opus'].includes(body.quality) ? body.quality : 'high', log });
         listening.set(device.id, stop);
         res.on('close', () => { if (listening.get(device.id) === stop) listening.delete(device.id); });
         return undefined;

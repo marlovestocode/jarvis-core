@@ -225,7 +225,7 @@ test('music routes: a newer pass replaces the old one; no music on the PC is a 4
 
 // ---------- listening on the phone (listen.js) ----------
 const { EventEmitter } = require('node:events');
-const { listenTargets, createAudioTap, streamTo, createAdpcm, decodeBlock, BLOCK } = require('../src/core/phone/listen');
+const { createOpus, opusStep, OPUS_RATES, listenTargets, createAudioTap, streamTo, createAdpcm, decodeBlock, BLOCK } = require('../src/core/phone/listen');
 
 function sine(frames, rate = 48000, hz = 440, amp = 12000) {
   const b = Buffer.alloc(frames * 4);
@@ -313,6 +313,61 @@ test('audio tap: captures only the target apps, and follows a new one', async ()
   kids[1].stdout.emit('data', Buffer.from('{"rate":48000,"channels":2,"mode":"device"}\n'));
   assert.ok(logs.some(m => /every app/.test(m)));
   off(); tap.stop();
+});
+
+function hasOpus() { try { require('opusscript'); return true; } catch { return false; } }
+
+test('opus: 20 ms packets, length first, that decode back to the music', { skip: !hasOpus() && 'opusscript not installed' }, () => {
+  const Opus = require('opusscript');
+  const enc = createOpus({ Opus });
+  const pcm = Buffer.alloc(960 * 4 * 50);
+  for (let i = 0; i < 960 * 50; i++) { const v = Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / 48000)); pcm.writeInt16LE(v, i * 4); pcm.writeInt16LE(v, i * 4 + 2); }
+  const packets = [...enc(pcm.subarray(0, 1000)), ...enc(pcm.subarray(1000))];
+  assert.strictEqual(packets.length, 50);
+  const total = packets.reduce((a, p) => a + p.length, 0);
+  assert.ok(total < 50 * 400 && total > 50 * 100, `about 96 kbit/s, got ${total * 8} bits in 1 s`);
+  const dec = new Opus(48000, 2);
+  const out = Buffer.concat(packets.map(p => { assert.strictEqual(p.readUInt16LE(0), p.length - 2); return Buffer.from(dec.decode(p.subarray(2))); }));
+  let sum = 0; for (let i = 960 * 10; i < 960 * 40; i++) sum += out.readInt16LE(i * 4) ** 2;
+  assert.ok(Math.sqrt(sum / (960 * 30)) > 4000, 'the tone survives');
+  enc.setLevel(3); assert.strictEqual(enc.bitrate, OPUS_RATES[3]);
+  dec.delete(); enc.close();
+});
+
+test('opus: steps down when the network falls behind, back up once it keeps up', () => {
+  assert.strictEqual(opusStep({ level: 0, backlogMs: 500, now: 5000, changedAt: 0, clearSince: 0 }), 1);
+  assert.strictEqual(opusStep({ level: 1, backlogMs: 500, now: 5000, changedAt: 4000, clearSince: 0 }), 1);   // not twice in 2 s
+  assert.strictEqual(opusStep({ level: 3, backlogMs: 900, now: 9000, changedAt: 0, clearSince: 0 }), 3);       // already lowest
+  assert.strictEqual(opusStep({ level: 2, backlogMs: 0, now: 30000, changedAt: 10000, clearSince: 14000 }), 1);
+  assert.strictEqual(opusStep({ level: 2, backlogMs: 0, now: 30000, changedAt: 20000, clearSince: 14000 }), 2);
+  assert.strictEqual(opusStep({ level: 0, backlogMs: 0, now: 90000, changedAt: 0, clearSince: 1 }), 0);
+});
+
+test('stream: opus when asked and the PC can, else ADPCM; a slow network lowers the bit rate', () => {
+  const made = [];
+  class FakeOpus { constructor() { this.rate = 0; made.push(this); } setBitrate(b) { this.rate = b; } encode() { return Buffer.alloc(this.rate / 400); } delete() {} }
+  FakeOpus.Application = { AUDIO: 2049 };
+  const run = (opts, r = 48000) => {
+    let l; const tap = { on: x => { l = x; return () => {}; } };
+    const out = [];
+    const res = Object.assign(new EventEmitter(), { headersSent: false, writableLength: 0, writeHead() { res.headersSent = true; }, write: b => out.push(b), end() {} });
+    streamTo(res, tap, opts);
+    l.format(r);
+    return { l, out, res };
+  };
+  let t = 0;
+  const s = run({ quality: 'opus', Opus: FakeOpus, now: () => t });
+  assert.strictEqual(s.out[0][4], 2);
+  assert.strictEqual(s.out[0].readUInt32LE(12), 960);
+  s.l.data(Buffer.alloc(960 * 4 * 3));
+  assert.strictEqual(s.out.length, 4);
+  assert.strictEqual(made[0].rate, 96000);
+  s.res.writableLength = 12000 * 0.6; t = 3000;   // 600 ms waiting at 96 kbit/s
+  s.l.data(Buffer.alloc(960 * 4));
+  assert.strictEqual(made[0].rate, 64000);
+  // no Opus on the PC, or not 48 kHz: ADPCM
+  assert.strictEqual(run({ quality: 'opus', Opus: null }).out[0][4], 1);
+  assert.strictEqual(run({ quality: 'opus', Opus: FakeOpus }, 44100).out[0][4], 1);
 });
 
 test('stream: a restarted tap at another rate ends the stream', () => {

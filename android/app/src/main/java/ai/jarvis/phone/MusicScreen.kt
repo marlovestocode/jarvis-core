@@ -282,7 +282,7 @@ fun MusicScreen(state: AppState, onClose: () -> Unit) {
                             Text(when (ph) { Listen.Phase.Playing -> "Playing on this phone"; Listen.Phase.Connecting -> "Connecting to your PC…"; else -> if (starting) "Starting…" else "Listen on this phone" },
                                 style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
                             Text(when {
-                                ph == Listen.Phase.Playing -> "About a second behind your PC. Tap to stop; the PC keeps playing."
+                                ph == Listen.Phase.Playing -> "A moment behind your PC (a few seconds on mobile data). Tap to stop; the PC keeps playing."
                                 Listen.why.isNotBlank() -> Listen.why
                                 else -> "Hear what your PC plays, on headphones or anywhere, with the app closed."
                             }, style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = if (!Listen.on && Listen.why.isNotBlank()) Sun else p.mut))
@@ -331,7 +331,7 @@ fun MusicScreen(state: AppState, onClose: () -> Unit) {
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
                     Text("Listening quality", Modifier.padding(top = 12.dp), style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.ink))
-                    Text("Auto streams full quality on Wi-Fi and the data saver (about a quarter of the data) on mobile data. Applies the next time it connects.",
+                    Text("Auto streams full quality on Wi-Fi and the data saver on mobile data: about a fifteenth of the data, and it lowers quality on a weak signal instead of cutting out. Applies the next time it connects.",
                         style = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp, color = p.mut))
                     Seg(Listen.Quality.entries.map { it.label }, Listen.Quality.entries.indexOf(quality), Modifier.padding(top = 8.dp)) { i ->
                         quality = Listen.Quality.entries[i]; Listen.setQuality(ctx, quality)
