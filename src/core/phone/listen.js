@@ -88,11 +88,52 @@ function head(codec, rate) {
   return h;
 }
 
+// A PC that mixes at 96 or 192 kHz would send the phone 2 to 4 times the data for nothing it can hear: down to 48 kHz (44.1 kHz for
+// its multiples), through a windowed-sinc low-pass so nothing folds back. Integer factors only; any other rate passes through as it is.
+// → { rate, push(pcm16 stereo Buffer) → Buffer }
+function createResampler(inRate) {
+  const outRate = inRate > 48000 && inRate % 44100 === 0 ? 44100 : inRate > 48000 && inRate % 48000 === 0 ? 48000 : inRate;
+  const k = inRate / outRate;
+  if (k === 1) return { rate: inRate, push: b => b };
+  const taps = 16 * k + 1, mid = (taps - 1) / 2, fc = 0.45 / k;   // cutoff at 0.9 of the new Nyquist
+  const h = new Float64Array(taps);
+  let sum = 0;
+  for (let i = 0; i < taps; i++) {
+    const x = i - mid, sinc = x === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * x) / (Math.PI * x);
+    const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / (taps - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (taps - 1));   // Blackman
+    h[i] = sinc * w; sum += h[i];
+  }
+  for (let i = 0; i < taps; i++) h[i] /= sum;
+  // the last taps-1 input frames, carried over so the filter has no seams; phase: input frames to skip before the next output
+  let histL = new Float64Array(taps - 1), histR = new Float64Array(taps - 1), phase = 0;
+  return {
+    rate: outRate,
+    push(b) {
+      const n = b.length >> 2, all = taps - 1 + n;
+      const L = new Float64Array(all), R = new Float64Array(all);
+      L.set(histL); R.set(histR);
+      for (let i = 0; i < n; i++) { L[taps - 1 + i] = b.readInt16LE(i * 4); R[taps - 1 + i] = b.readInt16LE(i * 4 + 2); }
+      const out = [];
+      let at = phase;
+      for (; at + taps <= all; at += k) {
+        let l = 0, r = 0;
+        for (let j = 0; j < taps; j++) { l += L[at + j] * h[j]; r += R[at + j] * h[j]; }
+        out.push(clamp16(Math.round(l)), clamp16(Math.round(r)));
+      }
+      phase = at - n;   // where the next output starts, counted in the history that is kept
+      histL = L.slice(all - (taps - 1)); histR = R.slice(all - (taps - 1));
+      const o = Buffer.alloc(out.length * 2);
+      for (let i = 0; i < out.length; i++) o.writeInt16LE(out[i], i * 2);
+      return o;
+    },
+  };
+}
+
 // The capture process, shared: on(listener) starts it if needed; the returned off() stops it a moment after the last one leaves.
 // listener: { format(rate), data(pcm Buffer), end(reason) }
 function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () => {}, platform = process.platform, graceMs = 5000 } = {}) {
   const listeners = new Set();
-  let proc = null, rate = null, stopTimer = null, fails = 0;
+  let proc = null, rate = null, stopTimer = null, fails = 0, rs = null;
 
   function start() {
     if (proc) return;
@@ -105,8 +146,11 @@ function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () 
         headBuf = Buffer.concat([headBuf, d]);
         const nl = headBuf.indexOf(10);
         if (nl < 0) { if (headBuf.length > 200) kid.kill(); return; }
-        try { rate = Number(JSON.parse(headBuf.subarray(0, nl).toString('utf8')).rate); } catch { rate = 0; }
-        if (!(rate >= 8000 && rate <= 192000)) { log('listen: the audio tap sent a bad head'); kid.kill(); return; }
+        let inRate = 0;
+        try { inRate = Number(JSON.parse(headBuf.subarray(0, nl).toString('utf8')).rate); } catch { inRate = 0; }
+        if (!(inRate >= 8000 && inRate <= 384000)) { rate = 0; log('listen: the audio tap sent a bad head'); kid.kill(); return; }
+        rs = createResampler(inRate);
+        rate = rs.rate;
         fails = 0;
         for (const l of listeners) l.format(rate);
         d = headBuf.subarray(nl + 1);
@@ -115,7 +159,7 @@ function createAudioTap({ spawn = childProcess.spawn, script = SCRIPT, log = () 
       const all = rest.length ? Buffer.concat([rest, d]) : d;
       const whole = all.length - (all.length % 4);
       rest = all.subarray(whole);
-      if (whole) { const chunk = all.subarray(0, whole); for (const l of listeners) l.data(chunk); }
+      if (whole) { const chunk = rs.push(all.subarray(0, whole)); if (chunk.length) for (const l of listeners) l.data(chunk); }
     });
     kid.stderr.on('data', d => { err = (err + d).slice(-400); });
     kid.on('error', e => { err = e.message; });
@@ -183,4 +227,4 @@ function streamTo(res, tap, { quality = 'high', maxBufferMs = 1500, log = () => 
   return finish;
 }
 
-module.exports = { createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };
+module.exports = { createResampler, createAudioTap, streamTo, createAdpcm, decodeBlock, encodeSample, decodeSample, head, BLOCK };

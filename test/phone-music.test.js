@@ -321,3 +321,28 @@ test('listen routes: the unlocked app gets a ticket, the ticket streams the PC s
     assert.strictEqual((await s.req('/api/music/listen', { token: t.json.ticket })).status, 401);
   } finally { s.done(); }
 });
+
+test('resampler: 192 kHz comes out at 48 kHz, a quarter of the frames, a tone kept and one above 24 kHz removed', () => {
+  const { createResampler } = require('../src/core/phone/listen');
+  const rs = createResampler(192000);
+  assert.strictEqual(rs.rate, 48000);
+  assert.strictEqual(createResampler(176400).rate, 44100);
+  assert.strictEqual(createResampler(48000).push(Buffer.alloc(8)).length, 8);
+  const rms = (rate, hz) => {
+    const r = createResampler(192000);
+    const parts = [];
+    for (let c = 0; c < 10; c++) parts.push(r.push(sine(1920, 192000, hz, 10000).fill(0, 0, 0)));   // 10 chunks, odd sizes not needed: 1920 frames each
+    const out = Buffer.concat(parts);
+    let s = 0, n = 0;
+    for (let i = 4000; i < out.length; i += 4) { const v = out.readInt16LE(i); s += v * v; n++; }
+    return { frames: out.length / 4, rms: Math.sqrt(s / n) };
+  };
+  // sine() restarts its phase each chunk, so use one long tone instead
+  const tone = hz => { const r = createResampler(192000); const b = sine(19200, 192000, hz, 10000); const out = Buffer.concat([r.push(b.subarray(0, 40000)), r.push(b.subarray(40000))]);
+    let s = 0, n = 0; for (let i = 2000; i < out.length; i += 4) { const v = out.readInt16LE(i); s += v * v; n++; } return { frames: out.length / 4, rms: Math.sqrt(s / n) }; };
+  const low = tone(1000), high = tone(40000);
+  assert.ok(Math.abs(low.frames - 4800) <= 20, `frames ${low.frames}`);
+  assert.ok(low.rms > 6500, `1 kHz kept: ${low.rms}`);
+  assert.ok(high.rms < 300, `40 kHz removed: ${high.rms}`);
+  void rms;
+});
