@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -598,60 +599,211 @@ private fun TextLine(value: String, hint: String, onChange: (String) -> Unit, on
 @Composable
 private fun MixRoom(song: Song, tick: Int, meter: Int) {
     val p = LocalPalette.current
+    // the channel being edited; MASTER (-1) is the master bus
     var sel by rememberSaveable { mutableIntStateOf(CH_DRUMS) }
     val shown = remember(tick) { (0 until CHANNELS).filter { it < CH_AUDIO || song.hasAudio(it - CH_AUDIO) } }
+    if (sel != MASTER && sel !in shown) sel = CH_DRUMS
+    // the analyzer behind the EQ listens to whatever is being edited
+    LaunchedEffect(sel) { Studio.engine.analyze = sel }
+    DisposableEffect(Unit) { onDispose { Studio.engine.analyze = MASTER } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shown, key = { it }) { c -> Strip(song, c, sel == c, meter) { sel = c } }
-            item(key = "master") { MasterStrip(song, meter) }
+            item(key = "master") { MasterStrip(song, sel == MASTER, meter) { sel = MASTER } }
         }
-        if (sel !in shown) sel = CH_DRUMS
-        val c = song.channels[sel]
         Column(Modifier.padding(horizontal = 14.dp)) {
-            Panel("CH-${sel + 1}", "${c.name} · EQ", Modifier.padding(top = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Low cut (90 Hz)", Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, color = p.ink))
-                    Switch(c.eq.lowCut, "Low cut") { v -> Studio.edit { set(sel) { it.copy(eq = it.eq.copy(lowCut = v)) } } }
-                }
-                Knob("Low", c.eq.low, -12f..12f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(eq = it.eq.copy(low = v.snap())) } } }
-                Knob("Mid", c.eq.mid, -12f..12f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(eq = it.eq.copy(mid = v.snap())) } } }
-                Knob("Mid frequency", log10(c.eq.midHz), log10(200f)..log10(6000f), { "${10f.pow(it).roundToInt()} Hz" }) { v -> Studio.edit { set(sel) { it.copy(eq = it.eq.copy(midHz = 10f.pow(v))) } } }
-                Knob("High", c.eq.high, -12f..12f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(eq = it.eq.copy(high = v.snap())) } } }
+            val name = if (sel == MASTER) "Master" else song.channels[sel].name
+            val eq = if (sel == MASTER) song.masterEq else song.channels[sel].eq
+            val setEq = { e: EqSet -> if (sel == MASTER) Studio.edit { masterEq = e } else Studio.edit { set(sel) { it.copy(eq = e) } } }
+            Panel(if (sel == MASTER) "EQ-M" else "EQ-${sel + 1}", "$name · EQ", Modifier.padding(top = 12.dp), status = if (eq.flat) "Flat" else "${eq.bands.count { it.active }} bands", statusColor = if (eq.flat) p.mut else Good,
+                actions = listOf(PanelAction("Flat (reset all bands)", G.Refresh, danger = true) {
+                    val before = eq; setEq(EqSet()); Undo.offer("$name EQ flat") { setEq(before) }
+                })) {
+                EqEditor(eq, meter, sel, setEq)
             }
-            Panel("CMP", "${c.name} · Compressor", Modifier.padding(top = 12.dp), status = if (c.comp.on && Studio.engine.compMeters[sel] > 0.1f) "−${"%.1f".format(Studio.engine.compMeters[sel])} dB" else "", statusColor = Sun) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("On", Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, color = p.ink))
-                    Switch(c.comp.on, "Compressor") { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(on = v)) } } }
-                }
-                Knob("Threshold", c.comp.threshold, -40f..0f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(threshold = v)) } } }
-                Knob("Ratio", c.comp.ratio, 1.5f..10f, { "%.1f:1".format(it) }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(ratio = v)) } } }
-                Knob("Attack", c.comp.attackMs, 0.5f..80f, { "${"%.1f".format(it)} ms" }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(attackMs = v)) } } }
-                Knob("Release", c.comp.releaseMs, 30f..600f, { "${it.roundToInt()} ms" }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(releaseMs = v)) } } }
-                Knob("Make-up", c.comp.makeup, 0f..18f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(makeup = v)) } } }
+            if (sel != MASTER) ChannelPanels(song, sel, meter) else MasterPanel(song)
+        }
+    }
+}
+
+const val MASTER = -1
+
+@Composable
+private fun ChannelPanels(song: Song, sel: Int, meter: Int) {
+    val p = LocalPalette.current
+    val c = song.channels[sel]
+    Panel("CMP", "${c.name} · Compressor", Modifier.padding(top = 12.dp), status = if (c.comp.on && Studio.engine.compMeters[sel] > 0.1f) "−${"%.1f".format(Studio.engine.compMeters[sel])} dB" else "", statusColor = Sun) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("On", Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, color = p.ink))
+            Switch(c.comp.on, "Compressor") { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(on = v)) } } }
+        }
+        Knob("Threshold", c.comp.threshold, -40f..0f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(threshold = v)) } } }
+        Knob("Ratio", c.comp.ratio, 1.5f..10f, { "%.1f:1".format(it) }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(ratio = v)) } } }
+        Knob("Attack", c.comp.attackMs, 0.5f..80f, { "${"%.1f".format(it)} ms" }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(attackMs = v)) } } }
+        Knob("Release", c.comp.releaseMs, 30f..600f, { "${it.roundToInt()} ms" }) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(releaseMs = v)) } } }
+        Knob("Make-up", c.comp.makeup, 0f..18f, ::dbText) { v -> Studio.edit { set(sel) { it.copy(comp = it.comp.copy(makeup = v)) } } }
+    }
+    Panel("FX", "${c.name} · Sends", Modifier.padding(top = 12.dp, bottom = 16.dp)) {
+        Knob("Reverb", c.reverb, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { set(sel) { it.copy(reverb = v) } } }
+        Knob("Delay", c.delay, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { set(sel) { it.copy(delay = v) } } }
+        Knob("Pan", c.pan, -1f..1f, { when { it < -0.02f -> "L${(-it * 100).roundToInt()}"; it > 0.02f -> "R${(it * 100).roundToInt()}"; else -> "C" } }) { v -> Studio.edit { set(sel) { it.copy(pan = if (kotlin.math.abs(v) < 0.04f) 0f else v) } } }
+    }
+}
+
+@Composable
+private fun MasterPanel(song: Song) {
+    val p = LocalPalette.current
+    Panel("MST", "Master", Modifier.padding(top = 12.dp, bottom = 16.dp), status = if (Studio.engine.limiting > 0.2f) "Limiting −${"%.1f".format(Studio.engine.limiting)} dB" else "", statusColor = Sun) {
+        Knob("Output", song.masterGain, -12f..6f, ::dbText) { v -> Studio.edit { masterGain = v.snap() } }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Glue compressor", style = TextStyle(fontSize = 15.sp, color = p.ink))
+                Text("2:1 on the mix, slow attack, to pull it together", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
             }
-            Panel("FX", "${c.name} · Sends", Modifier.padding(top = 12.dp)) {
-                Knob("Reverb", c.reverb, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { set(sel) { it.copy(reverb = v) } } }
-                Knob("Delay", c.delay, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { set(sel) { it.copy(delay = v) } } }
-                Knob("Pan", c.pan, -1f..1f, { when { it < -0.02f -> "L${(-it * 100).roundToInt()}"; it > 0.02f -> "R${(it * 100).roundToInt()}"; else -> "C" } }) { v -> Studio.edit { set(sel) { it.copy(pan = if (kotlin.math.abs(v) < 0.04f) 0f else v) } } }
+            Switch(song.glue, "Glue compressor") { v -> Studio.edit { glue = v } }
+        }
+        Knob("Reverb size", song.reverbSize, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { reverbSize = v } }
+        Text("DELAY TIME", Modifier.padding(top = 6.dp), style = monoStyle(11f, p.mut, FontWeight.Medium, 0.14f))
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0.5f to "1/8", 0.75f to "1/8 dotted", 1f to "1/4", 1.5f to "1/4 dotted").forEach { (b, t) -> Pick(t, song.delayBeats == b) { Studio.edit { delayBeats = b } } }
+        }
+        Text("The master runs EQ, then glue, then a look-ahead limiter at −0.3 dB, so exports never clip.", Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, color = p.fnt))
+    }
+}
+
+// ---------- the parametric EQ: a curve you drag, over a live spectrum ----------
+private val BAND_COLORS = listOf(Color(0xFFFF5468), Color(0xFFFFB347), Color(0xFFFFE066), Color(0xFF3DEBA0), Color(0xFF38D6E8), Color(0xFF7C9CFF), Color(0xFFB98CFF), Color(0xFFFF7AC6))
+private const val EQ_RANGE = 18f
+private fun hzToX(hz: Float, w: Float) = (log10(hz / 20f) / 3f * w)
+private fun xToHz(x: Float, w: Float) = (20f * 1000f.pow((x / w).coerceIn(0f, 1f))).coerceIn(20f, 20_000f)
+private fun hzText(hz: Float) = if (hz >= 1000f) "%.2f kHz".format(hz / 1000f).replace(".00", "") else "${hz.roundToInt()} Hz"
+private fun BandType.hasGain() = this == BandType.Bell || this == BandType.LowShelf || this == BandType.HighShelf
+private fun BandType.hasQ() = this == BandType.Bell || this == BandType.Notch || this == BandType.LowShelf || this == BandType.HighShelf
+
+@Composable
+private fun EqEditor(eq: EqSet, meter: Int, channel: Int, onChange: (EqSet) -> Unit) {
+    val p = LocalPalette.current
+    val haptic = rememberHaptics()
+    var band by remember(channel) { mutableIntStateOf(3) }
+    // the analyzer: an FFT of the last 2048 samples, falling back slowly so it reads like a real one
+    val shown = remember(channel) { FloatArray(Spectrum.N / 2) { -120f } }
+    var specVer by remember { mutableIntStateOf(0) }
+    LaunchedEffect(meter) {
+        val e = Studio.engine
+        val sp = Spectrum.of(e.scope, e.scopeAt)
+        for (i in shown.indices) shown[i] = maxOf(sp[i], shown[i] - 2.5f)
+        specVer++
+    }
+    val cur = rememberUpdatedState(eq)
+    var dragging by remember { mutableIntStateOf(-1) }
+    Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(12.dp)).background(p.s1)
+        .pointerInput(channel) {
+            detectTapGestures { o ->
+                val w = size.width.toFloat(); val h = size.height.toFloat()
+                val i = nearest(cur.value, o, w, h)
+                if (i >= 0) { band = i; haptic(TICK) }
             }
-            Panel("MST", "Master", Modifier.padding(top = 12.dp, bottom = 16.dp), status = if (Studio.engine.limiting > 0.2f) "Limiting −${"%.1f".format(Studio.engine.limiting)} dB" else "", statusColor = Sun) {
-                Knob("Output", song.masterGain, -12f..6f, ::dbText) { v -> Studio.edit { masterGain = v.snap() } }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Glue compressor", style = TextStyle(fontSize = 15.sp, color = p.ink))
-                        Text("2:1 on the mix, slow attack, to pull it together", style = TextStyle(fontSize = 12.5.sp, color = p.mut))
-                    }
-                    Switch(song.glue, "Glue compressor") { v -> Studio.edit { glue = v } }
-                }
-                Knob("Reverb size", song.reverbSize, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> Studio.edit { reverbSize = v } }
-                Text("DELAY TIME", Modifier.padding(top = 6.dp), style = monoStyle(11f, p.mut, FontWeight.Medium, 0.14f))
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0.5f to "1/8", 0.75f to "1/8 dotted", 1f to "1/4", 1.5f to "1/4 dotted").forEach { (b, t) -> Pick(t, song.delayBeats == b) { Studio.edit { delayBeats = b } } }
-                }
-                Text("A look-ahead limiter at −0.3 dB is always last, so exports never clip.", Modifier.padding(top = 10.dp), style = TextStyle(fontSize = 12.5.sp, color = p.fnt))
+        }
+        .pointerInput(channel) {
+            detectDragGestures(
+                onDragStart = { o -> val i = nearest(cur.value, o, size.width.toFloat(), size.height.toFloat()); dragging = i; if (i >= 0) { band = i; haptic(TICK) } },
+                onDragEnd = { dragging = -1 }, onDragCancel = { dragging = -1 },
+            ) { ch, d ->
+                val i = dragging; if (i < 0) return@detectDragGestures
+                ch.consume()
+                val w = size.width.toFloat(); val h = size.height.toFloat()
+                val b = cur.value.bands[i]
+                val x = hzToX(b.hz, w) + d.x
+                val db = if (b.type.hasGain()) (b.db - d.y / (h / 2f - 12f) * EQ_RANGE).coerceIn(-EQ_RANGE, EQ_RANGE) else b.db
+                onChange(cur.value.with(i) { it.copy(on = true, hz = xToHz(x, w), db = db) })
+            }
+        }
+        .semantics { contentDescription = "EQ curve. ${eq.bands.count { it.active }} bands active. Drag a point to move a band; use the controls below for exact values." }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width; val h = size.height; val mid = h / 2f; val span = mid - 12f
+            if (specVer < 0) return@Canvas
+            // grid: decades and the usual landmarks, and ±6/±12 dB
+            for (f in listOf(50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10_000f)) { val x = hzToX(f, w); drawLine(p.line, Offset(x, 0f), Offset(x, h), if (f == 100f || f == 1000f || f == 10_000f) 1.5f else 1f) }
+            for (d in listOf(-12f, -6f, 6f, 12f)) { val y = mid - d / EQ_RANGE * span; drawLine(p.line, Offset(0f, y), Offset(w, y), 1f) }
+            drawLine(p.line2, Offset(0f, mid), Offset(w, mid), 1.5f)
+            // spectrum: -90..0 dBFS bottom to top, filled
+            val path = androidx.compose.ui.graphics.Path()
+            path.moveTo(0f, h)
+            val bins = shown.size
+            var x = 0f
+            while (x <= w) {
+                val hz = xToHz(x, w); val k = (hz / STUDIO_RATE * Spectrum.N).roundToInt().coerceIn(1, bins - 1)
+                val v = ((shown[k] + 90f) / 90f).coerceIn(0f, 1f)
+                path.lineTo(x, h - v * h)
+                x += 3f
+            }
+            path.lineTo(w, h); path.close()
+            drawPath(path, p.acc2.copy(alpha = 0.16f))
+            // the EQ's combined curve, 200 points across
+            val pts = 200
+            val resp = eq.response(FloatArray(pts + 1) { xToHz(w * it / pts, w) })
+            val curve = androidx.compose.ui.graphics.Path()
+            for (i in 0..pts) {
+                val y = mid - (resp[i].coerceIn(-EQ_RANGE * 1.5f, EQ_RANGE * 1.5f) / EQ_RANGE) * span
+                if (i == 0) curve.moveTo(0f, y) else curve.lineTo(w * i / pts, y)
+            }
+            drawPath(curve, p.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx()))
+            // the band handles, numbered by colour; off bands hollow
+            eq.bands.forEachIndexed { i, b ->
+                val c = Offset(hzToX(b.hz, w), pointY(b, mid, span))
+                val col = BAND_COLORS[i]
+                if (i == band) drawCircle(col.copy(alpha = 0.25f), 18.dp.toPx(), c)
+                if (b.on) drawCircle(col, 7.dp.toPx(), c) else drawCircle(col, 7.dp.toPx(), c, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+            }
+        }
+        Text("20", Modifier.align(Alignment.BottomStart).padding(4.dp), style = monoStyle(9.5f, p.fnt))
+        Text("1k", Modifier.align(Alignment.BottomCenter).padding(4.dp), style = monoStyle(9.5f, p.fnt))
+        Text("20k", Modifier.align(Alignment.BottomEnd).padding(4.dp), style = monoStyle(9.5f, p.fnt))
+        Text("+${EQ_RANGE.roundToInt()}", Modifier.align(Alignment.TopStart).padding(4.dp), style = monoStyle(9.5f, p.fnt))
+    }
+    // band picker
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        eq.bands.forEachIndexed { i, b ->
+            Box(Modifier.weight(1f).tap(kind = TICK) { band = i }.height(36.dp).clip(RoundedCornerShape(10.dp))
+                .background(if (band == i) BAND_COLORS[i].copy(alpha = 0.25f) else p.s2).border(1.dp, if (band == i) BAND_COLORS[i] else p.line, RoundedCornerShape(10.dp))
+                .semantics { contentDescription = "Band ${i + 1}, ${b.type.label}, ${hzText(b.hz)}" + if (b.on) "" else ", off"; stateDescription = if (band == i) "Selected" else "" },
+                contentAlignment = Alignment.Center) {
+                Text("${i + 1}", style = monoStyle(12f, if (b.on) BAND_COLORS[i] else p.fnt, FontWeight.SemiBold))
             }
         }
     }
+    val b = eq.bands[band]
+    val upd = { f: (EqBand) -> EqBand -> onChange(eq.with(band, f)) }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Band ${band + 1}", Modifier.weight(1f), style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = BAND_COLORS[band]))
+        Switch(b.on, "Band ${band + 1} on") { v -> upd { it.copy(on = v) } }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BandType.entries.forEach { t -> Pick(t.label, b.type == t) { upd { it.copy(type = t, on = true, q = if (t == BandType.Notch) 6f else if (t == BandType.Bell) it.q else 0.71f) } } }
+    }
+    Knob("Frequency", log10(b.hz), log10(20f)..log10(20_000f), { hzText(10f.pow(it)) }) { v -> upd { it.copy(hz = 10f.pow(v)) } }
+    if (b.type.hasGain()) Knob("Gain", b.db, -EQ_RANGE..EQ_RANGE, ::dbText) { v -> upd { it.copy(db = v.snap()) } }
+    if (b.type.hasQ()) Knob(if (b.type == BandType.Bell || b.type == BandType.Notch) "Width (Q)" else "Shelf shape (Q)", log10(b.q), log10(0.1f)..log10(18f), { "%.2f".format(10f.pow(it)) }) { v -> upd { it.copy(q = 10f.pow(v)) } }
+    if (b.type == BandType.LowCut || b.type == BandType.HighCut) {
+        Text("SLOPE", Modifier.padding(top = 6.dp), style = monoStyle(11f, p.mut, FontWeight.Medium, 0.14f))
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(12, 24, 48).forEach { sl -> Pick("$sl dB/oct", b.slope == sl) { upd { it.copy(slope = sl) } } }
+        }
+    }
+}
+
+private fun pointY(b: EqBand, mid: Float, span: Float): Float = if (b.type.hasGain()) mid - b.db / EQ_RANGE * span else mid
+
+/** The band whose handle is nearest a touch, within reach (about a fingertip), or -1. */
+private fun nearest(eq: EqSet, o: Offset, w: Float, h: Float): Int {
+    val mid = h / 2f; val span = mid - 12f
+    var best = -1; var bestD = Float.MAX_VALUE
+    eq.bands.forEachIndexed { i, b ->
+        val dx = hzToX(b.hz, w) - o.x; val dy = pointY(b, mid, span) - o.y
+        val d = dx * dx + dy * dy
+        if (d < bestD) { bestD = d; best = i }
+    }
+    return if (bestD < (w * 0.09f).let { it * it }) best else -1
 }
 
 private fun Float.snap() = if (kotlin.math.abs(this) < 0.25f) 0f else (this * 2).roundToInt() / 2f
@@ -681,10 +833,11 @@ private fun Strip(song: Song, c: Int, selected: Boolean, meter: Int, onPick: () 
 }
 
 @Composable
-private fun MasterStrip(song: Song, meter: Int) {
+private fun MasterStrip(song: Song, selected: Boolean, meter: Int, onPick: () -> Unit) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.width(76.dp).clip(shape).background(p.s3).border(1.dp, p.accent.copy(alpha = 0.35f), shape).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(76.dp).clip(shape).background(p.s3).border(if (selected) 2.dp else 1.dp, p.accent.copy(alpha = if (selected) 0.8f else 0.35f), shape)
+        .tap(kind = TICK, onClick = onPick).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("MASTER", style = monoStyle(10.5f, p.accent, FontWeight.Medium))
         Spacer(Modifier.height(8.dp))
         Fader(song.masterGain, Studio.engine.masterPeak, "Master volume") { v -> Studio.edit { masterGain = v.coerceAtMost(6f) } }

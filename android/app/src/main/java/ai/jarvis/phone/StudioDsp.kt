@@ -36,6 +36,18 @@ class Biquad {
         return y.toFloat()
     }
     fun reset() { z1 = 0.0; z2 = 0.0 }
+    /** Takes [o]'s coefficients and keeps this filter's state. */
+    fun coefficientsOf(o: Biquad) { b0 = o.b0; b1 = o.b1; b2 = o.b2; a1 = o.a1; a2 = o.a2 }
+
+    /** This filter's gain in dB at [f] Hz, from its coefficients (|H(e^jw)|). */
+    fun magnitudeDb(f: Float, sr: Int = STUDIO_RATE): Float {
+        val w = 2.0 * PI * f / sr
+        val c1 = cos(w); val s1 = sin(w); val c2 = cos(2 * w); val s2 = sin(2 * w)
+        val nr = b0 + b1 * c1 + b2 * c2; val ni = -(b1 * s1 + b2 * s2)
+        val dr = 1.0 + a1 * c1 + a2 * c2; val di = -(a1 * s1 + a2 * s2)
+        val m = sqrt((nr * nr + ni * ni) / (dr * dr + di * di))
+        return (20 * log10(m.coerceAtLeast(1e-9))).toFloat()
+    }
 
     private fun set(nb0: Double, nb1: Double, nb2: Double, na0: Double, na1: Double, na2: Double) {
         b0 = nb0 / na0; b1 = nb1 / na0; b2 = nb2 / na0; a1 = na1 / na0; a2 = na2 / na0
@@ -58,43 +70,130 @@ class Biquad {
         val a = 10.0.pow(db / 40.0); val w = w0(f, sr); val al = sin(w) / (2 * q); val c = cos(w)
         set(1 + al * a, -2 * c, 1 - al * a, 1 + al / a, -2 * c, 1 - al / a)
     }
-    fun lowShelf(f: Float, db: Float, sr: Int = STUDIO_RATE) = apply {
+    fun notch(f: Float, q: Float, sr: Int = STUDIO_RATE) = apply {
+        val w = w0(f, sr); val al = sin(w) / (2 * q); val c = cos(w)
+        set(1.0, -2 * c, 1.0, 1 + al, -2 * c, 1 - al)
+    }
+    /** Shelves take a Q too: 0.707 is the classic gentle shelf, higher gives the overshoot "bump" some engineers like. */
+    fun lowShelf(f: Float, db: Float, sr: Int = STUDIO_RATE, q: Float = 0.7071f) = apply {
         val a = 10.0.pow(db / 40.0); val w = w0(f, sr); val c = cos(w); val s = sin(w)
-        val al = s / 2 * sqrt(2.0); val k = 2 * sqrt(a) * al
+        val al = s / (2 * q); val k = 2 * sqrt(a) * al
         set(a * ((a + 1) - (a - 1) * c + k), 2 * a * ((a - 1) - (a + 1) * c), a * ((a + 1) - (a - 1) * c - k),
             (a + 1) + (a - 1) * c + k, -2 * ((a - 1) + (a + 1) * c), (a + 1) + (a - 1) * c - k)
     }
-    fun highShelf(f: Float, db: Float, sr: Int = STUDIO_RATE) = apply {
+    fun highShelf(f: Float, db: Float, sr: Int = STUDIO_RATE, q: Float = 0.7071f) = apply {
         val a = 10.0.pow(db / 40.0); val w = w0(f, sr); val c = cos(w); val s = sin(w)
-        val al = s / 2 * sqrt(2.0); val k = 2 * sqrt(a) * al
+        val al = s / (2 * q); val k = 2 * sqrt(a) * al
         set(a * ((a + 1) + (a - 1) * c + k), -2 * a * ((a - 1) + (a + 1) * c), a * ((a + 1) + (a - 1) * c - k),
             (a + 1) - (a - 1) * c + k, 2 * ((a - 1) - (a + 1) * c), (a + 1) - (a - 1) * c - k)
     }
 }
 
-/** A channel's EQ settings: a low cut, then low shelf, a sweepable mid bell and a high shelf. */
-data class EqSet(val lowCut: Boolean = false, val low: Float = 0f, val mid: Float = 0f, val midHz: Float = 1000f, val high: Float = 0f)
+/** What an EQ band does. The cuts take a slope; the shelves and bell take gain; the bell and notch take a width (Q). */
+enum class BandType(val label: String) { LowCut("Low cut"), LowShelf("Low shelf"), Bell("Bell"), Notch("Notch"), HighShelf("High shelf"), HighCut("High cut") }
 
-/** Stereo 4-stage EQ. Coefficients are worked out again only when the settings change. */
+/** One band of the parametric EQ. [slope] is dB per octave for the cuts: 12, 24 or 48. */
+data class EqBand(val on: Boolean, val type: BandType, val hz: Float, val db: Float = 0f, val q: Float = 1f, val slope: Int = 24) {
+    /** A band that changes nothing is skipped, so an untouched EQ costs nothing. */
+    val active get() = on && when (type) { BandType.LowCut, BandType.HighCut, BandType.Notch -> true; else -> db != 0f }
+}
+
+/** A channel's EQ: eight fully parametric bands. Every band can be any type, at any frequency, gain and width. */
+data class EqSet(val bands: List<EqBand> = DEFAULT_BANDS) {
+    fun with(i: Int, f: (EqBand) -> EqBand) = copy(bands = bands.mapIndexed { k, b -> if (k == i) f(b) else b })
+    val flat get() = bands.none { it.active }
+    /** The whole EQ's response in dB at [hz] (for the curve on screen). */
+    fun responseDb(hz: Float, sr: Int = STUDIO_RATE): Float = response(floatArrayOf(hz), sr)[0]
+    /** The response at many frequencies at once, building each band's filters only once. */
+    fun response(hz: FloatArray, sr: Int = STUDIO_RATE): FloatArray {
+        val all = bands.filter { it.active }.flatMap { stages(it, sr) }
+        return FloatArray(hz.size) { i -> var d = 0f; for (f in all) d += f.magnitudeDb(hz[i], sr); d }
+    }
+    companion object {
+        val DEFAULT_BANDS = listOf(
+            EqBand(false, BandType.LowCut, 30f), EqBand(true, BandType.LowShelf, 100f), EqBand(true, BandType.Bell, 250f), EqBand(true, BandType.Bell, 700f),
+            EqBand(true, BandType.Bell, 1800f), EqBand(true, BandType.Bell, 4500f), EqBand(true, BandType.HighShelf, 10_000f), EqBand(false, BandType.HighCut, 18_000f),
+        )
+        /** Butterworth Qs for cascaded 2nd-order sections: 12, 24 and 48 dB/octave. */
+        private val BUTTER = mapOf(12 to floatArrayOf(0.7071f), 24 to floatArrayOf(0.5412f, 1.3066f), 48 to floatArrayOf(0.5098f, 0.6013f, 0.9000f, 2.5629f))
+        /** The biquads one band needs, with their coefficients set. */
+        fun stages(b: EqBand, sr: Int = STUDIO_RATE): List<Biquad> = when (b.type) {
+            BandType.LowCut -> (BUTTER[b.slope] ?: BUTTER.getValue(24)).map { Biquad().highpass(b.hz, it, sr) }
+            BandType.HighCut -> (BUTTER[b.slope] ?: BUTTER.getValue(24)).map { Biquad().lowpass(b.hz, it, sr) }
+            BandType.LowShelf -> listOf(Biquad().lowShelf(b.hz, b.db, sr, b.q))
+            BandType.HighShelf -> listOf(Biquad().highShelf(b.hz, b.db, sr, b.q))
+            BandType.Bell -> listOf(Biquad().peak(b.hz, b.q, b.db, sr))
+            BandType.Notch -> listOf(Biquad().notch(b.hz, b.q, sr))
+        }
+    }
+}
+
+/** Stereo parametric EQ. A band's filters are rebuilt only when that band changes, and keep their state otherwise. */
 class Eq(private val sr: Int = STUDIO_RATE) {
-    private val cut = Array(2) { Biquad() }; private val lo = Array(2) { Biquad() }; private val mi = Array(2) { Biquad() }; private val hi = Array(2) { Biquad() }
     private var last: EqSet? = null
+    private var chains: Array<Array<List<Biquad>>?> = emptyArray()
     fun update(s: EqSet) {
         if (s == last) return
+        val prev = last?.bands
+        chains = Array(s.bands.size) { i ->
+            val b = s.bands[i]
+            when {
+                !b.active -> null
+                prev != null && i < prev.size && prev[i] == b && i < chains.size && chains[i] != null -> chains[i]
+                // same kind of band, new values (a drag): new coefficients on the running filters, so moving a band never clicks
+                prev != null && i < prev.size && i < chains.size && chains[i] != null && prev[i].active && prev[i].type == b.type && prev[i].slope == b.slope ->
+                    chains[i]!!.also { st -> val fresh = EqSet.stages(b, sr); for (side in st) side.forEachIndexed { k, f -> f.coefficientsOf(fresh[k]) } }
+                else -> Array(2) { EqSet.stages(b, sr) }
+            }
+        }
         last = s
-        for (c in 0..1) { cut[c].highpass(90f, 0.707f, sr); lo[c].lowShelf(110f, s.low, sr); mi[c].peak(s.midHz, 0.9f, s.mid, sr); hi[c].highShelf(9000f, s.high, sr) }
     }
-    fun flat(s: EqSet) = !s.lowCut && s.low == 0f && s.mid == 0f && s.high == 0f
     fun process(l: FloatArray, r: FloatArray, from: Int, to: Int) {
-        val s = last ?: return
-        if (flat(s)) return
-        for (i in from until to) {
-            var a = l[i]; var b = r[i]
-            if (s.lowCut) { a = cut[0].process(a); b = cut[1].process(b) }
-            if (s.low != 0f) { a = lo[0].process(a); b = lo[1].process(b) }
-            if (s.mid != 0f) { a = mi[0].process(a); b = mi[1].process(b) }
-            if (s.high != 0f) { a = hi[0].process(a); b = hi[1].process(b) }
-            l[i] = a; r[i] = b
+        for (st in chains) {
+            if (st == null) continue
+            for (f in st[0]) for (i in from until to) l[i] = f.process(l[i])
+            for (f in st[1]) for (i in from until to) r[i] = f.process(r[i])
+        }
+    }
+}
+
+/** A 2048-point spectrum of the most recent sound, in dB per bin, Hann-windowed. For the analyzer behind the EQ curve. */
+object Spectrum {
+    const val N = 2048
+    private val window = FloatArray(N) { (0.5 - 0.5 * cos(2 * PI * it / (N - 1))).toFloat() }
+    /** [ring] holds the last N samples, [at] is where the next one would go. Returns N/2 magnitudes in dBFS. */
+    fun of(ring: FloatArray, at: Int): FloatArray {
+        val re = DoubleArray(N); val im = DoubleArray(N)
+        for (i in 0 until N) re[i] = (ring[(at + i) % N] * window[i]).toDouble()
+        fft(re, im)
+        return FloatArray(N / 2) { k -> gainToDb((sqrt(re[k] * re[k] + im[k] * im[k]) * 4.0 / N).toFloat()) }
+    }
+    /** In-place radix-2 FFT. */
+    fun fft(re: DoubleArray, im: DoubleArray) {
+        val n = re.size
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j xor bit
+            if (i < j) { var t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t }
+        }
+        var len = 2
+        while (len <= n) {
+            val ang = -2 * PI / len; val wr = cos(ang); val wi = sin(ang)
+            var i = 0
+            while (i < n) {
+                var cr = 1.0; var ci = 0.0
+                for (k in 0 until len / 2) {
+                    val ar = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci
+                    val ai = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr
+                    re[i + k + len / 2] = re[i + k] - ar; im[i + k + len / 2] = im[i + k] - ai
+                    re[i + k] += ar; im[i + k] += ai
+                    val t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t
+                }
+                i += len
+            }
+            len = len shl 1
         }
     }
 }

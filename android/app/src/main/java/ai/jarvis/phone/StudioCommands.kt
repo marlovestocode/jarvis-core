@@ -1,5 +1,6 @@
 package ai.jarvis.phone
 
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 // Jarvis in the studio (Studio*.kt): say or type what you want ("make a trap beat", "tempo 140", "write a bassline",
@@ -163,6 +164,9 @@ object StudioCommands {
             return Result("${g.label} beat at ${g.bpm.toInt()} BPM" + (if (extra.isNotEmpty()) " with " + extra.joinToString(" and ") else "") + ", in ${s.keyName()}")
         }
 
+        // EQ by words: highs, lows, mids, a frequency, a low cut, flat
+        eqMove(s, t)?.let { return it }
+
         // key and transpose
         Regex("\\btranspose (up|down) ?(\\d+)?").find(t)?.let { m ->
             val n = (m.groupValues[2].toIntOrNull() ?: 1) * if (m.groupValues[1] == "down") -1 else 1
@@ -253,6 +257,49 @@ object StudioCommands {
         if (Regex("\\bmetronome|click\\b").containsMatchIn(t)) { s.metronome = !Regex("\\b(off|no|stop)\\b").containsMatchIn(t); s.touch(); return Result("Metronome ${if (s.metronome) "on" else "off"}") }
 
         return Result("I didn't catch a studio move in that. Try \"make a trap beat with chords\", \"tempo 140\", \"write a bassline\" or \"more reverb on the keys\".", changed = false)
+    }
+
+    private fun bandNear(e: EqSet, hz: Float): Int =
+        e.bands.indices.filter { e.bands[it].type == BandType.Bell }.minByOrNull { kotlin.math.abs(kotlin.math.ln(e.bands[it].hz / hz)) } ?: 3
+
+    /** EQ moves by words, on a channel or the master. Null when the words aren't about EQ. */
+    fun eqMove(s: Song, t: String): Result? {
+        val boost = Regex("\\b(boost|more|add|raise|brighten|brighter|warmer|fatter)\\b").containsMatchIn(t)
+        val cut = Regex("\\b(cut|less|reduce|lower|remove|take out|scoop|darker|thinner)\\b").containsMatchIn(t)
+        val master = Regex("\\b(master|whole mix|the mix|everything)\\b").containsMatchIn(t)
+        val ch = if (master) -1 else channelIn(s, t) ?: if (Regex("\\b(kick|snare|hats?|clap|808)\\b").containsMatchIn(t)) CH_DRUMS else null
+        val eq = if (ch == null || ch < 0) s.masterEq else s.channels[ch].eq
+        val where = if (ch == null || ch < 0) "the master" else s.channels[ch].name
+        fun done(e: EqSet, what: String): Result { if (ch == null || ch < 0) s.masterEq = e else s.channels[ch] = s.channels[ch].copy(eq = e); s.touch(); return Result("$what on $where") }
+        val step = if (Regex("\\b(a lot|lots|way|much)\\b").containsMatchIn(t)) 6f else if (Regex("\\b(a (little|touch|bit)|slightly|tiny)\\b").containsMatchIn(t)) 1.5f else 3f
+        if (Regex("\\b(flat eq|reset the eq|eq flat|clear the eq|no eq)\\b").containsMatchIn(t)) return done(EqSet(), "EQ flat")
+        if (Regex("\\b(low ?cut|high ?pass|hpf|rumble|clean up the (low end|lows|bottom))\\b").containsMatchIn(t)) {
+            val hz = NUM.find(t.replace(Regex("\\btrack \\d+"), ""))?.groupValues?.get(1)?.toFloatOrNull()?.coerceIn(20f, 500f) ?: 80f
+            return done(eq.with(0) { it.copy(on = true, type = BandType.LowCut, hz = hz) }, "Low cut at ${hz.roundToInt()} Hz")
+        }
+        if (Regex("\\b(high ?cut|low ?pass|lpf)\\b").containsMatchIn(t)) {
+            val hz = NUM.find(t.replace(Regex("\\btrack \\d+"), ""))?.groupValues?.get(1)?.toFloatOrNull()?.let { if (Regex("\\d\\s*k").containsMatchIn(t) && it < 30) it * 1000 else it }?.coerceIn(1000f, 20_000f) ?: 12_000f
+            return done(eq.with(7) { it.copy(on = true, type = BandType.HighCut, hz = hz) }, "High cut at ${(hz / 1000).let { "%.1f".format(it) }} kHz")
+        }
+        if (!boost && !cut) return null
+        val sign = if (cut && !boost) -1f else if (Regex("\\b(darker|thinner|cut|scoop)\\b").containsMatchIn(t) && !Regex("\\b(boost|brighter|warmer|fatter)\\b").containsMatchIn(t)) -1f else 1f
+        // a frequency named: "cut 300 hz", "boost 3k"
+        Regex("\\b(\\d+(?:\\.\\d+)?)\\s*(k|khz|hz|hertz)\\b").find(t)?.let { m ->
+            val hz = (m.groupValues[1].toFloat() * if (m.groupValues[2].startsWith("k")) 1000f else 1f).coerceIn(20f, 20_000f)
+            val i = bandNear(eq, hz)
+            return done(eq.with(i) { it.copy(on = true, type = BandType.Bell, hz = hz, db = (it.db + sign * step).coerceIn(-18f, 18f), q = if (sign < 0) 2.5f else 1.2f) },
+                "${if (sign > 0) "Boosted" else "Cut"} ${if (hz >= 1000) "%.1f kHz".format(hz / 1000) else "${hz.roundToInt()} Hz"}")
+        }
+        val (i, what) = when {
+            Regex("\\b(highs|high end|top end|top|air|treble|brighter|brighten|darker|sparkle)\\b").containsMatchIn(t) -> 6 to "the highs"
+            Regex("\\b(lows|low end|bottom|sub|warmer|fatter|thinner|body|thump)\\b").containsMatchIn(t) -> 1 to "the lows"
+            Regex("\\b(mud|muddy|boxy|boxiness)\\b").containsMatchIn(t) -> 2 to "the mud"
+            Regex("\\b(presence|clarity|bite|crisp)\\b").containsMatchIn(t) -> 5 to "presence"
+            Regex("\\b(mids|middle|mid range|midrange)\\b").containsMatchIn(t) -> 3 to "the mids"
+            else -> return null
+        }
+        val d = if (what == "the mud") -1f else sign
+        return done(eq.with(i) { it.copy(on = true, db = (it.db + d * step).coerceIn(-18f, 18f)) }, "${if (d > 0) "Boosted" else "Cut"} $what")
     }
 
     /** "A minor", "in F sharp major", "key of Eb" → (root, minor?) */

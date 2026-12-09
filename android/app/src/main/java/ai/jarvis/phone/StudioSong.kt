@@ -52,6 +52,7 @@ class Song(var name: String = "Untitled") {
     var reverbSize = 0.6f
     var delayBeats = 0.75f
     var masterGain = 0f
+    var masterEq = EqSet()
     var glue = true
     var metronome = true
     var countIn = true
@@ -89,7 +90,7 @@ class Song(var name: String = "Untitled") {
         put("bass", notesJson(bass)); put("keys", notesJson(keys))
         put("bassPatch", bassPatch); put("keysPatch", keysPatch)
         put("channels", JSONArray().apply { channels.forEach { put(chJson(it)) } })
-        put("reverbSize", reverbSize.toDouble()); put("delayBeats", delayBeats.toDouble()); put("masterGain", masterGain.toDouble()); put("glue", glue)
+        put("reverbSize", reverbSize.toDouble()); put("delayBeats", delayBeats.toDouble()); put("masterGain", masterGain.toDouble()); put("masterEq", eqJson(masterEq)); put("glue", glue)
         put("metronome", metronome); put("countIn", countIn)
     }
 
@@ -99,11 +100,20 @@ class Song(var name: String = "Untitled") {
         private fun notesJson(n: List<StudioNote>) = JSONArray().apply { n.forEach { put(JSONArray().put(it.step).put(it.len).put(it.pitch).put(it.vel.toDouble())) } }
         private fun chJson(c: ChannelSet) = JSONObject().apply {
             put("name", c.name); put("vol", c.volume.toDouble()); put("pan", c.pan.toDouble()); put("mute", c.mute); put("solo", c.solo)
-            put("eq", JSONArray().put(c.eq.lowCut).put(c.eq.low.toDouble()).put(c.eq.mid.toDouble()).put(c.eq.midHz.toDouble()).put(c.eq.high.toDouble()))
+            put("eq", eqJson(c.eq))
             put("comp", JSONArray().put(c.comp.on).put(c.comp.threshold.toDouble()).put(c.comp.ratio.toDouble()).put(c.comp.attackMs.toDouble()).put(c.comp.releaseMs.toDouble()).put(c.comp.makeup.toDouble()))
             put("rev", c.reverb.toDouble()); put("dly", c.delay.toDouble())
         }
         private fun f(a: JSONArray, i: Int, d: Float) = a.optDouble(i, d.toDouble()).toFloat()
+        private fun eqJson(e: EqSet) = JSONArray().apply { e.bands.forEach { b -> put(JSONArray().put(b.on).put(b.type.name).put(b.hz.toDouble()).put(b.db.toDouble()).put(b.q.toDouble()).put(b.slope)) } }
+        private fun eqOf(a: JSONArray?): EqSet {
+            if (a == null || a.length() == 0 || a.optJSONArray(0) == null) return EqSet()
+            return EqSet((0 until a.length()).map { i ->
+                val b = a.getJSONArray(i)
+                EqBand(b.optBoolean(0, true), runCatching { BandType.valueOf(b.optString(1)) }.getOrDefault(BandType.Bell),
+                    f(b, 2, 1000f).coerceIn(20f, 20_000f), f(b, 3, 0f).coerceIn(-24f, 24f), f(b, 4, 1f).coerceIn(0.1f, 18f), b.optInt(5, 24).let { if (it in setOf(12, 24, 48)) it else 24 })
+            })
+        }
 
         fun fromJson(o: JSONObject): Song = Song(o.optString("name", "Untitled")).apply {
             id = o.optString("id", id)
@@ -122,15 +132,15 @@ class Song(var name: String = "Untitled") {
             bassPatch = o.optString("bassPatch", bassPatch); keysPatch = o.optString("keysPatch", keysPatch)
             o.optJSONArray("channels")?.let { a ->
                 for (i in 0 until minOf(CHANNELS, a.length())) {
-                    val c = a.getJSONObject(i); val eq = c.optJSONArray("eq") ?: JSONArray(); val cp = c.optJSONArray("comp") ?: JSONArray()
+                    val c = a.getJSONObject(i); val cp = c.optJSONArray("comp") ?: JSONArray()
                     channels[i] = ChannelSet(c.optString("name", defaultName(i)), c.optDouble("vol", 0.0).toFloat(), c.optDouble("pan", 0.0).toFloat(), c.optBoolean("mute"), c.optBoolean("solo"),
-                        EqSet(eq.optBoolean(0), f(eq, 1, 0f), f(eq, 2, 0f), f(eq, 3, 1000f), f(eq, 4, 0f)),
+                        eqOf(c.optJSONArray("eq")),
                         CompSet(cp.optBoolean(0), f(cp, 1, -18f), f(cp, 2, 4f), f(cp, 3, 10f), f(cp, 4, 120f), f(cp, 5, 0f)),
                         c.optDouble("rev", 0.0).toFloat(), c.optDouble("dly", 0.0).toFloat())
                 }
             }
             reverbSize = o.optDouble("reverbSize", 0.6).toFloat(); delayBeats = o.optDouble("delayBeats", 0.75).toFloat()
-            masterGain = o.optDouble("masterGain", 0.0).toFloat(); glue = o.optBoolean("glue", true)
+            masterGain = o.optDouble("masterGain", 0.0).toFloat(); masterEq = eqOf(o.optJSONArray("masterEq")); glue = o.optBoolean("glue", true)
             metronome = o.optBoolean("metronome", true); countIn = o.optBoolean("countIn", true)
         }
     }

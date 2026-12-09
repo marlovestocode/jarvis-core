@@ -65,7 +65,17 @@ class StudioEngine(val song: Song, val sr: Int = STUDIO_RATE, private val live: 
     private val eqs = Array(CHANNELS) { Eq(sr) }
     private val comps = Array(CHANNELS) { Compressor(sr) }
     private val reverb = Reverb(sr); private val delay = Delay(sr)
-    private val glue = Compressor(sr); private val limiter = Limiter(sr)
+    private val glue = Compressor(sr); private val limiter = Limiter(sr); private val masterEq = Eq(sr)
+    /** The channel the analyzer listens to after its EQ (-1 the master, after its EQ), and its last [Spectrum.N] samples. */
+    @Volatile var analyze = -1
+    val scope = FloatArray(Spectrum.N)
+    @Volatile var scopeAt = 0; private set
+    private fun feed(l: FloatArray, r: FloatArray, n: Int) {
+        if (!live) return
+        var w = scopeAt
+        for (k in 0 until n) { scope[w] = (l[k] + r[k]) * 0.5f; w = (w + 1) % Spectrum.N }
+        scopeAt = w
+    }
     private var countInTotal = 0L
     private var clickPhase = 0.0; private var clickLeft = 0; private var clickHz = 0.0
 
@@ -238,6 +248,7 @@ class StudioEngine(val song: Song, val sr: Int = STUDIO_RATE, private val live: 
             System.arraycopy(l, 0, r, 0, n)
             val on = if (onlyChannel >= 0) c == onlyChannel else !set.mute && (!solo || set.solo)
             eqs[c].update(set.eq); eqs[c].process(l, r, 0, n)
+            if (c == analyze) feed(l, r, n)
             comps[c].process(set.comp, l, r, 0, n); compMeters[c] = comps[c].reduction
             val g = dbToGain(set.volume); val gl = g * panL(set.pan) * 1.4142f; val gr = g * panR(set.pan) * 1.4142f
             var peak = 0f
@@ -256,6 +267,8 @@ class StudioEngine(val song: Song, val sr: Int = STUDIO_RATE, private val live: 
         reverb.process(revL, revR, bl, br, 0, n)
         delay.process(song.delayBeats, song.bpm, dlyL, dlyR, bl, br, 0, n)
         val stem = onlyChannel >= 0
+        if (!stem) { masterEq.update(song.masterEq); masterEq.process(bl, br, 0, n) }
+        if (analyze < 0) feed(bl, br, n)
         if (song.glue && !stem) glue.process(GLUE, bl, br, 0, n)
         val mg = dbToGain(song.masterGain)
         for (k in 0 until n) { bl[k] *= mg; br[k] *= mg }

@@ -31,9 +31,44 @@ class StudioTest {
     }
 
     @Test fun eqShelfBoostsByItsGain() {
-        val x = sine(50f, 48000); val l = x.copyOf(); val r = x.copyOf()
-        val eq = Eq(); eq.update(EqSet(low = 6f)); eq.process(l, r, 0, l.size)
+        val x = sine(25f, 48000); val l = x.copyOf(); val r = x.copyOf()
+        val eq = Eq(); eq.update(EqSet().with(1) { it.copy(db = 6f) }); eq.process(l, r, 0, l.size)
         assertEquals(6f, gainToDb(rms(l, 24000, 48000) / rms(x, 24000, 48000)), 0.4f)
+    }
+
+    @Test fun parametricBandsDoWhatTheySay() {
+        val e = EqSet().with(3) { it.copy(hz = 1000f, db = 9f, q = 2f) }
+        assertEquals(9f, e.responseDb(1000f), 0.1f)
+        assertEquals(0f, e.responseDb(60f), 0.3f)
+        assertTrue(EqSet().flat)
+        // a notch takes 1 kHz out and leaves an octave away nearly alone
+        val n = EqSet().with(3) { it.copy(type = BandType.Notch, hz = 1000f, q = 4f) }
+        assertTrue(n.responseDb(1000f) < -40f); assertTrue(n.responseDb(2000f) > -1f)
+        // cut slopes: an octave below a 48 dB/oct low cut is about 48 dB down; 12 dB/oct about 12
+        for ((slope, want) in listOf(12 to -12f, 24 to -24f, 48 to -48f)) {
+            val c = EqSet().with(0) { it.copy(on = true, hz = 400f, slope = slope) }
+            assertEquals("slope $slope", want, c.responseDb(100f) - c.responseDb(200f), slope * 0.25f)
+            assertEquals("slope $slope at corner", -3f, c.responseDb(400f), 0.6f)
+        }
+        // the processed signal matches the drawn curve
+        val x = sine(1000f, 48000); val l = x.copyOf(); val r = x.copyOf()
+        Eq().apply { update(e) }.process(l, r, 0, l.size)
+        assertEquals(9f, gainToDb(rms(l, 24000, 48000) / rms(x, 24000, 48000)), 0.3f)
+    }
+
+    @Test fun movingABandRetunesTheRunningFilter() {
+        val x = sine(1000f, 48000); val l = x.copyOf(); val r = x.copyOf()
+        val eq = Eq(); eq.update(EqSet().with(3) { it.copy(hz = 1000f, db = 3f, q = 2f) }); eq.process(l, r, 0, 24000)
+        eq.update(EqSet().with(3) { it.copy(hz = 1000f, db = -9f, q = 2f) }); eq.process(l, r, 24000, 48000)
+        assertEquals(-9f, gainToDb(rms(l, 36000, 48000) / rms(x, 36000, 48000)), 0.3f)
+    }
+
+    @Test fun spectrumFindsTheTone() {
+        val x = sine(3000f, Spectrum.N, 0.5f)
+        val sp = Spectrum.of(x, 0)
+        val bin = sp.indices.maxBy { sp[it] }
+        assertEquals(3000f, bin * STUDIO_RATE.toFloat() / Spectrum.N, STUDIO_RATE.toFloat() / Spectrum.N)
+        assertEquals(gainToDb(0.5f), sp[bin], 1.6f)
     }
 
     @Test fun compressorReducesLoudPartsOnly() {
@@ -108,8 +143,8 @@ class StudioTest {
             bpm = 87.5f; swing = 0.6f; bars = 2; key = 2; minor = false; kit = Kit.BoomBap
             drums[0][0] = 1f; drums[3][5] = 0.45f; padTune[7] = -3; padLevel[2] = 0.5f
             keys = listOf(StudioNote(0, 16, 60, 0.6f)); bass = listOf(StudioNote(4, 2, 38))
-            channels[CH_AUDIO] = channels[CH_AUDIO].copy(name = "Vocals", volume = -2f, pan = 0.3f, eq = EqSet(true, 1f, -2f, 2500f, 3f), comp = CompSet(true, -24f, 3f), reverb = 0.2f)
-            masterGain = 1.5f; metronome = false
+            channels[CH_AUDIO] = channels[CH_AUDIO].copy(name = "Vocals", volume = -2f, pan = 0.3f, eq = EqSet().with(0) { it.copy(on = true, hz = 90f, slope = 48) }.with(3) { it.copy(type = BandType.Notch, hz = 2500f, q = 6f) }, comp = CompSet(true, -24f, 3f), reverb = 0.2f)
+            masterGain = 1.5f; metronome = false; masterEq = EqSet().with(6) { it.copy(db = 2.5f, q = 1.2f) }
         }
         val b = Song.fromJson(JSONObject(s.toJson().toString()))
         assertEquals(s.toJson().toString(), b.toJson().toString())
@@ -235,6 +270,23 @@ class StudioTest {
         StudioCommands.run(s, "solo the drums"); assertTrue(s.channels[CH_DRUMS].solo)
         StudioCommands.run(s, "mute the kick"); assertEquals(0f, s.padLevel[Pad.Kick.ordinal], 0f)
         StudioCommands.run(s, "pan track 1 left"); assertEquals(-0.6f, s.channels[CH_AUDIO].pan, 0f)
+    }
+
+    @Test fun eqByWords() {
+        val s = Song()
+        StudioCommands.run(s, "make the vocals brighter")
+        assertEquals(3f, s.channels[CH_AUDIO].eq.bands[6].db, 0f)
+        StudioCommands.run(s, "cut 300 hz on the bass")
+        val b = s.channels[CH_BASS].eq.bands.first { it.hz == 300f }
+        assertEquals(-3f, b.db, 0f); assertEquals(BandType.Bell, b.type)
+        StudioCommands.run(s, "low cut on track 1 at 120")
+        assertTrue(s.channels[CH_AUDIO].eq.bands[0].on); assertEquals(120f, s.channels[CH_AUDIO].eq.bands[0].hz, 0f)
+        StudioCommands.run(s, "boost the lows a lot on the master"); assertEquals(6f, s.masterEq.bands[1].db, 0f)
+        StudioCommands.run(s, "add some highs to the keys"); assertEquals(3f, s.channels[CH_KEYS].eq.bands[6].db, 0f)
+        assertTrue(s.keys.isEmpty())      // not mistaken for "add keys"
+        StudioCommands.run(s, "boost the lows on the kick"); assertEquals(3f, s.channels[CH_DRUMS].eq.bands[1].db, 0f)
+        assertTrue(s.drums[Pad.Kick.ordinal].all { it == 0f })
+        StudioCommands.run(s, "flat eq on track 1"); assertTrue(s.channels[CH_AUDIO].eq.flat)
     }
 
     @Test fun transportAndUnknown() {
