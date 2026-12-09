@@ -404,7 +404,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
       const routeText = asked0 && answer.split(/\s+/).length <= ASK_ANSWER_WORDS && !ASK_DROPPED.test(String(text)) && !answerIsCommand ? `${asked0} ${answer}` : String(text);
 
       // what the stages read: deps (the orchestrator's options) and this turn's values, filled in as the turn learns them
-      const tc = { deps, s, text: String(text), routeText, owner, speaker, source, globe, turnStart, turnId, recentGroups: () => recentGroups(s.id), snap: null, fu: null, provider: null, hints: undefined, picked: null, scope: null, decision: null, wmHint: '', turnContext: null, infoP: null };
+      const tc = { deps, s, text: String(text), routeText, owner, speaker, channel: phone ? 'phone' : null, source, globe, turnStart, turnId, recentGroups: () => recentGroups(s.id), snap: null, fu: null, provider: null, hints: undefined, picked: null, scope: null, decision: null, wmHint: '', turnContext: null, infoP: null };
 
       // live state: resolve short follow-ups ("do it again", "pause") once; one snapshot per turn, follow-ups and plan() read the same one
       const { snap, fu } = await pipe.run(perceiveStage, tc);
@@ -833,7 +833,7 @@ function createOrchestrator({ bus, sessions, providers, tools, getConfig, timeou
           const before = currentSpecs()?.map(t => t.name).join();
           if (a.rediscover && toolIndex && scope && typeof scope.offer === 'function' && intelligence.index !== false) {
             try {
-              const r = await toolIndex.find(routeText, { groups: null, exclude: progress.excluded, speaker, tainted: !owner || turn.tainted });
+              const r = await toolIndex.find(routeText, { groups: null, exclude: progress.excluded, speaker, channel: turn.channel || null, tainted: !owner || turn.tainted });
               if (r.outcome === 'tools') scope.offer(r.tools.map(t => t.name), { turn });
             } catch (err) { bus.emit('log', { level: 'warn', text: `Tool rediscovery failed: ${err?.message || err}` }); }
           }
