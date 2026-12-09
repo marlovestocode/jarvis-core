@@ -71,5 +71,17 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // installs the baseline profile (src/main/baseline-prof.txt plus the ones Compose ships) on a sideloaded APK too, so the
+    // startup path runs precompiled from the first open instead of interpreted until the phone gets round to it
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Look (Look.kt): the live camera view, and its frame read back to ask about
+    val camerax = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    // a task borrowing the phone (TaskPhone.kt): the SMS User Consent prompt reads one text he allows, so no READ_SMS permission
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
     testImplementation("junit:junit:4.13.2")
+    // the real org.json for the JVM unit tests (android.jar only has stubs there); test classpath only, not in the app
+    testImplementation("org.json:json:20250107")
 }

@@ -7,13 +7,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // What the home-screen widgets show, read with the widget key (Keys.kt: no fingerprint) from the PC's /api/widget: home weather,
-// alert names, PC health numbers and headlines with their first lines. Nothing personal comes this way (server.js widgetData). One
+// alert names, PC health numbers, headlines with their first lines and (owner only) StockMan's short numbers. Nothing personal comes this way (server.js widgetData). One
 // read serves every widget; it is cached on the phone (not secret) so a widget fills at once and still shows something while the PC
 // is away. WidgetWords turns it into sentences.
 object WidgetFeed {
     data class Hour(val label: String, val hour: Int?, val temp: Int?, val rain: Int?, val cond: String)
     data class Day(val label: String, val high: Int?, val low: Int?, val rain: Int?, val amount: Double?, val cond: String, val uv: Double?, val sunrise: String, val sunset: String, val windMax: Int?)
     data class Pc(val cpuLoad: Int?, val cpuTemp: Int?, val gpuLoad: Int?, val gpuTemp: Int?, val ram: Int?, val diskMount: String, val diskPct: Int?, val rx: Int?, val tx: Int?, val uptime: Long, val jarvisUp: Long)
+    /** StockMan at a glance (owner only; a resident's widget gets none): the paper account in short numbers (glance.js widgetGlance). */
+    data class Stock(val status: String, val mode: String?, val equity: Long?, val dayPct: Double?, val daySpy: Double?, val positions: Int, val open: Boolean, val issues: Int)
     data class Story(val title: String, val source: String, val age: String, val summary: String, val new: Boolean, val ageMin: Long?)
     data class Section(val name: String, val stories: List<Story>)
     data class Feed(
@@ -21,7 +23,15 @@ object WidgetFeed {
         val aqi: Int?, val aqiCat: String, val hours: List<Hour>, val days: List<Day>, val alerts: List<Pair<String, String>>, val waiting: Int,
         val pc: Pc?, val pcUp: Boolean, val section: String, val stories: List<Story>, val more: List<Section>, val newCount: Int,
         val prevTemp: Int?, val prevAt: Long, val at: Long, val fresh: Boolean,
+        /** Daylight at home now: the PC's own flag, else today's sunrise and sunset (picks the sun or the moon in the art). */
+        val isDay: Boolean = true,
+        /** How many of the waiting inbox items are a task on the PC waiting for this phone (a count, never the words). */
+        val phoneAsks: Int = 0,
+        /** StockMan at a glance; null on a resident's phone or when the PC has no StockMan. */
+        val stock: Stock? = null,
     ) {
+        /** The kind of sky now, for the widgets' art (Sky.kt). */
+        val sky: Sky get() = skyOf(cond)
         val high get() = days.firstOrNull()?.high
         val low get() = days.firstOrNull()?.low
         /** Every section, the first one included. */
@@ -88,6 +98,8 @@ object WidgetFeed {
         val top = stories(n?.optJSONArray("items"))
         val more = n?.optJSONArray("more").objs().map { Section(it.str("name"), stories(it.optJSONArray("items"))) }.filter { it.stories.isNotEmpty() }
         val aqi = w?.optJSONObject("aqi")
+        val sj = j.optJSONObject("stockman")
+        val stock = sj?.let { x -> val dy = x.optJSONObject("day"); Stock(x.str("status").ifBlank { "off" }, x.str("mode").ifBlank { null }, x.dbl("equity")?.let { Math.round(it) }, dy?.dbl("pct"), dy?.dbl("spy"), x.optInt("positions"), x.optBoolean("open"), x.optInt("issues")) }
         return Feed(
             place = w?.str("place").orEmpty(), unit = w?.optJSONObject("units")?.optString("temp", "°F") ?: "°F",
             temp = c.int("temp"), feels = c.int("feels"), cond = c.str("conditions").replaceFirstChar { it.uppercase() },
@@ -97,7 +109,18 @@ object WidgetFeed {
             newCount = (top + more.flatMap { it.stories }).distinctBy { it.title }.count { it.new },
             prevTemp = prev?.optJSONObject("weather")?.optJSONObject("current")?.int("temp"), prevAt = prev?.optLong("at") ?: 0L,
             at = j.optLong("at", now), fresh = fresh,
+            isDay = if (c.has("isDay") && !c.isNull("isDay")) c.optBoolean("isDay", true)
+                else daylight(days.firstOrNull()?.sunrise.orEmpty(), days.firstOrNull()?.sunset.orEmpty(), java.time.LocalTime.now().let { it.hour * 60 + it.minute }),
+            phoneAsks = j.optInt("phoneAsks"),
+            stock = stock,
         )
+    }
+
+    /** Whether [nowMin] (minutes after midnight) falls between "07:12" and "16:41"; daytime when either is unknown. */
+    fun daylight(sunrise: String, sunset: String, nowMin: Int): Boolean {
+        fun min(hm: String) = Regex("""(\d{1,2}):(\d{2})""").find(hm)?.destructured?.let { (h, m) -> h.toInt() * 60 + m.toInt() }
+        val up = min(sunrise) ?: return true; val down = min(sunset) ?: return true
+        return nowMin in up until down
     }
 
     fun hourOf(t: String): Int? = Regex("""T(\d{2}):""").find(t)?.groupValues?.get(1)?.toIntOrNull()

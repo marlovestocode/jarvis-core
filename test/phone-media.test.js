@@ -93,6 +93,32 @@ test('hold-to-talk: nothing heard is a gentle error, not a turn; bad audio and n
   } finally { s.done(); }
 });
 
+test('hold-to-talk: a smart reminder goes back as words only when the phone keeps reminders itself', async () => {
+  let turns = 0;
+  const s = await setup({ voice: { transcribe: async () => 'remind me to take the trash out when I get home' }, chat: async t => { turns++; return `reply to ${t}`; } });
+  try {
+    const token = await s.login();
+    const r = await s.req('/api/voice', { token, body: { audio: tone(1), localReminders: true }, accept: 'application/x-ndjson' });
+    const out = lines(r.text);
+    assert.deepStrictEqual(out[0], { heard: 'remind me to take the trash out when I get home', local: 'reminder' });
+    assert.deepStrictEqual(out.at(-1), { reply: '', local: true });
+    assert.strictEqual(turns, 0);
+    // an older phone that doesn't ask: the PC answers as before
+    const old = await s.req('/api/voice', { token, body: { audio: tone(1) }, accept: 'application/x-ndjson' });
+    assert.match(lines(old.text).at(-1).reply, /^reply to remind me/);
+    assert.strictEqual(turns, 1);
+  } finally { s.done(); }
+});
+
+test('isPhoneReminder: an ask and a home or rain trigger', () => {
+  const { isPhoneReminder } = require('../src/core/phone/server');
+  assert.ok(isPhoneReminder('Remind me to call mom when I get home'));
+  assert.ok(isPhoneReminder('let me know when it stops raining'));
+  assert.ok(isPhoneReminder('remind me to grab the umbrella before it rains'));
+  assert.ok(!isPhoneReminder('remind me at 5 pm to call mom'));
+  assert.ok(!isPhoneReminder('is it going to rain when I get home'));
+});
+
 test('pcmOf takes 16-bit PCM from 0.3 to 30 seconds only', () => {
   assert.strictEqual(pcmOf(tone(1)).length, 16000);
   assert.strictEqual(pcmOf(Buffer.alloc(16000 * 2 * 31).toString('base64')), null);
@@ -115,6 +141,24 @@ test('a reply in Jarvis\'s voice comes back as a WAV file; without the voice, 50
   } finally { s.done(); }
   const q = await setup({ speak: async () => null });
   try { assert.strictEqual((await q.req('/api/speak', { token: await q.login(), body: { text: 'hi' } })).status, 503); } finally { q.done(); }
+});
+
+test('the phone\'s speaking speed reaches the voice, clamped; the answer length reaches the turn, only as short or detailed', async () => {
+  const rates = [];
+  const extras = [];
+  const s = await setup({
+    speak: async (text, o) => { rates.push(o?.rate); return { pcm: new Int16Array(24), rate: 24000 }; },
+    voice: { transcribe: async () => 'is it raining' },
+    chat: async (t, device, onStatus, extra) => { extras.push(extra.length ?? null); return 'ok'; },
+  });
+  try {
+    const token = await s.login();
+    for (const rate of [1.3, 9, 0.1, 'fast', undefined]) await s.req('/api/speak', { token, body: { text: 'Hi.', rate } });
+    assert.deepStrictEqual(rates, [1.3, 1.6, 0.7, 1, 1]);
+    for (const length of ['short', 'detailed', 'novel', undefined]) await s.req('/api/chat', { token, body: { text: 'why', length } });
+    await s.req('/api/voice', { token, body: { audio: tone(1), length: 'short' } });
+    assert.deepStrictEqual(extras, ['short', 'detailed', null, null, 'short']);
+  } finally { s.done(); }
 });
 
 test('wavBytes writes a mono 16-bit header', () => {

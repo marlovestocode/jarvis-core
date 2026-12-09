@@ -9,16 +9,19 @@
 //   POST /api/unlock/start             WebAuthn get options
 //   POST /api/unlock/finish { ...sig } { token, device }             | a bad signature is a strike
 //   POST /api/lock                     ends the session (and the turn that phone has running: the reply is dropped, the stream ends with { stopped: true })
-//   POST /api/chat { text }            { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
+//   POST /api/chat { text, length? }   { reply }  (Authorization: Bearer <token>) a 'remote' turn, read-only tools only (remote/chat.js)
 //                                      With Accept: application/x-ndjson: one JSON line per step ({ status: tool name, label }), then { reply }.
 //                                      Only the finished reply is ever sent: it is released by the turn's claim guard, never token by token.
+//                                      { reply, sources: [{ n?, title, site, url }] } when the turn searched the web: the pages it read, cards under the answer.
 //   POST /api/tile { kind }            { kind, ok, text, at } a home tile (tiles.js: a fixed table of read-only tools)
 //   POST /api/panic                    the phone's own lock-down button: every session ends and phone access pauses until the owner resumes it;
 //                                      the running turns end with it (owner: all phones' turns, a resident: her own phones'; abortTurns)
 //   POST /api/voice { audio }          hold-to-talk (Phase 2): audio is base64 16 kHz mono 16-bit PCM, at most 30 s. Whisper on the PC turns it
 //                                      into text, then the same turn as /api/chat; NDJSON: { heard }, step lines, { reply }. When Whisper is
 //                                      unsure: { heard, unsure: true } then { reply: '', unsure: true } and no turn runs (the phone asks)
-//   POST /api/speak { text }           audio/wav of the text in Jarvis's own voice (Kokoro on the PC), for a reply the phone reads aloud
+//   POST /api/speak { text, rate? }    audio/wav of the text in Jarvis's own voice (Kokoro on the PC), for a reply the phone reads aloud;
+//                                      rate 0.7 to 1.6 (the phone's speaking speed, 1 = his own pace)
+//   length? on /api/chat and /api/voice: 'short' or 'detailed', the phone's answer-length setting (anything else: the usual answer)
 //   POST /api/photo { image, text }    a JPEG (base64, at most 1.5 MB) and an optional question; the main local model describes it. Kept in memory
 //                                      for that one look, never written to disk; the answer is untrusted text about the photo, shown as text
 //   POST /api/push/key                 { key } the VAPID public key the phone subscribes with (Phase 3)
@@ -35,7 +38,7 @@
 //   POST /api/unlock/native { deviceId, challenge, signature }   { token, device, idleMs }   | a bad signature is a strike
 //   POST /api/widget/start                         { challenge }
 //   POST /api/widget { deviceId, challenge, signature }   the widget key's read: weather and alert names at home, PC health numbers, headline titles (not on a resident's phone), and how many inbox
-//                                      items wait (a count, never their text). No session; nothing personal.     | a bad signature is a strike
+//                                      items wait (a count, never their text; phoneAsks: how many of them are a task waiting on the phone). No session; nothing personal.     | a bad signature is a strike
 //   POST /api/weather                  { ok, forecast, alerts, glance, at } home weather as data: now, 24 hours, 7 days, air quality, alerts in full,
 //                                      and the lines Jarvis put on the weather card (glance.js)
 //   POST /api/inbox/wait               like /api/inbox, but waits up to 25 s for something to arrive (the app's live connection)
@@ -64,6 +67,61 @@
 //   POST /api/receipt/read { image }               a receipt photo (JPEG, like /api/photo) → a draft { store, date, lines, total, sum }; nothing saved
 //   POST /api/receipt/save { store, date, lines }  the draft as the owner fixed it → { id, store, date, lines, total }
 //   POST /api/receipt/undo { id }                  takes a saved receipt back out
+// Agent mode (owner only): a request planned in a phone chat is saved as a held task (tasks/runner.js start hold) and runs only
+// after the owner taps Approve. A plan with any step that acts, and every waiting yes of a running task, also needs the fingerprint.
+//   POST /api/tasks                                { tasks: [{ id, title, status, hold, done, total, updated }] } newest first, at most 12
+//   POST /api/task { id }                          one task as a checklist: { id, title, status, hold, steps: [{ id, label, tool, status, acts, result }],
+//                                                  needs: 'plan' | 'step' | 'resume' | 'phone' | null, question, request }
+//                                                  request: { step, kind, why, from, of, expires } while a phone_ask step waits on the phone (else null)
+//   POST /api/task/plan { text, here? }            a phone chat turn asked to plan the request with task_run (same answer as /api/chat)
+//   POST /api/task/approve { id, challenge?, signature? }   needs 'plan' or 'resume': runs it; needs 'step': answers the waiting question yes
+//   POST /api/task/pause { id }   /api/task/cancel { id }   stop it (no fingerprint: stopping never acts)
+//   POST /api/task/answer { id, step, kind, value?, image?, lat?, lon?, acc?, challenge?, signature? }   answers a phone_ask step (2026-12-08):
+//                                                  kind code (value: 3-10 of A-Z a-z 0-9 -), photo (image: a JPEG like /api/photo, described in one line and
+//                                                  saved with the task), location (lat, lon: kept exact, he approved sending it) or ok. Always needs the
+//                                                  fingerprint over action task:<id>:<step>:phone:<first 16 hex of sha256(kind + x)>, x = the code, the
+//                                                  photo's sha256 hex, "<lat>,<lon>" each with 6 decimals, or nothing for ok. Then the task runs on
+//   POST /api/task/decline { id, step }            the step fails and so does the task (no fingerprint: declining never acts)
+//   POST /api/errors { app, entries }              the app's private crash and error reports (errors.js), sent with one tap → { ok, saved }
+// The PC's music on the phone (owner only, 2026-12-08; music.js): the phone builds its own player from it (a media session on the lock
+// screen and the Now Bar, the Music page with synced lyrics). Lock-screen controls work while the app is locked, like any music app's,
+// so they use the widget key, never the main key: /api/music/start gives a challenge, /api/music/pass { deviceId, challenge, signature }
+// (the widget key's 'music' signature) a pass good for these music routes only, from that tailnet address, for 30 minutes. An unlocked
+// app's session token works on them too. A resident's phone gets 403. Panic, unpair and unpair-all end every pass (endMusicPasses).
+//   POST /api/music { wait?, since? }              { ok, source, app, playing, track: { id, title, artist, album, art, duration }, position, at,
+//                                                  volume, muted, like, repeat, next, can, sig }; wait: true holds up to 25 s until sig differs
+//   POST /api/music/control { action, value? }     play pause toggle next prev | seek (seconds) | volume (0..1) | mute (bool) | like (LIKE,
+//                                                  DISLIKE, INDIFFERENT) | repeat (none, list, track) | shuffle → the same answer, or { ok: false, error }
+//   POST /api/music/lyrics                         { ok, id, title, artist, lines: [{ t (ms), text }], plain } | { ok: false, reason }
+// Listening on the phone (listen.js): the PC's own sound, streamed to the phone, which plays it like a music app. Starting needs the
+// unlocked app (a session): /api/music/listen/start gives a ticket good for 12 hours from that phone's tailnet address, so the stream can
+// reconnect from the lock screen or after a dropped network without the fingerprint. Panic and unpair end tickets and streams.
+//   POST /api/music/listen/start                   { ticket, until }   (session only)
+//   POST /api/music/listen { quality }             application/octet-stream with no end: 'high' 16-bit PCM, 'saver' IMA ADPCM, 'opus' Opus (listen.js)
+//                                                  Authorization: Bearer <ticket or session>; a phone's new stream ends its old one
+// Timers, alarms and reminders, one set for the PC and the phone (timers/sync.js, spec docs/specs/2026-12-08-phone-timers-sync.md). The phone rings
+// its copy itself, so these only keep the two lists the same. A resident's phone gets her own timers.
+//   POST /api/timers { ops?, follow? }             (unlocked) the phone's changes first, then { timers: [{ id, kind, label, due, created, repeat? }], at }
+//   POST /api/timers/sync { deviceId, challenge, signature, ops, follow? }   the same with the widget key, for the background check: ops is the
+//                                                  JSON text of the changes and the signature ('timers') covers its SHA-256; the list has no
+//                                                  labels ({ named }), since nothing personal goes out without the fingerprint
+//   POST /api/timers/ring { deviceId, challenge, signature, id, due }   as the phone's alarm goes off: { ring: 'phone' | 'pc' } ('pc': you are
+//                                                  at the PC and Jarvis said it there, so the phone stays quiet). Signed 'timers-ring' over "id:due".
+//   Both widget-key routes take their challenge from /api/widget/start.
+// "Jarvis knows" (owner only, 2026-12-08): what Jarvis has learned about the owner (memory/facts.js), to read, fix and delete from the phone.
+// Opening it needs a fresh fingerprint ({ confirm, action: 'memory:open' }); that opens it for this session for 10 minutes (each use
+// extends it), and the changes below work only while it is open. A resident's phone gets 403. "Forget everything" stays on the PC.
+//   POST /api/memory { challenge?, signature? }    { items, pending, stats } items: [{ id, text, tier, from, created, updated }], newest first
+//   POST /api/memory/edit { id, text?, tier? }     fixes the words, or moves it between 'profile' (always in mind) and 'note'
+//   POST /api/memory/forget { id }                 deletes one thing he knows
+//   POST /api/memory/approve { id, text? }  /api/memory/reject { id }   a guess from past chats: keep it (as written, or fixed) or drop it
+//   POST /api/memory/add { text }                  "remember that…" typed on the phone
+// StockMan at a glance (owner only, 2026-12-08): the paper-trading sandbox's status, today's result and the kill switch (stockman/jarvis/glance.js).
+// A resident's phone gets 403 here and nothing about StockMan on its widget. Flipping the kill switch needs a fresh fingerprint (owner OK 2026-12-08,
+// both ways): the action is 'stockman:pause' or 'stockman:resume'. Paper money only.
+//   POST /api/stockman                             { glance, canSwitch } (glance.js buildGlance shape)
+//   POST /api/stockman/switch { on, challenge?, signature? }   on: false pauses paper orders (kill switch on), true resumes them → { ok, text, glance }
+//   /api/widget also carries { stockman } for the owner: status, mode, equity, today, positions, market open (glance.js widgetGlance)
 // A resident's phone (pairing.js roles; plan docs/superpowers/plans/2026-12-05-phone-resident.md): lists, inbox and trip are her own (personal),
 // her tiles run as her household turn, and routines, the price book and receipts, the PC and Jarvis tiles and the owner's weather-card lines
 // are refused (403) or left out. Her panic button ends her own sessions only.
@@ -74,7 +132,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { REFUSAL } = require('./gate');
+const { NEEDS_OK, NEEDS_PHONE } = require('../brain/guard');
 const { rpOf } = require('./pairing');
+const { widgetGlance } = require('../stockman/jarvis/glance');
+const { b64u, sha256 } = require('./webauthn');
+const sha256u = text => b64u(sha256(Buffer.from(text, 'utf8')));
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47820;
@@ -83,16 +145,21 @@ const DRAIN_MAX = 3 * 1024 * 1024;
 const VOICE_RATE = 16000, VOICE_SEC = 30;
 const VOICE_BYTES = VOICE_RATE * 2 * VOICE_SEC;
 const PHOTO_BYTES = 1536 * 1024;
-const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024 };
+const ROUTE_MAX = { '/api/voice': Math.ceil(VOICE_BYTES * 4 / 3) + 4096, '/api/photo': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/read': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/task/answer': Math.ceil(PHOTO_BYTES * 4 / 3) + 8192, '/api/receipt/save': 64 * 1024, '/api/errors': 256 * 1024 };
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const SPEAK_MAX = 1200;
 const TEXT_MAX = 2000;
 // what a resident's phone gets for the owner's things (routines, the price book, the PC and Jarvis tiles)
 const NOT_HERE = 'That is not on this phone.';
-const OWNER_ONLY = new Set(['/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
+const OWNER_ONLY = new Set(['/api/tasks', '/api/task', '/api/task/approve', '/api/task/pause', '/api/task/cancel', '/api/task/answer', '/api/task/decline', '/api/list/usual', '/api/list/suggest', '/api/price', '/api/price/stores', '/api/receipt/read', '/api/receipt/save', '/api/receipt/undo']);
+const MEMORY_OPEN_MS = 10 * 60000;   // "Jarvis knows" stays open this long after the fingerprint, from its last use
+const MEMORY_WHY = { empty: 'Write something first.', long: 'Keep it under 200 characters.', secret: 'That looks like a password, code or card number, so Jarvis will not keep it.',
+  meta: 'That is about Jarvis, not about you, so he will not keep it.', incomplete: 'That sentence looks cut off. Finish it and try again.', full: 'His memory is full. Delete something first.',
+  not_found: 'That is already gone.', tier: 'Pick always or sometimes.', invalid: 'Jarvis could not save that.' };
 const RESIDENT_TILES = new Set(['weather', 'alerts', 'news', 'lists']);
 const MAP_ZMAX = 17, MAP_DAY = 4000;   // trip globe map tiles: deepest zoom, and tiles one phone may pull a day
 const NEWS_WIDGET_MS = 10 * 60000;   // the widgets' headlines: the feeds are read at most this often
+const STOCKMAN_MS = 60000;   // StockMan's glance is read from the engine at most this often (the card can ask for a fresh one)
 const PAUSED = 'Phone access is paused. Resume it on the PC (Settings → PHONE) or send `resume phone` to the Discord bot.';
 
 const STATIC = new Map([
@@ -125,12 +192,26 @@ function createPhoneServer({
   gate, pairing, chat, staticDir, port = DEFAULT_PORT, log = () => {}, isPaused = () => false, onUnlock = () => {}, onPanic = () => {}, tiles = null,
   voice = null, speak = null, photo = null, push = null, inbox = null, here = null, globe = null, weather = null, glance = null,
   routines = null, lists: ownerLists = null, trip = null, prices: ownerPrices = null, receipt = null, mapTile = null, news = null, pc = null, personal = null,
+  errors = null,
+  memory = null,
+  music = null,
+  tap = null,
+  tasks = null,
+  stockman = null,
+  timers = null,
 }) {
   for (const [n, v] of Object.entries({ gate, pairing, chat })) if (!v) throw new TypeError(`phone server needs ${n}`);
   const busy = new Set();   // device ids with a chat turn running
   const turns = new Map();   // device id → AbortController of its running turn (panic, lock and unpair end it: abortTurns)
   const waiting = new Set();   // device ids with an inbox wait open (one each)
   const INBOX_WAIT_MS = 25000;
+  const MUSIC_WAIT_MS = 25000;
+  const MUSIC_PASS_MS = 30 * 60000;
+  const musicPasses = new Map();   // pass → { deviceId, key (the tailnet address it was given to), until }
+  const musicWaiting = new Set();   // device ids with a music wait open (one each)
+  const LISTEN_TICKET_MS = 12 * 3600000;
+  const listenTickets = new Map();   // ticket → { deviceId, key, until }
+  const listening = new Map();   // device id → stop() of its stream
   let server = null;
 
   function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -176,9 +257,16 @@ function createPhoneServer({
   // one phone turn: the text comes from getText (typed, or what Whisper heard), then the remote chat; streams steps when asked
   // where the phone is, when the owner's app sent it with a trip question (owner OK 2026-12-06): a plain point or nothing, never logged
   const hereOf = v => (v && typeof v === 'object' && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180 ? { lat: v.lat, lon: v.lon } : null);
+  // the phone's Voice settings: an answer length (only these two words reach the turn) and a speaking speed (clamped; not a number: 1)
+  const lengthOf = v => (v === 'short' || v === 'detailed' ? { length: v } : {});
+  const rateOf = v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1);
 
   // ...and only with a message about a drive: any other message's turn never gets it (the app checks too)
   const TRIP_WORDS = /\b(?:trip|drive|driving|route|directions?|how far|distance|miles|traffic|commute|leave|eta|navigate|get to|head(?:ing)? to|from here)\b/i;
+
+  // the web pages a turn read, shown as cards under the answer: http(s) only, short fields, at most six
+  const sourcesOf = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.url === 'string' && /^https?:\/\/[^\s@/]+(?:\/\S*)?$/.test(x.url)).slice(0, 6)
+    .map(x => ({ ...(Number.isInteger(x.n) && x.n > 0 && x.n < 100 ? { n: x.n } : {}), title: String(x.title || x.site || '').slice(0, 140), site: String(x.site || '').slice(0, 80), url: x.url.slice(0, 600) }));
 
   async function runTurn(req, res, device, getText, extra = {}) {
     if (busy.has(device.id)) return json(res, 429, { error: 'still answering the last message' });
@@ -197,12 +285,14 @@ function createPhoneServer({
       const text = await getText(put);
       // null: getText already answered (Whisper was unsure; the phone asks the owner to check what it heard)
       if (text === null) return finish({ reply: '', unsure: true });
+      if (text === LOCAL) return finish({ reply: '', local: true });   // the phone handles it (a smart reminder)
       if (!text) return finish({ reply: '', heard: '', error: "I didn't catch that. Try again." });
       // the signal goes into the chat call (the orchestrator stops the turn); the race answers at once even if the chat does not look at it
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });   // ended while the words were still being heard
       const gone = new Promise(resolve => ac.signal.addEventListener('abort', () => resolve(null), { once: true }));
       const reply = await Promise.race([chat(text, device, onStatus, { ...extra, here: extra.here && TRIP_WORDS.test(text) ? extra.here : null }, ac.signal), gone]);
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });
+      if (reply && typeof reply === 'object') { const sources = sourcesOf(reply.sources); return finish({ reply: typeof reply.reply === 'string' ? reply.reply : '', ...(sources.length ? { sources } : {}) }); }
       return finish({ reply: typeof reply === 'string' ? reply : '' });
     } catch (err) {
       if (ac.signal.aborted) return finish({ reply: '', stopped: true });
@@ -211,6 +301,34 @@ function createPhoneServer({
     } finally { busy.delete(device.id); if (turns.get(device.id) === ac) turns.delete(device.id); }
   }
   // end the running turns of these device ids (null: all of them); returns how many were running
+  // ends the lock screen's music passes: every one (panic, unpair all, stop) or those of these devices (unpair)
+  function endMusicPasses(ids = null) {
+    const want = ids == null ? null : new Set([...ids].map(String));
+    for (const [k, v] of musicPasses) if (!want || want.has(v.deviceId)) musicPasses.delete(k);
+    for (const [k, v] of listenTickets) if (!want || want.has(v.deviceId)) listenTickets.delete(k);
+    for (const [d, stop] of [...listening]) if (!want || want.has(d)) { listening.delete(d); stop(); }
+  }
+  // the device behind a listen request: a session, or a live listen ticket from the address it was given to
+  function listenDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? listenTickets.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { listenTickets.delete(token); return null; }
+    return pairing.list().find(x => x.id === v.deviceId) || null;
+  }
+  // the device behind a music request: an unlocked app's session, or a live music pass from the address it was given to
+  function musicDevice(token, id) {
+    const s = pairing.session(token, id);
+    if (s) return s;
+    const v = token ? musicPasses.get(token) : null;
+    if (!v) return null;
+    if (v.until <= Date.now() || v.key !== id.key) { musicPasses.delete(token); return null; }
+    const d = pairing.list().find(x => x.id === v.deviceId);
+    if (!d) { musicPasses.delete(token); return null; }
+    return d;
+  }
+
   function abortTurns(ids = null) {
     const want = ids == null ? null : new Set([...ids].map(String));
     let n = 0;
@@ -258,16 +376,31 @@ function createPhoneServer({
     newsCache = { sections: names, section: text(n.section, 40), items: n.items.slice(0, 8).map(story), more: rest.filter(r => r.items.length), at: Date.now() };
     return newsCache;
   }
+  // StockMan at a glance (owner only): one read of the engine's dashboard shared by the card and the widget for a minute
+  let stockCache = null;
+  async function stockGlance(maxAge = STOCKMAN_MS) {
+    if (!stockman) return null;
+    if (stockCache && Date.now() - stockCache.at < maxAge) return stockCache.glance;
+    const glance = await stockman.glance();
+    stockCache = { at: Date.now(), glance };
+    return glance;
+  }
+  async function widgetStock(device) {
+    if (!stockman || device?.role === 'resident') return null;
+    try { return widgetGlance(await stockGlance()); } catch { return null; }
+  }
   async function widgetData(device) {
-    const [w, pcNow, headlines] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device)]);
+    const [w, pcNow, headlines, stock] = await Promise.all([weatherData(device), widgetPc(device), widgetNews(device), widgetStock(device)]);
     const f = w.forecast;
     return {
       ok: w.ok,
       weather: f ? { place: f.place, units: f.units, current: f.current, today: f.days?.[0] || null, tomorrow: f.days?.[1] || null, hourly: (f.hourly || []).slice(0, 12), days: (f.days || []).slice(0, 3), aqi: f.aqi || null } : null,
       alerts: (w.alerts || []).map(a => ({ event: a.event, severity: a.severity, ends: a.ends || null })),
       waiting: inboxOf(device)?.size(device?.id) || 0,
+      phoneAsks: inboxOf(device)?.size(device?.id, 'task-phone') || 0,   // tasks waiting on this phone (a count): the app's background check notifies at once
       pc: pcNow,
       news: headlines,
+      stockman: stock,
       at: Date.now(),
     };
   }
@@ -291,6 +424,120 @@ function createPhoneServer({
     if (!r.ok) { gate.record(id, `confirmation refused: ${r.why}`); json(res, 401, { error: r.why }); return false; }
     return true;
   }
+  // ---- agent mode: the task runner's tasks as a checklist on the phone ----
+  const TASK_ID = /^[a-z0-9]{4,24}$/;
+  const clipText = (v, n) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  // the steps a run would still call: their tools and args, hashed, so the fingerprint signs exactly the plan the phone showed
+  const planFp = task => require('node:crypto').createHash('sha256').update(JSON.stringify(task.steps.filter(s => s.status !== 'done' && s.status !== 'skipped').map(s => [s.id, s.tool, s.args]))).digest('hex').slice(0, 16);
+  // the question confirm holds now, when it is this task's waiting step (the same match the runner's reconcile makes)
+  function waitingQuestion(task) {
+    if (task.status !== 'awaiting_confirm') return null;
+    const p = tasks.confirm?.pendingInfo?.();
+    const asked = task.steps.find(s => s.asked);
+    return p && asked && (asked.askedFp ? p.fingerprint === asked.askedFp : (asked.askedFor ?? null) === (p.summary ?? null)) ? { step: asked, summary: String(p.summary || ''), fingerprint: p.fingerprint } : null;
+  }
+  function taskView(task) {
+    const q = waitingQuestion(task);
+    const open = !['done', 'cancelled', 'failed', 'running'].includes(task.status);
+    const asking = task.status === 'awaiting_phone' ? task.steps.find(s => s.phone) : null;
+    const needs = task.hold && task.status === 'planned' ? 'plan' : q ? 'step' : asking ? 'phone' : open && task.status !== 'awaiting_confirm' && task.status !== 'awaiting_phone' ? 'resume' : null;
+    const p = asking?.phone;
+    return {
+      id: task.id, title: clipText(task.title, 120), status: task.status, hold: !!task.hold, created: task.created, updated: task.updated,
+      steps: task.steps.map(s => ({ id: s.id, label: clipText(s.label || '', 80), tool: s.tool, status: s.status, acts: tasks.acts(s.tool), asked: !!s.asked, result: s.result ? clipText(s.result.text, 400) : '', ok: s.result ? !!s.result.ok : null })),
+      needs, question: q ? clipText(q.summary, 300) : null,
+      request: p ? { step: asking.id, kind: p.kind, why: clipText(p.why, 160), from: p.from ? clipText(p.from, 40) : null, of: p.of ? clipText(p.of, 60) : null, expires: p.expires } : null,
+    };
+  }
+  // ---- borrowing the phone mid-task: the answer to a phone_ask step, signed with the fingerprint over exactly what is sent ----
+  const sha256 = v => require('node:crypto').createHash('sha256').update(v).digest('hex');
+  const CODE = /^[A-Za-z0-9-]{3,10}$/;
+  // { answer, x } for the runner and the fingerprint, or { why } when the body does not fit the kind
+  function phoneAnswer(kind, body) {
+    if (kind === 'code') {
+      const value = typeof body.value === 'string' ? body.value.trim() : '';
+      return CODE.test(value) ? { answer: { kind, value }, x: value } : { why: 'A code is 3 to 10 letters, digits or dashes.' };
+    }
+    if (kind === 'photo') {
+      const img = jpegOf(body.image, '/api/task/answer');
+      return img ? { answer: { kind, image: img }, x: sha256(img) } : { why: 'image must be a JPEG of at most 1.5 MB' };
+    }
+    if (kind === 'location') {
+      const { lat, lon } = body;
+      if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return { why: 'That location is not a real place.' };
+      return { answer: { kind, lat, lon }, x: `${lat.toFixed(6)},${lon.toFixed(6)}` };
+    }
+    return kind === 'ok' ? { answer: { kind }, x: '' } : { why: 'unknown kind' };
+  }
+  async function answerTask(p, body, device, id, rp, res, task) {
+    const tid = task.id;
+    const step = task.status === 'awaiting_phone' ? task.steps.find(s => s.phone) : null;
+    if (!step || String(body.step ?? '') !== step.id) return json(res, 409, { error: 'This task is not waiting for the phone there any more. Look again.', task: taskView(task) });
+    if (p === '/api/task/decline') {
+      const r = tasks.runner.declinePhone(tid, step.id);
+      log(`phone: task ${tid} step ${step.id} declined from ${device.name}`);
+      const now = loadTask(tid);
+      return json(res, 200, { ok: !!r.ok, text: clipText(r.text, 300), task: now ? taskView(now) : null });
+    }
+    const kind = String(body.kind ?? '');
+    if (kind !== step.phone.kind) return json(res, 400, { error: `This step asks for ${step.phone.kind}, not ${clipText(kind, 20) || 'nothing'}.` });
+    const a = phoneAnswer(kind, body);
+    if (a.why) return json(res, 400, { error: a.why });
+    const words = { code: `Send the code ${a.answer.value}`, photo: 'Send this photo', location: 'Send where you are', ok: 'Approve the next step' }[kind];
+    if (!confirmed(body, device, id, rp, res, `task:${tid}:${step.id}:phone:${sha256(kind + a.x).slice(0, 16)}`, `${words} to "${clipText(task.title, 50)}"`)) return undefined;
+    // a photo gets one plain line from the main local model, best effort: without it the step still has the saved file
+    if (kind === 'photo' && photo) {
+      try { a.answer.description = clipText(String(await photo(a.answer.image, 'Say in one plain line what this photo shows. Read any important number or text exactly.') || '').split('\n').find(x => x.trim()) || '', 200); } catch (err) { log(`phone: task photo not described: ${String(err?.message || err).slice(0, 80)}`); }
+    }
+    const r = await tasks.runner.answerPhone(tid, step.id, a.answer);
+    if (!r.accepted) return json(res, 409, { error: clipText(r.text, 300), task: (t => (t ? taskView(t) : null))(loadTask(tid)) });
+    log(`phone: task ${tid} step ${step.id} answered (${kind}) from ${device.name}`);
+    const now = loadTask(tid);
+    return json(res, 200, { ok: true, text: clipText(String(r.text || '').replace(NEEDS_OK, '').replace(NEEDS_PHONE, ''), 300), task: now ? taskView(now) : null });
+  }
+  // reads a task through the runner first, so a question that timed out shows as paused (status() reconciles and saves)
+  const loadTask = tid => { if (!TASK_ID.test(tid)) return null; try { tasks.runner.status(tid); } catch { /* the read below still answers */ } return tasks.store.get(tid); };
+  const phoneTaskTurn = () => ({ source: 'phone', tainted: true, speaker: 'remote', channel: 'phone', readOutside: false });
+  async function taskAction(p, body, device, id, rp, res) {
+    if (!tasks) return json(res, 503, { error: 'Tasks are not available on the PC.' });
+    if (p === '/api/tasks') {
+      const list = tasks.store.headers().slice(0, 12).map(h => { const t = h.status === 'awaiting_confirm' || h.status === 'awaiting_phone' || h.status === 'planned' ? loadTask(h.id) : null; return { id: h.id, title: clipText(h.title, 120), status: t?.status || h.status, hold: !!t?.hold, done: h.done, total: h.total, updated: h.updated }; });
+      return json(res, 200, { tasks: list });
+    }
+    const tid = String(body.id ?? '');
+    const task = loadTask(tid);
+    if (!task) return json(res, 404, { error: 'There is no such task.' });
+    if (p === '/api/task') return json(res, 200, taskView(task));
+    if (p === '/api/task/pause' || p === '/api/task/cancel') {
+      const r = p === '/api/task/pause' ? tasks.runner.pause(tid) : tasks.runner.cancel(tid);
+      log(`phone: task ${tid} ${p.slice(10)} from ${device.name}`);
+      const now = loadTask(tid);
+      return json(res, 200, { ok: !!r.ok, text: clipText(r.text, 300), task: now ? taskView(now) : null });
+    }
+    if (p === '/api/task/answer' || p === '/api/task/decline') return answerTask(p, body, device, id, rp, res, task);
+    if (p !== '/api/task/approve') return json(res, 404, { error: 'not found' });
+    const view = taskView(task);
+    if (view.needs === 'step') {
+      const q = waitingQuestion(task);
+      // the fingerprint signs this one question: a different one asked meanwhile no longer verifies
+      if (!confirmed(body, device, id, rp, res, `task:${tid}:${q.step.id}:${q.fingerprint}`, `Approve: ${clipText(q.summary, 80)}`)) return undefined;
+      const again = waitingQuestion(loadTask(tid) || task);
+      if (!again || again.fingerprint !== q.fingerprint) return json(res, 409, { error: 'That question changed or timed out. Look again before approving.' });
+      log(`phone: task ${tid} step ${q.step.id} approved from ${device.name}`);
+      const r = await tasks.confirm.handle('yes');
+      const now = loadTask(tid);
+      return json(res, 200, { ok: !!r?.ok, text: clipText(r?.reply || 'Done.', 300), task: now ? taskView(now) : null });
+    }
+    if (view.needs !== 'plan' && view.needs !== 'resume') return json(res, 409, { error: `This task is ${task.status}; there is nothing to approve.`, task: view });
+    // a plan that only reads runs on the tap; one with a step that acts (adds, sets, sends) also needs the fingerprint over the exact steps
+    const acting = task.steps.filter(s => s.status !== 'done' && s.status !== 'skipped' && tasks.acts(s.tool));
+    if (acting.length && !confirmed(body, device, id, rp, res, `task:${tid}:run:${planFp(task)}`, `Run "${clipText(task.title, 50)}"`)) return undefined;
+    log(`phone: task ${tid} ${view.needs === 'plan' ? 'approved' : 'resumed'} from ${device.name}`);
+    const r = await tasks.runner.resume(tid, { turn: phoneTaskTurn(), approved: true });
+    const now = loadTask(tid);
+    return json(res, 200, { ok: !!r.ok, text: clipText(String(r.text || '').replace(NEEDS_OK, ''), 300), task: now ? taskView(now) : null });
+  }
+
   async function action(p, body, device, id, rp, res) {
     // a resident (plan 2026-12-05-phone-resident.md) has her own lists and trip, and no routines or price book (the PC's and the owner's)
     const own = device.role === 'resident';
@@ -314,6 +561,7 @@ function createPhoneServer({
       return json(res, 200, { ok: !!out?.ok, text: String(out?.text || '') });
     }
     if (p.startsWith('/api/price') || p.startsWith('/api/receipt') || p === '/api/list/suggest') return priceAction(p, body, device, res);
+    if (p === '/api/tasks' || p.startsWith('/api/task/') || p === '/api/task') return taskAction(p, body, device, id, rp, res);
     if (!lists) return json(res, 503, { error: 'Lists are not available on the PC.' });
     if (p === '/api/lists') return json(res, 200, { lists: lists.names() });
     const name = nameOf(body.name);
@@ -394,6 +642,42 @@ function createPhoneServer({
 
   const bearer = req => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
 
+  // "Jarvis knows" (owner only): session token → when the fingerprint-opened page closes
+  const memoryOpen = new Map();
+  const memoryItem = i => ({ id: i.id, text: i.text, tier: i.tier, from: i.sessionId ? 'chat' : 'you', created: i.created, updated: i.updated });
+  const memoryWhy = r => MEMORY_WHY[r?.reason] || MEMORY_WHY.invalid;
+  async function memoryAction(p, body, device, token, id, rp, res) {
+    if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+    if (!memory) return json(res, 503, { error: 'Memory is not available on the PC.' });
+    const t = Date.now();
+    for (const [k, until] of memoryOpen) if (until <= t) memoryOpen.delete(k);
+    if (!memoryOpen.has(token)) {
+      if (p !== '/api/memory') return json(res, 403, { error: 'Open Jarvis knows again with your fingerprint.', reopen: true });
+      if (!confirmed(body, device, id, rp, res, 'memory:open', 'Show what Jarvis knows about you')) return undefined;
+      log(`phone: memory opened from ${device.name}`);
+    }
+    memoryOpen.set(token, t + MEMORY_OPEN_MS);
+    const factId = Number(body.id);
+    const needId = p !== '/api/memory' && p !== '/api/memory/add';
+    if (needId && !(Number.isSafeInteger(factId) && factId > 0)) return json(res, 400, { error: 'Which one?' });
+    const text = typeof body.text === 'string' ? body.text.slice(0, 400) : undefined;
+    let r;
+    switch (p) {
+      case '/api/memory': return json(res, 200, { items: memory.active({ limit: 500 }).map(memoryItem), pending: memory.pending().map(memoryItem), stats: memory.stats(), openMs: MEMORY_OPEN_MS });
+      case '/api/memory/edit': {
+        const tier = body.tier === 'profile' || body.tier === 'note' ? body.tier : undefined;
+        if (text === undefined && tier === undefined) return json(res, 400, { error: 'Nothing to change.' });
+        r = memory.edit(factId, { text, tier }); break;
+      }
+      case '/api/memory/forget': r = memory.remove(factId); if (r.ok) log(`phone: a memory was deleted from ${device.name}`); break;
+      case '/api/memory/approve': r = memory.approve(factId, text === undefined ? {} : { text }); break;
+      case '/api/memory/reject': r = memory.reject(factId); break;
+      case '/api/memory/add': if (text === undefined) return json(res, 400, { error: MEMORY_WHY.empty }); r = memory.add(text); break;
+      default: return json(res, 404, { error: 'not found' });
+    }
+    return json(res, 200, r.ok ? { ok: true, ...(r.duplicate && { duplicate: true }) } : { ok: false, error: memoryWhy(r) });
+  }
+
   async function handle(req, res) {
     const door = gate.check(req, { tiles: req.method === 'POST' && String(req.url).split('?')[0] === '/api/map', paired: id => pairing.live?.(bearer(req), id) === true });
     if (door.slow) return json(res, 429, { error: 'slow down' });
@@ -456,6 +740,30 @@ function createPhoneServer({
         if (!r.ok) { gate.strike(id, `widget read refused: ${r.why}`); return json(res, 401, { error: r.why }); }
         return json(res, 200, await widgetData(r.device));
       }
+      case '/api/timers': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        if (body.ops !== undefined) timers.apply(device, body.ops);
+        return json(res, 200, timers.view(device, { labels: true, follow: body.follow !== false }));
+      }
+      case '/api/timers/sync': {
+        if (typeof body.ops !== 'string' || body.ops.length > 12000) return json(res, 400, { error: 'bad ops' });
+        const r = pairing.checkWidget(id, body, rp, 'timers', sha256u(body.ops));
+        if (!r.ok) { gate.strike(id, `timer sync refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 503, { error: 'Timers are not available on the PC.' });
+        let ops;
+        try { ops = JSON.parse(body.ops); } catch { return json(res, 400, { error: 'bad ops' }); }
+        timers.apply(r.device, ops);
+        return json(res, 200, timers.view(r.device, { labels: false, follow: body.follow !== false }));
+      }
+      case '/api/timers/ring': {
+        const tid = String(body.id ?? '').slice(0, 40), due = Number(body.due);
+        const r = pairing.checkWidget(id, body, rp, 'timers-ring', `${tid}:${body.due}`);
+        if (!r.ok) { gate.strike(id, `timer ring refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (!timers) return json(res, 200, { ring: 'phone' });
+        return json(res, 200, { ring: timers.ask(r.device, { id: tid, due }) });
+      }
       case '/api/weather': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -492,10 +800,38 @@ function createPhoneServer({
       case '/api/lists': case '/api/list': case '/api/list/add': case '/api/list/remove': case '/api/list/clear':
       case '/api/list/usual': case '/api/list/suggest': case '/api/price': case '/api/price/stores':
       case '/api/receipt/read': case '/api/receipt/save': case '/api/receipt/undo':
+      case '/api/tasks': case '/api/task': case '/api/task/approve': case '/api/task/pause': case '/api/task/cancel': case '/api/task/answer': case '/api/task/decline':
       case '/api/trip': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
         try { return await action(p, body, device, id, rp, res); }
+        catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
+      case '/api/stockman': case '/api/stockman/switch': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!stockman) return json(res, 503, { error: 'StockMan is not available on the PC.' });
+        const canSwitch = typeof stockman.pause === 'function' && typeof stockman.resume === 'function';
+        try {
+          if (p === '/api/stockman') return json(res, 200, { glance: await stockGlance(body.fresh === true ? 5000 : STOCKMAN_MS), canSwitch });
+          if (!canSwitch) return json(res, 403, { error: 'Paper orders cannot be switched from the phone.' });
+          if (typeof body.on !== 'boolean') return json(res, 400, { error: 'Pause or resume?' });
+          const action = body.on ? 'stockman:resume' : 'stockman:pause';
+          if (!confirmed(body, device, id, rp, res, action, body.on ? "Switch StockMan's paper orders back on" : "Stop StockMan's paper orders now")) return undefined;
+          const r = await (body.on ? stockman.resume() : stockman.pause());
+          log(`phone: StockMan paper orders ${body.on ? 'resumed' : 'paused'} from ${device.name}${r?.ok ? '' : ' (failed)'}`);
+          stockCache = null;
+          let glance = null;
+          try { glance = await stockGlance(); } catch { /* the switch itself is the answer */ }
+          return json(res, 200, { ok: !!r?.ok, text: String(r?.text || '').slice(0, 200), glance });
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 502, { error: 'StockMan did not answer. Try again.' }); }
+      }
+      case '/api/memory': case '/api/memory/edit': case '/api/memory/forget': case '/api/memory/approve': case '/api/memory/reject': case '/api/memory/add': {
+        const token = bearer(req);
+        const device = pairing.session(token, id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        try { return await memoryAction(p, body, device, token, id, rp, res); }
         catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
       }
       case '/api/inbox/wait': {
@@ -533,12 +869,23 @@ function createPhoneServer({
         if (lockedId && body.auto !== true) abortTurns([lockedId]);   // the PWA's automatic lock (idle or hidden) ends the session only: a slow answer still arrives on the next unlock
         return json(res, 200, { ok: true });
       }
+      case '/api/task/plan': {
+        // agent mode: the owner's request, planned by the model as a held task (tools/tasks.js) or answered directly; same answer as /api/chat
+        const device = pairing.session(bearer(req), id);
+        if (!device) { gate.record(id, 'task plan without a live session'); return json(res, 401, { error: 'locked' }); }
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tasks) return json(res, 503, { error: 'Tasks are not available on the PC.' });
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text || text.length > TEXT_MAX - 300) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX - 300} characters` });
+        const ask = `Agent mode. Plan this as a task with task_run: a short title, and for each step a tool, its args and a label of a few plain words. It is saved on my phone for me to approve, so do not run any step yourself first. If one quick lookup answers it, just answer instead. My request: ${text}`;
+        return runTurn(req, res, device, async () => ask, { here: hereOf(body.here) });
+      }
       case '/api/chat': {
         const device = pairing.session(bearer(req), id);
         if (!device) { gate.record(id, 'chat without a live session'); return json(res, 401, { error: 'locked' }); }
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text || text.length > TEXT_MAX) return json(res, 400, { error: `text must be 1 to ${TEXT_MAX} characters` });
-        return runTurn(req, res, device, async () => text, { here: hereOf(body.here) });
+        return runTurn(req, res, device, async () => text, { here: hereOf(body.here), ...lengthOf(body.length) });
       }
       case '/api/voice': {
         const device = pairing.session(bearer(req), id);
@@ -551,9 +898,12 @@ function createPhoneServer({
           const heard = String(r?.text || '').trim().slice(0, TEXT_MAX);
           // a guess Whisper is unsure of is not acted on: the phone shows it to fix or send ("playing a script to Dallas")
           if (heard && r.unsure) { line({ heard, unsure: true }); return null; }
+          // a smart reminder ("remind me to ... when I get home", "let me know when it stops raining"): the phone keeps it on
+          // the phone (Reminders.kt), so only the words go back and nothing runs here. Only when the phone says it can.
+          if (heard && body.localReminders === true && isPhoneReminder(heard)) { line({ heard, local: 'reminder' }); return LOCAL; }
           line({ heard });
           return heard;
-        }, { here: hereOf(body.here) });
+        }, { here: hereOf(body.here), ...lengthOf(body.length) });
       }
       case '/api/speak': {
         const device = pairing.session(bearer(req), id);
@@ -562,7 +912,7 @@ function createPhoneServer({
         if (!text) return json(res, 400, { error: 'no text' });
         if (!speak) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
         try {
-          const out = await speak(text);
+          const out = await speak(text, { rate: rateOf(body.rate) });
           if (!out || !(out.pcm instanceof Int16Array) || !out.pcm.length) return json(res, 503, { error: 'Jarvis\'s voice is not available on the PC.' });
           return send(res, 200, wavBytes(out.pcm, out.rate), 'audio/wav', { 'Cache-Control': 'no-store' });
         } catch (err) {
@@ -629,6 +979,77 @@ function createPhoneServer({
         const t = tiles ? await tiles.get(kind, device) : null;
         return t ? json(res, 200, t) : json(res, 404, { error: 'unknown tile' });
       }
+      case '/api/errors': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (!errors) return json(res, 404, { error: 'not found' });
+        const r = errors.save(device, body);
+        if (!r.ok) return json(res, 400, { error: r.why });
+        if (r.saved) log(`phone: ${r.saved} error report(s) from ${device.name}${r.crashes ? ` (${r.crashes} crash or freeze)` : ''}, in ${path.basename(errors.file)}`);
+        return json(res, 200, { ok: true, saved: r.saved });
+      }
+      case '/api/music/start': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.startNative(id, rp, 'music');
+        return r.ok ? json(res, 200, { challenge: r.challenge }) : json(res, 400, { error: r.why });
+      }
+      case '/api/music/pass': {
+        if (!music) return json(res, 404, { error: 'not found' });
+        const r = pairing.checkWidget(id, body, rp, 'music');
+        if (!r.ok) { gate.strike(id, `music pass refused: ${r.why}`); return json(res, 401, { error: r.why }); }
+        if (r.device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        endMusicPasses([r.device.id]);   // one pass per phone: the newest
+        const pass = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + MUSIC_PASS_MS;
+        musicPasses.set(pass, { deviceId: r.device.id, key: id.key, until });
+        return json(res, 200, { pass, until });
+      }
+      case '/api/music/listen/start': {
+        const device = pairing.session(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        for (const [k, v] of listenTickets) if (v.deviceId === device.id) listenTickets.delete(k);   // one ticket per phone
+        const ticket = require('node:crypto').randomBytes(32).toString('base64url');
+        const until = Date.now() + LISTEN_TICKET_MS;
+        listenTickets.set(ticket, { deviceId: device.id, key: id.key, until });
+        log(`phone: ${device.name} started listening to the PC`);
+        return json(res, 200, { ticket, until });
+      }
+      case '/api/music/listen': {
+        const device = listenDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!tap) return json(res, 503, { error: 'Listening is not available on the PC.' });
+        listening.get(device.id)?.();
+        const stop = require('./listen').streamTo(res, tap, { quality: ['saver', 'opus'].includes(body.quality) ? body.quality : 'high', log });
+        listening.set(device.id, stop);
+        res.on('close', () => { if (listening.get(device.id) === stop) listening.delete(device.id); });
+        return undefined;
+      }
+      case '/api/music': case '/api/music/control': case '/api/music/lyrics': {
+        const device = musicDevice(bearer(req), id);
+        if (!device) return json(res, 401, { error: 'locked' });
+        if (device.role === 'resident') return json(res, 403, { error: NOT_HERE });
+        if (!music) return json(res, 503, { error: 'Music is not available on the PC.' });
+        try {
+          if (p === '/api/music/control') {
+            const r = await music.control({ action: body.action, value: body.value });
+            if (r.ok === false && !r.sig) return json(res, 400, { error: r.error });
+            return json(res, 200, r);
+          }
+          if (p === '/api/music/lyrics') return json(res, 200, await music.lyrics());
+          if (body.wait !== true) return json(res, 200, await music.now());
+          if (musicWaiting.has(device.id)) return json(res, 429, { error: 'already waiting' });
+          musicWaiting.add(device.id);
+          const ac = new AbortController();
+          res.on('close', () => ac.abort());
+          try {
+            const st = await music.wait(typeof body.since === 'string' ? body.since.slice(0, 600) : '', MUSIC_WAIT_MS, ac.signal);
+            return ac.signal.aborted ? undefined : json(res, 200, st);
+          } finally { musicWaiting.delete(device.id); }
+        } catch (err) { log(`phone: ${p} failed: ${String(err?.message || err).slice(0, 120)}`); return json(res, 500, { error: 'Something went wrong on the PC. Try again.' }); }
+      }
       case '/api/panic': {
         const device = pairing.session(bearer(req), id);
         if (!device) return json(res, 401, { error: 'locked' });
@@ -655,9 +1076,9 @@ function createPhoneServer({
     });
   }
 
-  function stop() { abortTurns(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
+  function stop() { abortTurns(); endMusicPasses(); if (server) { server.close(); server.closeAllConnections?.(); server = null; } }
 
-  return { start, stop, handle, abortTurns, address: () => server?.address() ?? null };
+  return { start, stop, handle, abortTurns, endMusicPasses, address: () => server?.address() ?? null };
 }
 
 // base64 → Int16Array of 16 kHz mono PCM, or null (odd length, under 0.3 s or over the limit)
@@ -688,4 +1109,11 @@ function wavBytes(pcm, rate) {
   return Buffer.concat([h, data]);
 }
 
-module.exports = { pcmOf, jpegOf, wavBytes, VOICE_RATE, VOICE_SEC, createPhoneServer, DEFAULT_PORT, HOST, STATIC, SECURITY_HEADERS, TEXT_MAX, PAUSED };
+// A smart reminder the phone keeps itself (android Reminders.kt parse): an ask and a trigger about home or rain. The phone checks
+// the words again and sends them back as a typed message if it can't make one, so loose here costs only a round trip.
+const LOCAL = Symbol('local');
+const REMINDER_ASK = /\b(?:remind me|ping me|notify me|let me know)\b/i;
+const REMINDER_ON = /\b(?:when|once|as soon as|after|before|if)\b.{0,40}\b(?:home|house|my place|leave|leaving|head out|rain\w*|dry)\b/i;
+function isPhoneReminder(text) { return REMINDER_ASK.test(text) && REMINDER_ON.test(text); }
+
+module.exports = { isPhoneReminder, pcmOf, jpegOf, wavBytes, VOICE_RATE, VOICE_SEC, createPhoneServer, DEFAULT_PORT, HOST, STATIC, SECURITY_HEADERS, TEXT_MAX, PAUSED };

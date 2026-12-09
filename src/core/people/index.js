@@ -28,7 +28,8 @@ function createPeople({ dataDir, notify = () => false, trips = () => null, log =
     const dir = path.join(dataDir, 'people', person);
     const lists = createListStore({ file: path.join(dir, 'lists.json'), log });
     // a fired timer goes to her phone only: the bus here is her own, so the proactive engine (the PC's voice) never hears it
-    const timerBus = { emit: (_ev, t) => { try { notify(timerText(t), t.kind, person); } catch (err) { log(`people: ${person}'s timer notice failed: ${err.message}`); } } };
+    // one her phone already has rang there (timers/sync.js): no second notice in her inbox
+    const timerBus = { emit: (_ev, t) => { if (t.phones?.length) return; try { notify(timerText(t), t.kind, person); } catch (err) { log(`people: ${person}'s timer notice failed: ${err.message}`); } } };
     const scheduler = createScheduler({ store: createTimerStore({ file: path.join(dir, 'timers.json'), log }), bus: timerBus, log });
     const plugin = trips();
     const own = plugin?.forPerson ? plugin.forPerson(path.join(dir, 'trips.json')) : null;

@@ -260,7 +260,7 @@ test('without the tasks option the core group and a plain turn are as before', a
   const plain = createGroup({});
   assert.deepEqual(plain.tools.map(t => t.name), ['get_time', 'more_skills', 'find_tools']);
   const withTasks = createGroup({ tasks: createTaskTools({ runner: {} }) });
-  assert.deepEqual(withTasks.tools.map(t => t.name), ['get_time', 'task_run', 'task_control', 'more_skills', 'find_tools']);
+  assert.deepEqual(withTasks.tools.map(t => t.name), ['get_time', 'task_run', 'task_control', 'phone_ask', 'more_skills', 'find_tools']);
 
   async function turn(group) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-tasks-int-'));

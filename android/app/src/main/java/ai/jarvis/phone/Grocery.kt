@@ -1,13 +1,7 @@
 package ai.jarvis.phone
 
 import androidx.compose.ui.focus.focusRequester
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -50,14 +46,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 
@@ -195,7 +189,7 @@ fun GroceryListCard(state: AppState, l: ListInfo) {
                 // the items, each with its best price
                 Spacer(Modifier.height(10.dp))
                 val items = state.listItems[l.name]
-                if (items == null) Text("Loading…", style = MaterialTheme.typography.bodyMedium)
+                if (items == null) SkelRows("the ${l.name} list")
                 else if (items.isEmpty()) Text("Empty. Tap a usual item above, or say \"add my usual\".", style = MaterialTheme.typography.bodyMedium)
                 for (it in items.orEmpty()) ItemRow(state, l.name, it, pr?.items?.get(it))
 
@@ -220,11 +214,15 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     var open by remember(item) { mutableStateOf(false) }
+    // the tick draws in first, then the item leaves the list
+    var ticked by remember(item) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // the circle checks it off (bought); the rest of the row opens its prices
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable { haptic(CONFIRM); state.checkItem(list, item) }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(22.dp).clip(CircleShape).border(1.4.dp, p.accent.copy(alpha = 0.7f), CircleShape))
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !ticked) { Feel.cue(Cue.Check); ticked = true; scope.launch { delay(420); state.checkItem(list, item) } }
+                .semantics { contentDescription = "Got $item" }, contentAlignment = Alignment.Center) {
+                CheckMorph(ticked, p.accent, 24.dp)
             }
             Spacer(Modifier.width(4.dp))
             Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptic(TICK); open = !open; if (open) state.loadHistory(item) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -252,7 +250,7 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
             val h = state.history[item]
             Column(Modifier.padding(start = 44.dp, bottom = 8.dp)) {
                 when {
-                    h == null -> Text("Loading…", style = MaterialTheme.typography.labelMedium)
+                    h == null -> SkelLines("$item's prices", listOf(0.7f, 0.55f), 10.dp)
                     h.buys.isEmpty() && h.regional == null -> Text("No price yet. Scan a receipt that has it, or tell Jarvis what it cost.", style = MaterialTheme.typography.labelMedium)
                     else -> {
                         for ((store, v, date) in h.buys.take(8)) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -306,27 +304,21 @@ private fun ListButtons(state: AppState, list: String, hasItems: Boolean, scanNo
     val haptic = rememberHaptics()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var shot by remember { mutableStateOf<File?>(null) }
     fun send(uri: Uri, temp: File?) {
         scope.launch {
-            val b64 = withContext(Dispatchers.Default) { runCatching { receiptJpeg(ctx, uri) }.getOrNull() }
+            val b64 = withContext(Dispatchers.Default) { runCatching { photoJpeg(ctx, uri) }.getOrNull() }
             temp?.delete()   // the photo never stays on the phone
             if (b64 == null) state.note = "That photo could not be opened." else state.readReceipt(b64)
         }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = shot; shot = null
-        if (ok && f != null) send(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f), f) else f?.delete()
-    }
+    // asks for camera access first when it isn't held (opening without it crashed: CameraGate)
+    val camera = rememberCamera("receipt.jpg", onShot = { uri, f -> send(uri, f) }, onFail = { state.note = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) send(uri, null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val scan = {
             if (!state.reading) {
                 haptic(TAP)
-                val dir = File(ctx.cacheDir, "receipts").apply { mkdirs() }
-                val f = File(dir, "receipt.jpg").apply { delete() }
-                shot = f
-                camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.receipts", f))
+                camera()
             }
         }
         LaunchedEffect(scanNow) { if (scanNow && !state.resident) { scanned(); scan() } }
@@ -371,29 +363,3 @@ private fun ReceiptReview(state: AppState, d: ReceiptDraft, list: String) {
     }
 }
 
-// A photo → a JPEG of at most 1600 px on its long side and under 1.4 MB, turned upright, as base64 (the PC takes 1.5 MB at most)
-private fun receiptJpeg(ctx: Context, uri: Uri): String? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    val long = maxOf(bounds.outWidth, bounds.outHeight)
-    if (long <= 0) return null
-    var sample = 1
-    while (long / (sample * 2) >= 1600) sample *= 2
-    val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return null
-    val turn = ctx.contentResolver.openInputStream(uri)?.use {
-        when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f
-        }
-    } ?: 0f
-    val scale = minOf(1f, 1600f / maxOf(raw.width, raw.height))
-    val m = Matrix().apply { if (scale < 1f) postScale(scale, scale); if (turn != 0f) postRotate(turn) }
-    val bmp = if (scale < 1f || turn != 0f) Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true) else raw
-    var q = 85
-    var bytes: ByteArray
-    do {
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
-        bytes = out.toByteArray(); q -= 10
-    } while (bytes.size > 1_400_000 && q >= 35)
-    return if (bytes.size > 1_500_000) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
-}

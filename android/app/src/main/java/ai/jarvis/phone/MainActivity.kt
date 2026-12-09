@@ -87,10 +87,13 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) WidgetNav.take(this, intent)
+        // alerts while the app is closed, the long-press shortcuts (weather, grocery add, briefing), the back-tap watch
+        // (Gestures.kt, if on) and arrivals at saved places (Places.kt): system calls, so off the main thread and out of the first frame's way. Reminders.arm: the home
+        // proximity alert, which Android drops on a restart
+        Jarvis.scope.launch(kotlinx.coroutines.Dispatchers.IO) { AlertWatch.schedule(applicationContext); QuickActions.publish(applicationContext); Reminders.arm(applicationContext); TimerRing.arm(applicationContext, Timers.all(applicationContext)); GestureService.sync(applicationContext); PlaceWatch.sync(applicationContext) }
         enableEdgeToEdge()
         setContent {
-            val scope = rememberCoroutineScope()
-            val state = remember { AppState(applicationContext, scope).also { it.authorize = ::authorize } }
+            val state = remember { app.also { it.authorize = auth } }
             val owner = LocalLifecycleOwner.current
             DisposableEffect(owner) {
                 val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) state.onBackground() else if (e == Lifecycle.Event.ON_START) state.onForeground() }
@@ -137,40 +140,80 @@ class MainActivity : FragmentActivity() {
         WidgetNav.take(this, intent)
     }
 
-    // the fingerprint or PIN prompt; the Keystore lets the signature be used only after it succeeds
-    private suspend fun authorize(sig: Signature, title: String): Signature? = suspendCancellableCoroutine { cont ->
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { if (cont.isActive) cont.resume(result.cryptoObject?.signature) }
-            override fun onAuthenticationError(code: Int, msg: CharSequence) { if (cont.isActive) cont.resume(null) }
-        })
-        val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("Jarvis on ${android.os.Build.MODEL}")
-            .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).setConfirmationRequired(false).build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(sig))
-        cont.invokeOnCancellation { prompt.cancelAuthentication() }
+    // the fingerprint or PIN prompt (Jarvis.kt); whichever Jarvis screen is in front owns it
+    // The prompt is what a cold start is waiting for, so its showing is the "fully drawn" mark ("Fully drawn" in logcat, and
+    // what `adb shell am start -W` and startup profiling measure against). Only the first call counts.
+    private suspend fun authorize(sig: Signature, title: String): Signature? { reportFullyDrawn(); return fingerprint(sig, title) }
+    private val auth: Authorize = { sig, title -> authorize(sig, title) }
+    private val app by lazy { Jarvis.state(applicationContext) }
+
+    override fun onResume() { super.onResume(); app.authorize = auth; Flip.hold(this, "app") }
+    override fun onPause() { Flip.release("app"); super.onPause() }
+
+    override fun onDestroy() {
+        if (app.authorize === auth) app.authorize = null
+        // leaving the app (Back, or swiped away) locks it, as before; the hands-free line then asks for a fingerprint first
+        if (isFinishing) app.lock()
+        super.onDestroy()
     }
 }
 
-enum class Tab(val title: String) { Home("Home"), Chat("Chat"), Do("Do"), You("You") }
+enum class Tab(val title: String) { Home("Home"), Chat("Chat"), Do("Ops"), You("You") }
+
+// a Notice from the PC, dressed for the notification centre: its card's glyph and tone
+/** A notification Jarvis sent (Bell.kt), as a row in the bell: tap opens where it pointed, with snooze and mute. */
+private fun noteOf(s: Sent): Note {
+    val (g, c) = when (s.source) {
+        BellSource.Weather -> G.Cloud to Sun; BellSource.Nws -> G.Alert to Warn; BellSource.Nudge -> G.Spark to Color(0xFF4FE0FF)
+        BellSource.Reminder -> G.Clock to Good; BellSource.Place -> G.Pin to Color(0xFF7C9CFF)
+    }
+    return Note("b" + s.id, c, g, s.title, s.text, ago(s.shownAt).let { if (it == "now") "now" else "$it ago" }, s.open?.let { "bell:$it" },
+        snooze = true, mute = s.muteLabel.ifBlank { null }?.takeIf { s.mute != null })
+}
+
+private fun noteOf(n: Notice): Note {
+    val (g, c) = when (n.key) { "weather" -> G.Cloud to Sun; "pc" -> G.Cpu to Color(0xFF4FE0FF); "news" -> G.News to Color(0xFF7C9CFF); "alerts" -> G.Alert to Warn; "lists" -> G.List to Good; else -> G.Spark to Muted }
+    return Note("n${n.at}${n.key}", c, g, n.title, n.detail, ago(n.at).let { if (it == "now") "now" else "$it ago" }, n.key)
+}
 
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun Shell(state: AppState) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var overlay by rememberSaveable { mutableStateOf<String?>(null) }   // the key of the card that is open, e.g. "pc" or "weather@hero"
+    var layer by rememberSaveable { mutableStateOf<String?>(null) }     // "drawer" or "nc"
+    var sub by remember { mutableStateOf<String?>(null) }               // the bar's second line follows the section in view
+    val unread = remember { androidx.compose.runtime.mutableStateMapOf<Tab, Boolean>() }
     val haptic = rememberHaptics()
     val density = LocalDensity.current
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp().value.toInt() }
     val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }
     val homeList = rememberLazyListState()
-    BackHandler(overlay != null || tab != Tab.Home) { if (overlay != null) overlay = null else tab = Tab.Home }
-    val ask = { q: String -> overlay = null; tab = Tab.Chat; state.send(q) }
+    // Back closes the top thing: listening first (so the mic never stays open behind you), then a sheet, a detail, a tab
+    BackHandler(state.listening || layer != null || overlay != null || tab != Tab.Home) { when { state.listening -> state.cancelTalking(); layer != null -> layer = null; overlay != null -> overlay = null; tab == Tab.Chat && state.historyOpen -> state.historyOpen = false; tab == Tab.You && state.knowsOpen -> state.knowsOpen = false; else -> tab = Tab.Home } }
+    val ask = { q: String -> layer = null; overlay = null; tab = Tab.Chat; state.send(q) }
     // a widget tap: open the screen it named (WidgetNav). Shell only exists once unlocked, so this waits for the fingerprint.
     val navScope = rememberCoroutineScope()
     val navCtx = androidx.compose.ui.platform.LocalContext.current
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { tab = Tab.Chat; WidgetNav.handsFree(state, navScope) }
+    }
+    val talk = {
+        val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        when {
+            state.listening -> state.stopTalking()
+            !mic -> askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+            else -> { layer = null; overlay = null; tab = Tab.Chat; WidgetNav.handsFree(state, navScope) }
+        }
+    }
     LaunchedEffect(WidgetNav.pending) {
         val place = WidgetNav.pending ?: return@LaunchedEffect
         WidgetNav.pending = null
         GlobeNav.open = false
+        RecapNav.open = false
+        MusicNav.open = false
+        StudioNav.open = false
+        layer = null
         val (where, arg) = WidgetNav.split(place)
         when (where) {
             "weather", "alerts" -> { tab = Tab.Home; overlay = where }
@@ -179,8 +222,26 @@ fun Shell(state: AppState) {
             "do" -> { overlay = null; tab = Tab.Do }
             "list", "list+", "receipt" -> { overlay = null; tab = Tab.Do; WidgetNav.listMode = when (where) { "list+" -> "add"; "receipt" -> if (state.resident) "" else "scan"; else -> "" }; WidgetNav.list = arg.ifBlank { null } }
             "routine" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.routine = arg.ifBlank { null } }
+            "agent" -> { overlay = null; tab = Tab.Do; if (!state.resident) WidgetNav.agent = true }
             "globe" -> { overlay = null; tab = Tab.Do; GlobeNav.open = true }
             "chat" -> { overlay = null; tab = Tab.Chat }
+            "briefing" -> { overlay = null; tab = Tab.Home; WidgetNav.briefing = true }
+            "stock" -> { overlay = null; tab = Tab.Home; if (!state.resident) { WidgetNav.stock = true; state.loadStock(fresh = true) } }
+            "you" -> { overlay = null; tab = Tab.You }
+            // a settings panel by its code (SettingsMap): the tour's Show me, app search
+            "settings" -> { overlay = null; GlobeNav.open = false; state.knowsOpen = false; tab = Tab.You; SettingsMap.jump = arg.ifBlank { null } }
+            "reminders" -> { overlay = null; tab = Tab.Do; WidgetNav.reminders = true }
+            "timers" -> { overlay = null; tab = Tab.Do; WidgetNav.timers = true }
+            "recap" -> { overlay = null; RecapNav.open = true }
+            // the PC's music (MusicScreen): from its notification, the lock screen or Home's Now playing strip
+            "music" -> { overlay = null; if (!state.resident) MusicNav.open = true }
+            // the music studio (StudioScreen)
+            "studio" -> { overlay = null; StudioNav.open = true }
+            // from the search sheet (Search.kt): a saved chat at a line, Jarvis knows, or the sheet itself (settings use "settings")
+            "history" -> { overlay = null; tab = Tab.Chat; state.historyOpen = true
+                val id = arg.substringBeforeLast(':', arg); if (id.isNotBlank()) SearchNav.chat = id to (arg.substringAfterLast(':', "").toIntOrNull() ?: -1) }
+            "knows" -> { overlay = null; tab = Tab.You; if (!state.resident) state.openKnows() }
+            "search" -> { SearchNav.open = true }
             "voice" -> {
                 overlay = null; tab = Tab.Chat
                 val mic = androidx.core.content.ContextCompat.checkSelfPermission(navCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -193,7 +254,18 @@ fun Shell(state: AppState) {
     val field = LocalField.current
     SideEffect { field.mood = state.mood; field.level = { if (state.listening) state.voice.level else state.voice.outLevel() } }
     LaunchedEffect(state.step) { if (state.thinking && state.step.isNotEmpty()) field.pulseCore() }
-    LaunchedEffect(state.chat.size) { if (state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); haptic(TICK) } }
+    var chatSeen by remember { androidx.compose.runtime.mutableIntStateOf(state.chat.size) }
+    LaunchedEffect(state.chat.size) {
+        if (state.chat.size > chatSeen && state.chat.lastOrNull()?.mine == false) { field.pulseCore(2.4f); if (tab != Tab.Chat) unread[Tab.Chat] = true }
+        chatSeen = state.chat.size
+    }
+    LaunchedEffect(tab) { unread.remove(tab); sub = null }
+    // what Jarvis put in the shade (Bell.kt), read again when a check adds one or the bell opens
+    val bellVer = Bell.version
+    val sent = remember(bellVer, layer) { BellLog.visible(Bell.log(navCtx), System.currentTimeMillis()) }
+    val bellSeen = remember(bellVer, layer) { Bell.seen(navCtx) }
+    val mutedKinds = remember(bellVer) { Bell.muted(navCtx).toList() }
+    LaunchedEffect(layer) { if (layer == "nc") { state.notesSeen = System.currentTimeMillis(); Bell.markSeen(navCtx); state.weather?.alerts?.forEach { a -> (a.event + a.ends).let { if (it !in state.alertsSeen) state.alertsSeen.add(it) } } } }
     LaunchedEffect(Unit) {
         var seen = System.currentTimeMillis()
         snapshotFlow { state.tags.toMap() }.collect { m -> m.forEach { (k, v) -> if (v.second > seen) field.pulse(k) }; seen = System.currentTimeMillis() }
@@ -201,136 +273,155 @@ fun Shell(state: AppState) {
     val scrollLink = remember(field) { object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
         override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset { field.scrolled(-consumed.y); return androidx.compose.ui.geometry.Offset.Zero }
     } }
-
-    androidx.compose.animation.SharedTransitionLayout {
-        androidx.compose.runtime.CompositionLocalProvider(LocalShared provides this) {
-            AnimatedContent(overlay, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "expand") { open ->
-                androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
-                    if (open != null) Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask)
-                    else Box(Modifier.fillMaxSize().nestedScroll(scrollLink)) {
-                        // tabs slide the way the pill moves, a short distance, so the change reads as direction, not travel
-                        AnimatedContent(tab, transitionSpec = {
-                            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                            (fadeIn(tween(240, delayMillis = 40)) + slideInHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { dir * it / 10 }) togetherWith
-                                (fadeOut(tween(140)) + slideOutHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { -dir * it / 14 })
-                        }, label = "tab") { t ->
-                            when (t) {
-                                Tab.Home -> HomeScreen(state, homeList, topInset + 68, bottomInset + 96, open = { haptic(TAP); overlay = it }, ask = ask)
-                                Tab.Chat -> Box(Modifier.imePadding()) { ChatScreen(state, topInset + 68, bottomInset + 86) }
-                                Tab.Do -> DoScreen(state, topInset + 68, bottomInset + 96)
-                                Tab.You -> SettingsScreen(state, topInset + 68, bottomInset + 96)
-                            }
-                        }
-                        TopBar(state, Modifier.align(Alignment.TopCenter))
-                        // cards dissolve before they reach the tab bar and the phone's own nav buttons, instead of running under both
-                        if (tab != Tab.Chat) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((bottomInset + 92).dp)
-                            .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to LocalPalette.current.bg.copy(alpha = 0.82f), 1f to LocalPalette.current.bg.copy(alpha = 0.97f))))
-                        StatusStrip(state, tab, onOpen = { k -> haptic(TAP); overlay = k }, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 78.dp))
-                        TabBar(tab, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) { haptic(TICK); field.sweep(if (it.ordinal > tab.ordinal) 1 else -1); tab = it }
-                    }
-                }
-            }
-        }
-    }
-    // the trip globe sits over everything: opened from the trip card, or when Jarvis has just planned a drive
-    androidx.compose.animation.AnimatedVisibility(GlobeNav.open, enter = fadeIn(tween(350)), exit = fadeOut(tween(250))) {
-        TripGlobeScreen(state, onClose = { GlobeNav.open = false })
-    }
-}
-
-@Composable
-private fun TopBar(state: AppState, modifier: Modifier) {
-    // a solid bar with a short fade below it: messages scroll under the fade, never under the title or the clock
-    Column(modifier.fillMaxWidth()) {
-    Row(Modifier.fillMaxWidth().background(LocalPalette.current.bg.copy(alpha = 0.88f)).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Orb(36.dp, Modifier.anchor("core"), mood = state.mood, level = { if (state.listening) state.voice.level else state.voice.outLevel() })
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("JARVIS", style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono, letterSpacing = 3.sp, fontWeight = FontWeight.Medium))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Dot(if (state.linked == false) Warn else Good, 6.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(if (state.linked == false) "PC unreachable" else "Linked · private", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp))
-            }
-        }
-        Box(Modifier.tap(kind = CONFIRM) { state.lock() }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { Icon(Ic.Lock, Muted, 18.dp) }
-    }
-    Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(LocalPalette.current.bg.copy(alpha = 0.88f), LocalPalette.current.bg.copy(alpha = 0f)))))
-    }
-}
-
-// What Jarvis is doing, or what just changed, in plain words. It shows while he works, listens or speaks, and for a
-// few seconds after something updates; otherwise it stays out of the way.
-@Composable
-private fun StatusStrip(state: AppState, tab: Tab, onOpen: (String) -> Unit, modifier: Modifier) {
-    val p = LocalPalette.current
+    // what Jarvis is doing, or what just changed, under the bar (the chat shows its own thinking card)
     val now = rememberNow()
     val n = state.notice
     val line: Pair<String, String>? = when {
-        state.listening -> "Listening" to "let go to send"
-        state.voice.talking -> "Speaking" to "tap Stop on the reply to end"
+        tab == Tab.Chat -> null
+        state.voice.talking -> "Speaking" to "tap here to stop"
         state.thinking -> "Working" to state.step.ifEmpty { "thinking it over" }
         n != null && now - n.at < 4500 -> n.title to n.detail
         else -> null
     }
-    // the chat shows its own thinking card; the strip would say it twice
-    val show = line != null && !(tab == Tab.Chat && (state.thinking || state.listening))
-    androidx.compose.animation.AnimatedVisibility(show, modifier, enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(spring(0.85f, Spring.StiffnessMediumLow)) { it / 2 },
-        exit = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically(tween(200)) { it / 2 }) {
-        var last by remember { mutableStateOf(line ?: ("" to "")) }
-        if (line != null) last = line
-        // a "what changed" line opens that card; while Jarvis works it is just a readout
-        val key = n?.key?.takeIf { !state.thinking && !state.listening && !state.voice.talking }
-        Row(Modifier.then(if (key != null) Modifier.tap(kind = null, scale = 0.97f) { onOpen(key) } else Modifier).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bar).border(0.8.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "dot").animateFloat(0.4f, 1f, androidx.compose.animation.core.infiniteRepeatable(tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "a")
-            Box(Modifier.size(7.dp).clip(CircleShape).background(p.accentSoft.copy(alpha = if (state.thinking || state.listening || state.voice.talking) pulse else 1f)))
-            Spacer(Modifier.width(10.dp))
-            AnimatedContent(last, transitionSpec = { (fadeIn(tween(200)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith (fadeOut(tween(150)) + androidx.compose.animation.slideOutVertically { -it / 2 }) }, label = "status") { (title, detail) ->
-                Text(androidx.compose.ui.text.buildAnnotatedString {
-                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Ink, fontWeight = FontWeight.SemiBold)); append(title); pop()
-                    if (detail.isNotEmpty()) { append("  ·  "); append(detail) }
-                }, style = MaterialTheme.typography.labelMedium.copy(color = p.accentSoft, fontSize = 12.5.sp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    // the PC is offline: one amber strip on every tab (the chat too) in place of the notice strip; speaking still wins
+    val offBar = state.linked == false && !state.voice.talking
+    val stale = state.linked == false
+    // the strip pushes the screen down while it shows, so it never covers what is under it
+    val strip by androidx.compose.animation.core.animateIntAsState(if (offBar) 62 else if (line != null) 54 else 0, tween(320), label = "strip")
+    // content runs from under the bar (status bar + 70) to above the dock (12 + 72 + a 38 dp breath)
+    val top = topInset + 70 + strip
+    val bottom = bottomInset + 122
+    val pick = { t: Tab -> if (t != tab) { haptic(TICK); field.sweep(if (t.ordinal > tab.ordinal) 1 else -1); tab = t } }
+
+    Box(Modifier.fillMaxSize()) {
+        androidx.compose.animation.SharedTransitionLayout {
+            androidx.compose.runtime.CompositionLocalProvider(LocalShared provides this) {
+                AnimatedContent(overlay, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "expand") { open ->
+                    androidx.compose.runtime.CompositionLocalProvider(LocalAnim provides this) {
+                        if (open != null) androidx.compose.runtime.CompositionLocalProvider(LocalStale provides stale) { Detail(state, open, onClose = { haptic(TICK); overlay = null }, ask = ask) }
+                        else Box(Modifier.fillMaxSize().nestedScroll(scrollLink)) {
+                            // tabs slide the way you went, a short distance, so the change reads as direction, not travel
+                            AnimatedContent(tab, transitionSpec = {
+                                val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                (fadeIn(tween(300, delayMillis = 50)) + slideInHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { dir * it / 8 }) togetherWith
+                                    (fadeOut(tween(280)) + slideOutHorizontally(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { -dir * it / 8 })
+                            }, label = "tab") { t ->
+                                // Home and Ops show the PC's last readings: grey while it is offline (LocalStale, Panel)
+                                androidx.compose.runtime.CompositionLocalProvider(LocalStale provides (stale && t != Tab.You && t != Tab.Chat)) { when (t) {
+                                    Tab.Home -> HomeScreen(state, homeList, top, bottom, open = { haptic(TAP); overlay = it }, ask = ask, go = { pick(it) }, onSection = { sub = it })
+                                    Tab.Chat -> Box(Modifier.imePadding()) {
+                                        androidx.compose.animation.Crossfade(state.historyOpen, label = "history") { h -> if (h) HistoryScreen(state, top, bottom) else ChatScreen(state, top, bottomInset + 102) }
+                                    }
+                                    Tab.Do -> DoScreen(state, top, bottom, ask)
+                                    Tab.You -> Box(Modifier.imePadding()) {
+                                        androidx.compose.animation.Crossfade(state.knowsOpen, label = "knows") { k -> if (k) KnowsScreen(state, top, bottom) else SettingsScreen(state, top, bottom) }
+                                    }
+                                } }
+                            }
+                            AppBar(state, sub, badge = state.notes.count { it.at > state.notesSeen } + sent.count { it.shownAt > bellSeen } + (state.weather?.alerts?.count { (it.event + it.ends) !in state.alertsSeen } ?: 0),
+                                onMenu = { haptic(TAP); layer = "drawer" }, onBell = { haptic(TAP); layer = "nc" }, onLink = { haptic(TAP); layer = "link" }, modifier = Modifier.align(Alignment.TopCenter),
+                                onSearch = { haptic(TAP); SearchNav.open = true })
+                            val key = n?.key?.takeIf { !state.thinking && !state.voice.talking && line != null }
+                            OfflineBar(state, offBar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp), onOpen = { haptic(TAP); layer = "link" })
+                            if (!offBar) TopStrip(line, if (state.voice.talking) ({ haptic(TAP); state.hush() }) else key?.let { k -> { haptic(TAP); overlay = k } }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 60.dp))
+                            Dock(tab, unread.keys, state.listening, onPick = pick, onMic = talk, modifier = Modifier.align(Alignment.BottomCenter), level = { state.voice.level })
+                        }
+                    }
+                }
             }
         }
+        // the trip globe sits over everything: opened from the trip card, or when Jarvis has just planned a drive
+        androidx.compose.animation.AnimatedVisibility(GlobeNav.open, enter = fadeIn(tween(350)), exit = fadeOut(tween(250))) {
+            TripGlobeScreen(state, onClose = { GlobeNav.open = false })
+        }
+        // the weekly recap (RecapScreen): from the drawer or the Sunday notification
+        androidx.compose.animation.AnimatedVisibility(RecapNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            RecapScreen(state, onClose = { RecapNav.open = false })
+        }
+        // the PC's music (MusicScreen): from the drawer, Home's Now playing strip or the music notification
+        androidx.compose.animation.AnimatedVisibility(MusicNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            MusicScreen(state, onClose = { MusicNav.open = false })
+        }
+        // the music studio (StudioScreen): from the drawer; its audio runs only while it shows
+        androidx.compose.animation.AnimatedVisibility(StudioNav.open, enter = fadeIn(tween(300)), exit = fadeOut(tween(220))) {
+            StudioScreen(state, onClose = { StudioNav.open = false })
+        }
+        // one search across the app: over the tabs and cards, under the drawer, the share sheet and the voice line
+        androidx.compose.animation.AnimatedVisibility(SearchNav.open, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
+            SearchScreen(state, onClose = { SearchNav.open = false }, onGo = { place -> SearchNav.open = false; WidgetNav.pending = place })
+        }
+        Scrim(layer != null) { layer = null }
+        val go = { t: Tab -> layer = null; overlay = null; pick(t) }
+        val see = { k: String -> layer = null; overlay = k }
+        val ver = remember { runCatching { navCtx.packageManager.getPackageInfo(navCtx.packageName, 0).versionName }.getOrNull() ?: "" }
+        Drawer(layer == "drawer", state, listOf(
+            "Navigate" to listOfNotNull(
+                DrawerItem(G.Search, "Search", "FIND", SearchNav.open) { layer = null; SearchNav.open = true },
+                DrawerItem(G.Home, "Home", "HOME", tab == Tab.Home && overlay == null) { go(Tab.Home) },
+                DrawerItem(G.Chat, "Chat", "CHAT", tab == Tab.Chat && overlay == null && !state.historyOpen) { state.historyOpen = false; go(Tab.Chat) },
+                DrawerItem(G.History, "Chat history", "HIST", tab == Tab.Chat && overlay == null && state.historyOpen) { state.historyOpen = true; go(Tab.Chat) },
+                DrawerItem(G.Clock, "Your week", "WEEK", RecapNav.open) { layer = null; RecapNav.open = true },
+                // the PC's music with lock-screen controls and synced lyrics (MusicScreen), owner only
+                if (state.resident) null else DrawerItem(G.Play, "PC music", "MUSC", MusicNav.open) { layer = null; MusicNav.open = true },
+                DrawerItem(G.Sliders, "Studio", "STU", StudioNav.open) { layer = null; StudioNav.open = true },
+                DrawerItem(G.Ops, "Ops", "OPS", tab == Tab.Do && overlay == null) { go(Tab.Do) },
+                // agent mode (Agent.kt): the Ops tab's Agent pane, owner only
+                if (state.resident) null else DrawerItem(G.Check, "Agent mode", "AGNT") { go(Tab.Do); WidgetNav.agent = true },
+                DrawerItem(G.You, "You", "YOU", tab == Tab.You && overlay == null && !state.knowsOpen) { state.knowsOpen = false; go(Tab.You) },
+                // what Jarvis has learned about the owner (KnowsScreen): never on a resident's phone
+                if (state.resident) null else DrawerItem(G.Spark, "Jarvis knows", "MEM", tab == Tab.You && overlay == null && state.knowsOpen) { go(Tab.You); state.openKnows() },
+            ),
+            "Systems" to listOfNotNull(
+                DrawerItem(G.Cloud, "Weather", "WX", overlay == "weather") { see("weather") },
+                if (state.resident) null else DrawerItem(G.Cpu, "Workshop PC", "PC", overlay == "pc") { see("pc") },
+                DrawerItem(G.News, "Headlines", "NEWS", overlay == "news") { see("news") },
+                DrawerItem(G.Alert, "Alerts", "ALRT", overlay == "alerts") { see("alerts") },
+                DrawerItem(G.Globe, "Trip globe", "TRIP") { layer = null; tab = Tab.Do; GlobeNav.open = true },
+            ),
+            "Session" to listOf(
+                DrawerItem(G.Refresh, "Refresh everything", "SYNC") { layer = null; state.refreshAll() },
+                DrawerItem(G.Link, "Connection", "LINK", layer == "link") { layer = "link" },
+                DrawerItem(G.Lock, "Lock now", "LOCK") { layer = null; Feel.cue(Cue.Lock); state.lock() },
+            ),
+        ), foot = (if (ver.isNotEmpty()) "v$ver · living instrument" else "living instrument") to "Private link")
+        // the bell: what changed while the app was open and what Jarvis sent to the shade, newest first, then live storm alerts.
+        // A storm alert that is live shows once, as its live row, which can mute its kind unless it is severe.
+        val active = state.weather?.alerts.orEmpty()
+        val sentRows = sent.filterNot { s -> s.source == BellSource.Nws && active.any { it.event == s.title } }
+        val notes = (state.notes.map { it.at to noteOf(it) } + sentRows.map { it.shownAt to noteOf(it) }).sortedByDescending { it.first }.map { it.second } +
+            active.map { a -> Note("a" + a.event + a.ends, Warn, G.Alert, a.event, a.headline.ifBlank { a.description.take(120) }, a.ends.takeIf { it.isNotBlank() }?.let { "ends ${untilText(it)}" } ?: "", "alerts", dismissible = false,
+                mute = "${a.event} alerts".takeIf { !(a.severity.equals("Extreme", true) || a.severity.equals("Severe", true)) && !Bell.isMuted(navCtx, Bell.nwsKey(a.event)) }) }
+        val bellId = { nt: Note -> nt.id.removePrefix("b") }
+        NotificationCenter(layer == "nc", notes, onOpen = { nt -> nt.key?.let { k -> if (k.startsWith("bell:")) { layer = null; WidgetNav.pending = k.removePrefix("bell:") } else see(if (k == "pc" && state.resident) "weather" else k) } },
+            onDismiss = { nt ->
+                if (nt.id.startsWith("b")) Bell.dismiss(navCtx, bellId(nt))
+                else {
+                    val gone = state.notes.filter { noteOf(it).id == nt.id }
+                    state.notes.removeAll(gone)
+                    if (gone.isNotEmpty()) Undo.offer("Dismissed ${gone.first().title}") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+                }
+            },
+            onClear = {
+                // the in-app notes come back with Undo; the bell's saved rows are cleared for good, as before
+                val gone = state.notes.toList()
+                state.notes.clear(); Bell.clear(navCtx)
+                if (gone.isNotEmpty()) Undo.offer(if (gone.size == 1) "Cleared 1 note" else "Cleared ${gone.size} notes") { Undo.notesBack(state.notes, gone).let { state.notes.clear(); state.notes.addAll(it) } }
+            }, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter),
+            onSnooze = { nt, f -> haptic(TAP); Bell.snooze(navCtx, bellId(nt), f); state.toast("Snoozed until ${WidgetFeed.clock(BellLog.until(f, System.currentTimeMillis()))}") },
+            onMute = { nt ->
+                haptic(TAP)
+                val label = if (nt.id.startsWith("a")) nt.mute?.also { Bell.muteKey(navCtx, Bell.nwsKey(nt.title), it) } else Bell.mute(navCtx, bellId(nt))
+                if (label != null) state.toast("Muted: $label. Turn it back on under Muted.")
+            },
+            muted = mutedKinds, onUnmute = { k -> haptic(TAP); Bell.unmute(navCtx, k) })
+        ConnectionSheet(layer == "link", state, onClose = { layer = null }, modifier = Modifier.align(Alignment.TopCenter))
+        // something shared from another app (Share.kt): its sheet, over everything but the voice overlay
+        ShareSheet(state, toChat = { layer = null; overlay = null; GlobeNav.open = false; tab = Tab.Chat }, toList = { l -> WidgetNav.pending = if (l.isEmpty()) "do" else "list:$l" })
+        // what's new after an update (WhatsNew.kt): once, over the app but under the voice line
+        WhatsNewTour(state, go = { place -> WidgetNav.pending = place })
+        VoiceOverlay(state, onCancel = { haptic(REJECT); state.cancelTalking() }, onSend = { state.stopTalking() })
+        // the undo bar (Undo.kt) takes the toast's place while it shows, so the two never stack
+        if (Undo.current == null) Toast(state.toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
+        UndoBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 104.dp))
     }
 }
-
-// One lit pill that glides to the picked tab (it used to jump), stretching a little on the way like a liquid.
-@Composable
-private fun TabBar(tab: Tab, modifier: Modifier, onPick: (Tab) -> Unit) {
-    val p = LocalPalette.current
-    val spots = remember { androidx.compose.runtime.mutableStateMapOf<Tab, androidx.compose.ui.geometry.Rect>() }
-    val target = spots[tab]
-    val edgeL = remember { androidx.compose.animation.core.Animatable(0f) }
-    val edgeR = remember { androidx.compose.animation.core.Animatable(0f) }
-    var placed by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(target) {
-        val to = target ?: return@LaunchedEffect
-        if (!placed) { edgeL.snapTo(to.left); edgeR.snapTo(to.right); placed = true; return@LaunchedEffect }
-        // the leading edge is quick and the trailing edge follows, so the pill stretches toward where it is going
-        val fast = spring<Float>(0.8f, Spring.StiffnessMedium)
-        val slow = spring<Float>(0.85f, Spring.StiffnessMediumLow)
-        val goingRight = to.left > edgeL.value
-        kotlinx.coroutines.coroutineScope {
-            launch { edgeL.animateTo(to.left, if (goingRight) slow else fast) }
-            launch { edgeR.animateTo(to.right, if (goingRight) fast else slow) }
-        }
-    }
-    // drawBehind comes after the padding so it draws in the same space the tabs report their bounds in (it used to sit 5 dp off)
-    Row(modifier.clip(RoundedCornerShape(30.dp)).background(LocalPalette.current.bar).border(0.6.dp, if (LocalPalette.current.disc) DiscGold.copy(alpha = 0.28f) else Hairline, RoundedCornerShape(30.dp)).padding(5.dp)
-        .drawBehind {
-            val l = edgeL.value; val r = edgeR.value
-            if (target != null && r > l) drawRoundRect(p.accent.copy(alpha = 0.24f), androidx.compose.ui.geometry.Offset(l, target.top), androidx.compose.ui.geometry.Size(r - l, target.height),
-                androidx.compose.ui.geometry.CornerRadius(target.height / 2))
-        }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (t in Tab.entries) {
-            val on = t == tab
-            val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else Muted, tween(220), label = "tabInk")
-            Box(Modifier.onGloballyPositioned { spots[t] = it.boundsInParent() }.tap(kind = null, scale = 0.92f) { if (!on) onPick(t) }.clip(RoundedCornerShape(26.dp)).padding(horizontal = 18.dp, vertical = 11.dp)) {
-                Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, color = ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium))
-            }
-        }
-    }
-}
-

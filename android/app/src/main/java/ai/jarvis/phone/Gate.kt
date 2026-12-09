@@ -8,7 +8,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -74,7 +76,7 @@ fun PairScreen(state: AppState, authorize: Authorize) {
     val haptic = rememberHaptics()
     var host by remember { mutableStateOf(state.host) }
     var code by remember { mutableStateOf("") }
-    val go = { scope.launch { state.pair(host, code, authorize); haptic(if (state.error == null) CONFIRM else REJECT) }; Unit }
+    val go = { scope.launch { state.pair(host, code, authorize); if (state.error != null) haptic(REJECT) }; Unit }   // success plays State's unlock cue
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(48.dp))
         Orb(132.dp)
@@ -112,8 +114,7 @@ fun ErrorLine(error: String?) {
 @Composable
 fun LockScreen(state: AppState, authorize: Authorize) {
     val scope = rememberCoroutineScope()
-    val haptic = rememberHaptics()
-    val go = { scope.launch { state.unlock(authorize); if (state.phase == Phase.Ready) haptic(CONFIRM) }; Unit }
+    val go = { scope.launch { state.unlock(authorize) }; Unit }   // State plays the unlock cue
     LaunchedEffect(state.unlockNudge) { go() }   // the prompt comes up by itself on opening, and again once a down PC is back
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Spacer(Modifier.weight(1f))
@@ -121,7 +122,12 @@ fun LockScreen(state: AppState, authorize: Authorize) {
         Spacer(Modifier.height(32.dp))
         Text("J A R V I S", style = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono, fontWeight = FontWeight.Light, letterSpacing = 4.sp))
         Spacer(Modifier.height(8.dp))
-        Text(state.host, style = MaterialTheme.typography.labelMedium)
+        // the lock swings open as the app zooms in on unlock (this screen stays composed while it fades out)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LockMorph(state.phase == Phase.Ready, LocalPalette.current.mut, 16.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(state.host, style = MaterialTheme.typography.labelMedium)
+        }
         Spacer(Modifier.weight(1f))
         ErrorLine(state.error)
         PrimaryButton("Unlock", busy = state.working, onClick = go)

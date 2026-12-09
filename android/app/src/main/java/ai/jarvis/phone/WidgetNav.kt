@@ -24,6 +24,16 @@ object WidgetNav {
     var listMode: String = ""
     /** A routine a widget button named: the Do tab asks "Run it?" before anything runs. */
     var routine by mutableStateOf<String?>(null)
+    /** The briefing shortcut or tile: Home shows the briefing card now, even after noon or after it was put away today. */
+    var briefing by mutableStateOf(false)
+    /** The StockMan widget: Home brings the StockMan card into view and reads it fresh (owner only). */
+    var stock by mutableStateOf(false)
+    /** Agent mode was asked for (the drawer or a place "agent"): the Ops tab opens on its Agent pane. */
+    var agent by mutableStateOf(false)
+    /** A reminder's notification: the Ops tab opens on Reminders. */
+    var reminders by mutableStateOf(false)
+    /** A timer's notification or the alarm icon: the Ops tab opens on Timers. */
+    var timers by mutableStateOf(false)
 
     fun token(ctx: Context): String {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -42,26 +52,26 @@ object WidgetNav {
     fun split(place: String): Pair<String, String> = place.substringBefore(':') to place.substringAfter(':', "")
 
     /**
-     * Talk without holding the button: listens until about a second and a half of quiet after you have spoken (or 7 s of
-     * nothing, or 25 s in all), then sends it like a released hold. Only from a widget tap; the chat's mic stays hold-to-talk.
+     * Talk without holding the button: listens until you pause after speaking (Endpoint), then sends it like a released hold.
+     * Nothing said within a few seconds: the recording is thrown away, not sent. Only from a widget tap; the chat's mic stays
+     * hold-to-talk.
      */
     fun handsFree(state: AppState, scope: CoroutineScope) {
-        if (state.listening || state.thinking) return
-        state.startTalking()
+        if (state.startTalking() == null) return
         scope.launch {
-            val start = System.currentTimeMillis()
-            var heard = false
-            var quietSince = 0L
-            delay(150)
-            while (state.listening) {
-                delay(100)
-                val now = System.currentTimeMillis()
-                val l = state.voice.level
-                if (l > 0.18f) { heard = true; quietSince = 0L }
-                else if (heard && l < 0.08f) { if (quietSince == 0L) quietSince = now; if (now - quietSince > 1500) break }
-                if ((!heard && now - start > 7000) || now - start > 25000) break
-            }
-            state.stopTalking()
+            val call = listenUntilDone(state, Endpoint(waitMs = 7000))
+            if (call == Endpoint.Call.Drop) state.cancelTalking() else state.stopTalking()
         }
+    }
+
+    /** Samples the mic level every 50 ms until the endpoint calls it (or listening stopped some other way: that is a Send). */
+    suspend fun listenUntilDone(state: AppState, e: Endpoint): Endpoint.Call {
+        delay(120)
+        while (state.listening) {
+            val c = e.feed(state.voice.level, System.currentTimeMillis())
+            if (c != Endpoint.Call.Go) return c
+            delay(50)
+        }
+        return Endpoint.Call.Send
     }
 }

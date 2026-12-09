@@ -49,6 +49,8 @@ const REMOTE_TOOLS = new Set([
   'vehicle_set', 'vehicle_show',   // the car, from the owner's paired phone only (PHONE_ONLY below); owner-approved 2026-12-06
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
+  'task_run', 'task_control',   // agent mode from the phone (PHONE_ONLY; owner-approved 2026-12-08): a plan waits as a checklist until the owner taps Approve; its steps still run under this list
+  'phone_ask',   // a task step that asks the owner's own phone for a code, photo, location or OK, sent only after his fingerprint; refuses outside a task (owner asked 2026-12-08)
 ]);
 // Household turns (turn.speaker 'household', turn.person: a resident such as Mom on her own paired phone; owner-approved 2026-12-05, plan
 // docs/superpowers/plans/2026-12-05-phone-resident.md) are DEFAULT DENY with their own list: public lookups, math, lyrics, and her OWN lists,
@@ -68,7 +70,7 @@ const HOUSEHOLD_TOOLS = new Map([
   ['trip_plan', null], ['trip_history', null], ['trip_status', null], ['trip_show', null], ['trip_cancel', null], ['place_list', null], ['vehicle_show', null],
 ]);
 // remote tools the Discord bridge may not run: only the paired phone, on a turn that has read nothing from outside (phoneClean)
-const PHONE_ONLY = new Set(['vehicle_set']);
+const PHONE_ONLY = new Set(['vehicle_set', 'task_run', 'task_control']);
 // An unsure voice gets the remote list minus what reads the owner's memory and chats: remote is the owner's authenticated chat, unsure may be a stranger.
 const UNSURE_DENY = new Set(['recall_chats', 'memory_about', 'memory_list']);
 // Weather-style tools take a place and fall back to the owner's home without one: a non-owner voice must name another place.

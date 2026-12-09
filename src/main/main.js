@@ -388,7 +388,8 @@ ctx.pcRoots = [app.getPath('desktop'), app.getPath('documents'), app.getPath('do
 ctx.actionLog = createActionLog({ file: path.join(DATA_DIR, 'actions.log'), log: ctx.log });
 ctx.confirm = createConfirm({ actionLog: ctx.actionLog, onResolved: r => ctx.tasks?.onConfirmResolved(r), onReasked: r => ctx.tasks?.onConfirmReasked(r) });   // a task step waiting on this yes/no hears the outcome
 ctx.timerStore = createTimerStore({ file: path.join(DATA_DIR, 'timers.json'), log: ctx.log });
-ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: ctx.bus, log: ctx.log });
+// each fired one says where it rings (timers/sync.js ringFor): 'phone' when you are away from the PC and the phone has it, so the PC stays quiet
+ctx.scheduler = createScheduler({ store: ctx.timerStore, bus: { emit: (name, ev) => ctx.bus.emit(name, name === 'timer' ? { ...ev, ringOn: ctx.timerSync ? ctx.timerSync.ringFor(ev) : 'pc' } : ev) }, log: ctx.log });
 // Plugins (core/plugins): parts that join jarvis through one manifest instead of hand wiring here. Listed in boot order; each one's create() runs where
 // its hand wiring used to. stockman: the engine child process, the cortex writer, its skill group, the dashboard route, its boot stage, the hourly
 // report and the shutdown hooks (core/stockman/plugin.js). lists: the named lists store and group (core/lists/plugin.js). trips: drive plans, the car, saved
@@ -416,6 +417,8 @@ try {
     // announces its end (done, failed, needs your yes) through the proactive engine. Passing `proactive` is what turns detaching on.
     ledger: () => ctx.ledger,
     proactive: () => ctx.proactive,
+    // a phone_ask step waiting on the owner: an inbox item 'task-phone' and the push ping (ctx.phoneNotify is set once the phone app is built)
+    phoneNotify: item => ctx.phoneNotify?.(item),
   });
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });
@@ -449,6 +452,13 @@ ctx.toolIndex = createToolIndex({ catalog: ctx.catalog, embed: embedTexts, eligi
 // a resident's own lists, timers, trips and chat history (src/core/people, plan docs/superpowers/plans/2026-12-05-phone-resident.md): a household
 // turn (her paired phone) runs the personal tools on these only; her fired timers go to her phone's inbox, never the PC's voice
 ctx.people = require('../core/people').createPeople({ dataDir: DATA_DIR, log: ctx.log, trips: () => ctx.trips || null, notify: (text, kind, person) => ctx.phone?.notify(text, kind, person) });
+// one set of timers for the PC and the phone app (timers/sync.js): a resident's phone gets her own. "At the PC" is input in the last 2 minutes
+// with the screen unlocked (Electron's idle state), so a timer rings where you are.
+ctx.timerSync = require('../core/timers/sync').createTimerSync({
+  schedulerFor: device => (device?.role === 'resident' ? ctx.people.for(device.person).scheduler : ctx.scheduler),
+  atPc: () => require('electron').powerMonitor.getSystemIdleState(120) === 'active',
+  log: ctx.log,
+});
 ctx.tools = createToolRunner(ctx.toolList, { groups: ctx.catalog.groups, toolIndex: ctx.toolIndex, personal: person => ctx.people.for(person).tools, homeCity: () => ctx.config?.location?.city });
 // saved routines: stored steps run by the task runner; the fast path below matches their names
 ctx.routineStore = createRoutineStore({ file: path.join(DATA_DIR, 'routines.json'), log: ctx.log });
@@ -675,13 +685,14 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
 {
   const { createDiscordBot } = require('../core/net/discord-bot');
   const { createRemoteChat, turnReply } = require('../core/remote/chat');
+  const { sourcesOf } = require('../core/tools/web');
   const { describeResearch } = require('../core/stockman/jarvis/tools');
   const ask = async (op, ok, bad) => { if (!ctx.stockman) return 'StockMan is not running.'; try { await ctx.stockman.request(op); return ok; } catch (err) { return `${bad}: ${String(err.message).slice(0, 120)}`; } };
   // one remote handler per channel (Discord, phone): each keeps its own chat session and its own resume code
   // ref.session: the channel's chat session id, for a caller that needs to know its own turns (the phone's status line)
-  // orders: false (the phone app) answers StockMan's pause and resume with a fixed line and never reaches StockMan; the owner has not
-  // decided whether paper orders may be switched from the phone, so only the Discord bridge (vault D34) can do it
-  const NO_ORDERS = 'Paper orders cannot be paused or resumed from the phone app. Use the Discord bot or the PC.';
+  // orders: false (the phone app's chat) answers StockMan's pause and resume words with a fixed line and never reaches StockMan: typed words
+  // carry no fingerprint. On the phone the kill switch is the StockMan card's button, behind a fresh fingerprint (owner OK 2026-12-08, server.js)
+  const NO_ORDERS = 'Use the Pause or Resume button on the StockMan card (it asks for your fingerprint), the Discord bot, or the PC.';
   const makeRemoteChat = (ref = {}, { orders = true } = {}) => {
     let remoteSession = null;
     return createRemoteChat({
@@ -695,7 +706,18 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
         remoteSession = r.sessionId || remoteSession;
         ref.session = remoteSession;
         if (r.superseded) return null;   // a quicker follow-up replaced this turn: its own reply covers both, so post nothing for this one
-        return turnReply(r);
+        const reply = turnReply(r);
+        // the phone shows the pages a web search read as cards under the answer: read back from this turn's own tool results (after its user message)
+        if (ref.turnOpts && !r.stopped && r.sessionId) {
+          try {
+            const msgs = ctx.sessions.load(r.sessionId)?.messages || [];
+            let from = msgs.length;
+            while (from > 0 && msgs[from - 1].role !== 'user') from--;
+            const texts = msgs.slice(from).filter(m => m.role === 'tool' && (m.name === 'web_research' || m.name === 'web_search')).map(m => m.content);
+            ref.sources = texts.length ? sourcesOf(texts, reply) : [];
+          } catch { ref.sources = []; }
+        }
+        return reply;
       },
     });
   };
@@ -746,8 +768,12 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       if (phoneRef.session && String(ev.turnId).startsWith(`${phoneRef.session}:`)) turnId = ev.turnId;
     });
     const offTool = ctx.bus.on('tool', ev => { if (turnId && ev.corr === turnId && ev.phase === 'start') onStatus({ status: ev.name, label: ev.label }); });
-    phoneRef.turnOpts = { channel: 'phone', here: extra.here || null, signal };   // the owner's phone only (a resident's turn returned above)
-    try { return (await phoneChat.handle(text)) || ''; } finally { phoneRef.turnOpts = null; offPhase(); offTool(); }
+    phoneRef.turnOpts = { channel: 'phone', here: extra.here || null, length: extra.length || null, signal };   // length: the phone's answer-length setting   // the owner's phone only (a resident's turn returned above)
+    phoneRef.sources = [];
+    try {
+      const reply = (await phoneChat.handle(text)) || '';
+      return phoneRef.sources.length ? { reply, sources: phoneRef.sources } : reply;   // web pages this turn read: cards under the answer
+    } finally { phoneRef.turnOpts = null; phoneRef.sources = []; offPhase(); offTool(); }
   };
   ctx.phone = createPhone({
     dir: DATA_DIR, log: ctx.log, tools: ctx.tools, glance: ctx.phoneGlance,
@@ -757,10 +783,11 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
     // hold-to-talk: the same Whisper as the PC mic; a reply read aloud: Kokoro's samples (not played on the PC)
     voice: { transcribe: (pcm, rate) => ctx.whisper.transcribe(pcm, rate), hear: (pcm, rate) => ctx.whisper.hear(pcm, rate) },
     // the same normalising, dialect and phrase grouping as the PC voice; each group is made on its own and joined, so a long reply is never cut mid-phrase
-    speak: async text => {
+    // rate: the phone's speaking speed (1 = Jarvis's own pace), on top of Kokoro's base speed
+    speak: async (text, { rate = 1 } = {}) => {
       if (!ctx.kokoro.available()) return null;
       const parts = [];
-      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk));
+      for (const chunk of speakChunks(text, { dialect: resolveDialect(ctx.getConfig().speech) })) parts.push(await ctx.kokoro.synth(chunk, rate));
       const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
       let at = 0;
       for (const p of parts) { pcm.set(p, at); at += p.length; }
@@ -789,6 +816,11 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       undo: name => ctx.routines.undo(name),
     } : null,
     lists: ctx.lists || null,
+    // agent mode: tasks as a checklist on the phone. A plan from the phone chat is held until the owner taps Approve; a step "acts" unless
+    // its tool only reads (the fingerprint is asked before a plan with such a step runs); a waiting yes is answered through confirm itself
+    // timers, alarms and reminders, one set with the phone app (timers/sync.js); the phone rings its copy itself
+    timers: ctx.timerSync,
+    tasks: ctx.tasks && ctx.taskStore ? { runner: ctx.tasks, store: ctx.taskStore, confirm: ctx.confirm, acts: n => { const t = ctx.tools?.get?.(n); return !t || toolContract(t).effect !== 'read'; } } : null,
     // grocery prices on those lists (src/core/prices, kept apart from StockMan): a receipt photo is read by the main local model in memory only,
     // and its words are only a draft the owner checks before anything is saved
     prices: ctx.prices || null,
@@ -807,6 +839,13 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       const h = await getHeadlines(ctx.fetcher, { feeds: s.feeds, count: 40, cap: 40 });
       return { sections: secs.map(x => x.name), section: s.name, items: h.items.map(i => ({ title: i.title, source: i.source, link: /^https:\/\//.test(i.link || '') ? i.link : null, published: i.published || null, summary: i.summary || '' })), at: Date.now() };
     },
+    // StockMan at a glance on the owner's phone (owner OK 2026-12-08): the hourly report's numbers as one small object (glance.js), and the
+    // kill switch both ways, each behind a fresh fingerprint on the phone (server.js). A resident's phone gets none of it. Paper money only.
+    stockman: ctx.stockman ? {
+      glance: async () => require('../core/stockman/jarvis/glance').buildGlance({ ...((await ctx.stockInfo?.()) || {}), now: Date.now() }),
+      pause: async () => { try { await ctx.stockman.request('pauseOrders'); return { ok: true, text: 'Paper orders are paused.' }; } catch (err) { return { ok: false, text: `Could not pause: ${String(err.message).slice(0, 120)}` }; } },
+      resume: async () => { try { await ctx.stockman.request('resumeOrders'); return { ok: true, text: 'Paper orders are switched back on.' }; } catch (err) { return { ok: false, text: `Could not resume: ${String(err.message).slice(0, 120)}` }; } },
+    } : null,
     // PC health numbers for the phone's widget (owner OK 2026-12-06): the local sysmon snapshot, as get_system_stats reads it
     pc: async () => {
       const r = await fetch(`${require('../core/net/services').SYSMON}/snapshot`, { signal: AbortSignal.timeout(3000) });
@@ -814,6 +853,13 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
       return r.json();
     },
     globe: () => { const l = ctx.getConfig().location || {}; return { home: Number.isFinite(l.lat) && Number.isFinite(l.lon) ? { name: String(l.city || 'Home'), lat: l.lat, lon: l.lon } : null }; },
+    // "Jarvis knows" on the owner's phone (2026-12-08): the same memory verbs as Settings → Memory, behind a fresh fingerprint (server.js)
+    memory: ctx.memory || null,
+    // the PC's music for the phone's own player (2026-12-08): YouTube Music or any Windows player, controls checked by the media service
+    music: require('../core/phone/music').createPhoneMusic({ ytm: ctx.ytm, media: ctx.media, lyrics: ctx.lyrics, log: ctx.log }),
+    // listening on the phone: the PC's output captured (WASAPI loopback, media/audio-tap.ps1) only while a phone listens
+    // the phone hears the music app and Jarvis's own voice, not chat pings (per-app capture; the whole device on older Windows)
+    tap: (() => { const L = require('../core/phone/listen'); return L.createAudioTap({ log: ctx.log, targets: async () => L.listenTargets(await ctx.media.state(), process.pid) }); })(),
     allowed: url => pushPolicy.allowed(url, 'phone'),
   });
   // the planned trip and the commute as data for the phone (the same facts trip_status speaks); no calendar titles
@@ -833,7 +879,8 @@ const hourlyReport = require('../core/stockman/jarvis/hourly-report');   // remo
   // a paired resident's timers are armed at boot, so her reminders ring on her phone even before she opens the app
   ctx.people.start(ctx.phone.residents().map(r => r.person));
   // what the phone hears about: timers, alarms and reminders, and every monitor item (leave-by, storms, trips, PC health)
-  ctx.bus.on('timer', ev => { try { ctx.phone.notify(timerText(ev), ev.kind); } catch { /* best effort */ } });
+  // a timer the phone already has rang there (or showed "rang on your PC"): no second notice in its inbox
+  ctx.bus.on('timer', ev => { if (ev.phones?.length) return; try { ctx.phone.notify(timerText(ev), ev.kind); } catch { /* best effort */ } });
   ctx.phoneNotify = item => { if (item?.text) ctx.phone.notify(item.text, item.kind); };
   ctx.phoneCommands = createPhoneCommands({ phone: ctx.phone });
   if (ctx.getConfig().phone?.enabled === true) ctx.phone.start();

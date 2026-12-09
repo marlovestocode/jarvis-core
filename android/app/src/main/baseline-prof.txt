@@ -1,0 +1,6 @@
+# Baseline profile: what ART compiles ahead of time at install, so a cold start doesn't run it interpreted (AGP packages
+# this into release and smooth builds; profileinstaller writes it on the phone for a sideloaded APK).
+# Compose, activity and the other libraries bring their own rules; these cover the app's own code. The whole package is
+# about 11k lines, so a wildcard costs little and keeps up with new screens without regenerating anything.
+HSPLai/jarvis/phone/**;->**(**)**
+Lai/jarvis/phone/**;

@@ -30,8 +30,8 @@ class Voice(private val ctx: Context) {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
         val out = ByteArrayOutputStream()
-        val buf = ShortArray(1600)
-        val bytes = ByteArray(3200)
+        val buf = ShortArray(800)   // 50 ms a read, so the level (and the hands-free endpoint) moves in 50 ms steps
+        val bytes = ByteArray(1600)
         recording = true
         rec.startRecording()
         try {
@@ -88,7 +88,16 @@ class Voice(private val ctx: Context) {
         }
     }
 
-    fun stopPlaying() { player?.let { runCatching { it.stop(); it.release() } }; player = null; talking = false }
+    fun stopPlaying() { player?.let { runCatching { it.stop(); it.release() } }; player = null; phone.stop(); talking = false }
+
+    /** The phone's own text-to-speech (VoiceStyle.kt), for the "This phone" voice and when the PC can't voice a reply. */
+    val phone = PhoneSpeech(ctx)
+    /** Reads the words in the phone's voice; returns when done. Cancelling the caller stops it. */
+    suspend fun speakOnPhone(text: String, rate: Float, voiceName: String?) {
+        if (text.isBlank()) return
+        talking = true
+        try { phone.speak(text, rate, voiceName) } finally { talking = false }
+    }
     val speaking get() = player?.isPlaying == true
 
     /** True while a reply is being read aloud; the mark switches to its talking state. */
@@ -97,6 +106,8 @@ class Voice(private val ctx: Context) {
     @Volatile private var env = FloatArray(0)
     /** How loud the reply is right now (0..1), from the clip's own envelope at the playback position. Main thread. */
     fun outLevel(): Float {
+        // the phone's voice has no clip to measure: a gentle pulse while it reads
+        if (player == null && phone.speaking) return 0.35f + 0.25f * kotlin.math.sin(System.nanoTime() / 9e7).toFloat().let { it * it }
         val p = player ?: return 0f
         val ms = runCatching { p.currentPosition }.getOrDefault(0)
         return env.getOrElse(ms / ENV_MS) { 0f }

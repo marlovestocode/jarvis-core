@@ -1,0 +1,220 @@
+{
+ "ok": true,
+ "at": 1765200000000,
+ "place": "Lisbon",
+ "rain": {
+  "at": 1765200000000,
+  "source": "Open-Meteo 15-minute forecast",
+  "stale": false,
+  "wetNow": false,
+  "start": 1765203600000,
+  "end": 1765210800000,
+  "total": 0.42,
+  "peak": 0.18,
+  "slots": [
+   {
+    "t": 1765200000000,
+    "in": 0.0
+   },
+   {
+    "t": 1765200900000,
+    "in": 0.0
+   },
+   {
+    "t": 1765201800000,
+    "in": 0.0
+   },
+   {
+    "t": 1765202700000,
+    "in": 0.0
+   },
+   {
+    "t": 1765203600000,
+    "in": 0.1
+   },
+   {
+    "t": 1765204500000,
+    "in": 0.02
+   },
+   {
+    "t": 1765205400000,
+    "in": 0.04
+   },
+   {
+    "t": 1765206300000,
+    "in": 0.06
+   },
+   {
+    "t": 1765207200000,
+    "in": 0.08
+   },
+   {
+    "t": 1765208100000,
+    "in": 0.1
+   },
+   {
+    "t": 1765209000000,
+    "in": 0.02
+   },
+   {
+    "t": 1765209900000,
+    "in": 0.04
+   },
+   {
+    "t": 1765210800000,
+    "in": 0.06
+   },
+   {
+    "t": 1765211700000,
+    "in": 0.0
+   },
+   {
+    "t": 1765212600000,
+    "in": 0.0
+   },
+   {
+    "t": 1765213500000,
+    "in": 0.0
+   },
+   {
+    "t": 1765214400000,
+    "in": 0.0
+   },
+   {
+    "t": 1765215300000,
+    "in": 0.0
+   },
+   {
+    "t": 1765216200000,
+    "in": 0.0
+   },
+   {
+    "t": 1765217100000,
+    "in": 0.0
+   },
+   {
+    "t": 1765218000000,
+    "in": 0.0
+   },
+   {
+    "t": 1765218900000,
+    "in": 0.0
+   },
+   {
+    "t": 1765219800000,
+    "in": 0.0
+   },
+   {
+    "t": 1765220700000,
+    "in": 0.0
+   }
+  ]
+ },
+ "threat": null,
+ "outlook": null,
+ "official": null,
+ "discussion": null,
+ "confidence": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "models": 5,
+  "hours": 24,
+  "fields": {
+   "high": {
+    "spread": 4.1,
+    "agree": "medium"
+   },
+   "rain": {
+    "spread": 0.05,
+    "agree": "high"
+   },
+   "gust": {
+    "spread": 9,
+    "agree": "medium"
+   }
+  }
+ },
+ "changes": {
+  "at": 1765200000000,
+  "since": 1765192800000,
+  "source": "Jarvis analysis",
+  "days": [
+   {
+    "date": "2025-12-09",
+    "high": {
+     "was": 58,
+     "now": 52
+    },
+    "rain": {
+     "was": 20,
+     "now": 60
+    }
+   },
+   {
+    "date": "2025-12-10",
+    "high": {
+     "was": 60,
+     "now": 61
+    }
+   }
+  ]
+ },
+ "normal": null,
+ "trackRecord": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "days": 3,
+  "ready": false,
+  "byLead": [],
+  "best": "",
+  "line": ""
+ },
+ "sky": {
+  "at": 1765200000000,
+  "source": "Jarvis analysis",
+  "sun": {
+   "rise": 1765199100000,
+   "set": 1765234800000,
+   "dawn": 1765196400000,
+   "dusk": 1765236000000
+  },
+  "moon": {
+   "phase": "Waxing gibbous",
+   "lit": 0.71,
+   "rise": 1765221600000,
+   "set": 1765189200000
+  },
+  "nights": [
+   {
+    "date": "2025-12-08",
+    "score": 0.62,
+    "word": "Fair",
+    "hurts": [
+     "Moon"
+    ],
+    "dew": false,
+    "best": {
+     "from": 1765254000000,
+     "to": 1765264800000
+    }
+   },
+   {
+    "date": "2025-12-09",
+    "score": 0.85,
+    "word": "Excellent",
+    "hurts": [],
+    "dew": true,
+    "best": {
+     "from": 1765336800000,
+     "to": 1765351200000
+    }
+   }
+  ]
+ },
+ "alertsOn": {
+  "rainSoon": true,
+  "clearTonight": false,
+  "forecastShift": true,
+  "severe": true
+ }
+}

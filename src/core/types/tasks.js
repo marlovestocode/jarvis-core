@@ -2,7 +2,7 @@
 // Task contracts, checked by `npm run typecheck`. Types only: nothing here runs.
 // Written from src/core/tasks/plan.js, runner.js and store.js. One JSON file per task: <dir>/<id>.json (store.js).
 
-/** @typedef {'planned' | 'running' | 'paused' | 'awaiting_confirm' | 'interrupted' | 'done' | 'cancelled' | 'failed'} TaskStatus  interrupted: swept after a restart; failed can still be replanned or cancelled */
+/** @typedef {'planned' | 'running' | 'paused' | 'awaiting_confirm' | 'awaiting_phone' | 'interrupted' | 'done' | 'cancelled' | 'failed'} TaskStatus  interrupted: swept after a restart; awaiting_phone: a phone_ask step waits on the owner's phone; failed can still be replanned or cancelled */
 /** @typedef {'pending' | 'running' | 'done' | 'failed' | 'skipped'} StepStatus */
 
 /**
@@ -23,11 +23,26 @@
 /** @typedef {{ ok: boolean, text: string, t: number }} StepResult  text is capped at 4096 characters in the store */
 
 /**
+ * What a phone_ask step asked the owner's phone for, kept on the step while the task is awaiting_phone (runner.js parkForPhone).
+ * @typedef {object} PhoneRequest
+ * @property {'code' | 'photo' | 'location' | 'ok'} kind
+ * @property {string} why                   the model's reason, shown on the phone as a quote only
+ * @property {string | null} from           code: the expected sender
+ * @property {string | null} of             photo: what to photograph
+ * @property {number} asked
+ * @property {number} expires               code: 10 minutes after asked, the others 30
+ * @property {Record<string, any>} runAs    the asking run's turn (source, speaker, channel, readOutside, tainted, person): the answer runs the rest the same way
+ */
+
+/** @typedef {{ kind: string, value?: string, lat?: number, lon?: number, image?: Buffer, description?: string }} PhoneAnswer  answerPhone(): what the owner sent from the phone */
+
+/**
  * A step as the model writes it, before validation.
  * @typedef {object} StepInput
  * @property {string} tool
  * @property {Record<string, any>} [args]  may hold Ref values at any depth
  * @property {Expect} [expect]
+ * @property {string} [label]   a few plain words for the phone's checklist
  */
 
 /**
@@ -37,6 +52,7 @@
  * @property {string} tool
  * @property {Record<string, any>} args
  * @property {Expect} [expect]
+ * @property {string} [label]               at most 80 characters, shown on the phone's agent checklist
  * @property {StepStatus} status
  * @property {number} attempts              tool calls made in the latest run of this step (at most 2)
  * @property {number} [calls]               tool calls ever made for this step: the journal key is taskId:stepId:calls (old files: absent)
@@ -45,6 +61,8 @@
  * @property {string | null} [askedFor]     summary of that question (display and old files)
  * @property {string} [askedFp]             fingerprint of that question (pc/confirm.js)
  * @property {boolean | 'asked'} [maybeRan] cut off mid-call: it may have acted; 'asked' after the user was asked
+ * @property {PhoneRequest} [phone]         a phone_ask step waiting on the owner's phone
+ * @property {boolean} [secret]             its answer (a code or a location) is held in memory only; result.text is a redacted line
  */
 
 /**
@@ -60,6 +78,7 @@
  * @property {number} replans               at most 2
  * @property {Step[]} steps
  * @property {boolean} [tainted]            read outside text: keeps the taint in every later turn that runs it
+ * @property {boolean} [hold]               planned from the phone: does not run until the owner approves it there (runner start hold)
  */
 
 /** @typedef {{ id: string, title: string, status: TaskStatus, updated: number }} TaskSummary  store.list() */
@@ -85,6 +104,7 @@
  * @property {() => TaskHeader[]} headers           newest first, from an in-memory index that save and remove keep current (T6)
  * @property {(id: string) => void} remove
  * @property {() => number} sweep                   running to interrupted after a restart; returns how many
+ * @property {(id: string, name: string, data: Buffer) => string} saveFile   a step's file in <dir>/<id>/ (name "s2.jpg"); returns its path; removed with the task
  */
 
 /**
@@ -101,6 +121,7 @@
  * @property {((tool: string) => boolean) | null} [canRetry]
  * @property {LedgerLike | (() => LedgerLike | null) | null} [ledger]   the action journal's ledger (tools/ledger.js); a getter when it is built later; absent: the runner keeps an in-memory one
  * @property {{ push(item: { kind?: string, text: string, key?: string, ask?: boolean }): void } | (() => { push(item: { kind?: string, text: string, key?: string, ask?: boolean }): void } | null) | null} [proactive]   where the end of a detached run is announced
+ * @property {((item: { kind: string, text: string }) => void) | null} [phoneNotify]   a task waiting on the phone: an inbox item for it and the push ping
  * @property {boolean} [detach]   start, resume and replan return at once and the run goes on in the background. Default: on when a proactive engine is given (it announces the end), else they await the run as before
  * @property {boolean} [strict]   an illegal status move throws; default: only in a test run, elsewhere it is logged
  */
@@ -109,8 +130,8 @@
 
 /**
  * @typedef {object} TaskRunner
- * @property {(o: { title?: string, steps: StepInput[], turn?: import('./tools').ToolTurn, sessionId?: string, signal?: AbortSignal }) => Promise<TaskRunResult>} start
- * @property {(id: string, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} resume
+ * @property {(o: { title?: string, steps: StepInput[], turn?: import('./tools').ToolTurn, sessionId?: string, signal?: AbortSignal, hold?: boolean }) => Promise<TaskRunResult>} start
+ * @property {(id: string, o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal, approved?: boolean }) => Promise<TaskRunResult>} resume
  * @property {(id: string, steps: StepInput[], o?: { turn?: import('./tools').ToolTurn, signal?: AbortSignal }) => Promise<TaskRunResult>} replan
  * @property {(id?: string, o?: { turn?: import('./tools').ToolTurn }) => { ok: boolean, text: string }} status
  * @property {(r: import('./confirm').ResolvedEvent) => string | undefined} onConfirmResolved
@@ -123,6 +144,8 @@
  * @property {() => Promise<void>} idle   resolves when every run in progress has stopped
  * @property {(id: string) => { ok: boolean, text: string }} pause
  * @property {(id: string) => { ok: boolean, text: string }} cancel
+ * @property {(id: string, stepId: string, answer: PhoneAnswer) => Promise<TaskRunResult & { accepted?: boolean, expired?: boolean }>} answerPhone   the owner's answer to a phone_ask step; resumes the run
+ * @property {(id: string, stepId: string) => { ok: boolean, text: string }} declinePhone   he declined on the phone: the step and the task fail
  */
 
 module.exports = {};

@@ -36,6 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -52,18 +56,91 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val Cold = Color(0xFF6BB8FF)
-internal val Rain = Color(0xFF5B8CFF)
+internal val Rain = Color(0xFF5AA8FF)
+
+/**
+ * The Weather page. The top paints at once from /api/weather (state.weather); the cards below come from /api/weather/detail,
+ * which is slower, so it loads when the page opens and skeletons stand in until it answers. With the PC off, both show the last
+ * known answer, greyed and labelled by age.
+ */
+@Composable
+fun WeatherScreen(state: AppState) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { state.loadWeatherDetail() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var allowed by remember { mutableStateOf(LeaveAlarm.allowed(ctx)) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { allowed = it }
+    // a change's answer stays on the card a few seconds
+    androidx.compose.runtime.LaunchedEffect(state.alertNote) { if (state.alertNote != null) { kotlinx.coroutines.delay(5000); state.alertNote = null } }
+    WeatherPage(state.weather, state.weatherDetail, state.detailLoading, state.detailFailed || state.linked == false, rememberNow(), allowed,
+        radar = { RadarCard(state) },
+        askNotifications = { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+        alertPending = state.alertPending, alertNote = state.alertNote,
+        // owner only: a resident's phone gets no alertsOn from the PC, and never the switches
+        onAlert = if (state.resident) null else state::setAlert,
+        comfortShift = state.comfortShift, onComfort = state::saveComfort)
+}
+
+/** The page itself, from plain data (the previews and fixture checks call this). offline: the PC did not answer this time. */
+@Composable
+fun WeatherPage(w: Weather?, d: WeatherDetail?, loading: Boolean, offline: Boolean, now: Long, notificationsAllowed: Boolean = true,
+                radar: (@Composable () -> Unit)? = null, askNotifications: () -> Unit = {},
+                alertPending: String? = null, alertNote: String? = null, onAlert: ((String, Boolean) -> Unit)? = null,
+                comfortShift: Int = 0, onComfort: ((Int) -> Unit)? = null) {
+    if (w == null && d == null) {
+        if (offline) Text("Your PC is offline, and there is no saved weather yet.", style = MaterialTheme.typography.bodyMedium)
+        else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // the page's own shape while the first forecast comes: now, then the cards
+            Panel("WX", "Now", Modifier.fillMaxWidth(), status = "Loading", statusColor = Sun) { SkelReading("the weather") }
+            WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?")
+        }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (offline) Text("Your PC is offline. Showing the last known weather.", Modifier.padding(horizontal = 4.dp), style = monoStyle(12f, Sun))
+        if (w != null) WeatherTop(w, now)
+        // the detail: as it arrives, skeletons until then; any block may be missing, and then its card is not there
+        if (d == null && loading) { WxSkeleton("Next 6 hours"); WxSkeleton("How good is this forecast?") }
+        d?.threat?.let { ThreatLine(it, now) }
+        d?.rain?.let { RainCard(it, now) }
+        // what the next hours will feel like, in clothes: Jarvis's own estimate from the hourly forecast (Comfort.kt)
+        if (w != null) ComfortCard(w, comfortShift, now, onComfort)
+        // the live radar, right under the rain timing: the two answer the same question
+        radar?.invoke()
+        d?.outlook?.let { OutlookCard(it, now) }
+        if (w != null) WeatherMiddle(w, d?.normal, now)
+        if (d != null) {
+            QualityCard(d.confidence, d.trackRecord, d.changes, now, w?.unitT ?: "°F", w?.unitW ?: "mph")
+            OfficialCard(d.official, d.discussion, now)
+            d.sky?.let { SkyCard(it, now) }
+            d.alertsOn?.let { SmartAlertsCard(it, notificationsAllowed, askNotifications, alertPending, alertNote, if (offline) null else onAlert) }
+        }
+        val nws = (w?.alerts?.isNotEmpty() == true) || d?.official != null || d?.discussion != null || d?.outlook?.worthShowing == true
+        Text("Weather data by Open-Meteo.com (CC BY 4.0)" + (if (nws) " · NWS / NOAA SPC" else ""), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
+    }
+}
 
 @Composable
-fun WeatherScreen(w: Weather?) {
-    if (w == null) { Text("Loading the weather…", style = MaterialTheme.typography.bodyMedium); return }
+private fun WeatherTop(w: Weather, now: Long) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // header
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Label(w.place)
+            Spacer(Modifier.height(8.dp))
+            WxIcon(skyOf(w.cond), w.isDay, 64.dp, animate = rememberMotionOn())
             Text("${w.temp ?: "–"}°", style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp))
             Text(w.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal))
-            w.today?.let { Text("H ${it.high ?: "–"}°   L ${it.low ?: "–"}°", style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, color = Muted)) }
+            val night = tonightLow(w, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+            Text(listOfNotNull(w.feels?.takeIf { it != w.temp }?.let { "Feels $it°" }, if (night != null) (if (outlook(w) == null) "Tonight $night°" else null) else w.today?.let { "H ${it.high ?: "–"}°  L ${it.low ?: "–"}°" }).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, color = Muted))
+            val now2 = listOfNotNull(w.wind?.let { "Wind ${w.windDir} $it ${w.unitW}".replace("  ", " ") + ((w.gusts ?: 0).takeIf { g -> g > it }?.let { g -> ", gusts $g" } ?: "") },
+                w.aqi?.let { "AQI $it" + (if (w.aqiCat.isNotBlank()) " ${w.aqiCat.lowercase()}" else "") })
+            if (now2.isNotEmpty()) Text(now2.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, color = Muted))
+            // the page's header has this data's age; say so here only once it is past its limit
+            if (now - w.at > WxLimits.FORECAST) Text(WxWords.ageLine(WxMeta(w.at, "Open-Meteo", false), WxLimits.FORECAST, now), Modifier.padding(top = 4.dp), style = monoStyle(10.5f, Sun))
+            outlook(w)?.let { s ->
+                Spacer(Modifier.height(12.dp))
+                Text(s, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = LocalPalette.current.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            }
             val notes = insights(w)
             if (notes.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
@@ -72,138 +149,75 @@ fun WeatherScreen(w: Weather?) {
                 }
             }
         }
-        // alerts first, in full: they matter most
-        for (a in w.alerts) AlertCard(a)
+        // alerts first: they matter most (tap one for the full NWS text)
+        AlertBanners(w, now)
+    }
+}
+
+@Composable
+private fun WeatherMiddle(w: Weather, normals: Normals?, now: Long) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // hourly
         if (w.hours.size > 1) Glass(Modifier.fillMaxWidth()) {
-            Label("Next ${w.hours.size} hours")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label("Next ${w.hours.size} hours", Modifier.weight(1f))
+                Text("Tap or slide to focus", style = MaterialTheme.typography.labelSmall.copy(color = Faint, fontSize = 11.sp))
+            }
             Spacer(Modifier.height(12.dp))
-            Hourly(w.hours)
+            // the first point is "now", so it shows the same temperature as the big number above
+            val haptic = rememberHaptics()
+            TempRainChart(w.hours.mapIndexed { i, h -> if (i == 0 && w.temp != null) w.temp else h.temp }, w.hours.map { it.rain },
+                w.hours.mapIndexed { i, h -> if (i == 0) "Now" else hourLabel(h.time) }, Modifier.fillMaxWidth().height(170.dp), onPick = { haptic(TICK) }, animate = rememberMotionOn())
         }
         // the week
-        if (w.days.isNotEmpty()) Glass(Modifier.fillMaxWidth()) {
-            Label("${w.days.size}-day forecast")
+        // in the evening today is spent: the week starts tomorrow, whose low is tonight's low (as in the header)
+        val evening = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) >= 17
+        val week = if (evening && w.days.size > 1) w.days.drop(1) else w.days
+        val first = if (week === w.days) 0 else 1
+        if (week.isNotEmpty()) Glass(Modifier.fillMaxWidth()) {
+            Label(if (first == 0) "${week.size}-day forecast" else "The next ${week.size} days")
+            if (normals != null && normals.days.isNotEmpty()) Text("Shaded band: normal for the date", style = monoStyle(10.5f, Faint))
             Spacer(Modifier.height(6.dp))
-            val lo = w.days.mapNotNull { it.low }.minOrNull() ?: 0
-            val hi = w.days.mapNotNull { it.high }.maxOrNull() ?: 1
+            val norms = week.map { normals?.on(it.date) }
+            val lo = (week.mapNotNull { it.low } + norms.mapNotNull { it?.normalLow }).minOrNull() ?: 0
+            val hi = (week.mapNotNull { it.high } + norms.mapNotNull { it?.normalHigh }).maxOrNull() ?: 1
             var openDay by remember { mutableStateOf<Int?>(null) }
-            w.days.forEachIndexed { i, d ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
-                DayRow(d, i, lo, hi, if (i == 0) w.temp else null, open = openDay == i, unitW = w.unitW) { openDay = if (openDay == i) null else i }
+            week.forEachIndexed { j, d ->
+                val i = j + first
+                if (j > 0) Box(Modifier.fillMaxWidth().height(0.6.dp).background(Hairline))
+                DayRow(d, i, lo, hi, if (i == 0) w.temp else null, open = openDay == i, unitW = w.unitW, norm = norms[j]) { openDay = if (openDay == i) null else i }
             }
         }
         // the details, as readouts
         Glass(Modifier.fillMaxWidth()) {
-            Label("Now")
+            Label("Conditions")
             Spacer(Modifier.height(14.dp))
             val cells = buildList {
-                add("Feels like" to "${w.feels ?: "–"}°")
                 add("Humidity" to "${w.humidity ?: "–"}%")
                 add("Wind" to "${w.windDir} ${w.wind ?: "–"} ${w.unitW}")
                 if (w.gusts != null) add("Gusts" to "${w.gusts} ${w.unitW}")
-                w.today?.uv?.let { add("UV index" to "%.0f".format(it)) }
-                w.today?.rain?.let { add("Rain today" to "$it%") }
-                w.aqi?.let { add("Air quality" to "$it ${w.aqiCat}") }
-                w.today?.sunrise?.takeIf { it.isNotEmpty() }?.let { add("Sunrise" to clock(it)) }
-                w.today?.sunset?.takeIf { it.isNotEmpty() }?.let { add("Sunset" to clock(it)) }
+                // after 5 pm today's sun and rain are spent: show tomorrow's
+                val late = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) >= 17 && w.days.size > 1
+                val day = if (late) w.days[1] else w.today
+                val when_ = if (late) "tomorrow" else "today"
+                day?.uv?.let { add((if (late) "UV peak tomorrow" else "UV index") to "%.0f".format(it) + " · " + when { it < 3 -> "low"; it < 6 -> "moderate"; it < 8 -> "high"; else -> "very high" }) }
+                day?.rain?.let { add("Rain $when_" to "$it%") }
+                w.aqi?.let { add("Air quality" to "$it · ${w.aqiCat}") }
+                day?.takeIf { it.sunrise.isNotEmpty() && it.sunset.isNotEmpty() }?.let { add("Daylight $when_" to "${clock(it.sunrise)} – ${clock(it.sunset)}") }
             }
             cells.chunked(2).forEachIndexed { i, row ->
                 if (i > 0) Spacer(Modifier.height(16.dp))
                 Row { row.forEach { (k, v) -> Readout(k, v, Modifier.weight(1f)) }; if (row.size == 1) Spacer(Modifier.weight(1f)) }
             }
         }
-        Text("Open-Meteo and the National Weather Service · updated ${ago(w.at)}${if (ago(w.at) == "now") "" else " ago"}", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
+        // the header above the page keeps the one ticking age for this data (Detail); the foot names the sources
+        Text("From Open-Meteo and the National Weather Service" + (normals?.let { " · normals: ${it.meta.source}" } ?: ""), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, color = Faint), modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 
 private fun clock(hhmm: String): String {
     val (h, m) = hhmm.split(":").map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 }) to (it.getOrElse(1) { 0 }) }
     return "${if (h % 12 == 0) 12 else h % 12}:${"%02d".format(m)} ${if (h < 12) "am" else "pm"}"
-}
-
-@Composable
-private fun AlertCard(a: Alert) {
-    Glass(Modifier.fillMaxWidth(), tint = Warn) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.Alert, Warn, 18.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(a.event, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Label(a.severity, color = Warn)
-        }
-        if (a.headline.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(a.headline, style = MaterialTheme.typography.bodyMedium) }
-        if (a.description.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Text(a.description.replace(Regex("""\s*\n\s*(?!\n)"""), " ").replace(Regex("""\* """), "\n• ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
-        if (a.instruction.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Label("What to do", color = Warn); Spacer(Modifier.height(4.dp)); Text(a.instruction.replace(Regex("""\s*\n\s*"""), " ").trim(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, lineHeight = 21.sp)) }
-    }
-}
-
-// temperature as a line with a soft fill, rain chance as bars, labels above and below; scrolls sideways
-@Composable
-private fun Hourly(hours: List<Hour>) {
-    val p = LocalPalette.current
-    val haptic = rememberHaptics()
-    var sel by remember { mutableStateOf(0) }
-    val at by androidx.compose.animation.core.animateFloatAsState(sel.toFloat(), androidx.compose.animation.core.spring(0.82f, androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "sel")
-    val temps = hours.map { it.temp ?: 0 }
-    val lo = temps.min(); val hi = maxOf(temps.max(), lo + 1)
-    val step = 52.dp
-    Box(Modifier.horizontalScroll(rememberScrollState())) {
-        // tap an hour, or hold and slide along the chart to scrub through them
-        Canvas(Modifier.width(step * hours.size).height(150.dp)
-            .pointerInput(hours.size) { detectTapGestures { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) } }
-            .pointerInput(hours.size) { detectDragGesturesAfterLongPress(onDragStart = { o -> sel = (o.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); haptic(TICK) }) { ch, _ ->
-                val n = (ch.position.x / step.toPx()).toInt().coerceIn(0, hours.size - 1); if (n != sel) { sel = n; haptic(TICK) } } }) {
-            val sx = step.toPx()
-            val top = 26.dp.toPx(); val bottom = size.height - 44.dp.toPx()
-            fun y(t: Int) = bottom - (bottom - top) * (t - lo) / (hi - lo).toFloat()
-            val line = Path(); val fill = Path()
-            temps.forEachIndexed { i, t ->
-                val x = sx * i + sx / 2
-                if (i == 0) { line.moveTo(x, y(t)); fill.moveTo(x, bottom) ; fill.lineTo(x, y(t)) } else { line.lineTo(x, y(t)); fill.lineTo(x, y(t)) }
-            }
-            fill.lineTo(sx * (temps.size - 1) + sx / 2, bottom); fill.close()
-            drawPath(fill, Brush.verticalGradient(listOf(Sun.copy(alpha = 0.22f), Color.Transparent), top, bottom))
-            drawPath(line, Brush.horizontalGradient(listOf(Sun, p.accent)), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-            val paint = android.graphics.Paint().apply { isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
-            run {
-                val x = sx * at + sx / 2
-                val l = Offset(x - sx / 2 + 3.dp.toPx(), 0f); val s = Size(sx - 6.dp.toPx(), size.height); val cr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
-                drawRoundRect(Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.22f), p.accent.copy(alpha = 0.06f))), l, s, cr)
-                drawRoundRect(p.accentSoft.copy(alpha = 0.45f), l, s, cr, style = Stroke(1.dp.toPx()))
-                drawLine(p.accentSoft.copy(alpha = 0.35f), Offset(x, top - 6.dp.toPx()), Offset(x, bottom), 1.dp.toPx())
-            }
-            hours.forEachIndexed { i, h ->
-                val x = sx * i + sx / 2
-                val t = temps[i]
-                if (i == sel) drawCircle(Sun.copy(alpha = 0.25f), 10.dp.toPx(), Offset(x, y(t)))
-                drawCircle(if (i == sel) Color.White else Sun, (if (i == sel) 5f else 2.5f).dp.toPx(), Offset(x, y(t)))
-                paint.textSize = (if (i == sel) 14 else 12).sp.toPx(); paint.isFakeBoldText = i == sel; paint.color = if (i == sel) android.graphics.Color.WHITE else 0xCCFFFFFF.toInt()
-                drawContext.canvas.nativeCanvas.drawText("$t°", x, y(t) - 9.dp.toPx(), paint)
-                val r = h.rain ?: 0
-                if (r > 0) {
-                    val bh = 14.dp.toPx() * r / 100f
-                    drawRoundRect(Rain.copy(alpha = 0.35f + 0.6f * r / 100f), Offset(x - 5.dp.toPx(), size.height - 30.dp.toPx() - bh), Size(10.dp.toPx(), bh), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-                }
-                paint.textSize = 10.5.sp.toPx(); paint.color = 0xFF9A96AA.toInt()
-                drawContext.canvas.nativeCanvas.drawText(if (i == 0) "Now" else hourLabel(h.time), x, size.height - 14.dp.toPx(), paint)
-                if (r >= 20) { paint.color = 0xFF7FA6FF.toInt(); paint.textSize = 9.5.sp.toPx(); drawContext.canvas.nativeCanvas.drawText("$r%", x, size.height - 1.dp.toPx(), paint) }
-            }
-        }
-    }
-    val h = hours[sel]
-    Spacer(Modifier.height(12.dp))
-    // the focused hour, large, with what it means
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.accent.copy(alpha = 0.10f)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Label(if (sel == 0) "Now" else hourName(h.time), color = p.accentSoft)
-            Text(h.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            val r = h.rain ?: 0
-            Text(when { r >= 60 -> "Rain likely, $r%"; r >= 30 -> "Rain possible, $r%"; r > 0 -> "Small chance of rain, $r%"; else -> "Dry" },
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = if (r >= 30) Color(0xFF9DBBFF) else Muted))
-        }
-        androidx.compose.animation.AnimatedContent(h.temp, transitionSpec = { (fadeIn() + androidx.compose.animation.slideInVertically { it / 3 }) togetherWith (fadeOut() + androidx.compose.animation.slideOutVertically { -it / 3 }) }, label = "t") { t ->
-            Text("${t ?: "–"}°", style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp))
-        }
-    }
 }
 
 private fun hourLabel(t: String): String {
@@ -213,7 +227,7 @@ private fun hourLabel(t: String): String {
 
 // one day: name, rain chance, low, a range bar placed in the week's span (Apple Weather's idea), high
 @Composable
-private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, unitW: String, onClick: () -> Unit) {
+private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, unitW: String, norm: NormalDay? = null, onClick: () -> Unit) {
     val name = if (i == 0) "Today" else runCatching { LocalDate.parse(d.date).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }.getOrDefault(d.date)
     val haptic = rememberHaptics()
     val p = LocalPalette.current
@@ -222,22 +236,22 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
         .background(p.accent.copy(alpha = 0.10f * lit)).border((1f * lit).dp, p.accentSoft.copy(alpha = 0.35f * lit), RoundedCornerShape(16.dp)).padding(horizontal = (8 * lit).dp)) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(62.dp))
-        Box(Modifier.width(44.dp)) { if ((d.rain ?: 0) >= 20) Text("${d.rain}%", style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFF7FA6FF))) }
-        Text("${d.low ?: "–"}°", style = MaterialTheme.typography.titleMedium.copy(color = Muted, fontWeight = FontWeight.Normal), modifier = Modifier.width(40.dp))
-        Canvas(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))) {
-            drawRoundRect(Color.White.copy(alpha = 0.08f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-            val span = (hi - lo).coerceAtLeast(1).toFloat()
-            val a = size.width * ((d.low ?: lo) - lo) / span; val b = size.width * ((d.high ?: hi) - lo) / span
-            drawRoundRect(Brush.horizontalGradient(listOf(Cold, Sun), a, b), Offset(a, 0f), Size((b - a).coerceAtLeast(size.height), size.height), androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-            if (now != null) drawCircle(Color.White, size.height * 0.9f, Offset(size.width * (now - lo) / span, size.height / 2))
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterStart) {
+            if ((d.rain ?: 0) >= 20) Column(horizontalAlignment = Alignment.CenterHorizontally) { WxIcon(skyOf(d.cond).let { k -> if (k in setOf(Sky.Rain, Sky.Drizzle, Sky.Storm, Sky.Snow)) k else Sky.Rain }, true, 18.dp, animate = rememberMotionOn()); Text("${d.rain}%", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF7FA6FF), fontSize = 10.5.sp)) }
+            else WxIcon(skyOf(d.cond), true, 22.dp, animate = rememberMotionOn())
         }
+        Text("${d.low ?: "–"}°", style = MaterialTheme.typography.titleMedium.copy(color = Muted, fontWeight = FontWeight.Normal), modifier = Modifier.width(40.dp))
+        // the day's range on the week's scale, with the normal range for the date (ERA5 1991-2020) as a band behind it
+        DayRange(d.low ?: lo, d.high ?: hi, lo, hi, Modifier.weight(1f).height(16.dp), now = now, normalLow = norm?.normalLow, normalHigh = norm?.normalHigh, animate = rememberMotionOn())
         Text("${d.high ?: "–"}°", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(44.dp).padding(start = 10.dp))
+        Glyph(G.Chev, Faint, 14.dp, Modifier.graphicsLayer { rotationZ = 90f * lit })
     }
     AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         Column(Modifier.padding(bottom = 14.dp)) {
             Text(d.cond.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
             Text("High ${d.high ?: "–"}°, low ${d.low ?: "–"}°" + ((d.rain ?: 0).let { if (it >= 20) ", $it% chance of rain" else ", dry" }) + (d.windMax?.let { ", wind up to $it $unitW" } ?: "") + ".",
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp))
+            WxWords.normalText(norm)?.let { Text(it, style = monoStyle(11.5f, Muted)) }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 Readout("Rain", "${d.rain ?: 0}%", Modifier.weight(1f))
@@ -252,3 +266,23 @@ private fun DayRow(d: Day, i: Int, lo: Int, hi: Int, now: Int?, open: Boolean, u
     }
     }
 }
+
+
+/** The next day in one sentence: how far it cools, when it warms back up, and rain if any. */
+fun outlook(w: Weather): String? {
+    val hs = w.hours.take(24).filter { it.temp != null }
+    if (hs.size < 4) return null
+    val now = w.temp ?: hs[0].temp!!
+    val lo = hs.minBy { it.temp!! }; val hi = hs.drop(hs.indexOf(lo)).maxBy { it.temp!! }
+    val parts = mutableListOf<String>()
+    if (lo.temp!! < now - 1) parts += "Cooling to ${lo.temp}° by ${hourName(lo.time)}"
+    if (hi.temp!! > lo.temp + 3 && hs.indexOf(hi) > hs.indexOf(lo)) parts += (if (parts.isEmpty()) "Warming" else "then warming") + " to ${hi.temp}° by ${hourName(hi.time)}"
+    val wet = hs.drop(1).firstOrNull { (it.rain ?: 0) >= 30 }
+    val s = parts.joinToString(", ")
+    return when {
+        wet != null -> (if (s.isEmpty()) "" else "$s. ") + "Rain likely around ${hourName(wet.time)} (${wet.rain}%)."
+        s.isEmpty() -> null
+        else -> "$s."
+    }
+}
+

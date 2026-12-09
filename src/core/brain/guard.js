@@ -168,6 +168,8 @@ const isUntrustedTool = (name, catalog) => catalog?.byName?.get(name)?.tool?.unt
 const isSummaryExcluded = (name, catalog) => catalog?.byName?.get(name)?.tool?.summaryExclude === true;
 // a confirm tool's result starts with this: the turn ends and the question is the reply, word for word
 const NEEDS_OK = 'Needs your OK: ';
+// a task step's phone_ask result starts with this, then the request as JSON: the task waits for the owner's answer on the phone (tasks/runner.js)
+const NEEDS_PHONE = 'Needs your phone: ';
 const plain = t => String(t || '').toLowerCase().replace(/^\s*(?:(?:hey |ok(?:ay)? )?jarvis[,.!]?\s*)/, '').replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
 const YES = new Set(['yes', 'yeah', 'yep', 'yup', 'sure', 'confirm', 'confirmed', 'do it', 'go ahead', 'yes please', 'yes do it', 'ok do it', 'okay do it', 'yes go ahead', 'please do', 'do it now']);
 const NO = new Set(['no', 'nope', 'cancel', 'stop', "don't", 'do not', 'never mind', 'nevermind', 'no thanks', 'forget it']);
@@ -182,4 +184,4 @@ const isYes = t => {
 };
 const isNo = t => NO.has(plain(t));
 
-module.exports = { NOT_CLAIM, ungroundedFigures, unbackedCitations, stripUnbackedCitations, UNCITED_FIX, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, isSummaryExcluded, NEEDS_OK };
+module.exports = { NOT_CLAIM, ungroundedFigures, unbackedCitations, stripUnbackedCitations, UNCITED_FIX, softFail, unbackedClaim, stripClaims, UNBACKED_FIX, isYes, isNo, isUntrustedTool, isSummaryExcluded, NEEDS_OK, NEEDS_PHONE };

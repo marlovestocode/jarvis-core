@@ -7,7 +7,8 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-class ApiError(val status: Int, message: String) : Exception(message)
+/** [path]: the request that failed, for the error log (ErrorLog.kt). */
+class ApiError(val status: Int, message: String, val path: String = "") : Exception(message)
 
 // The PC's phone server over Tailscale (src/core/phone/server.js). Only https to the paired ts.net name. The session token lives
 // in memory only, like the web app's.
@@ -23,19 +24,19 @@ class Api(val host: String) {
     suspend fun post(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 30000): JSONObject =
         withContext(Dispatchers.IO) {
             val (status, json) = request("POST", path, body, timeoutMs = timeoutMs)
-            if (status !in 200..299) throw ApiError(status, json.optString("error", "Error $status"))
+            if (status !in 200..299) throw ApiError(status, json.optString("error", "Error $status"), path)
             json
         }
 
     /** A POST whose answer is bytes (Jarvis's voice as WAV). */
     suspend fun postBytes(path: String, body: JSONObject): ByteArray = withContext(Dispatchers.IO) {
         val c = open("POST", path, 60000)
-        try {
+        reuse(c) {
             write(c, body)
             val status = c.responseCode
-            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
+            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"), path)
             c.inputStream.use { it.readBytes() }
-        } finally { c.disconnect() }
+        }
     }
 
     /** A chat turn: one JSON line per step (onLine), then the final { reply }. */
@@ -43,20 +44,22 @@ class Api(val host: String) {
         withContext(Dispatchers.IO) {
             val c = open("POST", path, 180000)
             c.setRequestProperty("Accept", "application/x-ndjson")
-            write(c, body)
-            val status = c.responseCode
-            if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"))
-            var last = JSONObject()
-            c.inputStream.bufferedReader(Charsets.UTF_8).use { r: BufferedReader ->
-                while (true) {
-                    val line = r.readLine() ?: break
-                    if (line.isBlank()) continue
-                    val j = parse(line)
-                    last = j
-                    onLine(j)
+            reuse(c) {
+                write(c, body)
+                val status = c.responseCode
+                if (status !in 200..299) throw ApiError(status, parse(read(c, status)).optString("error", "Error $status"), path)
+                var last = JSONObject()
+                c.inputStream.bufferedReader(Charsets.UTF_8).use { r: BufferedReader ->
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (line.isBlank()) continue
+                        val j = parse(line)
+                        last = j
+                        onLine(j)
+                    }
                 }
+                last
             }
-            last
         }
 
     private fun open(method: String, path: String, timeoutMs: Int): HttpURLConnection {
@@ -83,10 +86,16 @@ class Api(val host: String) {
 
     private fun request(method: String, path: String, body: JSONObject?, timeoutMs: Int = 30000): Pair<Int, JSONObject> {
         val c = open(method, path, timeoutMs)
-        try {
+        return reuse(c) {
             if (body != null) write(c, body)
             val status = c.responseCode
-            return status to parse(read(c, status))
-        } finally { c.disconnect() }
+            status to parse(read(c, status))
+        }
     }
+
+    // Keep-alive: an answer read to the end and closed hands its connection back to the pool, so the next request (the unlock's
+    // second step, then the five reads that fill Home) skips a fresh TCP and TLS handshake over Tailscale. disconnect() would
+    // close the socket every time, so it is only called when something went wrong and the connection's state is unknown.
+    private inline fun <T> reuse(c: HttpURLConnection, block: () -> T): T =
+        try { block() } catch (e: Throwable) { c.disconnect(); throw e }
 }
