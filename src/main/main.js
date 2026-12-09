@@ -417,6 +417,8 @@ try {
     // announces its end (done, failed, needs your yes) through the proactive engine. Passing `proactive` is what turns detaching on.
     ledger: () => ctx.ledger,
     proactive: () => ctx.proactive,
+    // a phone_ask step waiting on the owner: an inbox item 'task-phone' and the push ping (ctx.phoneNotify is set once the phone app is built)
+    phoneNotify: item => ctx.phoneNotify?.(item),
   });
   ctx.tasksSkill = createTasksSkill({ runner: ctx.tasks });
   ctx.taskTools = createTaskTools({ runner: ctx.tasks });

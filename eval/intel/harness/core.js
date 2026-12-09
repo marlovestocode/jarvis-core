@@ -175,6 +175,7 @@ async function assemble({ dataDir, provider, scenario = {}, record = () => {}, s
     onCancel: () => ctx.confirm.clear(),
     ledger: () => ctx.ledger,   // the one shared ledger: a task step's key goes through the same journal as a turn's call
     proactive: engine,   // main.js: () => ctx.proactive, which turns detaching on; null here (a test passed it) runs the task inline
+    phoneNotify: () => {},   // main.js: the phone's inbox item and push ping for a task waiting on the phone; no phone in the harness
   };
   const runner = createTaskRunner(runnerOptions);
   // a call that begins a detached run ("... I'll tell you when it's done.") makes the current step its owner; a refusal gives the owner back

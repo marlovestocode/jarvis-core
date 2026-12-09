@@ -1,6 +1,7 @@
 'use strict';
 // Persistent tasks, one JSON file per task: <dir>/<id>.json, atomic write (temp + rename).
 // A corrupt or wrong-shape file is moved to <dir>/broken/<id>.json and treated as absent.
+// A task's own files (a photo the phone sent for a step) live in <dir>/<id>/ and go when the task is removed.
 // Task: { id, v: 1, title, status, origin, created, updated, replans, steps }
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,6 +11,7 @@ const MAX_TASKS = 50;
 const TTL_MS = 14 * 24 * 3600 * 1000;
 const RESULT_CAP = 4096;
 const ID_RE = /^[a-z0-9]{4,24}$/;
+const FILE_RE = /^s\d{1,2}\.jpg$/;
 const FINISHED = ['done', 'cancelled', 'failed'];
 /** @param {{ status: string }} t */
 const isFinished = t => FINISHED.includes(t.status);
@@ -103,7 +105,20 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
   function remove(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return;
     try { fs.unlinkSync(fileOf(id)); } catch { /* already gone */ }
+    try { fs.rmSync(path.join(dir, id), { recursive: true, force: true }); } catch { /* best effort */ }
     index?.delete(id);
+  }
+
+  // a file for one step of a task (name: "s2.jpg"), written atomically; returns its full path
+  /** @param {string} id @param {string} name @param {Buffer} data */
+  function saveFile(id, name, data) {
+    if (!ID_RE.test(String(id)) || !FILE_RE.test(String(name))) throw new Error('bad task file name');
+    const folder = path.join(dir, id);
+    fs.mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, name);
+    fs.writeFileSync(file + '.tmp', data);
+    fs.renameSync(file + '.tmp', file);
+    return file;
   }
 
   const list = () => headers().map(h => ({ id: h.id, title: h.title, status: h.status, updated: h.updated }));
@@ -147,7 +162,7 @@ function createTaskStore({ dir, now = Date.now, log = () => {} }) {
     return n;
   }
 
-  return { create, get, save, list, headers, remove, sweep };
+  return { create, get, save, list, headers, remove, sweep, saveFile };
 }
 
 module.exports = { createTaskStore, headerOf, MAX_TASKS, TTL_MS, RESULT_CAP };

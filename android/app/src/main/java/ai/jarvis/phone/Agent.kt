@@ -44,13 +44,35 @@ import org.json.JSONObject
  * (adds to a list, sets a reminder) also asks for the fingerprint over those exact steps, and a question a running task asks (a step
  * that needs a yes) is answered here only with the fingerprint too. Stopping (pause, cancel) never acts, so it needs neither.
  * The PC side is the phone server's /api/tasks, /api/task, /api/task/plan, /api/task/approve, /api/task/pause, /api/task/cancel.
+ *
+ * Borrowing the phone (2026-12-08): a running task can ask this phone for one thing (a texted code, a photo, where it is, or his OK)
+ * and waits ("awaiting_phone") until he answers on the request card (TaskPhone.kt). Nothing is read in the background: he sees what
+ * goes, and it goes only after his fingerprint (/api/task/answer). Decline (/api/task/decline) needs no fingerprint: it never sends.
  */
 data class AgentStep(val id: String, val label: String, val tool: String, val status: String, val acts: Boolean, val asked: Boolean, val result: String, val ok: Boolean?)
 
+/** What a waiting phone_ask step asks this phone for. [why] is the model's words: shown as a quote only, never as a button. */
+data class AgentRequest(val step: String, val kind: String, val why: String, val from: String?, val of: String?, val expires: Long) {
+    companion object {
+        val KINDS = setOf("code", "photo", "location", "ok")
+        private val STEP = Regex("^s[0-9]{1,2}$")
+        fun parse(j: JSONObject?): AgentRequest? {
+            if (j == null) return null
+            val step = j.optString("step")
+            val kind = j.optString("kind")
+            if (!STEP.matches(step) || kind !in KINDS) return null
+            fun opt(k: String, n: Int) = if (j.isNull(k)) null else j.optString(k).replace(Regex("\\s+"), " ").trim().take(n).ifEmpty { null }
+            return AgentRequest(step, kind, opt("why", 160) ?: "", if (kind == "code") opt("from", 40) else null, if (kind == "photo") opt("of", 60) else null, j.optLong("expires"))
+        }
+    }
+}
+
 data class AgentTask(
     val id: String, val title: String, val status: String, val hold: Boolean, val steps: List<AgentStep>,
-    /** what the owner can approve now: "plan" (a held plan), "step" (a waiting question), "resume" (paused or interrupted), or null */
+    /** what the owner can approve now: "plan" (a held plan), "step" (a waiting question), "resume" (paused or interrupted), "phone" (a request for this phone), or null */
     val needs: String?, val question: String?, val updated: Long,
+    /** what the phone is asked for, while needs is "phone" */
+    val request: AgentRequest? = null,
 ) {
     val done get() = steps.count { it.status == "done" || it.status == "skipped" }
     val acting get() = steps.any { it.acts && it.status != "done" && it.status != "skipped" }
@@ -67,8 +89,10 @@ data class AgentTask(
                     s.optBoolean("asked"), s.optString("result").take(400), if (s.has("ok") && !s.isNull("ok")) s.optBoolean("ok") else null)
             }
             val needs = j.optString("needs").takeIf { it in Agent.NEEDS }
-            return AgentTask(id, j.optString("title").ifBlank { "Task" }.take(120), j.optString("status"), j.optBoolean("hold"), steps, needs,
-                j.optString("question").takeIf { needs == "step" && it.isNotBlank() }?.take(300), j.optLong("updated"))
+            val request = if (needs == "phone") AgentRequest.parse(j.optJSONObject("request")) else null
+            return AgentTask(id, j.optString("title").ifBlank { "Task" }.take(120), j.optString("status"), j.optBoolean("hold"), steps,
+                if (needs == "phone" && request == null) null else needs,
+                j.optString("question").takeIf { needs == "step" && it.isNotBlank() }?.take(300), j.optLong("updated"), request)
         }
     }
 }
@@ -88,7 +112,7 @@ data class AgentSummary(val id: String, val title: String, val status: String, v
 
 object Agent {
     val ID = Regex("^[a-z0-9]{4,24}$")
-    val NEEDS = setOf("plan", "step", "resume")
+    val NEEDS = setOf("plan", "step", "resume", "phone")
     /** Quick starts on the empty screen: fixed words, sent only when tapped. */
     val EXAMPLES = listOf("Plan my Saturday", "Find a cheap flight Friday", "Get groceries sorted for the week")
 
@@ -100,6 +124,7 @@ object Agent {
         "planned" -> if (hold) "Waiting for your OK" else "Starting"
         "running" -> "Working"
         "awaiting_confirm" -> "Needs your OK"
+        "awaiting_phone" -> "Needs your phone"
         "paused" -> "Paused"
         "interrupted" -> "Interrupted"
         "done" -> "Done"
@@ -108,9 +133,9 @@ object Agent {
         else -> status.replaceFirstChar { it.uppercase() }
     }
 
-    /** The one task the screen leads with: the newest that still needs something, else the newest. */
+    /** The one task the screen leads with: one waiting on this phone, else the newest that still needs something, else the newest. */
     fun lead(tasks: List<AgentSummary>): AgentSummary? =
-        tasks.firstOrNull { it.status !in setOf("done", "cancelled", "failed") } ?: tasks.firstOrNull()
+        tasks.firstOrNull { it.status == "awaiting_phone" } ?: tasks.firstOrNull { it.status !in setOf("done", "cancelled", "failed") } ?: tasks.firstOrNull()
 
     /** How often to look again: quickly while it works, never once it is settled. */
     fun pollMs(t: AgentTask?): Long? = when {
@@ -118,14 +143,87 @@ object Agent {
         t.status == "running" -> 2000L
         t.status == "planned" && !t.hold -> 2000L
         t.status == "awaiting_confirm" -> 5000L   // a question times out on the PC after a minute: show that it lapsed
+        t.status == "awaiting_phone" -> 15000L    // a request expires on the PC (a code after 10 minutes): show that it lapsed
         else -> null
     }
+
+    // ---- borrowing the phone: the request card's own words and the exact text the fingerprint signs ----
+
+    /** The card's headline, in the app's own words. */
+    fun askWords(r: AgentRequest): String = when (r.kind) {
+        "code" -> if (r.from != null) "The code texted to you by ${r.from}" else "The code texted to you"
+        "photo" -> if (r.of != null) "A photo of ${r.of}" else "A photo"
+        "location" -> "Where you are right now"
+        else -> "Your OK for the next step"
+    }
+
+    /** What the send button says. */
+    fun sendWord(kind: String): String = when (kind) { "code" -> "Send code"; "photo" -> "Send photo"; "location" -> "Send location"; else -> "Approve" }
+
+    /** The step after the asking one: what an OK lets run next ("" when it was the last). */
+    fun nextLabel(t: AgentTask, step: String): String {
+        val i = t.steps.indexOfFirst { it.id == step }
+        return if (i < 0) "" else t.steps.getOrNull(i + 1)?.label.orEmpty()
+    }
+
+    /** "8 min left", "40 s left", or "Expired"; whole minutes only when motion is reduced (the line then changes rarely). */
+    fun leftWords(ms: Long, motion: Boolean = true): String = when {
+        ms <= 0 -> "Expired"
+        ms < 60_000 && motion -> "${ms / 1000} s left"
+        ms < 60_000 -> "Under a minute left"
+        else -> "${(ms + 59_999) / 60_000} min left"
+    }
+
+    /** A coordinate as it is sent and signed: 6 decimals, a dot, never "-0.000000" (the PC formats it with toFixed(6)). */
+    fun coord(v: Double): String {
+        val s = String.format(java.util.Locale.US, "%.6f", v)
+        return if (s.toDouble() == 0.0) "0.000000" else s
+    }
+
+    fun sha256Hex(b: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    /**
+     * The action the fingerprint signs for an answer, as the PC builds it (server.js answerTask):
+     * task:<id>:<step>:phone:<first 16 hex of sha256(kind + x)>, x = the code, the photo's sha256 hex, "<lat>,<lon>" (coord), or "" for ok.
+     * The app checks the PC asked for exactly this before it signs, so the fingerprint only ever covers what the card shows.
+     */
+    fun phoneAction(id: String, step: String, kind: String, x: String): String =
+        "task:$id:$step:phone:" + sha256Hex((kind + x).toByteArray(Charsets.UTF_8)).take(16)
+
+    /** The sender for the SMS consent prompt: only a phone number narrows it (a name like "BANK" would never match, so: any sender). */
+    fun senderNumber(from: String?): String? = from?.filterNot { it == ' ' || it == '-' }?.takeIf { Regex("^\\+?[0-9]{3,15}$").matches(it) }
+
+    /** The background check (AlertWatch): notify when more tasks wait on the phone than last time, unless the app is in front. */
+    fun phoneAlert(asks: Int, lastAsks: Int, foreground: Boolean): Boolean = asks > lastAsks && !foreground
+}
+
+/** A verification code in a text he allowed Jarvis to read (the SMS User Consent prompt), picked out on the phone. */
+object SmsCode {
+    /** [best]: the likeliest code, or null; [others]: the other numbers in the text, offered as chips. */
+    data class Guess(val best: String?, val others: List<String>)
+
+    private val RUN = Regex("(?<![0-9-])([0-9]{3})[- ]([0-9]{3})(?![0-9-])|(?<![0-9])[0-9]{4,8}(?![0-9])")
+    private val WORD = Regex("(?i)\\b(code|otp|passcode|pin|verification|verify)\\b")
+    /** The code as the PC takes it: 3 to 10 letters, digits or dashes. */
+    val VALID = Regex("^[A-Za-z0-9-]{3,10}$")
+
+    /** Prefers the 4 to 8 digit run nearest the word "code" (or OTP, PIN...); "123-456" counts as 123456. */
+    fun extract(text: String): Guess {
+        val runs = RUN.findAll(text).map { m -> m.range.first to m.value.filter { it.isDigit() } }.toList()
+        if (runs.isEmpty()) return Guess(null, emptyList())
+        val words = WORD.findAll(text).map { it.range.first }.toList()
+        val best = if (words.isEmpty()) runs.first() else runs.minByOrNull { (at, _) -> words.minOf { kotlin.math.abs(it - at) } }!!
+        return Guess(best.second, runs.map { it.second }.distinct().filter { it != best.second }.take(4))
+    }
+
+    /** What he typed, cleaned the way the PC checks it (spaces dropped), or null when it can't be a code. */
+    fun typed(s: String): String? = s.filterNot { it.isWhitespace() }.takeIf { VALID.matches(it) }
 }
 
 private fun statusColor(status: String, accent: Color) = when (status) {
     "done" -> Good
     "failed", "cancelled" -> Warn
-    "awaiting_confirm", "planned", "paused", "interrupted" -> Sun
+    "awaiting_confirm", "awaiting_phone", "planned", "paused", "interrupted" -> Sun
     else -> accent
 }
 
@@ -194,6 +292,9 @@ private fun TaskCard(state: AppState, t: AgentTask) {
             Pill(Agent.statusWord(t.status, t.hold), c)
         }
         Spacer(Modifier.height(10.dp))
+        // a request for this phone leads the card (TaskPhone.kt)
+        val req = t.request
+        if (t.needs == "phone" && req != null) { PhoneRequestCard(state, t, req); Spacer(Modifier.height(10.dp)) }
         // progress: one segment per step, lit as it is done
         Row(Modifier.fillMaxWidth().semantics { contentDescription = "${t.done} of ${t.steps.size} steps done" }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             for (s in t.steps) Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(when (s.status) {

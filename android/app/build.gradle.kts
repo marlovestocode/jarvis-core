@@ -79,6 +79,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
+    // a task borrowing the phone (TaskPhone.kt): the SMS User Consent prompt reads one text he allows, so no READ_SMS permission
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
     testImplementation("junit:junit:4.13.2")
     // the real org.json for the JVM unit tests (android.jar only has stubs there); test classpath only, not in the app
     testImplementation("org.json:json:20250107")

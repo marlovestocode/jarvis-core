@@ -497,6 +497,13 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                             loadWeatherDetail()
                             return@let
                         }
+                        // a task on the PC waits for this phone (TaskPhone.kt): a high-priority notification that opens the Agent screen
+                        if (it.optString("kind") == "task-phone") {
+                            Feel.cue(Cue.Alert)
+                            TaskPhoneAlert.show(appCtx, plain(text).trim())
+                            loadTasks(open = true)
+                            return@let
+                        }
                         // the PC's own load alerts go where the phone's do (the notification centre), stamped with when they fired,
                         // since a spike may be over by the time you look; everything else is Jarvis talking, so it goes to chat
                         if (Regex("""\b(CPU|RAM|GPU|memory)\b.*\d+%.*limit""", RegexOption.IGNORE_CASE).containsMatchIn(text))
@@ -1103,9 +1110,11 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
 
     /** Posts an action; when the PC answers { confirm, action }, the fingerprint signs that exact action and it is sent again.
      *  null: the fingerprint prompt was cancelled (or the activity has none), so nothing changed. */
-    private suspend fun postConfirmed(path: String, body: JSONObject): JSONObject? {
+    private suspend fun postConfirmed(path: String, body: JSONObject, expect: String? = null): JSONObject? {
         val r = api.post(path, body, timeoutMs = 120000)
         if (!r.has("confirm")) return r
+        // expect: the action the app worked out itself (a phone answer, Agent.phoneAction); the fingerprint never signs anything else
+        if (expect != null && r.optString("action") != expect) throw ApiError(409, "The PC asked to sign something other than what is shown. Nothing was sent.", path)
         val auth = authorize ?: return null
         val ch = api.post("/api/confirm/start").getString("challenge")
         val sig = auth(Keys.mainSigner(), r.getString("confirm").take(90)) ?: return null
@@ -1230,6 +1239,52 @@ class AppState(ctx: Context, private val scope: CoroutineScope) {
                 AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
             } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC. Nothing ran." else e.message; onFail(e); openTask(id, quiet = true) }
             catch (e: Exception) { agentNote = "Can't reach the PC. Nothing ran."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+    /** Answers a task's request for this phone (TaskPhone.kt): the code, the photo (base64 JPEG), the place, or nothing for an OK.
+     *  The fingerprint signs exactly this answer (Agent.phoneAction); the PC then runs the rest of the task. */
+    fun answerPhone(t: AgentTask, r: AgentRequest, value: String? = null, imageB64: String? = null, lat: Double? = null, lon: Double? = null) {
+        if (resident || agentActing != null) return
+        val body = JSONObject().put("id", t.id).put("step", r.step).put("kind", r.kind)
+        val x = when (r.kind) {
+            "code" -> { val v = SmsCode.typed(value ?: return) ?: return; body.put("value", v); v }
+            "photo" -> {
+                val b64 = imageB64 ?: return
+                val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.NO_WRAP) }.getOrNull() ?: return
+                body.put("image", b64); Agent.sha256Hex(bytes)
+            }
+            "location" -> {
+                val a = Agent.coord(lat ?: return); val b = Agent.coord(lon ?: return)
+                body.put("lat", a.toDouble()).put("lon", b.toDouble()); "$a,$b"
+            }
+            else -> ""
+        }
+        agentActing = t.id; agentNote = null
+        scope.launch {
+            try {
+                val res = postConfirmed("/api/task/answer", body, expect = Agent.phoneAction(t.id, r.step, r.kind, x)) ?: run { agentNote = "Cancelled. Nothing was sent."; return@launch }
+                agentNote = res.optString("text").ifEmpty { null }
+                Feel.cue(Cue.Check)
+                TaskPhoneAlert.clear(appCtx)
+                AgentTask.parse(res.optJSONObject("task"))?.let(::showTask) ?: openTask(t.id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC. Nothing was sent." else e.message; onFail(e); openTask(t.id, quiet = true) }
+            catch (e: Exception) { agentNote = "Can't reach the PC. Nothing was sent."; onFail(e) }
+            finally { agentActing = null }
+        }
+    }
+    /** Declines a task's request for this phone: nothing is sent, so no fingerprint; the step and the task fail on the PC. */
+    fun declinePhone(id: String, step: String) {
+        if (resident || agentActing != null) return
+        agentActing = id; agentNote = null
+        scope.launch {
+            try {
+                val r = api.post("/api/task/decline", JSONObject().put("id", id).put("step", step))
+                agentNote = r.optString("text").ifEmpty { null }?.lineSequence()?.firstOrNull()
+                TaskPhoneAlert.clear(appCtx)
+                AgentTask.parse(r.optJSONObject("task"))?.let(::showTask) ?: openTask(id, quiet = true)
+            } catch (e: ApiError) { agentNote = if (unreachable(e)) "Can't reach the PC." else e.message; onFail(e); openTask(id, quiet = true) }
+            catch (e: Exception) { agentNote = "Can't reach the PC."; onFail(e) }
             finally { agentActing = null }
         }
     }

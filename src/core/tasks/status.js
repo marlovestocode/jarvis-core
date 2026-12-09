@@ -7,9 +7,10 @@
 /** @type {Readonly<Record<TaskStatus, readonly TaskStatus[]>>} */
 const TASK_TRANSITIONS = Object.freeze({
   planned: ['running', 'paused', 'cancelled'],
-  running: ['paused', 'awaiting_confirm', 'done', 'failed', 'cancelled', 'interrupted'],
+  running: ['paused', 'awaiting_confirm', 'awaiting_phone', 'done', 'failed', 'cancelled', 'interrupted'],
   paused: ['running', 'awaiting_confirm', 'cancelled'],
   awaiting_confirm: ['paused', 'done', 'failed', 'cancelled'],   // paused: question lost or declined; done/failed: the yes ran
+  awaiting_phone: ['running', 'paused', 'failed', 'cancelled'],   // running: answered on the phone; paused: expired or paused by him; failed: declined
   interrupted: ['running', 'paused', 'awaiting_confirm', 'cancelled'],   // swept after a restart
   failed: ['running', 'cancelled'],   // replan runs it again
   done: [],
