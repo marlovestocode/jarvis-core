@@ -43,6 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -220,11 +222,15 @@ private fun ItemRow(state: AppState, list: String, item: String, price: ItemPric
     val p = LocalPalette.current
     val haptic = rememberHaptics()
     var open by remember(item) { mutableStateOf(false) }
+    // the tick draws in first, then the item leaves the list
+    var ticked by remember(item) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // the circle checks it off (bought); the rest of the row opens its prices
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable { haptic(CONFIRM); state.checkItem(list, item) }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(22.dp).clip(CircleShape).border(1.4.dp, p.accent.copy(alpha = 0.7f), CircleShape))
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !ticked) { haptic(CONFIRM); ticked = true; scope.launch { delay(420); state.checkItem(list, item) } }
+                .semantics { contentDescription = "Got $item" }, contentAlignment = Alignment.Center) {
+                CheckMorph(ticked, p.accent, 24.dp)
             }
             Spacer(Modifier.width(4.dp))
             Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptic(TICK); open = !open; if (open) state.loadHistory(item) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
