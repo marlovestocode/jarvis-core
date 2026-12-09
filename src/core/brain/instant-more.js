@@ -1,6 +1,7 @@
-// More requests the code answers exactly (see instant.js): unit conversions and calendar days. Each returns a reply string or null.
+// More requests the code answers exactly (see instant.js): unit conversions, calendar days and clock math. Each returns a reply string or null.
 const { convert } = require('./units');
 const { dateCalc } = require('./dates');
+const { timeUntil, timeAfter } = require('../tools/time');
 
 const NUM = String.raw`-?\d+(?:,\d{3})*(?:\.\d+)?`;
 const UNIT = String.raw`[a-z°µ/²³^*· ]{1,24}?`;
@@ -102,4 +103,20 @@ function days(raw, now, locale) {
   return null;
 }
 
-module.exports = { units, days };
+// clock math: "how long until 10 pm", "how many hours till midnight", "what time will it be in 90 minutes".
+// The model got this wrong with the right time in front of it (6:31 PM → "1 hour and 29 minutes until 10 PM", 2026-12-08).
+// Only a clock time or a duration matches; "how long until christmas" is days(), "how long until the game" goes to the model.
+const SPAN_UNTIL = /^(?:how (?:long|much (?:longer|time)|many (?:more )?(?:hours|minutes|mins|hours and minutes))|time)\b[a-z' ]*?\s+(?:until|till|til|'til|before)\s+(.+)$/i;
+const SPAN_AFTER = /^what time (?:will it be|is it|would it be)\s+(?:in|after)\s+(.+?)(?:\s+from now)?$/i;
+
+function clockSpan(raw, now) {
+  const t = raw.replace(/[?!.\s]+$/, '').trim();
+  let m;
+  try {
+    if ((m = SPAN_UNTIL.exec(t))) { const u = timeUntil(m[1], now); return u ? `${u.text.charAt(0).toUpperCase()}${u.text.slice(1)}` : null; }
+    if ((m = SPAN_AFTER.exec(t))) { const a = timeAfter(m[1], now); return a ? a.text : null; }
+  } catch { return null; }
+  return null;
+}
+
+module.exports = { units, days, clockSpan };

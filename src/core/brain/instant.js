@@ -1,9 +1,9 @@
-// Requests the code can answer exactly, with no model call: the time, the date, and plain arithmetic.
+// Requests the code can answer exactly, with no model call: the time, the date, clock math ("how long until 10 pm") and plain arithmetic.
 //   instant(text, { now, locale }) -> null | { reply, tool, ok: true }
 // Whole-message matches only: anything with more in it ("what time does the game start", "5 plus the speed of light") goes
 // to the model. The answer comes from the clock and the expression evaluator, so it cannot be wrong the way a model's can.
 const { evaluate } = require('./expr');
-const { units, days } = require('./instant-more');
+const { units, days, clockSpan } = require('./instant-more');
 
 const HEAD = /^(?:(?:please|hey|ok|okay)[,\s]+|jarvis[,\s]+)*/i;
 const TIME = /^(?:what(?:'s|’s| is)? (?:the )?(?:current )?time(?: is it)?(?: right)?(?: now)?|what time is it(?: right)?(?: now)?|(?:tell me|give me) the time|(?:do you know|do you have) the time|time)$/i;
@@ -47,6 +47,8 @@ function instant(text, { now = new Date(), locale } = {}) {
   if (sum) return { reply: sum, tool: 'calculator', ok: true };
   const dy = days(t, now, locale);
   if (dy) return { reply: dy, tool: 'clock', ok: true };
+  const span = clockSpan(t, now);
+  if (span) return { reply: span, tool: 'clock', ok: true };
   const un = units(raw);
   if (un) return { reply: un, tool: 'calculator', ok: true };
   return null;
