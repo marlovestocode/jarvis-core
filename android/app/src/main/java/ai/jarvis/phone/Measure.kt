@@ -106,7 +106,7 @@ class MeasureActivity : ComponentActivity() {
     var stage by mutableStateOf(Stage.Starting); private set
     var problem by mutableStateOf<String?>(null); private set
     /** What to do right now while live: move slowly, more light, and so on. Null: a surface is found. */
-    var coach by mutableStateOf<String?>("Move the phone slowly over the surface the object is on."); private set
+    var coach by mutableStateOf<String?>("Move the phone slowly side to side."); private set
     var a by mutableStateOf<P2?>(null); private set
     var b by mutableStateOf<P2?>(null); private set
     var meters by mutableStateOf<Float?>(null); private set
@@ -114,6 +114,8 @@ class MeasureActivity : ComponentActivity() {
 
     private var session: Session? = null
     private var installAsked = false
+    /** Whether this phone gives ARCore's depth map; without it, held objects can't be judged, only ones on a surface. */
+    private var depthOn = false
     private var gl: GLSurfaceView? = null
     internal val renderer = MeasureRenderer(this)
 
@@ -172,7 +174,8 @@ class MeasureActivity : ComponentActivity() {
     private fun configure(s: Session) {
         val c = Config(s)
         c.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
-        c.depthMode = if (s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
+        depthOn = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+        c.depthMode = if (depthOn) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
         c.focusMode = Config.FocusMode.AUTO
         c.cloudAnchorMode = Config.CloudAnchorMode.DISABLED
         c.geospatialMode = Config.GeospatialMode.DISABLED
@@ -266,16 +269,17 @@ class MeasureActivity : ComponentActivity() {
         val ea = a ?: return; val eb = b ?: return
         val view = gl ?: return
         view.queueEvent {
-            val ra = renderer.locate(ea); val rb = renderer.locate(eb)
+            val r = renderer.measure(ea, eb)
             runOnUiThread {
                 if (a != ea || b != eb) return@runOnUiThread   // moved again meanwhile
-                if (ra == null || rb == null) {
+                if (r == null) {
                     meters = null
-                    problem = "I can't tell how far away ${if (ra == null) "that end" else "the other end"} is. Retake after moving the phone over the surface a little longer."
+                    problem = if (depthOn) "I couldn't judge how far away it is. Hold it still, move the phone side to side a little, then retake."
+                        else "This phone can't judge depth on something held up. Set it on a table or the floor, then retake."
                     return@runOnUiThread
                 }
-                meters = MeasureMath.distance(ra.first, rb.first)
-                sure = MeasureMath.sure(ra.second, rb.second)
+                meters = r.meters
+                sure = r.sure
                 problem = null
                 Feel.cue(Cue.Check)
             }
@@ -360,7 +364,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
             TrackingFailureReason.EXCESSIVE_MOTION -> "Slow down a little."
             TrackingFailureReason.INSUFFICIENT_FEATURES -> "Point at something with more texture, like the table edge."
             TrackingFailureReason.CAMERA_UNAVAILABLE -> "The camera is busy."
-            else -> "Move the phone slowly over the surface the object is on."
+            else -> "Move the phone slowly side to side."
         } else if (s.getAllTrackables(Plane::class.java).none { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }) "Keep moving slowly. Looking for the surface…"
         else null
         if (words != lastWords) { lastWords = words; host.onTracking(words) }
@@ -383,7 +387,79 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
      * Where a screen point is in 3D on the frozen frame, and how it was found. Prefers a found surface under the point,
      * then the depth map, then a feature point with a known facing, then the largest found surface stretched out.
      */
-    fun locate(p: P2): Pair<V3, MeasureMath.Hit>? {
+    data class Reading(val meters: Float, val sure: Boolean)
+
+    /**
+     * The straight-line length between two screen points on the frozen frame. First, depth readings inside the object
+     * (along the line between the ends, away from the tips) give its distance from the camera. If each end's own hit
+     * sits at about that distance, the ends are used as they are (an object lying on a table, seen at a slant).
+     * Otherwise an end slipped past the object onto whatever is behind it (a can held up in front of a wall), so both
+     * ends go on the plane facing the camera at the object's distance.
+     */
+    fun measure(a: P2, b: P2): Reading? {
+        val f = frame ?: return null
+        val cam = f.camera
+        if (cam.trackingState != TrackingState.TRACKING) return null
+        val view = FloatArray(16); val proj = FloatArray(16)
+        cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 100f)
+        val inside = (0 until 11).map { i -> val t = 0.1f + 0.8f * i / 10f; P2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) }
+        // the depth map first (a reading for nearly every pixel, held objects too); hit tests where it has none
+        val readings = ArrayList<Float>()
+        val mapped = depthMap(f, inside)
+        for ((i, p) in inside.withIndex()) {
+            val d = mapped.getOrNull(i)
+            if (d != null && d > 0f) { readings += d; continue }
+            val hit = locate(p, inside = true) ?: continue
+            readings += MeasureMath.depth(view, hit.first)
+        }
+        val obj = MeasureMath.objectDepth(readings)
+        val ha = locate(a); val hb = locate(b)
+        if (ha != null && hb != null && (obj == null || MeasureMath.endsAgree(MeasureMath.depth(view, ha.first), MeasureMath.depth(view, hb.first), obj.meters)))
+            return Reading(MeasureMath.distance(ha.first, hb.first), MeasureMath.sure(ha.second, hb.second))
+        if (obj == null) return null
+        val (pos, fwd) = MeasureMath.camera(view) ?: return null
+        val onPlane = pos + fwd * obj.meters
+        val ra = MeasureMath.screenRay(a.x, a.y, w, h, view, proj) ?: return null
+        val rb = MeasureMath.screenRay(b.x, b.y, w, h, view, proj) ?: return null
+        val pa = MeasureMath.rayPlane(ra.first, ra.second, onPlane, fwd) ?: return null
+        val pb = MeasureMath.rayPlane(rb.first, rb.second, onPlane, fwd) ?: return null
+        return Reading(MeasureMath.distance(pa, pb), obj.steady && readings.size >= 5)
+    }
+
+    /**
+     * ARCore's depth map at each screen point, in metres along the view (0 where it has no reading). Empty when the
+     * phone has no depth or this frame has none yet. The map is the device's own, computed on the phone.
+     */
+    private fun depthMap(f: Frame, pts: List<P2>): FloatArray {
+        val img = try { f.acquireDepthImage16Bits() } catch (e: Exception) { return FloatArray(0) }
+        try {
+            val plane = img.planes[0]
+            val buf = plane.buffer.order(ByteOrder.nativeOrder())
+            val dw = img.width; val dh = img.height
+            val view = FloatArray(pts.size * 2) { if (it % 2 == 0) pts[it / 2].x else pts[it / 2].y }
+            val norm = FloatArray(view.size)
+            f.transformCoordinates2d(Coordinates2d.VIEW, view, Coordinates2d.IMAGE_NORMALIZED, norm)
+            return FloatArray(pts.size) { i ->
+                val cx = (norm[2 * i] * dw).toInt(); val cy = (norm[2 * i + 1] * dh).toInt()
+                // the middle reading of a 5x5 patch, so one bad pixel doesn't decide it
+                val near = ArrayList<Float>(25)
+                for (dy in -2..2) for (dx in -2..2) {
+                    val x = cx + dx; val y = cy + dy
+                    if (x !in 0 until dw || y !in 0 until dh) continue
+                    val mm = buf.getShort(y * plane.rowStride + x * plane.pixelStride).toInt() and 0xFFFF
+                    if (mm > 0) near += mm / 1000f
+                }
+                MeasureMath.median(near) ?: 0f
+            }
+        } catch (e: Exception) {
+            return FloatArray(0)
+        } finally {
+            img.close()
+        }
+    }
+
+    /** [inside]: a reading on the object itself, so any feature point counts and the surface is never stretched out. */
+    fun locate(p: P2, inside: Boolean = false): Pair<V3, MeasureMath.Hit>? {
         val f = frame ?: return null
         val cam = f.camera
         if (cam.trackingState != TrackingState.TRACKING) return null
@@ -396,8 +472,9 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         }
         for (hit in hits) {
             val t = hit.trackable
-            if (t is Point && t.orientationMode == Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) { val pose = hit.hitPose; return V3(pose.tx(), pose.ty(), pose.tz()) to MeasureMath.Hit.Point }
+            if (t is Point && (inside || t.orientationMode == Point.OrientationMode.ESTIMATED_SURFACE_NORMAL)) { val pose = hit.hitPose; return V3(pose.tx(), pose.ty(), pose.tz()) to MeasureMath.Hit.Point }
         }
+        if (inside) return null
         val s = session ?: return null
         val plane = s.getAllTrackables(Plane::class.java)
             .filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }
@@ -473,7 +550,7 @@ private fun MeasureScreen(m: MeasureActivity) {
                 val big = meters != null && m.problem == null && m.stage == S.Result
                 Text(body, Modifier.padding(top = 4.dp), style = TextStyle(fontSize = if (big) 26.sp else 15.5.sp, lineHeight = if (big) 32.sp else 22.sp,
                     color = p.ink, fontWeight = if (big) FontWeight.SemiBold else FontWeight.Normal))
-                if (big && !m.sure) Text("One end isn't on a surface ARCore has mapped, so this may be off by a few cm. Moving the phone longer before the shot helps.",
+                if (big && !m.sure) Text("The depth readings were uneven, so this may be off by a few cm. Hold still and move the phone a little longer before the shot.",
                     Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut))
                 if (m.stage == S.Result && m.problem == null) Text("Drag an end, or tap where it should be.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
             }

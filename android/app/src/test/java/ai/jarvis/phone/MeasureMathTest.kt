@@ -119,4 +119,44 @@ class MeasureMathTest {
         assertFalse(MeasureMath.sure(MeasureMath.Hit.Surface, MeasureMath.Hit.Extended))
         assertFalse(MeasureMath.sure(MeasureMath.Hit.Point, MeasureMath.Hit.Depth))
     }
+
+    // camera 1 m above the floor looking straight down (see twoScreenPointsOnAFloorGiveTheirTrueDistance)
+    private val down = floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, -1f, 1f)
+
+    @Test fun depthIsDistanceAlongTheView() {
+        assertEquals(1f, MeasureMath.depth(down, V3(0.3f, 0f, 0.2f)), 1e-5f)
+        assertEquals(0.4f, MeasureMath.depth(down, V3(0f, 0.6f, 0f)), 1e-5f)
+    }
+
+    @Test fun cameraPositionAndFacing() {
+        val (pos, f) = MeasureMath.camera(down)!!
+        assertEquals(1f, pos.y, 1e-5f); assertEquals(0f, pos.x, 1e-5f); assertEquals(0f, pos.z, 1e-5f)
+        assertEquals(-1f, f.y, 1e-5f)
+    }
+
+    @Test fun objectDepthIgnoresStrays() {
+        // the can at 0.4 m, two readings slipped onto the wall at 3 m
+        val d = MeasureMath.objectDepth(listOf(0.41f, 0.39f, 0.40f, 3.1f, 0.42f, 0.40f, 2.9f, 0.38f, 0.41f))!!
+        assertEquals(0.40f, d.meters, 0.011f)
+        assertNull(MeasureMath.objectDepth(listOf(0.4f, 0.4f)))
+        assertTrue(MeasureMath.objectDepth(listOf(0.40f, 0.41f, 0.39f, 0.40f, 0.42f))!!.steady)
+    }
+
+    @Test fun endsOnTheWallBehindDontAgree() {
+        assertTrue(MeasureMath.endsAgree(0.42f, 0.38f, 0.40f))
+        assertFalse(MeasureMath.endsAgree(0.42f, 3.3f, 0.40f))
+    }
+
+    @Test fun aCanHeldUpIsMeasuredOnItsFacingPlane() {
+        // a 20 cm can held 0.5 m in front of a camera looking down -z: its ends sit on the plane z = -0.5
+        val proj = perspective(Math.PI.toFloat() / 2f, 1f, 0.1f, 100f)
+        val (pos, f) = MeasureMath.camera(identity)!!
+        val onPlane = pos + f * 0.5f
+        // at 0.5 m a 90° view spans 1 m over 1000 px: 20 cm is 200 px
+        val ra = MeasureMath.screenRay(500f, 400f, 1000, 1000, identity, proj)!!
+        val rb = MeasureMath.screenRay(500f, 600f, 1000, 1000, identity, proj)!!
+        val a = MeasureMath.rayPlane(ra.first, ra.second, onPlane, f)!!
+        val b = MeasureMath.rayPlane(rb.first, rb.second, onPlane, f)!!
+        assertEquals(0.20f, MeasureMath.distance(a, b), 1e-3f)
+    }
 }

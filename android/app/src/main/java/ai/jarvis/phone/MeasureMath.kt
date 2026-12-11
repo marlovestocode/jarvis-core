@@ -166,6 +166,46 @@ object MeasureMath {
         return FloatArray(16) { (inv[it] / det).toFloat() }
     }
 
+    /** How far in front of the camera a world point is (along the view direction), from the view matrix. */
+    fun depth(view: FloatArray, p: V3): Float = -(view[2] * p.x + view[6] * p.y + view[10] * p.z + view[14])
+
+    /** The camera's position and the unit direction it looks, in world space, from the view matrix. */
+    fun camera(view: FloatArray): Pair<V3, V3>? {
+        val inv = invert(view) ?: return null
+        val f = V3(-inv[8], -inv[9], -inv[10])
+        val len = f.length()
+        if (len < 1e-9f) return null
+        return V3(inv[12], inv[13], inv[14]) to f * (1f / len)
+    }
+
+    fun median(v: List<Float>): Float? {
+        if (v.isEmpty()) return null
+        val s = v.sorted()
+        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2f
+    }
+
+    /**
+     * The object's distance from the camera, from depth readings taken inside it (between its ends, away from the
+     * tips, where a hit can slip past the edge onto the wall behind). The median, so a few strays don't move it;
+     * null with fewer than [min] readings. [steady] says whether the readings agree (the middle half within 15%).
+     */
+    data class Depth(val meters: Float, val steady: Boolean)
+    fun objectDepth(readings: List<Float>, min: Int = 3): Depth? {
+        val r = readings.filter { it > 0.05f && it < 20f }
+        if (r.size < min) return null
+        val m = median(r) ?: return null
+        val s = r.sorted()
+        val q1 = s[s.size / 4]; val q3 = s[(s.size * 3) / 4]
+        return Depth(m, (q3 - q1) / m <= 0.15f)
+    }
+
+    /**
+     * Whether the ends' own 3D hits can be trusted: each lies within 25% of the object's depth. When an end slips onto
+     * the wall or floor behind (a can held up in the air), it fails this and the ends go on the facing plane instead.
+     */
+    fun endsAgree(depthA: Float, depthB: Float, objectDepth: Float): Boolean =
+        abs(depthA - objectDepth) <= 0.25f * objectDepth && abs(depthB - objectDepth) <= 0.25f * objectDepth
+
     /**
      * How sure the reading is, from how each end was found: both on a found surface or the depth map → Good;
      * either from the surface stretched out past what's been seen, or a lone feature point → Rough.
