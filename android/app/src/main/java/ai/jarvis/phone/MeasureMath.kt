@@ -92,6 +92,34 @@ object MeasureMath {
         return at(lo, aSide) to at(hi, bSide)
     }
 
+    /**
+     * Whether ends found by the cut-out can be trusted: not when either touches the frame's edge (the cut-out took
+     * something bigger than the view, like the whole person holding the object, or the object runs out of frame).
+     */
+    fun plausible(a: P2, b: P2, w: Int, h: Int, margin: Float = 0.015f): Boolean {
+        val mx = w * margin; val my = h * margin
+        fun inside(p: P2) = p.x > mx && p.x < w - 1 - mx && p.y > my && p.y < h - 1 - my
+        return inside(a) && inside(b)
+    }
+
+    /** A bank, ID or gift card's long edge (ISO/IEC 7810 ID-1): 85.60 mm. */
+    const val CARD_M = 0.0856f
+
+    /**
+     * The length from a card held beside the object, in the same plane: the object's ends [a]–[b] against the card's
+     * long edge [c1]–[c2] in the same picture. Null when the card line is too short to trust (under [minPx]).
+     */
+    fun byCard(a: P2, b: P2, c1: P2, c2: P2, minPx: Float = 40f): Float? {
+        val card = kotlin.math.hypot(c2.x - c1.x, c2.y - c1.y)
+        if (card < minPx) return null
+        return kotlin.math.hypot(b.x - a.x, b.y - a.y) / card * CARD_M
+    }
+
+    /** View → a picture's normalised coordinates, from where three view corners land: (0,0), (w,0), (0,h). */
+    fun affine(p00: P2, pW0: P2, p0H: P2, w: Int, h: Int): FloatArray =
+        floatArrayOf((pW0.x - p00.x) / w, (p0H.x - p00.x) / h, p00.x, (pW0.y - p00.y) / w, (p0H.y - p00.y) / h, p00.y)
+    fun apply(t: FloatArray, p: P2) = P2(t[0] * p.x + t[1] * p.y + t[2], t[3] * p.x + t[4] * p.y + t[5])
+
     /** Mask pixels → view pixels, when the mask was cut from a copy of the view [scale] times smaller. */
     fun toView(p: P2, scale: Float) = P2((p.x + 0.5f) * scale, (p.y + 0.5f) * scale)
 
@@ -191,7 +219,7 @@ object MeasureMath {
      */
     data class Depth(val meters: Float, val steady: Boolean)
     fun objectDepth(readings: List<Float>, min: Int = 3): Depth? {
-        val r = readings.filter { it > 0.05f && it < 20f }
+        val r = readings.filter { it > 0.08f && it < 4f }   // hand-held measuring; past this ARCore's scale has gone wrong (seen at 7 to 50 m)
         if (r.size < min) return null
         val m = median(r) ?: return null
         val s = r.sorted()

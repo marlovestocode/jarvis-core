@@ -112,6 +112,10 @@ class MeasureActivity : ComponentActivity() {
     var meters by mutableStateOf<Float?>(null); private set
     var sure by mutableStateOf(true); private set
     var from by mutableStateOf<Float?>(null); private set
+    /** Card mode: the length comes from a card's long edge ([c1]–[c2], 85.6 mm) held beside the object. No depth needed. */
+    var card by mutableStateOf(false); private set
+    var c1 by mutableStateOf<P2?>(null); private set
+    var c2 by mutableStateOf<P2?>(null); private set
 
     private var session: Session? = null
     private var installAsked = false
@@ -210,7 +214,7 @@ class MeasureActivity : ComponentActivity() {
 
     /** Back to the moving view. */
     fun retake() {
-        a = null; b = null; meters = null; problem = null
+        a = null; b = null; meters = null; problem = null; c1 = null; c2 = null
         renderer.frozen = false
         stage = if (stage == Stage.NoAr) Stage.NoAr else Stage.Live
     }
@@ -221,10 +225,18 @@ class MeasureActivity : ComponentActivity() {
         problem = "Tap one end of the object, then the other."
     }
 
+    /** Card mode on: a second line to drag onto the card's long edge; off: back to depth. */
+    fun toggleCard(viewW: Float, viewH: Float) {
+        card = !card
+        if (card && (c1 == null || c2 == null)) { c1 = P2(viewW * 0.3f, viewH * 0.78f); c2 = P2(viewW * 0.7f, viewH * 0.78f) }
+        remeasure()
+    }
+
     /** A tap on the frozen frame: sets an end that's missing, or moves the nearer end there. */
     fun tapAt(p: P2) {
         if (stage != Stage.Result) return
         val ea = a; val eb = b
+        if (card && ea != null && eb != null) { val k = nearest(p, Float.MAX_VALUE); if (k != 0) { drag(k, p); remeasure() }; return }
         when {
             ea == null -> { a = p; problem = "Now tap the other end." }
             eb == null -> { b = p; remeasure() }
@@ -234,12 +246,16 @@ class MeasureActivity : ComponentActivity() {
     }
 
     /** Dragging an end: which one is grabbed (the nearer, within reach), then where it goes. */
-    fun grab(p: P2, reach: Float): Int {
-        val ea = a ?: return 0; val eb = b ?: return 0
-        val da = hypot(p.x - ea.x, p.y - ea.y); val db = hypot(p.x - eb.x, p.y - eb.y)
-        return when { da <= db && da <= reach -> 1; db < da && db <= reach -> 2; else -> 0 }
+    fun grab(p: P2, reach: Float): Int = nearest(p, reach)
+    fun drag(which: Int, p: P2) { when (which) { 1 -> a = p; 2 -> b = p; 3 -> c1 = p; 4 -> c2 = p } }
+
+    /** Which handle is nearest [p] within [reach]: 1, 2 the object's ends; 3, 4 the card's (card mode); 0 none. */
+    private fun nearest(p: P2, reach: Float): Int {
+        val hs = listOf(a, b, if (card) c1 else null, if (card) c2 else null)
+        var best = 0; var bd = reach
+        for ((i, h) in hs.withIndex()) if (h != null) { val d = hypot(p.x - h.x, p.y - h.y); if (d <= bd) { bd = d; best = i + 1 } }
+        return best
     }
-    fun drag(which: Int, p: P2) { if (which == 1) a = p else if (which == 2) b = p }
 
     private fun findEnds(small: Bitmap, scale: Float) {
         val seg = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundConfidenceMask().build())
@@ -253,7 +269,9 @@ class MeasureActivity : ComponentActivity() {
                 }
                 if (stage != Stage.Finding) return@addOnSuccessListener
                 stage = Stage.Result
-                if (ends == null) { problem = "I couldn't pick out the object. Tap one end of it, then the other."; return@addOnSuccessListener }
+                if (ends == null || !MeasureMath.plausible(ends.first, ends.second, small.width, small.height)) {
+                    problem = "I couldn't pick out the object on its own. Tap one end of it, then the other."; return@addOnSuccessListener
+                }
                 a = MeasureMath.toView(ends.first, scale); b = MeasureMath.toView(ends.second, scale)
                 remeasure()
             }
@@ -269,14 +287,22 @@ class MeasureActivity : ComponentActivity() {
     /** Finds both ends in 3D on the frozen frame and shows the straight-line length between them. */
     fun remeasure() {
         val ea = a ?: return; val eb = b ?: return
+        if (card) {
+            val k1 = c1; val k2 = c2
+            val m = if (k1 != null && k2 != null) MeasureMath.byCard(ea, eb, k1, k2) else null
+            meters = m; sure = true; from = null
+            problem = if (m == null) "Drag the white line onto the card's long edge." else null
+            if (m != null) Feel.cue(Cue.Check)
+            return
+        }
         val view = gl ?: return
         view.queueEvent {
             val r = renderer.measure(ea, eb)
             runOnUiThread {
-                if (a != ea || b != eb) return@runOnUiThread   // moved again meanwhile
+                if (a != ea || b != eb || card) return@runOnUiThread   // moved again meanwhile, or card mode took over
                 if (r == null) {
                     meters = null
-                    problem = if (depthOn) "I couldn't judge how far away it is. Hold it still, move the phone side to side a little, then retake."
+                    problem = if (depthOn) "I couldn't judge how far away it is. Tap Use a card and hold a card beside it, or retake after moving the phone side to side for 2 to 3 seconds."
                         else "This phone can't judge depth on something held up. Set it on a table or the floor, then retake."
                     return@runOnUiThread
                 }
@@ -311,6 +337,16 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
     private var w = 0
     private var h = 0
     private var frame: Frame? = null
+    /** A copy of ARCore's depth map (millimetres, rows of [w]). ARCore hands the map out only briefly per frame. */
+    private class DepthCopy(val w: Int, val h: Int, val mm: ShortArray)
+    private var depthLive: DepthCopy? = null
+    // fixed at the shutter, so every re-measure of the frozen frame reads the same numbers
+    private var depthShot: DepthCopy? = null
+    private var toPicture: FloatArray? = null
+    private val shotView = FloatArray(16)
+    private val shotProj = FloatArray(16)
+    private var shotTracking = false
+    private var depthTick = 0
     private var tick = 0
     private var lastWords: String? = "start"
     private val quad: FloatBuffer = direct(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
@@ -343,8 +379,41 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         if (f.hasDisplayGeometryChanged() || !frozen) f.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, uv)
         if (f.timestamp == 0L) return
         draw()
-        if (!frozen) coach(s, f.camera)
-        if (snap) { snap = false; frozen = true; readBack() }
+        if (!frozen) {
+            coach(s, f.camera)
+            if (depthOn && depthTick++ % 4 == 0) copyDepth(f)?.let { depthLive = it }
+        }
+        if (snap) { snap = false; frozen = true; keepShot(f); readBack() }
+    }
+
+    /** At the shutter: the depth map (this frame's, else the last live one), the camera, and view → picture mapping. */
+    private fun keepShot(f: Frame) {
+        depthShot = copyDepth(f) ?: depthLive
+        val cam = f.camera
+        shotTracking = cam.trackingState == TrackingState.TRACKING
+        cam.getViewMatrix(shotView, 0); cam.getProjectionMatrix(shotProj, 0, 0.05f, 100f)
+        toPicture = try {
+            val v = floatArrayOf(0f, 0f, w.toFloat(), 0f, 0f, h.toFloat())
+            val n = FloatArray(6)
+            f.transformCoordinates2d(Coordinates2d.VIEW, v, Coordinates2d.IMAGE_NORMALIZED, n)
+            MeasureMath.affine(P2(n[0], n[1]), P2(n[2], n[3]), P2(n[4], n[5]), w, h)
+        } catch (e: Exception) { null }
+    }
+
+    private fun copyDepth(f: Frame): DepthCopy? {
+        val img = try { f.acquireDepthImage16Bits() } catch (e: Exception) { return null }
+        try {
+            val plane = img.planes[0]
+            val buf = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
+            val dw = img.width; val dh = img.height
+            val out = ShortArray(dw * dh)
+            for (y in 0 until dh) for (x in 0 until dw) out[y * dw + x] = buf.getShort(y * plane.rowStride + x * plane.pixelStride)
+            return DepthCopy(dw, dh, out)
+        } catch (e: Exception) {
+            return null
+        } finally {
+            img.close()
+        }
     }
 
     private fun draw() {
@@ -403,15 +472,12 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
      * ends go on the plane facing the camera at the object's distance.
      */
     fun measure(a: P2, b: P2): Reading? {
-        val f = frame ?: return null
-        val cam = f.camera
-        if (cam.trackingState != TrackingState.TRACKING) return null
-        val view = FloatArray(16); val proj = FloatArray(16)
-        cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 100f)
+        if (frame == null || !shotTracking) return null
+        val view = shotView; val proj = shotProj
         val inside = (0 until 11).map { i -> val t = 0.1f + 0.8f * i / 10f; P2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) }
         // the depth map first (a reading for nearly every pixel, held objects too); hit tests where it has none
         val readings = ArrayList<Float>()
-        val mapped = depthMap(f, inside)
+        val mapped = depthMap(inside)
         for ((i, p) in inside.withIndex()) {
             val d = mapped.getOrNull(i)
             if (d != null && d > 0f) { readings += d; continue }
@@ -422,7 +488,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         val ha = locate(a); val hb = locate(b)
         // numbers only (no image), for tuning over adb logcat -s JarvisMeasure
         android.util.Log.i("JarvisMeasure", "view ${w}x$h ends (${a.x.toInt()},${a.y.toInt()})-(${b.x.toInt()},${b.y.toInt()}) px=${hypot(b.x - a.x, b.y - a.y).toInt()} " +
-            "map=${mapped.count { it > 0f }}/${mapped.size} readings=$readings obj=$obj " +
+            "map=${mapped.count { it > 0f }}/${mapped.size} depth=${depthShot?.let { "${it.w}x${it.h}" }} readings=$readings obj=$obj " +
             "endA=${ha?.second}@${ha?.let { MeasureMath.depth(view, it.first) }} endB=${hb?.second}@${hb?.let { MeasureMath.depth(view, it.first) }}")
         if (ha != null && hb != null && (obj == null || MeasureMath.endsAgree(MeasureMath.depth(view, ha.first), MeasureMath.depth(view, hb.first), obj.meters)))
             return Reading(MeasureMath.distance(ha.first, hb.first), MeasureMath.sure(ha.second, hb.second), obj?.meters ?: MeasureMath.depth(view, ha.first))
@@ -440,40 +506,29 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
      * ARCore's depth map at each screen point, in metres along the view (0 where it has no reading). Empty when the
      * phone has no depth or this frame has none yet. The map is the device's own, computed on the phone.
      */
-    private fun depthMap(f: Frame, pts: List<P2>): FloatArray {
-        val img = try { f.acquireDepthImage16Bits() } catch (e: Exception) { return FloatArray(0) }
-        try {
-            val plane = img.planes[0]
-            val buf = plane.buffer.order(ByteOrder.nativeOrder())
-            val dw = img.width; val dh = img.height
-            val view = FloatArray(pts.size * 2) { if (it % 2 == 0) pts[it / 2].x else pts[it / 2].y }
-            val norm = FloatArray(view.size)
-            f.transformCoordinates2d(Coordinates2d.VIEW, view, Coordinates2d.IMAGE_NORMALIZED, norm)
-            return FloatArray(pts.size) { i ->
-                val cx = (norm[2 * i] * dw).toInt(); val cy = (norm[2 * i + 1] * dh).toInt()
-                // the middle reading of a 5x5 patch, so one bad pixel doesn't decide it
-                val near = ArrayList<Float>(25)
-                for (dy in -2..2) for (dx in -2..2) {
-                    val x = cx + dx; val y = cy + dy
-                    if (x !in 0 until dw || y !in 0 until dh) continue
-                    val mm = buf.getShort(y * plane.rowStride + x * plane.pixelStride).toInt() and 0xFFFF
-                    if (mm > 0) near += mm / 1000f
-                }
-                MeasureMath.median(near) ?: 0f
+    private fun depthMap(pts: List<P2>): FloatArray {
+        val d = depthShot ?: return FloatArray(0)
+        val t = toPicture ?: return FloatArray(0)
+        return FloatArray(pts.size) { i ->
+            val n = MeasureMath.apply(t, pts[i])
+            val cx = (n.x * d.w).toInt(); val cy = (n.y * d.h).toInt()
+            // the middle reading of a 5x5 patch, so one bad pixel doesn't decide it
+            val near = ArrayList<Float>(25)
+            for (dy in -2..2) for (dx in -2..2) {
+                val x = cx + dx; val y = cy + dy
+                if (x !in 0 until d.w || y !in 0 until d.h) continue
+                val mm = d.mm[y * d.w + x].toInt() and 0xFFFF
+                if (mm > 0) near += mm / 1000f
             }
-        } catch (e: Exception) {
-            return FloatArray(0)
-        } finally {
-            img.close()
+            MeasureMath.median(near) ?: 0f
         }
     }
 
     /** [inside]: a reading on the object itself, so any feature point counts and the surface is never stretched out. */
     fun locate(p: P2, inside: Boolean = false): Pair<V3, MeasureMath.Hit>? {
         val f = frame ?: return null
-        val cam = f.camera
-        if (cam.trackingState != TrackingState.TRACKING) return null
-        val hits = try { f.hitTest(p.x, p.y) } catch (e: Exception) { return null }
+        if (!shotTracking) return null
+        val hits = try { f.hitTest(p.x, p.y) } catch (e: Exception) { emptyList() }
         for (hit in hits) {
             val t = hit.trackable
             val pose = hit.hitPose
@@ -489,9 +544,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         val plane = s.getAllTrackables(Plane::class.java)
             .filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }
             .maxByOrNull { it.extentX * it.extentZ } ?: return null
-        val view = FloatArray(16); val proj = FloatArray(16)
-        cam.getViewMatrix(view, 0); cam.getProjectionMatrix(proj, 0, 0.05f, 100f)
-        val (o, d) = MeasureMath.screenRay(p.x, p.y, w, h, view, proj) ?: return null
+        val (o, d) = MeasureMath.screenRay(p.x, p.y, w, h, shotView, shotProj) ?: return null
         val c = plane.centerPose
         val n = c.yAxis
         val on = MeasureMath.rayPlane(o, d, V3(c.tx(), c.ty(), c.tz()), V3(n[0], n[1], n[2])) ?: return null
@@ -560,17 +613,24 @@ private fun MeasureScreen(m: MeasureActivity) {
                 val big = meters != null && m.problem == null && m.stage == S.Result
                 Text(body, Modifier.padding(top = 4.dp), style = TextStyle(fontSize = if (big) 26.sp else 15.5.sp, lineHeight = if (big) 32.sp else 22.sp,
                     color = p.ink, fontWeight = if (big) FontWeight.SemiBold else FontWeight.Normal))
-                if (big && !m.sure) Text("The depth readings were uneven, so this may be off by a few cm. Hold still and move the phone a little longer before the shot.",
+                if (big && !m.sure && !m.card) Text("The depth readings were uneven, so this may be off by a few cm. Hold still and move the phone a little longer before the shot.",
                     Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut))
                 val away = m.from
-                if (big && away != null) Text("Measured from ${MeasureMath.words(away).substringAfter("· ")} away.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
-                if (m.stage == S.Result && m.problem == null) Text("Drag an end, or tap where it should be.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
+                if (big && away != null && !m.card) Text("Measured from ${MeasureMath.words(away).substringAfter("· ")} away.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
+                if (m.stage == S.Result && m.card) Text("Hold a bank or ID card flat beside the object, then drag the white line onto its long edge.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut))
+                else if (m.stage == S.Result && m.problem == null) Text("Drag an end, or tap where it should be. For close-up things, Use a card is the most accurate.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
             }
             when (m.stage) {
                 S.Live, S.Finding, S.Starting -> Shutter(m)
-                S.Result -> Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Pill("Retake", Modifier.weight(1f), m::retake)
-                    Pill("Tap the ends", Modifier.weight(1f), m::tapEnds)
+                S.Result -> {
+                    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+                    val dens = androidx.compose.ui.platform.LocalDensity.current
+                    val vw = with(dens) { cfg.screenWidthDp.dp.toPx() }; val vh = with(dens) { cfg.screenHeightDp.dp.toPx() }
+                    Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Retake", Modifier.weight(1f), m::retake)
+                        Pill("Tap ends", Modifier.weight(1f), m::tapEnds)
+                        Pill(if (m.card) "No card" else "Use a card", Modifier.weight(1f)) { m.toggleCard(vw, vh) }
+                    }
                 }
                 S.NoAr -> Pill("Close", Modifier.padding(horizontal = 14.dp).fillMaxWidth(), m::close)
             }
@@ -625,6 +685,18 @@ private fun Ends(m: MeasureActivity) {
             drawCircle(p.accent.copy(alpha = if (held == i + 1) 0.35f else 0.2f), radius = ring + 10.dp.toPx(), center = c)
             drawCircle(Color.White, radius = ring, center = c, style = Stroke(2.dp.toPx()))
             drawCircle(p.accent, radius = 4.dp.toPx(), center = c)
+        }
+        val k1 = m.c1; val k2 = m.c2
+        if (m.card && k1 != null && k2 != null) {
+            drawLine(Color.Black.copy(alpha = 0.5f), Offset(k1.x, k1.y), Offset(k2.x, k2.y), strokeWidth = 5.dp.toPx())
+            drawLine(Color.White, Offset(k1.x, k1.y), Offset(k2.x, k2.y), strokeWidth = 2.5.dp.toPx())
+            for ((i, e) in listOf(k1, k2).withIndex()) {
+                val c = Offset(e.x, e.y)
+                drawCircle(Color.White.copy(alpha = if (held == i + 3) 0.35f else 0.18f), radius = ring + 10.dp.toPx(), center = c)
+                drawCircle(Color.White, radius = ring, center = c, style = Stroke(2.dp.toPx()))
+            }
+            val t = tm.measure("card 3.37 in", TextStyle(fontSize = 13.sp, color = Color.White), maxLines = 1)
+            drawText(t, topLeft = Offset((k1.x + k2.x) / 2f - t.size.width / 2f, minOf(k1.y, k2.y) - ring - t.size.height - 6.dp.toPx()))
         }
         val meters = m.meters
         if (a != null && b != null && meters != null) {

@@ -159,4 +159,32 @@ class MeasureMathTest {
         val b = MeasureMath.rayPlane(rb.first, rb.second, onPlane, f)!!
         assertEquals(0.20f, MeasureMath.distance(a, b), 1e-3f)
     }
+
+    @Test fun cutOutRunningOffTheFrameIsNotTrusted() {
+        // the log from the phone: ends at the very bottom and top of a 360x780 cut-out
+        assertFalse(MeasureMath.plausible(P2(95f, 779f), P2(97f, 0f), 360, 780))
+        assertFalse(MeasureMath.plausible(P2(0f, 300f), P2(200f, 400f), 360, 780))
+        assertTrue(MeasureMath.plausible(P2(150f, 250f), P2(160f, 520f), 360, 780))
+    }
+
+    @Test fun cardGivesTheLengthByRatio() {
+        // the card's 85.6 mm edge spans 300 px; the object spans 543 px → 155 mm (6.1 in)
+        val m = MeasureMath.byCard(P2(100f, 200f), P2(100f, 743f), P2(400f, 300f), P2(400f, 600f))!!
+        assertEquals(0.1549f, m, 0.0005f)
+        assertEquals("6.1 in · 15.5 cm", MeasureMath.words(m))
+        assertNull("a card line a few pixels long can't be trusted", MeasureMath.byCard(P2(0f, 0f), P2(100f, 0f), P2(0f, 0f), P2(10f, 0f)))
+    }
+
+    @Test fun affineMapsViewToPicture() {
+        // a portrait view mapped onto a landscape picture turned 90°: x→y, y→1-x
+        val t = MeasureMath.affine(P2(0f, 1f), P2(0f, 0f), P2(1f, 1f), 1000, 2000)
+        val q = MeasureMath.apply(t, P2(500f, 1000f))
+        assertEquals(0.5f, q.x, 1e-5f); assertEquals(0.5f, q.y, 1e-5f)
+        val r = MeasureMath.apply(t, P2(1000f, 0f))
+        assertEquals(0f, r.x, 1e-5f); assertEquals(0f, r.y, 1e-5f)
+    }
+
+    @Test fun impossibleDepthsAreDropped() {
+        assertNull(MeasureMath.objectDepth(listOf(30.85f, 30.86f, 30.87f, 48.4f, 49.3f)))
+    }
 }
