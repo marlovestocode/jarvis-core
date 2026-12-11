@@ -10,6 +10,7 @@
     <!-- Look (Look.kt): the live camera, asked for the first time it opens -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
     <!-- AlertWatch: the background alert check keeps its schedule after the phone restarts -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the trip globe shows where the phone is, on the phone only, while that screen is open -->
@@ -87,6 +88,18 @@
             android:theme="@style/Theme.Jarvis"
             android:screenOrientation="portrait"
             android:configChanges="screenSize|screenLayout|keyboardHidden|uiMode|density" />
+        <!-- Measure (Measure.kt): the length of an object, end to end, with ARCore and ML Kit's cut-out, both on the phone. -->
+        <activity
+            android:name=".MeasureActivity"
+            android:exported="false"
+            android:label="Measure"
+            android:theme="@style/Theme.Jarvis"
+            android:screenOrientation="portrait"
+            android:configChanges="screenSize|screenLayout|keyboardHidden|uiMode|density" />
+        <!-- ARCore is optional: the app installs and runs without it; only Measure needs it -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+        <!-- the on-device cut-out model comes down with the app install from Google Play services, not on first use -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="subject_segment" />
         <!-- screen reading (ScreenRead.kt): as the digital assistant app, the side key opens the line with what was on screen.
              Android hands it over only on that summon; nothing is read otherwise. -->
         <service

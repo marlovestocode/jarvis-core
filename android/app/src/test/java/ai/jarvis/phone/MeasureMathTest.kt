@@ -1,0 +1,122 @@
+package ai.jarvis.phone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.tan
+
+class MeasureMathTest {
+    @Test fun distanceIsStraightLine() {
+        assertEquals(0.5f, MeasureMath.distance(V3(0f, 0f, 0f), V3(0.3f, 0.4f, 0f)), 1e-6f)
+    }
+
+    @Test fun shortLengthsInInchesAndCm() {
+        assertEquals("7.3 in · 18.5 cm", MeasureMath.words(0.185f))
+        assertEquals("7.3 inches, 18.5 centimetres", MeasureMath.spoken(0.185f))
+    }
+
+    @Test fun longLengthsInFeetAndInchesAndMetres() {
+        assertEquals("3 ft 4.5 in · 1.03 m", MeasureMath.words(1.03f))   // 40.55 in → 3 ft 4.5 in
+        assertEquals("1 ft 0 in · 30.5 cm", MeasureMath.words(0.305f))
+        assertEquals("3 feet 4.5 inches, 1.03 metres", MeasureMath.spoken(1.03f))
+    }
+
+    @Test fun roundingUpToAFootCarries() {
+        // 23.9 in rounds to 24 in → 2 ft 0 in, never "1 ft 12 in"
+        assertEquals("2 ft 0 in · 60.7 cm", MeasureMath.words(23.9f * 0.0254f))
+    }
+
+    private fun mask(w: Int, h: Int, on: (Int, Int) -> Boolean) = FloatArray(w * h) { if (on(it % w, it / w)) 1f else 0f }
+
+    @Test fun endsOfALevelBar() {
+        val m = mask(100, 40) { x, y -> x in 10..89 && y in 18..21 }
+        val (a, b) = MeasureMath.ends(m, 100, 40)!!
+        val xs = listOf(a.x, b.x).sorted()
+        assertEquals(10f, xs[0], 0.01f); assertEquals(89f, xs[1], 0.01f)
+        assertTrue(a.y in 18f..21f && b.y in 18f..21f)
+    }
+
+    @Test fun endsOfATiltedBarAreItsTips() {
+        // a 3 px thick bar from (10,10) to (80,80)
+        val m = mask(100, 100) { x, y -> abs(x - y) <= 1 && x in 10..80 }
+        val (a, b) = MeasureMath.ends(m, 100, 100)!!
+        val pts = listOf(a, b).sortedBy { it.x }
+        assertEquals(10f, pts[0].x, 1.5f); assertEquals(10f, pts[0].y, 1.5f)
+        assertEquals(80f, pts[1].x, 1.5f); assertEquals(80f, pts[1].y, 1.5f)
+    }
+
+    @Test fun roundTipGivesItsMiddle() {
+        // a vertical pill: the tips are the centre top and centre bottom, not the corners
+        val m = mask(60, 120) { x, y -> val dx = x - 30; (y in 25..95 && abs(dx) <= 10) || (dx * dx + (y - 25) * (y - 25) <= 100) || (dx * dx + (y - 95) * (y - 95) <= 100) }
+        val (a, b) = MeasureMath.ends(m, 60, 120)!!
+        val pts = listOf(a, b).sortedBy { it.y }
+        assertEquals(30f, pts[0].x, 1.01f); assertEquals(15f, pts[0].y, 1.01f)
+        assertEquals(30f, pts[1].x, 1.01f); assertEquals(105f, pts[1].y, 1.01f)
+    }
+
+    @Test fun tooLittleObjectIsNoAnswer() {
+        assertNull(MeasureMath.ends(FloatArray(100 * 100), 100, 100))
+        assertNull(MeasureMath.ends(mask(100, 100) { x, y -> x == 5 && y == 5 }, 100, 100))
+    }
+
+    @Test fun maskToViewScalesFromPixelCentres() {
+        assertEquals(P2(5f, 15f), MeasureMath.toView(P2(0f, 1f), 10f))
+    }
+
+    @Test fun rayMeetsTheFloor() {
+        val hit = MeasureMath.rayPlane(V3(0f, 1.5f, 0f), V3(0f, -1f, -1f) * (1f / 1.41421356f), V3(0f, 0f, 0f), V3(0f, 1f, 0f))!!
+        assertEquals(0f, hit.y, 1e-5f); assertEquals(-1.5f, hit.z, 1e-5f)
+        assertNull("looking up never meets the floor", MeasureMath.rayPlane(V3(0f, 1.5f, 0f), V3(0f, 1f, 0f), V3(0f, 0f, 0f), V3(0f, 1f, 0f)))
+        assertNull("parallel", MeasureMath.rayPlane(V3(0f, 1.5f, 0f), V3(1f, 0f, 0f), V3(0f, 0f, 0f), V3(0f, 1f, 0f)))
+    }
+
+    @Test fun inverseUndoesTheMatrix() {
+        val m = floatArrayOf(2f, 0f, 0f, 0f, 0f, 3f, 0f, 0f, 0f, 0f, 4f, 0f, 1f, 2f, 3f, 1f)
+        val i = MeasureMath.invert(m)!!
+        val id = MeasureMath.mul(m, i)
+        for (k in 0 until 16) assertEquals(if (k % 5 == 0) 1f else 0f, id[k], 1e-5f)
+        assertNull(MeasureMath.invert(FloatArray(16)))
+    }
+
+    // a camera at the origin looking down -z (OpenGL), 90° vertical field of view, square view
+    private fun perspective(fovY: Float, aspect: Float, near: Float, far: Float): FloatArray {
+        val f = 1f / tan(fovY / 2f)
+        return floatArrayOf(f / aspect, 0f, 0f, 0f, 0f, f, 0f, 0f, 0f, 0f, (far + near) / (near - far), -1f, 0f, 0f, 2f * far * near / (near - far), 0f)
+    }
+    private val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+
+    @Test fun centreOfTheScreenLooksStraightAhead() {
+        val (o, d) = MeasureMath.screenRay(500f, 500f, 1000, 1000, identity, perspective(Math.PI.toFloat() / 2f, 1f, 0.1f, 100f))!!
+        assertEquals(0f, d.x, 1e-4f); assertEquals(0f, d.y, 1e-4f); assertEquals(-1f, d.z, 1e-4f)
+        assertEquals(-0.1f, o.z, 1e-4f)
+    }
+
+    @Test fun topEdgeIsFortyFiveDegreesUp() {
+        val (_, d) = MeasureMath.screenRay(500f, 0f, 1000, 1000, identity, perspective(Math.PI.toFloat() / 2f, 1f, 0.1f, 100f))!!
+        assertEquals(0f, d.x, 1e-4f); assertEquals(d.y, -d.z, 1e-4f); assertTrue(d.y > 0f)
+    }
+
+    @Test fun twoScreenPointsOnAFloorGiveTheirTrueDistance() {
+        // camera 1 m above the floor looking straight down: view = rotate -90° about x, then move up
+        // world→view: a point (x, y, z) in the world is at (x, -z, y - 1)... built here as the matrix
+        val view = floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, -1f, 1f)
+        val proj = perspective(Math.PI.toFloat() / 2f, 1f, 0.1f, 100f)
+        // at 1 m with a 90° view, the 1000 px screen spans 2 m of floor: 250 px apart = 0.5 m
+        val ra = MeasureMath.screenRay(375f, 500f, 1000, 1000, view, proj)!!
+        val rb = MeasureMath.screenRay(625f, 500f, 1000, 1000, view, proj)!!
+        val a = MeasureMath.rayPlane(ra.first, ra.second, V3(0f, 0f, 0f), V3(0f, 1f, 0f))
+        val b = MeasureMath.rayPlane(rb.first, rb.second, V3(0f, 0f, 0f), V3(0f, 1f, 0f))
+        assertNotNull(a); assertNotNull(b)
+        assertEquals(0.5f, MeasureMath.distance(a!!, b!!), 1e-3f)
+    }
+
+    @Test fun onlySurfaceAndDepthHitsCountAsSure() {
+        assertTrue(MeasureMath.sure(MeasureMath.Hit.Surface, MeasureMath.Hit.Depth))
+        assertFalse(MeasureMath.sure(MeasureMath.Hit.Surface, MeasureMath.Hit.Extended))
+        assertFalse(MeasureMath.sure(MeasureMath.Hit.Point, MeasureMath.Hit.Depth))
+    }
+}

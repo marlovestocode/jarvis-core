@@ -1,0 +1,176 @@
+package ai.jarvis.phone
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// The math behind Measure (Measure.kt), kept free of Android and ARCore so the JVM tests can check it.
+// Lengths are metres (ARCore's unit); screen points are view pixels with y down.
+
+data class V3(val x: Float, val y: Float, val z: Float) {
+    operator fun minus(o: V3) = V3(x - o.x, y - o.y, z - o.z)
+    operator fun plus(o: V3) = V3(x + o.x, y + o.y, z + o.z)
+    operator fun times(k: Float) = V3(x * k, y * k, z * k)
+    infix fun dot(o: V3) = x * o.x + y * o.y + z * o.z
+    fun length() = sqrt(this dot this)
+}
+
+data class P2(val x: Float, val y: Float)
+
+object MeasureMath {
+    fun distance(a: V3, b: V3): Float = (a - b).length()
+
+    /**
+     * A length as he'd say it: inches under a foot ("7.3 in · 18.5 cm"), feet and inches past that
+     * ("3 ft 4.5 in · 1.02 m"). Halves of an inch are as fine as the camera can honestly tell.
+     */
+    fun words(m: Float): String {
+        val inches = m / 0.0254f
+        val cm = m * 100f
+        val metric = if (cm < 100f) "${one(cm)} cm" else "${two(m)} m"
+        if (inches < 12f) return "${one(inches)} in · $metric"
+        var ft = (inches / 12f).toInt()
+        var rest = ((inches - ft * 12f) * 2f).roundToInt() / 2f
+        if (rest >= 12f) { ft += 1; rest = 0f }
+        val inPart = if (rest == rest.toInt().toFloat()) rest.toInt().toString() else rest.toString()
+        return "$ft ft $inPart in · $metric"
+    }
+
+    /** The same length for a screen reader and for Jarvis: "7.3 inches, 18.5 centimetres". */
+    fun spoken(m: Float): String {
+        val inches = m / 0.0254f
+        return if (inches < 12f) "${one(inches)} inches, ${one(m * 100f)} centimetres"
+        else words(m).replace(" ft ", " feet ").replace(" in · ", " inches, ").replace(" cm", " centimetres").replace(" m", " metres")
+    }
+
+    private fun one(v: Float) = ((v * 10f).roundToInt() / 10f).toString()
+    private fun two(v: Float) = String.format(java.util.Locale.US, "%.2f", v)
+
+    /**
+     * The object's two ends from a cut-out mask (one confidence per pixel, rows top to bottom, [w] wide): the two
+     * points of the object farthest apart along its long axis. The long axis is the main direction of the object's
+     * pixels; the end points sit at the object's least and greatest reach along it, beside the axis where the object's
+     * pixels there are closest to it, so a round tip gives its middle, not a corner.
+     * Null when there's too little object to tell (under [minShare] of the frame). Points are in mask pixels.
+     */
+    fun ends(mask: FloatArray, w: Int, h: Int, threshold: Float = 0.5f, minShare: Float = 0.002f): Pair<P2, P2>? {
+        if (w <= 0 || h <= 0 || mask.size < w * h) return null
+        var n = 0; var sx = 0.0; var sy = 0.0
+        for (y in 0 until h) for (x in 0 until w) if (mask[y * w + x] >= threshold) { n++; sx += x; sy += y }
+        if (n < maxOf(8, (w * h * minShare).toInt())) return null
+        val mx = sx / n; val my = sy / n
+        var cxx = 0.0; var cyy = 0.0; var cxy = 0.0
+        for (y in 0 until h) for (x in 0 until w) if (mask[y * w + x] >= threshold) {
+            val dx = x - mx; val dy = y - my
+            cxx += dx * dx; cyy += dy * dy; cxy += dx * dy
+        }
+        // the direction of most spread: the main eigenvector of the 2x2 covariance
+        val angle = 0.5 * atan2(2 * cxy, cxx - cyy)
+        val ux = cos(angle); val uy = sin(angle)
+        var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
+        for (y in 0 until h) for (x in 0 until w) if (mask[y * w + x] >= threshold) {
+            val t = (x - mx) * ux + (y - my) * uy
+            if (t < lo) lo = t
+            if (t > hi) hi = t
+        }
+        // among the pixels near each extreme, the one closest to the axis sets how far off the axis the tip sits;
+        // the tip itself is at the extreme's full reach
+        val band = maxOf(1.5, (hi - lo) * 0.02)
+        var aOff = Double.MAX_VALUE; var aSide = 0.0
+        var bOff = Double.MAX_VALUE; var bSide = 0.0
+        for (y in 0 until h) for (x in 0 until w) if (mask[y * w + x] >= threshold) {
+            val dx = x - mx; val dy = y - my
+            val t = dx * ux + dy * uy
+            val side = -dx * uy + dy * ux
+            if (t <= lo + band && abs(side) < aOff) { aOff = abs(side); aSide = side }
+            if (t >= hi - band && abs(side) < bOff) { bOff = abs(side); bSide = side }
+        }
+        fun at(t: Double, side: Double) = P2((mx + t * ux - side * uy).toFloat(), (my + t * uy + side * ux).toFloat())
+        return at(lo, aSide) to at(hi, bSide)
+    }
+
+    /** Mask pixels → view pixels, when the mask was cut from a copy of the view [scale] times smaller. */
+    fun toView(p: P2, scale: Float) = P2((p.x + 0.5f) * scale, (p.y + 0.5f) * scale)
+
+    /** Where a ray from [origin] along [dir] meets the plane through [onPlane] facing [normal]; null when parallel or behind. */
+    fun rayPlane(origin: V3, dir: V3, onPlane: V3, normal: V3): V3? {
+        val d = dir dot normal
+        if (abs(d) < 1e-6f) return null
+        val t = ((onPlane - origin) dot normal) / d
+        if (t <= 0f) return null
+        return origin + dir * t
+    }
+
+    /**
+     * The ray through a screen point, from the camera's view and projection matrices (column-major, as OpenGL and
+     * ARCore give them). Returns the point on the near plane and the unit direction into the scene.
+     */
+    fun screenRay(x: Float, y: Float, viewW: Int, viewH: Int, view: FloatArray, proj: FloatArray): Pair<V3, V3>? {
+        val vp = mul(proj, view)
+        val inv = invert(vp) ?: return null
+        val nx = 2f * x / viewW - 1f
+        val ny = 1f - 2f * y / viewH
+        val near = unproject(inv, nx, ny, -1f) ?: return null
+        val far = unproject(inv, nx, ny, 1f) ?: return null
+        val d = far - near
+        val len = d.length()
+        if (len < 1e-9f) return null
+        return near to d * (1f / len)
+    }
+
+    private fun unproject(inv: FloatArray, x: Float, y: Float, z: Float): V3? {
+        val rx = inv[0] * x + inv[4] * y + inv[8] * z + inv[12]
+        val ry = inv[1] * x + inv[5] * y + inv[9] * z + inv[13]
+        val rz = inv[2] * x + inv[6] * y + inv[10] * z + inv[14]
+        val rw = inv[3] * x + inv[7] * y + inv[11] * z + inv[15]
+        if (abs(rw) < 1e-12f) return null
+        return V3(rx / rw, ry / rw, rz / rw)
+    }
+
+    /** a × b for column-major 4x4 matrices. */
+    fun mul(a: FloatArray, b: FloatArray): FloatArray {
+        val r = FloatArray(16)
+        for (c in 0 until 4) for (row in 0 until 4) {
+            var s = 0f
+            for (k in 0 until 4) s += a[k * 4 + row] * b[c * 4 + k]
+            r[c * 4 + row] = s
+        }
+        return r
+    }
+
+    /** The inverse of a 4x4 matrix (either layout; the inverse keeps it), or null when it has none. */
+    fun invert(m: FloatArray): FloatArray? {
+        val a = DoubleArray(16) { m[it].toDouble() }
+        val inv = DoubleArray(16)
+        inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10]
+        inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10]
+        inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9]
+        inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9]
+        inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10]
+        inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10]
+        inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9]
+        inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9]
+        inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6]
+        inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6]
+        inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5]
+        inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5]
+        inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6]
+        inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6]
+        inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5]
+        inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5]
+        val det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12]
+        if (abs(det) < 1e-18) return null
+        return FloatArray(16) { (inv[it] / det).toFloat() }
+    }
+
+    /**
+     * How sure the reading is, from how each end was found: both on a found surface or the depth map → Good;
+     * either from the surface stretched out past what's been seen, or a lone feature point → Rough.
+     */
+    enum class Hit { Surface, Depth, Point, Extended }
+
+    fun sure(a: Hit, b: Hit): Boolean = a != Hit.Extended && b != Hit.Extended && a != Hit.Point && b != Hit.Point
+}

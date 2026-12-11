@@ -81,6 +81,9 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
     // a task borrowing the phone (TaskPhone.kt): the SMS User Consent prompt reads one text he allows, so no READ_SMS permission
     implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
+    // Measure (Measure.kt): ARCore tracks the phone in 3D and ML Kit cuts the object out, both on the phone (cloud modes stay off)
+    implementation("com.google.ar:core:1.57.0")
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     testImplementation("junit:junit:4.13.2")
     // the real org.json for the JVM unit tests (android.jar only has stubs there); test classpath only, not in the app
     testImplementation("org.json:json:20250107")
