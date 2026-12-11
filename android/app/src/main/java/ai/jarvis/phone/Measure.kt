@@ -111,6 +111,7 @@ class MeasureActivity : ComponentActivity() {
     var b by mutableStateOf<P2?>(null); private set
     var meters by mutableStateOf<Float?>(null); private set
     var sure by mutableStateOf(true); private set
+    var from by mutableStateOf<Float?>(null); private set
 
     private var session: Session? = null
     private var installAsked = false
@@ -176,6 +177,7 @@ class MeasureActivity : ComponentActivity() {
         c.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
         depthOn = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
         c.depthMode = if (depthOn) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
+        renderer.depthOn = depthOn
         c.focusMode = Config.FocusMode.AUTO
         c.cloudAnchorMode = Config.CloudAnchorMode.DISABLED
         c.geospatialMode = Config.GeospatialMode.DISABLED
@@ -280,6 +282,7 @@ class MeasureActivity : ComponentActivity() {
                 }
                 meters = r.meters
                 sure = r.sure
+                from = r.from
                 problem = null
                 Feel.cue(Cue.Check)
             }
@@ -299,6 +302,8 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
     @Volatile var session: Session? = null
     @Volatile var snap = false
     @Volatile var frozen = false
+    /** With the depth map, held objects can be measured: no need to wait for a found surface. */
+    @Volatile var depthOn = false
 
     private var tex = 0
     private var prog = 0
@@ -365,7 +370,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
             TrackingFailureReason.INSUFFICIENT_FEATURES -> "Point at something with more texture, like the table edge."
             TrackingFailureReason.CAMERA_UNAVAILABLE -> "The camera is busy."
             else -> "Move the phone slowly side to side."
-        } else if (s.getAllTrackables(Plane::class.java).none { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }) "Keep moving slowly. Looking for the surface…"
+        } else if (!depthOn && s.getAllTrackables(Plane::class.java).none { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }) "Keep moving slowly. Looking for the surface…"
         else null
         if (words != lastWords) { lastWords = words; host.onTracking(words) }
     }
@@ -387,7 +392,8 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
      * Where a screen point is in 3D on the frozen frame, and how it was found. Prefers a found surface under the point,
      * then the depth map, then a feature point with a known facing, then the largest found surface stretched out.
      */
-    data class Reading(val meters: Float, val sure: Boolean)
+    /** [from]: how far the object was from the camera, in metres, when that was read (shown so a bad reading is easy to spot). */
+    data class Reading(val meters: Float, val sure: Boolean, val from: Float?)
 
     /**
      * The straight-line length between two screen points on the frozen frame. First, depth readings inside the object
@@ -415,7 +421,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         val obj = MeasureMath.objectDepth(readings)
         val ha = locate(a); val hb = locate(b)
         if (ha != null && hb != null && (obj == null || MeasureMath.endsAgree(MeasureMath.depth(view, ha.first), MeasureMath.depth(view, hb.first), obj.meters)))
-            return Reading(MeasureMath.distance(ha.first, hb.first), MeasureMath.sure(ha.second, hb.second))
+            return Reading(MeasureMath.distance(ha.first, hb.first), MeasureMath.sure(ha.second, hb.second), obj?.meters ?: MeasureMath.depth(view, ha.first))
         if (obj == null) return null
         val (pos, fwd) = MeasureMath.camera(view) ?: return null
         val onPlane = pos + fwd * obj.meters
@@ -423,7 +429,7 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         val rb = MeasureMath.screenRay(b.x, b.y, w, h, view, proj) ?: return null
         val pa = MeasureMath.rayPlane(ra.first, ra.second, onPlane, fwd) ?: return null
         val pb = MeasureMath.rayPlane(rb.first, rb.second, onPlane, fwd) ?: return null
-        return Reading(MeasureMath.distance(pa, pb), obj.steady && readings.size >= 5)
+        return Reading(MeasureMath.distance(pa, pb), obj.steady && readings.size >= 5, obj.meters)
     }
 
     /**
@@ -537,7 +543,7 @@ private fun MeasureScreen(m: MeasureActivity) {
             val (label, body) = when {
                 m.problem != null -> "MEASURE" to m.problem!!
                 m.stage == S.Starting -> "MEASURE" to "Starting the camera…"
-                m.stage == S.Live -> "MEASURE" to (m.coach ?: "Surface found. Fit the whole object in view and press the button.")
+                m.stage == S.Live -> "MEASURE" to (m.coach ?: "Ready. Fit the whole object in view and press the button.")
                 m.stage == S.Finding -> "FINDING THE ENDS" to "One moment…"
                 meters != null -> (if (m.sure) "LENGTH" else "LENGTH · ROUGH") to MeasureMath.words(meters)
                 else -> "MEASURE" to "Measuring…"
@@ -552,6 +558,8 @@ private fun MeasureScreen(m: MeasureActivity) {
                     color = p.ink, fontWeight = if (big) FontWeight.SemiBold else FontWeight.Normal))
                 if (big && !m.sure) Text("The depth readings were uneven, so this may be off by a few cm. Hold still and move the phone a little longer before the shot.",
                     Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, color = p.mut))
+                val away = m.from
+                if (big && away != null) Text("Measured from ${MeasureMath.words(away).substringAfter("· ")} away.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
                 if (m.stage == S.Result && m.problem == null) Text("Drag an end, or tap where it should be.", Modifier.padding(top = 4.dp), style = TextStyle(fontSize = 13.sp, color = p.mut))
             }
             when (m.stage) {
