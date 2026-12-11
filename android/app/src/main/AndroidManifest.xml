@@ -96,6 +96,14 @@
             android:theme="@style/Theme.Jarvis"
             android:screenOrientation="portrait"
             android:configChanges="screenSize|screenLayout|keyboardHidden|uiMode|density" />
+        <!-- Ruler (Ruler.kt): the screen as a true-size ruler. -->
+        <activity
+            android:name=".RulerActivity"
+            android:exported="false"
+            android:label="Ruler"
+            android:theme="@style/Theme.Jarvis"
+            android:screenOrientation="portrait"
+            android:configChanges="screenSize|screenLayout|keyboardHidden|uiMode|density" />
         <!-- ARCore is optional: the app installs and runs without it; only Measure needs it -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <!-- the on-device cut-out model comes down with the app install from Google Play services, not on first use -->

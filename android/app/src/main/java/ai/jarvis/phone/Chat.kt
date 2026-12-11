@@ -223,7 +223,11 @@ private fun Composer(state: AppState, bottom: Int) {
                 // Look (Look.kt): point the camera and talk, instead of one photo
                 PhotoWay(G.Scan, "Talk through the live camera", Modifier.fillMaxWidth()) { tray = false; haptic(TAP); LookActivity.open(ctx) }
                 // Measure (Measure.kt): the length of something, end to end, all on the phone
-                PhotoWay(G.Ruler, "Measure something", Modifier.fillMaxWidth()) { tray = false; haptic(TAP); MeasureActivity.open(ctx) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PhotoWay(G.Ruler, "Measure with camera", Modifier.weight(1f)) { tray = false; haptic(TAP); MeasureActivity.open(ctx) }
+                    // Ruler (Ruler.kt): the screen as a true-size ruler, no camera
+                    PhotoWay(G.Ruler, "On-screen ruler", Modifier.weight(1f)) { tray = false; haptic(TAP); RulerActivity.open(ctx) }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PhotoWay(G.Camera, "Take a photo", Modifier.weight(1f), snap)
                     PhotoWay(G.Image, "Choose a photo", Modifier.weight(1f), pick)

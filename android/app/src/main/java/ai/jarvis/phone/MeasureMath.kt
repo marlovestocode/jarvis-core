@@ -242,3 +242,23 @@ object MeasureMath {
 
     fun sure(a: Hit, b: Hit): Boolean = a != Hit.Extended && b != Hit.Extended && a != Hit.Point && b != Hit.Point
 }
+
+/** The on-screen ruler's math (Ruler.kt). */
+object RulerMath {
+    const val PREFS = "jarvis.ruler"
+    const val CAL_KEY = "scale"
+
+    /**
+     * Pixels per inch along the screen's height. ydpi is the panel's real density; a few phones report a rounded or
+     * wrong one, so when it's more than 25% off the density bucket, the bucket is used. Then his card-check [scale].
+     */
+    fun ppi(ydpi: Float, densityDpi: Float, scale: Float): Float {
+        val base = if (ydpi > 0f && densityDpi > 0f && kotlin.math.abs(ydpi - densityDpi) / densityDpi <= 0.25f) ydpi else densityDpi.coerceAtLeast(1f)
+        return base * scale
+    }
+
+    fun toMeters(px: Float, ppi: Float): Float = px / ppi * 0.0254f
+
+    /** One nudge of the card check: 0.25% a step, kept within ±15%. */
+    fun nudge(scale: Float, up: Boolean): Float = (scale * if (up) 1.0025f else 1f / 1.0025f).coerceIn(0.85f, 1.15f)
+}

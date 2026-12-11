@@ -187,4 +187,19 @@ class MeasureMathTest {
     @Test fun impossibleDepthsAreDropped() {
         assertNull(MeasureMath.objectDepth(listOf(30.85f, 30.86f, 30.87f, 48.4f, 49.3f)))
     }
+
+    @Test fun rulerUsesTheRealDensity() {
+        assertEquals(416f, RulerMath.ppi(416f, 450f, 1f), 1e-3f)
+        assertEquals(450f, RulerMath.ppi(160f, 450f, 1f), 1e-3f)   // a wrong ydpi falls back to the bucket
+        assertEquals(0.0254f, RulerMath.toMeters(416f, 416f), 1e-6f)
+        // 6.1 in on a 416 ppi screen is 2537.6 px
+        assertEquals("6.1 in · 15.5 cm", MeasureMath.words(RulerMath.toMeters(2537.6f, 416f)))
+    }
+
+    @Test fun cardCheckNudgesStayInBounds() {
+        var s = 1f
+        repeat(200) { s = RulerMath.nudge(s, true) }
+        assertEquals(1.15f, s, 1e-6f)
+        assertTrue(RulerMath.nudge(1f, false) < 1f)
+    }
 }
