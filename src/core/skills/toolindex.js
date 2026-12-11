@@ -61,7 +61,7 @@ function createToolIndex({ catalog, embed = null, embedMs = 250, eligible = () =
     } catch { /* keep the cards as they were */ }
   }
 
-  async function find(text, { groups = null, speaker = 'owner', tainted = false, exclude = new Set(), effectHint = null, lexicalOnly = false, k } = {}) {
+  async function find(text, { groups = null, speaker = 'owner', channel = null, tainted = false, exclude = new Set(), effectHint = null, lexicalOnly = false, k } = {}) {
     const none = { outcome: 'none', tools: [], ineligible: [], mode: 'lexical' };
     // a slow status probe must not stall the turn (simple commands included): no index this turn, the caller keeps its loaded set
     let st;
@@ -98,12 +98,12 @@ function createToolIndex({ catalog, embed = null, embedMs = 250, eligible = () =
 
     const ok = [], ineligible = [];
     for (const x of scored) {
-      const reason = eligible(x.r.tool, { speaker, tainted });
+      const reason = eligible(x.r.tool, { speaker, tainted, ...(channel ? { channel } : {}) });
       if (reason) ineligible.push({ name: x.r.card.name, groupId: x.r.card.groupId, reason });
       else ok.push(x);
     }
     if (!ok.length) return { outcome: 'not_permitted', tools: [], ineligible, mode };
-    if (whole) { const have = new Set(scored.map(x => x.r.card.name)); for (const r of cand) if (!have.has(r.card.name) && !eligible(r.tool, { speaker, tainted })) ok.push({ r, s: 0 }); }   // a small loaded set: the rest follow, ranked last
+    if (whole) { const have = new Set(scored.map(x => x.r.card.name)); for (const r of cand) if (!have.has(r.card.name) && !eligible(r.tool, { speaker, tainted, ...(channel ? { channel } : {}) })) ok.push({ r, s: 0 }); }   // a small loaded set: the rest follow, ranked last
 
     // a clear winner needs few neighbours; a weak best match gets a wider net
     const norm = ok[0].s / (sem ? 2 : 1);

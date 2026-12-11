@@ -86,8 +86,8 @@ test('remotePolicy equals what the hand-kept REMOTE_TOOLS already holds for thes
   assert.deepEqual([...listsPlugin.remotePolicy].sort(), heldBy(listsPlugin));
   assert.deepEqual([...tripsPlugin.remotePolicy].sort(), heldBy(tripsPlugin));
   for (const n of ['place_save', 'place_forget']) assert.ok(!REMOTE_TOOL_NAMES.includes(n), n);
-  // the car (owner OK 2026-12-06) and agent mode's task tools (owner OK 2026-12-08): the paired phone only, never Discord
-  assert.deepEqual(PHONE_ONLY_NAMES, ['vehicle_set', 'task_run', 'task_control']);
+  // the car (owner OK 2026-12-06) and agent mode's task tools (owner OK 2026-12-08) and the PC's music (owner asked 2026-12-09): the paired phone only, never Discord
+  assert.deepEqual(PHONE_ONLY_NAMES, ['vehicle_set', 'task_run', 'task_control', 'media_control', 'media_status', 'youtube_music']);
   assert.deepEqual(REMOTE_TOOL_NAMES.filter(n => n.startsWith('stockman_')).sort(), [...stockmanPlugin.remotePolicy].sort());
   assert.ok(!REMOTE_TOOL_NAMES.includes('list_clear'));
   assert.ok(!listsPlugin.remotePolicy.includes('list_clear'));

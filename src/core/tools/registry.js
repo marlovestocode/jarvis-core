@@ -35,7 +35,7 @@ const GUEST_TOOLS = new Map([
 // demanded), math, lyrics lookups, jarvis's own lists and memory READS, StockMan reports, jarvis's own status, read-only PC health numbers, and the timers, alarms and
 // reminders: reading them (list_timers), setting a reminder (set_reminder) and cancelling one (cancel_timer), owner-approved 2026-12-05 so the phone
 // controls the owner's reminders (a reminder also reaches the phone's inbox when it fires; timers and alarms are still set on the PC). Denied: apps, windows, files, clipboard,
-// screen, browser, media and music, setting timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
+// screen, browser, media and music (except from the owner's paired phone, below), setting timers and alarms (they would ring at the PC), audio, display and network settings, power, monitors, routines, tasks, the wallpaper globe, memory
 // writes (the tainted turn refuses them as well) and every confirm tool. A new tool stays denied until added here.
 const REMOTE_TOOLS = new Set([
   'get_time', 'more_skills', 'find_tools', 'jarvis_status', 'list_timers', 'set_reminder', 'cancel_timer',
@@ -50,6 +50,7 @@ const REMOTE_TOOLS = new Set([
   'stockman_status', 'stockman_research', 'stockman_stock', 'stockman_market', 'stockman_trades', 'stockman_scoreboard', 'stockman_risk', 'stockman_watch',
   'self_diagnostics', 'skills_list', 'analytics_summary', 'self_config', 'get_system_stats', 'process_top', 'connectivity_status',
   'task_run', 'task_control',   // agent mode from the phone (PHONE_ONLY; owner-approved 2026-12-08): a plan waits as a checklist until the owner taps Approve; its steps still run under this list
+  'media_control', 'media_status', 'youtube_music',   // the PC's music from the owner's paired phone only (PHONE_ONLY): play a song, pause, skip, volume; he listens on the phone (owner asked 2026-12-09)
   'phone_ask',   // a task step that asks the owner's own phone for a code, photo, location or OK, sent only after his fingerprint; refuses outside a task (owner asked 2026-12-08)
 ]);
 // Household turns (turn.speaker 'household', turn.person: a resident such as Mom on her own paired phone; owner-approved 2026-12-05, plan
@@ -70,7 +71,7 @@ const HOUSEHOLD_TOOLS = new Map([
   ['trip_plan', null], ['trip_history', null], ['trip_status', null], ['trip_show', null], ['trip_cancel', null], ['place_list', null], ['vehicle_show', null],
 ]);
 // remote tools the Discord bridge may not run: only the paired phone, on a turn that has read nothing from outside (phoneClean)
-const PHONE_ONLY = new Set(['vehicle_set', 'task_run', 'task_control']);
+const PHONE_ONLY = new Set(['vehicle_set', 'task_run', 'task_control', 'media_control', 'media_status', 'youtube_music']);
 // An unsure voice gets the remote list minus what reads the owner's memory and chats: remote is the owner's authenticated chat, unsure may be a stranger.
 const UNSURE_DENY = new Set(['recall_chats', 'memory_about', 'memory_list']);
 // Weather-style tools take a place and fall back to the owner's home without one: a non-owner voice must name another place.

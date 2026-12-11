@@ -14,13 +14,13 @@ module.exports = {
   when: ctx => !!(ctx.scope && ctx.deps.toolIndex && ctx.deps.intelligence.index !== false && typeof ctx.scope.offer === 'function' && !ctx.signal.aborted),
   fallback: null,
   async run(ctx) {
-    const { deps, scope, picked, owner, speaker, source, routeText } = ctx;
+    const { deps, scope, picked, owner, speaker, channel = null, source, routeText } = ctx;
     const { tools, toolIndex, intelligence } = deps;
     const { looksUnsure, closeRivals, toolContract, speakerReason } = deps.fn;
     let effectHint = null;
     try { effectHint = looksUnsure(routeText, []) ? 'read' : null; } catch { effectHint = null; }   // a question or discussion reads, it does not act
-    const r = await toolIndex.find(routeText, { groups: picked.confidence === 'low' ? null : scope.loaded(), speaker, tainted: !owner, effectHint, lexicalOnly: picked.confidence === 'high' });
-    const turn = owner ? { source, tainted: false } : { source, tainted: true, speaker };
+    const r = await toolIndex.find(routeText, { groups: picked.confidence === 'low' ? null : scope.loaded(), speaker, channel, tainted: !owner, effectHint, lexicalOnly: picked.confidence === 'high' });
+    const turn = owner ? { source, tainted: false } : { source, tainted: true, speaker, ...(channel ? { channel } : {}) };   // channel 'phone': the paired phone's own tools (PHONE_ONLY) are offered
     if (r.outcome === 'tools') {
       let names = r.tools.map(t => t.name);
       // two write tools that fit equally well: one constrained question, only when no model call was made for this turn yet
