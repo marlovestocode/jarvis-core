@@ -420,6 +420,10 @@ internal class MeasureRenderer(private val host: MeasureActivity) : GLSurfaceVie
         }
         val obj = MeasureMath.objectDepth(readings)
         val ha = locate(a); val hb = locate(b)
+        // numbers only (no image), for tuning over adb logcat -s JarvisMeasure
+        android.util.Log.i("JarvisMeasure", "view ${w}x$h ends (${a.x.toInt()},${a.y.toInt()})-(${b.x.toInt()},${b.y.toInt()}) px=${hypot(b.x - a.x, b.y - a.y).toInt()} " +
+            "map=${mapped.count { it > 0f }}/${mapped.size} readings=$readings obj=$obj " +
+            "endA=${ha?.second}@${ha?.let { MeasureMath.depth(view, it.first) }} endB=${hb?.second}@${hb?.let { MeasureMath.depth(view, it.first) }}")
         if (ha != null && hb != null && (obj == null || MeasureMath.endsAgree(MeasureMath.depth(view, ha.first), MeasureMath.depth(view, hb.first), obj.meters)))
             return Reading(MeasureMath.distance(ha.first, hb.first), MeasureMath.sure(ha.second, hb.second), obj?.meters ?: MeasureMath.depth(view, ha.first))
         if (obj == null) return null
